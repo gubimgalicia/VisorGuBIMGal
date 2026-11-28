@@ -78,9 +78,23 @@
 
 ---
 
+## Backlog aprobado para iteraciones posteriores (2026-11-29)
+*Propuestos y seleccionados por el propietario tras E8 y G1.*
+
+| ID | Elemento | Tamaño | Notas técnicas / reutilización |
+|---|---|---|---|
+| **T1** | **Superficies LandXML `<Surfaces>` (terreno TIN) en 3D y planos L2** (parsear triángulos TIN en `landXml.ts`, renderizar malla de terreno en el visor y dibujar automáticamente la rasante de terreno natural/desmonte en secciones transversales por PK y perfil longitudinal L2; opcionalmente ampliar con MDT05 IGN de `godot_4d/terrain/spain_ign_provider.gd`) | M | Amplía `landXml.ts`, `alignmentDrawings.ts` y `RendererPort` |
+| **Q1** | **Mediciones / QTO y control geométrico de volúmenes** (tabla agrupada por clase IFC, material, planta o tramo de PK sobre alineación, selección/aislamiento al pulsar fila, exportación CSV/Excel y aviso de QA cuando `IfcQuantityVolume` diverge del volumen real `f64` de la malla) | M | Reutiliza `getElementSnapshots` y volúmenes `f64` de `ifc-geometry` |
+| **S4D** | **Planificación 4D / línea temporal de obra** (esquema compatible con `construction_steps.json` de [`NickNunes26/godot_4d`](https://github.com/NickNunes26/godot_4d) v0.7.3 — MIT: portar a `src/domain/schedule4d/` la lógica pura de `ConstructionSchedule` con `depends_on`/FS/`lag_days`, mapeo genérico de Psets `IfcMapping`/`IFCScheduleGenerator`, import/export **MS Project XML** con grupos de fase `{anchor_id, terminal_id}` y **CSV** de 13 columnas; estados `pendiente`/`en curso`/`completado`/`retirado` aplicados sobre visibilidad/fantasma/color-by existentes y filtro de choques por fecha) | L | Reutiliza directamente la lógica pura MIT de `Build4D` (`godot_4d`) |
+| **F6** | **Conjuntos de selección inteligentes (*Selection Sets*)** (filtros compuestos por clase, propiedades, material y rango de PK, guardados en IndexedDB P1 y reutilizables en visibilidad, coloración, choques y QTO) | M | Extiende `SearchPanel`, `sessionDb.ts` (P1) y filtros de `ClashPanel` |
+| **P2** | **Cajetín configurable (*Title Block*) en planos 2D (PDF/SVG/DXF)** (título de obra, eje/PK, escala, fecha, flecha de norte y logotipo opcional en `SectionDxfPanel` y planos de alineación L2) | S | Amplía `cad-slicer` / `alignmentDrawings.ts` y exportador PDF |
+
+---
+
 ## Orden de ejecución recomendado
 1. ~~**Pista 0:** **F1 → F2 → F3 → F4 → F5**~~ (**Completada**).
 2. ~~**Ola 1 + Ola 2 + Pistas D y E:** **E9**, **U0 → U1 → U2**, **A1**, **P1**, **K1**, **L1 → L2**~~ (**Completadas** e integradas en `feat/integration-e9-wave2-l2`).
 3. **Próximo sprint — Prioridad 1:** **E8** (benchmark rápido 184 MB+ nativo vs. WASM → extracción de fachada pura Rust → puente `SharedBuffer` + `NativeKernelAdapter` → fase multihilo `rayon` y caché en disco).
 4. **Próximo sprint — Prioridad 2 (paralelizable con E8):** **G1** (proyección de contornos vectoriales + vista cenital ortográfica georreferenciada en `GisMapPanel`).
-5. **En reserva:** **C18** (`es`/`gl`/`en`) cuando se priorice.
+5. **Iteraciones siguientes (aprobadas):** **T1** (terreno LandXML TIN), **Q1** (mediciones/QTO), **S4D** (4D reutilizando lógica de `godot_4d`), **F6** (conjuntos de selección) y **P2** (cajetín 2D).
+6. **En reserva:** **C18** (`es`/`gl`/`en`) cuando se priorice.
