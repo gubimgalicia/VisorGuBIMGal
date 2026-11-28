@@ -634,7 +634,8 @@ export const es = {
     unzippedTooLarge: 'El archivo descomprimido sería demasiado grande.',
     corruptEntry: 'La entrada «{name}» está dañada.',
     truncatedEntry: 'La entrada «{name}» está cortada.',
-    unsupportedCompression: 'La entrada «{name}» usa una compresión no admitida ({method}).'
+    unsupportedCompression: 'La entrada «{name}» usa una compresión no admitida ({method}).',
+    archiveTooLarge: 'El archivo ZIP superaría los 4 GB, el máximo sin ZIP64 («{name}»).'
   },
   clash: {
     needModel: 'Carga al menos un modelo IFC para analizar interferencias.',
@@ -716,6 +717,43 @@ export const es = {
     roundTripBusyStatus: 'Aplicando parche STEP desde DXF y verificando choques…',
     roundTripNoEdits: 'El archivo DXF no contiene desplazamientos (MOVE) ni cambios en polilíneas EDIT_A_* respecto al original.',
     roundTripDoneStatus: 'Parche STEP aplicado ({applied} elementos actualizados). Choques restantes: {remaining}.',
+    roundTripDoneWithSkipped:
+      'Parche STEP aplicado ({applied} elementos actualizados, {skipped} omitidos: {reasons}). Choques restantes: {remaining}.',
+    roundTripAllSkipped: 'No se aplicó ningún cambio del DXF: {skipped} omitidos ({reasons}).',
+    roundTripReasons: {
+      'guid-mismatch': 'GlobalId distinto',
+      'guid-missing': 'sin GlobalId',
+      'not-found': 'elemento no encontrado',
+      'not-a-product': 'no es un producto IFC',
+      'unsupported-placement': 'colocación no soportada',
+      'no-representation-context': 'sin contexto de representación',
+      'invalid-points': 'geometría no válida',
+      'invalid-radius': 'radio no determinado',
+      'duplicate-edit': 'edición duplicada',
+      'already-applied': 'ya aplicado',
+      'metadata-incomplete': 'metadatos del DXF incompletos, vuelva a exportar el ZIP',
+      'invalid-number': 'coordenada ilegible en el DXF',
+      'unsupported-transform': 'bloque girado, escalado o reflejado (solo se admite desplazar)',
+      'duplicate-insert': 'bloque copiado más de una vez',
+      'duplicate-polyline': 'más de una polilínea de edición',
+      'ambiguous-element': 'elemento ambiguo entre modelos, vuelva a exportar el ZIP',
+      'out-of-range': 'desplazamiento fuera de rango',
+      'other-model': 'pertenece a otro modelo',
+      'edit-conflict': 'editado desde otra sección después de exportar este DXF',
+      unknown: 'motivo desconocido'
+    },
+    roundTripConflictText:
+      '{count} elemento(s) de este DXF se editaron desde otra sección después de exportarlo, y este plano no muestra esa edición. Aplicarlo tal cual sumaría las dos ediciones. ¿Qué hacer con ellos?',
+    roundTripConflictMore: 'y {count} más',
+    roundTripConflictReplace: 'Sustituir por este DXF',
+    roundTripConflictReplaceTitle:
+      'Deshacer la edición de la otra sección y dejar estos elementos como los dibuja este DXF',
+    roundTripConflictAdd: 'Sumar las dos ediciones',
+    roundTripConflictAddTitle: 'Aplicar la edición de este DXF encima de la de la otra sección',
+    roundTripConflictSkip: 'Omitir estos elementos',
+    roundTripConflictSkipTitle: 'Aplicar el resto del DXF y dejar estos elementos como están',
+    roundTripConflictCancel: 'Cancelar',
+    roundTripConflictCancelled: 'Importación DXF cancelada: no se ha cambiado nada.',
     roundTripErrorFallback: 'No se pudo aplicar el parche STEP desde el DXF.',
     downloadPatchedIfcBtn: 'Descargar IFC parcheado',
     downloadPatchedIfcTitle: 'Guardar el archivo IFC actualizado con el parche quirúrgico STEP',

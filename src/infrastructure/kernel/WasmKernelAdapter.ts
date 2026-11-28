@@ -3,6 +3,8 @@ import type {
   ClashAlignmentDxfBatch,
   ClashAlignmentDxfRequest,
   ClashAlignmentDxfSectionOutput,
+  ClashDxfEditItem,
+  ClashDxfConflictPolicy,
   ClashDxfRoundTripResult,
   ClashReport,
   ClashRequest,
@@ -48,6 +50,19 @@ interface Pending {
 }
 
 const isClosed = (error: unknown) => error instanceof KernelError && error.code === 'model-not-open';
+
+/** Size the slicer Worker aims for in each piece of the streamed master grid DXF. */
+const MASTER_DXF_CHUNK_BYTES = 16 * 1024 * 1024;
+
+function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
 
 /**
  * One Worker, with its own WASM instance, per model. A crash stays inside its model, and
@@ -810,7 +825,11 @@ export class WasmKernelAdapter implements KernelPort {
         throw new DOMException('Exportación cancelada.', 'AbortError');
       }
 
-      await slicerWorker.call({ op: 'clash-batch-new' });
+      await slicerWorker.call({
+        op: 'clash-batch-new',
+        exportTimeMs: Date.now(),
+        includeSvg: request.sections.length <= 1 || request.includeMasterGrid === false
+      });
       const outputs: ClashAlignmentDxfSectionOutput[] = [];
       const total = request.sections.length;
       const cullEps = 0.05;
@@ -921,6 +940,7 @@ export class WasmKernelAdapter implements KernelPort {
             clashAModelIndices,
             clashAIds,
             clashAGuids: [...sec.clashAGuids],
+            clashAOwners: sec.clashAIds.map((_, idx) => sec.clashAModelIds?.[idx] ?? sec.modelId),
             clashBModelIndices,
             clashBIds,
             clashPointsFlat,
@@ -958,11 +978,32 @@ export class WasmKernelAdapter implements KernelPort {
           throw new DOMException('Exportación cancelada.', 'AbortError');
         }
         onProgress?.('Generando DXF maestro combinado', 94);
-        masterDxfBytes = await slicerWorker.call<Uint8Array>({
-          op: 'clash-batch-merge',
+        // Streamed out in pieces: the master grid of a long bridge outgrows any single wasm32
+        // buffer, and is better never held whole on this side either.
+        await slicerWorker.call({
+          op: 'clash-batch-merge-begin',
           columns: request.gridColumns ?? 0,
           marginM: request.gridMarginM ?? 1.0
         });
+        const collected: Uint8Array[] = [];
+        for (;;) {
+          if (signal?.aborted) {
+            throw new DOMException('Exportación cancelada.', 'AbortError');
+          }
+          const chunk = await slicerWorker.call<Uint8Array | undefined>({
+            op: 'clash-batch-merge-next',
+            targetBytes: MASTER_DXF_CHUNK_BYTES
+          });
+          if (!chunk) break;
+          if (request.onMasterDxfChunk) {
+            await request.onMasterDxfChunk(chunk);
+          } else {
+            collected.push(chunk);
+          }
+        }
+        if (!request.onMasterDxfChunk) {
+          masterDxfBytes = concatBytes(collected);
+        }
       }
 
       onProgress?.('Planos DXF listos', 100);
@@ -975,32 +1016,88 @@ export class WasmKernelAdapter implements KernelPort {
 
   async applyClashDxfRoundTrip(
     modelId: ModelId,
-    dxfBytes: Uint8Array
+    dxfBytes: Uint8Array,
+    options?: { conflict?: ClashDxfConflictPolicy }
   ): Promise<ClashDxfRoundTripResult> {
+    const conflict = options?.conflict ?? 'ask';
+    const nowMs = Date.now();
+    // The DXF goes to every open model. Each model takes only its own edits: an element
+    // exported from an open model goes back to that model, and one exported in an earlier
+    // session (model ids are per session) only to the product carrying its GlobalId. The
+    // model the section names goes first, and an edit applied there is excluded elsewhere.
+    const open = [...this.workers.keys()];
+    if (open.length === 0) {
+      throw new KernelError('model-not-open', `El modelo ${modelId} no está abierto.`);
+    }
     const metaModelId = extractMetaModelIdFromDxf(dxfBytes);
-    const targetModelId =
-      metaModelId && this.workers.has(metaModelId) ? metaModelId : modelId;
-    const worker = this.workerOf(targetModelId);
-    const payload = new Uint8Array(dxfBytes);
-    const res = await worker.call<{
-      patchedIfcBytes: Uint8Array;
-      diffJson: string;
-    }>({ op: 'clash-roundtrip-apply', dxfBytes: payload }, [payload.buffer as ArrayBuffer]);
+    const first =
+      metaModelId !== null && this.workers.has(metaModelId)
+        ? metaModelId
+        : this.workers.has(modelId)
+          ? modelId
+          : open[0];
+    const order = [first, ...open.filter((id) => id !== first)];
 
-    const parsed = JSON.parse(res.diffJson) as DxfRoundTripDiffResult;
-    const resolvedDiff: DxfRoundTripDiffResult = {
-      ...parsed,
-      modelId: targetModelId
-    };
+    type Parsed = DxfRoundTripDiffResult & { metadataComplete?: boolean };
+    const appliedIndices = new Set<number>();
+    const best = new Map<number, { edit: ClashDxfEditItem; rank: number }>();
+    const patchedModels: { modelId: ModelId; patchedIfcBytes: Uint8Array; applied: number }[] = [];
+    let head: Parsed | null = null;
+    let firstBytes: Uint8Array | null = null;
+    for (const target of order) {
+      const worker = this.workerOf(target);
+      const payload = new Uint8Array(dxfBytes);
+      const exclude = Uint32Array.from(appliedIndices);
+      const res = await worker.call<{ patchedIfcBytes: Uint8Array; diffJson: string }>(
+        {
+          op: 'clash-roundtrip-apply',
+          dxfBytes: payload,
+          selfModelId: target,
+          openModelIds: open,
+          exclude,
+          conflict,
+          nowMs
+        },
+        [payload.buffer as ArrayBuffer, exclude.buffer as ArrayBuffer]
+      );
+      const parsed = JSON.parse(res.diffJson) as Parsed;
+      head ??= parsed;
+      firstBytes ??= res.patchedIfcBytes;
+      let appliedHere = 0;
+      parsed.edits.forEach((edit, position) => {
+        const index = typeof edit.index === 'number' ? edit.index : position;
+        if (edit.status === 'applied') {
+          appliedIndices.add(index);
+          appliedHere++;
+        }
+        const rank = roundTripOutcomeRank(edit);
+        const prev = best.get(index);
+        if (!prev || rank < prev.rank) best.set(index, { edit: { ...edit, modelId: target }, rank });
+      });
+      if (appliedHere > 0) {
+        patchedModels.push({ modelId: target, patchedIfcBytes: res.patchedIfcBytes, applied: appliedHere });
+      }
+    }
+    if (!head) throw new KernelError('model-not-open', `El modelo ${modelId} no está abierto.`);
+
+    const edits = [...best.entries()].sort((x, y) => x[0] - y[0]).map(([, v]) => v.edit);
+    const applied = edits.filter((e) => e.status === 'applied').length;
+    const skipped = edits.length - applied;
+    const primary = patchedModels[0];
+    const targetModelId = primary?.modelId ?? first;
+    const pkM = typeof head.pkM === 'number' ? head.pkM : Number.NaN;
+    const resolvedDiff: DxfRoundTripDiffResult = { ...head, pkM, modelId: targetModelId, edits };
     const auditCsv = buildRoundTripAuditCsv(resolvedDiff);
     return {
       modelId: targetModelId,
-      pkM: parsed.pkM,
-      applied: parsed.applied ?? parsed.edits.length,
-      skipped: parsed.skipped ?? 0,
-      edits: parsed.edits,
-      patchedIfcBytes: res.patchedIfcBytes,
-      auditCsv
+      pkM,
+      applied,
+      skipped,
+      edits,
+      patchedIfcBytes: primary?.patchedIfcBytes ?? firstBytes ?? new Uint8Array(),
+      auditCsv,
+      metadataComplete: head.metadataComplete,
+      patchedModels
     };
   }
 
@@ -1045,5 +1142,30 @@ export class WasmKernelAdapter implements KernelPort {
       if (isClosed(err)) return null;
       throw err;
     }
+  }
+}
+
+/**
+ * Which model's answer to report for an edit no model applied: an applied edit first, then a
+ * reason given by the model the edit belongs to (`already-applied`, `invalid-points`, ...),
+ * then GlobalId and lookup misses, then models that were never meant to take it.
+ */
+function roundTripOutcomeRank(edit: ClashDxfEditItem): number {
+  if (edit.status === 'applied') return 0;
+  switch (edit.reason) {
+    case 'guid-mismatch':
+    case 'guid-missing':
+      return 2;
+    case 'not-found':
+    case 'not-a-product':
+      return 3;
+    case 'other-model':
+      return 4;
+    case null:
+    case undefined:
+    case 'internal':
+      return 5;
+    default:
+      return 1;
   }
 }

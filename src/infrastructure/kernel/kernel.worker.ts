@@ -194,6 +194,7 @@ function toRequestError(error: unknown): RequestError {
     open = null;
     sheet = null;
     clashSession = null;
+    clashBatch = null;
     return allocationFailed()
       ? new RequestError('out-of-memory', 'El modelo no cabe en la memoria disponible.')
       : new RequestError('internal', `El kernel se ha detenido: ${text}`);
@@ -509,6 +510,10 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
     case 'clash-batch-new':
       clashBatch?.free();
       clashBatch = new ClashBatchSlicer();
+      clashBatch.setExportTime(request.exportTimeMs);
+      if (typeof request.includeSvg === 'boolean') {
+        clashBatch.setIncludeSvg(request.includeSvg);
+      }
       return { value: undefined, transfer: [] };
     case 'clash-batch-add': {
       const ok = currentClashBatch().addSectionChunk(request.modelIndex, new Uint8Array(request.chunk));
@@ -526,6 +531,7 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
         request.clashAModelIndices,
         request.clashAIds,
         request.clashAGuids,
+        request.clashAOwners,
         request.clashBModelIndices,
         request.clashBIds,
         request.clashPointsFlat,
@@ -556,8 +562,25 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       const dxfBytes = currentClashBatch().mergeMasterDxf(request.columns, request.marginM);
       return { value: dxfBytes, transfer: [dxfBytes.buffer as ArrayBuffer] };
     }
+    case 'clash-batch-merge-begin':
+      currentClashBatch().beginMasterDxf(request.columns, request.marginM);
+      return { value: undefined, transfer: [] };
+    case 'clash-batch-merge-next': {
+      // `undefined` once the master grid DXF is complete.
+      const chunk = currentClashBatch().nextMasterDxfChunk(request.targetBytes);
+      return chunk
+        ? { value: chunk, transfer: [chunk.buffer as ArrayBuffer] }
+        : { value: undefined, transfer: [] };
+    }
     case 'clash-roundtrip-apply': {
-      const out = current().model.applyClashDxf(request.dxfBytes);
+      const out = current().model.applyClashDxf(
+        request.dxfBytes,
+        request.selfModelId,
+        request.openModelIds,
+        request.exclude,
+        request.conflict,
+        request.nowMs
+      );
       try {
         const patchedIfcBytes = out.patchedIfcBytes();
         const diffJson = out.diffJson();

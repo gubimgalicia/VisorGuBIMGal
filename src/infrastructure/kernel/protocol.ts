@@ -64,7 +64,13 @@ export type WorkerRequest =
       expressIds: Uint32Array;
       transform?: number[];
     }
-  | { op: 'clash-batch-new' }
+  | {
+      op: 'clash-batch-new';
+      /** Export time (ms since the Unix epoch) each section carries in `GUBIM_META t=`. */
+      exportTimeMs: number;
+      /** When false (multi-section ZIP export), skip rendering SVG strings on each section. */
+      includeSvg?: boolean;
+    }
   | { op: 'clash-batch-add'; modelIndex: number; chunk: ArrayBuffer }
   | {
       op: 'clash-batch-finish';
@@ -74,6 +80,8 @@ export type WorkerRequest =
       clashAModelIndices: Uint32Array;
       clashAIds: Uint32Array;
       clashAGuids: string[];
+      /** Session model id of each Element A, written per element for routing re-imports. */
+      clashAOwners: string[];
       clashBModelIndices: Uint32Array;
       clashBIds: Uint32Array;
       clashPointsFlat: Float64Array;
@@ -86,7 +94,21 @@ export type WorkerRequest =
       annotations: string[];
     }
   | { op: 'clash-batch-merge'; columns: number; marginM: number }
-  | { op: 'clash-roundtrip-apply'; dxfBytes: Uint8Array }
+  | { op: 'clash-batch-merge-begin'; columns: number; marginM: number }
+  | { op: 'clash-batch-merge-next'; targetBytes: number }
+  | {
+      op: 'clash-roundtrip-apply';
+      dxfBytes: Uint8Array;
+      /** This worker's model id, and every open model's: see `applyClashDxf` in wasm-api. */
+      selfModelId: string;
+      openModelIds: string[];
+      /** Edit indices already applied to another model in this import. */
+      exclude: Uint32Array;
+      /** Elements another section edited after the export: `ask`, `add`, `replace`, `skip`. */
+      conflict: string;
+      /** Import time (ms since the Unix epoch) written into the patch notes. */
+      nowMs: number;
+    }
   | {
       op: 'clash-element-slab';
       expressId: number;

@@ -6,6 +6,7 @@ import {
   type HorizontalAlignment
 } from '../../domain/alignment/landXml';
 import type {
+  ClashDxfConflictPolicy,
   ClashDxfRoundTripResult,
   ClashReport,
   ClashRule
@@ -28,7 +29,8 @@ import {
   type ClashDisplayEntry,
   type ClashPresetId
 } from '../viewer/clashDetector';
-import { formatNumber, t } from '../i18n';
+import { formatNumber, t, type I18nKey } from '../i18n';
+import { skippedReasons } from '../viewer/clashRoundTrip';
 
 interface ClashPanelProps {
   models: ModelRecord[];
@@ -76,6 +78,44 @@ async function saveOutputWithFallback(
 }
 
 const MAX_DISPLAY_ROWS = 200;
+
+const SKIP_REASONS = new Set([
+  'guid-mismatch',
+  'guid-missing',
+  'not-found',
+  'not-a-product',
+  'unsupported-placement',
+  'no-representation-context',
+  'invalid-points',
+  'invalid-radius',
+  'duplicate-edit',
+  'already-applied',
+  'metadata-incomplete',
+  'invalid-number',
+  'unsupported-transform',
+  'duplicate-insert',
+  'duplicate-polyline',
+  'ambiguous-element',
+  'out-of-range',
+  'other-model',
+  'edit-conflict'
+]);
+
+/** Elements another section edited after the imported DXF was exported (F7). */
+interface PendingRoundTripConflict {
+  dxfBytes: Uint8Array;
+  elements: { key: string; label: string }[];
+}
+
+/** «2 GlobalId distinto, 1 ya aplicado» from the skipped edits of a round trip. */
+function describeSkippedReasons(edits: Parameters<typeof skippedReasons>[0]): string {
+  return Object.entries(skippedReasons(edits))
+    .map(([reason, count]) => {
+      const code = SKIP_REASONS.has(reason) ? reason : 'unknown';
+      return `${count} ${t(`clash.roundTripReasons.${code}` as I18nKey)}`;
+    })
+    .join(', ');
+}
 const PRESET_PIPES_SENTINEL = '__preset_pipes__';
 const PRESET_STRUCTURE_SENTINEL = '__preset_structure__';
 
@@ -129,6 +169,7 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [roundTripResult, setRoundTripResult] = useState<ClashDxfRoundTripResult | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<PendingRoundTripConflict | null>(null);
   const [previewBusyId, setPreviewBusyId] = useState<string | null>(null);
   const [svgPreview, setSvgPreview] = useState<{
     svg: string;
@@ -364,28 +405,80 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file || !kernel.applyClashDxfRoundTrip || !primaryModel) return;
+    setPendingConflict(null);
+    await runRoundTrip(new Uint8Array(await file.arrayBuffer()), 'ask');
+  };
 
+  /** The user's answer to the F7 warning: apply the same DXF again with that policy. */
+  const handleResolveConflict = (policy: Exclude<ClashDxfConflictPolicy, 'ask'> | 'cancel') => {
+    const pending = pendingConflict;
+    setPendingConflict(null);
+    if (!pending) return;
+    if (policy === 'cancel') {
+      setExportStatus(t('clash.roundTripConflictCancelled'));
+      return;
+    }
+    void runRoundTrip(pending.dxfBytes, policy);
+  };
+
+  const runRoundTrip = async (dxfBytes: Uint8Array, conflict: ClashDxfConflictPolicy) => {
+    if (!kernel.applyClashDxfRoundTrip || !primaryModel) return;
     setRoundTripBusy(true);
     setExportError(null);
     setExportStatus(t('clash.roundTripBusyStatus'));
     try {
-      const dxfBytes = new Uint8Array(await file.arrayBuffer());
-      const rtResult = await kernel.applyClashDxfRoundTrip(primaryModel.id, dxfBytes);
-      if (rtResult.applied === 0 || rtResult.edits.length === 0) {
-        setRoundTripResult(null);
+      const rtResult = await kernel.applyClashDxfRoundTrip(primaryModel.id, dxfBytes, { conflict });
+      // Elements another section edited after this DXF was exported: nothing is kept from
+      // this pass until the user says whether to add, replace or skip them.
+      const conflicted = rtResult.edits.filter(
+        (e) => e.status === 'skipped' && e.reason === 'edit-conflict'
+      );
+      if (conflict === 'ask' && conflicted.length > 0) {
+        const elements = new Map<string, string>();
+        for (const e of conflicted) {
+          const key = `${e.modelId ?? ''}#${e.expressId}`;
+          elements.set(key, e.globalId ? `#${e.expressId} ${e.globalId}` : `#${e.expressId}`);
+        }
+        setPendingConflict({
+          dxfBytes,
+          elements: [...elements].map(([key, label]) => ({ key, label }))
+        });
+        setExportStatus(null);
+        return;
+      }
+      const reasons = describeSkippedReasons(rtResult.edits);
+      if (rtResult.edits.length === 0) {
         setExportStatus(t('clash.roundTripNoEdits'));
         return;
       }
-      setRoundTripResult(rtResult);
+      const patchedNow =
+        rtResult.patchedModels ??
+        (rtResult.applied > 0
+          ? [{ modelId: rtResult.modelId, patchedIfcBytes: rtResult.patchedIfcBytes, applied: rtResult.applied }]
+          : []);
+      // The change log stays downloadable after an import that applied nothing, and so does a
+      // model an earlier import patched: what is in memory is still that patched file.
+      setRoundTripResult((prev) => {
+        const byModel = new Map((prev?.patchedModels ?? []).map((m) => [m.modelId, m]));
+        for (const m of patchedNow) byModel.set(m.modelId, m);
+        return { ...rtResult, patchedModels: [...byModel.values()] };
+      });
+      if (rtResult.applied === 0) {
+        setExportStatus(null);
+        setExportError(t('clash.roundTripAllSkipped', { skipped: rtResult.skipped, reasons }));
+        return;
+      }
 
       let nextModels = readyModels;
       let nextTrees = spatialTrees;
       if (onReloadPatchedModel) {
-        const reloaded = await onReloadPatchedModel(rtResult.modelId, rtResult.patchedIfcBytes);
-        if (reloaded) {
-          nextModels = readyModels.map((m) => (m.id === reloaded.model.id ? reloaded.model : m));
-          if (reloaded.tree) {
-            nextTrees = { ...spatialTrees, [reloaded.model.id]: reloaded.tree };
+        for (const patched of patchedNow) {
+          const reloaded = await onReloadPatchedModel(patched.modelId, patched.patchedIfcBytes);
+          if (reloaded) {
+            nextModels = nextModels.map((m) => (m.id === reloaded.model.id ? reloaded.model : m));
+            if (reloaded.tree) {
+              nextTrees = { ...nextTrees, [reloaded.model.id]: reloaded.tree };
+            }
           }
         }
       }
@@ -393,10 +486,17 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
       const newEntries = await executeClashDetection(nextModels, nextTrees);
       const remaining = newEntries ? newEntries.length : entries.length;
       setExportStatus(
-        t('clash.roundTripDoneStatus', {
-          applied: rtResult.applied,
-          remaining
-        })
+        rtResult.skipped > 0
+          ? t('clash.roundTripDoneWithSkipped', {
+              applied: rtResult.applied,
+              skipped: rtResult.skipped,
+              reasons,
+              remaining
+            })
+          : t('clash.roundTripDoneStatus', {
+              applied: rtResult.applied,
+              remaining
+            })
       );
     } catch (err) {
       setExportStatus(null);
@@ -408,16 +508,18 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
 
   const handleDownloadPatchedIfc = async () => {
     if (!roundTripResult) return;
-    const targetModel = readyModels.find((m) => m.id === roundTripResult.modelId) ?? primaryModel;
-    const origName = targetModel?.fileName ?? 'model.ifc';
-    const patchedName = origName.replace(/\.ifc$/i, '') + '_patched.ifc';
-    await saveOutputWithFallback(filePort, {
-      defaultName: patchedName,
-      content: roundTripResult.patchedIfcBytes,
-      mimeType: 'application/x-step',
-      filterName: 'IFC',
-      extensions: ['ifc']
-    });
+    for (const patched of roundTripResult.patchedModels ?? []) {
+      const targetModel = readyModels.find((m) => m.id === patched.modelId);
+      const origName = targetModel?.fileName ?? 'model.ifc';
+      const patchedName = origName.replace(/\.ifc$/i, '') + '_patched.ifc';
+      await saveOutputWithFallback(filePort, {
+        defaultName: patchedName,
+        content: patched.patchedIfcBytes,
+        mimeType: 'application/x-step',
+        filterName: 'IFC',
+        extensions: ['ifc']
+      });
+    }
   };
 
   const handleDownloadRoundTripCsv = async () => {
@@ -686,7 +788,10 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
             </div>
           )}
 
-          {(filteredEntries.length > 0 || boundAlignment !== null || roundTripResult !== null) &&
+          {(filteredEntries.length > 0 ||
+            boundAlignment !== null ||
+            roundTripResult !== null ||
+            pendingConflict !== null) &&
             (kernel.exportClashAlignmentDxf || kernel.applyClashDxfRoundTrip) && (
               <div className="clash-alignment-box" data-testid="clash-alignment-dxf">
                 <div className="clash-alignment-header">
@@ -801,17 +906,79 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
               )}
               {exportProgressText && <div className="clash-progress">{exportProgressText}</div>}
               {exportStatus && <div className="clash-notice">{exportStatus}</div>}
+              {pendingConflict && (
+                <div className="clash-notice clash-roundtrip-conflict" data-testid="clash-roundtrip-conflict">
+                  <div className="clash-roundtrip-conflict-text">
+                    <AlertTriangle size={12} />
+                    <span>
+                      {t('clash.roundTripConflictText', { count: pendingConflict.elements.length })}
+                    </span>
+                  </div>
+                  <ul className="clash-roundtrip-conflict-list">
+                    {pendingConflict.elements.slice(0, 8).map((el) => (
+                      <li key={el.key}>{el.label}</li>
+                    ))}
+                    {pendingConflict.elements.length > 8 && (
+                      <li>{t('clash.roundTripConflictMore', { count: pendingConflict.elements.length - 8 })}</li>
+                    )}
+                  </ul>
+                  <div className="clash-alignment-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      data-testid="clash-conflict-replace"
+                      disabled={roundTripBusy}
+                      onClick={() => handleResolveConflict('replace')}
+                      title={t('clash.roundTripConflictReplaceTitle')}
+                    >
+                      <span>{t('clash.roundTripConflictReplace')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      data-testid="clash-conflict-add"
+                      disabled={roundTripBusy}
+                      onClick={() => handleResolveConflict('add')}
+                      title={t('clash.roundTripConflictAddTitle')}
+                    >
+                      <span>{t('clash.roundTripConflictAdd')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      data-testid="clash-conflict-skip"
+                      disabled={roundTripBusy}
+                      onClick={() => handleResolveConflict('skip')}
+                      title={t('clash.roundTripConflictSkipTitle')}
+                    >
+                      <span>{t('clash.roundTripConflictSkip')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      data-testid="clash-conflict-cancel"
+                      disabled={roundTripBusy}
+                      onClick={() => handleResolveConflict('cancel')}
+                    >
+                      <X size={12} />
+                      <span>{t('clash.roundTripConflictCancel')}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
               {roundTripResult && (
                 <div className="clash-alignment-actions" data-testid="clash-roundtrip-downloads">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-xs"
-                    onClick={() => void handleDownloadPatchedIfc()}
-                    title={t('clash.downloadPatchedIfcTitle')}
-                  >
-                    <Download size={12} />
-                    <span>{t('clash.downloadPatchedIfcBtn')}</span>
-                  </button>
+                  {(roundTripResult.patchedModels?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      onClick={() => void handleDownloadPatchedIfc()}
+                      title={t('clash.downloadPatchedIfcTitle')}
+                    >
+                      <Download size={12} />
+                      <span>{t('clash.downloadPatchedIfcBtn')}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary btn-xs"

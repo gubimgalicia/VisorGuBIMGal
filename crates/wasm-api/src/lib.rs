@@ -274,11 +274,33 @@ impl Model {
     }
 
     /// Parses an edited clash DXF and surgically patches this open model's STEP bytes (F5).
+    /// `self_model_id` is this model's session id and `open_model_ids` every open model's:
+    /// an edit lands on the model it was exported from, or, when that model is not open, on
+    /// the product carrying its `GlobalId`. `exclude` lists edit indices already applied to
+    /// another model in this import. `conflict` (`ask`, `add`, `replace` or `skip`) handles
+    /// elements another section edited after this DXF was exported, and `now_ms` is written
+    /// into the notes. See `applyClashDxfRoundTrip` in `docs/05`.
     #[wasm_bindgen(js_name = applyClashDxf)]
-    pub fn apply_clash_dxf(&self, dxf_bytes: Vec<u8>) -> Result<ClashRoundTripOutput, JsError> {
+    pub fn apply_clash_dxf(
+        &self,
+        dxf_bytes: Vec<u8>,
+        self_model_id: String,
+        open_model_ids: Vec<String>,
+        exclude: Vec<u32>,
+        conflict: String,
+        now_ms: f64,
+    ) -> Result<ClashRoundTripOutput, JsError> {
+        let scope = clash_dxf::ApplyScope {
+            self_model_id: Some(self_model_id),
+            open_model_ids,
+            exclude,
+            require_global_id: true,
+            conflict: clash_dxf::ConflictPolicy::parse(&conflict),
+            now_ms: (now_ms.is_finite() && now_ms >= 0.0).then_some(now_ms),
+        };
         let (patched_ifc, diff_json) = self
             .inner
-            .apply_clash_dxf(&dxf_bytes)
+            .apply_clash_dxf(&dxf_bytes, &scope)
             .map_err(|msg| JsError::new(&format!("parse||{msg}")))?;
         Ok(ClashRoundTripOutput {
             patched_ifc,
@@ -327,12 +349,12 @@ pub struct ClashSectionOutput {
 #[wasm_bindgen]
 impl ClashSectionOutput {
     #[wasm_bindgen(js_name = dxfBytes)]
-    pub fn dxf_bytes(&self) -> Vec<u8> {
-        self.dxf.clone()
+    pub fn dxf_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.dxf)
     }
 
-    pub fn svg(&self) -> String {
-        self.svg.clone()
+    pub fn svg(&mut self) -> String {
+        std::mem::take(&mut self.svg)
     }
 
     #[wasm_bindgen(js_name = widthM)]
@@ -360,6 +382,18 @@ impl ClashBatchSlicer {
         self.inner.add_section_chunk(model_index, &chunk)
     }
 
+    /// Export time (ms since the Unix epoch) the following sections carry in `GUBIM_META t=`,
+    /// so a re-import can tell which edits from other sections the drawing did not show.
+    #[wasm_bindgen(js_name = setExportTime)]
+    pub fn set_export_time(&mut self, ms: f64) {
+        self.inner.set_export_time_ms(ms);
+    }
+
+    #[wasm_bindgen(js_name = setIncludeSvg)]
+    pub fn set_include_svg(&mut self, include_svg: bool) {
+        self.inner.set_include_svg(include_svg);
+    }
+
     #[wasm_bindgen(js_name = clearCurrentSection)]
     pub fn clear_current_section(&mut self) {
         self.inner.clear_current_section();
@@ -379,6 +413,7 @@ impl ClashBatchSlicer {
         clash_a_model_indices: Vec<u32>,
         clash_a_ids: Vec<u32>,
         clash_a_guids: Vec<String>,
+        clash_a_owners: Vec<String>,
         clash_b_model_indices: Vec<u32>,
         clash_b_ids: Vec<u32>,
         clash_points_flat: Vec<f64>,
@@ -416,6 +451,7 @@ impl ClashBatchSlicer {
             [nx, ny, nz],
             depth_m,
             a_refs,
+            clash_a_owners,
             b_refs,
             pts,
             align_pt,
@@ -435,9 +471,24 @@ impl ClashBatchSlicer {
     }
 
     #[wasm_bindgen(js_name = mergeMasterDxf)]
-    pub fn merge_master_dxf(&self, columns: u32, margin_m: f64) -> Vec<u8> {
+    pub fn merge_master_dxf(&mut self, columns: u32, margin_m: f64) -> Vec<u8> {
         let cols = (columns > 0).then_some(columns as usize);
         self.inner.merge_master_dxf(cols, margin_m)
+    }
+
+    /// Lays out the master grid DXF; pull its bytes with `nextMasterDxfChunk` (F4).
+    #[wasm_bindgen(js_name = beginMasterDxf)]
+    pub fn begin_master_dxf(&mut self, columns: u32, margin_m: f64) {
+        let cols = (columns > 0).then_some(columns as usize);
+        self.inner.begin_master_dxf(cols, margin_m);
+    }
+
+    /// The next piece of the master grid DXF (about `target_bytes`, whole cells), or
+    /// `undefined` once the file is complete. No piece holds the whole grid, so a bridge whose
+    /// master grid reaches gigabytes never needs one wasm32 buffer that large.
+    #[wasm_bindgen(js_name = nextMasterDxfChunk)]
+    pub fn next_master_dxf_chunk(&mut self, target_bytes: u32) -> Option<Vec<u8>> {
+        self.inner.next_master_dxf_chunk(target_bytes as usize)
     }
 
     #[wasm_bindgen(js_name = sectionCount)]
@@ -521,11 +572,7 @@ pub fn compute_element_a_slab_wasm(
 pub fn diff_clash_dxf_json(dxf_bytes: Vec<u8>) -> Result<String, JsError> {
     let diff = cad_slicer::parse_clash_dxf_edits(&dxf_bytes)
         .map_err(|msg| JsError::new(&format!("parse||{msg}")))?;
-    Ok(clash_dxf::format_roundtrip_json(
-        &diff,
-        diff.edits.len(),
-        0,
-    ))
+    Ok(clash_dxf::format_detected_json(&diff))
 }
 
 /// Applies surgical Level 1 (`MovePlacement`) STEP patches encoded as flat `[expressId, dx, dy, dz, ...]`
@@ -540,6 +587,8 @@ pub fn patch_ifc_step_moves(
         patches.push(step_parser::StepPatch::MovePlacement {
             express_id: chunk[0] as u32,
             delta_file_units: [chunk[1], chunk[2], chunk[3]],
+            expected_global_id: None,
+            note: None,
         });
     }
     let (patched, _) = step_parser::patch_step_file(&original_ifc, &patches)

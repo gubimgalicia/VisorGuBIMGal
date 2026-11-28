@@ -39,7 +39,7 @@ const { relativeModelTransform, transformSlabQueryToSource } = await import(
   '../src/infrastructure/kernel/drawingRequest.ts'
 );
 const { WasmKernelAdapter } = await import('../src/infrastructure/kernel/WasmKernelAdapter.ts');
-const { readZip } = await import('../src/ui/viewer/zipArchive.ts');
+const { readZip, StreamingZipEntry, writeZip } = await import('../src/ui/viewer/zipArchive.ts');
 const wasm = await import('../src/infrastructure/kernel/pkg/wasm_api.js');
 
 const wasmBytes = readFileSync(
@@ -217,6 +217,7 @@ await test('packages individual DXFs, clashes_all.dxf master grid, and summary.c
               new Uint32Array(s.clashAIds.map(() => 0)),
               new Uint32Array(s.clashAIds),
               [...s.clashAGuids],
+              s.clashAIds.map(() => s.modelId),
               new Uint32Array(s.clashBIds.map(() => 0)),
               new Uint32Array(s.clashBIds),
               pts,
@@ -241,6 +242,14 @@ await test('packages individual DXFs, clashes_all.dxf master grid, and summary.c
             } finally {
               out.free();
             }
+          }
+          if (req.onMasterDxfChunk) {
+            // Stream it like the real adapter, in pieces far smaller than one cell.
+            slicer.beginMasterDxf(0, 1.0);
+            for (let piece = slicer.nextMasterDxfChunk(64); piece; piece = slicer.nextMasterDxfChunk(64)) {
+              await req.onMasterDxfChunk(piece);
+            }
+            return { sections: outputs };
           }
           const masterDxfBytes = slicer.mergeMasterDxf(0, 1.0);
           return { sections: outputs, masterDxfBytes };
@@ -371,6 +380,7 @@ await test('F5 round-trip: Model.applyClashDxf patches STEP on Level 1 MOVE and 
       new Uint32Array([0]),
       new Uint32Array([100]),
       ['2O2Fr$t4X7Zf8NOew3FLOH'],
+      ['bridge-m1'],
       new Uint32Array([0]),
       new Uint32Array([200]),
       new Float64Array([1.0, 0.025, 0.025]),
@@ -390,7 +400,7 @@ await test('F5 round-trip: Model.applyClashDxf patches STEP on Level 1 MOVE and 
     assert.ok(dxfText.includes('EDIT_A_100'), 'exported DXF must include EDIT_A_100 layer');
 
     // 3. Level 1 MOVE edit in DXF: shift INSERT GUBIM_A_100 by (+0.05, +0.03) m
-    const origMatch = /GUBIM_ORIG id=100 block=([^\s]+) x=([0-9.-]+) y=([0-9.-]+)/.exec(dxfText);
+    const origMatch = /GUBIM_ORIG id=100 (?:model=\S+ )?(?:guid=\S+ )?block=([^\s]+) (?:layer=\S+ )?x=([0-9.-]+) y=([0-9.-]+)/.exec(dxfText);
     assert.ok(origMatch, 'DXF must contain GUBIM_ORIG for #100');
     const [, blockName, origXStr, origYStr] = origMatch;
     const movedX = (Number(origXStr) + 0.05).toFixed(6);
@@ -399,7 +409,7 @@ await test('F5 round-trip: Model.applyClashDxf patches STEP on Level 1 MOVE and 
     const replacement = `0\r\nINSERT\r\n8\r\nCLASH_A\r\n2\r\n${blockName}\r\n10\r\n${movedX}\r\n20\r\n${movedY}\r\n`;
     const movedDxfBytes = encoder.encode(dxfText.replace(needle, replacement));
 
-    const rtOut = model.applyClashDxf(movedDxfBytes);
+    const rtOut = model.applyClashDxf(movedDxfBytes, 'bridge-m1', ['bridge-m1'], new Uint32Array(), 'ask', 0);
     const patchedIfcBytes = rtOut.patchedIfcBytes();
     const diff = JSON.parse(rtOut.diffJson());
     rtOut.free();
@@ -570,6 +580,7 @@ await test('WasmKernelAdapter orchestrates elementSlabSpan, exportClashAlignment
             case 'clash-batch-new': {
               this.batch?.free();
               this.batch = new wasm.ClashBatchSlicer();
+              this.batch.setExportTime(request.exportTimeMs);
               value = undefined;
               break;
             }
@@ -585,6 +596,7 @@ await test('WasmKernelAdapter orchestrates elementSlabSpan, exportClashAlignment
                 request.clashAModelIndices,
                 request.clashAIds,
                 request.clashAGuids,
+                request.clashAOwners,
                 request.clashBModelIndices,
                 request.clashBIds,
                 request.clashPointsFlat,
@@ -612,8 +624,24 @@ await test('WasmKernelAdapter orchestrates elementSlabSpan, exportClashAlignment
               value = this.batch.mergeMasterDxf(request.columns, request.marginM);
               break;
             }
+            case 'clash-batch-merge-begin': {
+              this.batch.beginMasterDxf(request.columns, request.marginM);
+              value = undefined;
+              break;
+            }
+            case 'clash-batch-merge-next': {
+              value = this.batch.nextMasterDxfChunk(request.targetBytes);
+              break;
+            }
             case 'clash-roundtrip-apply': {
-              const out = this.model.applyClashDxf(request.dxfBytes);
+              const out = this.model.applyClashDxf(
+                request.dxfBytes,
+                request.selfModelId,
+                request.openModelIds,
+                request.exclude,
+                request.conflict,
+                request.nowMs
+              );
               try {
                 value = {
                   patchedIfcBytes: out.patchedIfcBytes(),
@@ -730,7 +758,11 @@ await test('WasmKernelAdapter orchestrates elementSlabSpan, exportClashAlignment
 
     // Edit INSERT in exported DXF and round-trip through adapter.applyClashDxfRoundTrip!
     const dxfText = new TextDecoder('utf-8').decode(batch.sections[0].dxfBytes);
-    const origMatch = /GUBIM_ORIG id=100 block=([^\s]+) x=([0-9.-]+) y=([0-9.-]+)/.exec(dxfText);
+    // F7: the export time travels in the metadata, so a later import can tell which edits of
+    // other sections this drawing did not show.
+    const stamp = /GUBIM_META [^\r\n]*\bt=(\d+)/.exec(dxfText);
+    assert.ok(stamp && Math.abs(Number(stamp[1]) - Date.now()) < 600000, 'GUBIM_META t= is the export time');
+    const origMatch = /GUBIM_ORIG id=100 (?:model=\S+ )?(?:guid=\S+ )?block=([^\s]+) (?:layer=\S+ )?x=([0-9.-]+) y=([0-9.-]+)/.exec(dxfText);
     assert.ok(origMatch);
     const [, blockName, origXStr, origYStr] = origMatch;
     const movedX = (Number(origXStr) + 0.05).toFixed(6);
@@ -747,11 +779,126 @@ await test('WasmKernelAdapter orchestrates elementSlabSpan, exportClashAlignment
     assert.equal(rt.applied, 1);
     assert.ok(rt.auditCsv.includes('m-adapter,1.000,move,100,'));
     assert.ok(rt.patchedIfcBytes.byteLength > clashingIfc.length);
+    assert.ok(
+      /\/\* GUBIM_F5 key=\S+ id=100 kind=move v=\S+ w=\S+ t=\d+ \*\//.test(new TextDecoder().decode(rt.patchedIfcBytes)),
+      'the note carries the world move and the import time'
+    );
 
     await adapter.closeModel('m-adapter');
     assert.equal(activeWorkers, 0);
   } finally {
     globalThis.Worker = prevWorker;
+  }
+});
+
+await test('StreamingZipEntry deflates a file arriving in uneven pieces into an entry readZip restores exactly', async () => {
+  // DXF-like text with some variation, ~3 MB, fed in pieces of awkward sizes.
+  const lines = [];
+  for (let i = 0; i < 60000; i++) {
+    lines.push(`0\r\nLINE\r\n8\r\nB500B\r\n10\r\n${(i * 0.137).toFixed(6)}\r\n20\r\n${(i % 977) * 0.01}\r\n`);
+  }
+  const whole = new TextEncoder().encode(lines.join(''));
+  const entry = new StreamingZipEntry('clashes_all.dxf');
+  const sizes = [1, 7, 4096, 65537, 1_000_003];
+  for (let at = 0, k = 0; at < whole.length; k++) {
+    const end = Math.min(whole.length, at + sizes[k % sizes.length]);
+    await entry.write(whole.slice(at, end));
+    at = end;
+  }
+  const deflated = await entry.finish();
+  assert.equal(deflated.size, whole.length);
+  assert.ok(deflated.deflated.reduce((s, p) => s + p.length, 0) < whole.length / 3, 'DXF text must deflate well');
+
+  const zip = await writeZip([
+    { name: 'individual/a.dxf', data: new TextEncoder().encode('0\r\nEOF\r\n') },
+    deflated,
+    { name: 'summary.csv', data: new TextEncoder().encode('pk\n') }
+  ]);
+  const files = await readZip(zip); // checks every entry's size and CRC-32
+  assert.deepEqual([...files.keys()], ['individual/a.dxf', 'clashes_all.dxf', 'summary.csv']);
+  assert.deepEqual(files.get('clashes_all.dxf'), whole);
+  assert.equal(new TextDecoder().decode(files.get('summary.csv')), 'pk\n');
+});
+
+await test('F7 conflict action bar wraps so all four choice buttons fit inside sidebar', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = readFileSync(path.join(repoRoot, 'src/ui/styles/index.css'), 'utf8');
+  const rule = /\.clash-alignment-actions\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, '.clash-alignment-actions rule must exist in index.css');
+  assert.match(rule[1], /\bflex-wrap\s*:\s*wrap\b/, 'clash-alignment-actions must wrap across lines');
+});
+
+await test('multi-part IfcReinforcingBar sets classify individual clashing bar orientation and prune out-of-slab sub-meshes', () => {
+  // #100: 6 longitudinal bars (each 10 m long along X, spaced across 5 m in Y so the combined box is 10x5 m).
+  // #200: 5 transverse bars (each 4 m wide in Y, 0.04 m thick in X, spaced every 2 m along X).
+  const multiPartIfc = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');",
+    "FILE_NAME('multipart_rebar.ifc','2026-11-27T00:00:00',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#1=IFCPROJECT('0000000000000000000001',$,'Bridge',$,$,$,$,(#10),#2);",
+    '#2=IFCUNITASSIGNMENT((#3));',
+    '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);",
+    '#11=IFCAXIS2PLACEMENT3D(#12,$,$);',
+    '#12=IFCCARTESIANPOINT((0.,0.,0.));',
+    "#20=IFCSITE('0000000000000000000002',$,'Site',$,$,#21,$,$,.ELEMENT.,$,$,$,$,$);",
+    '#21=IFCLOCALPLACEMENT($,#11);',
+    "#22=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#20));",
+    '#40=IFCCARTESIANPOINT((0.,0.,0.));',
+    '#41=IFCCARTESIANPOINT((10.,0.,0.));',
+    '#42=IFCPOLYLINE((#40,#41));',
+    '#43=IFCSWEPTDISKSOLID(#42,0.01,$,$,$);',
+    '#44=IFCCARTESIANPOINT((0.,5.,0.));',
+    '#45=IFCCARTESIANPOINT((10.,5.,0.));',
+    '#46=IFCPOLYLINE((#44,#45));',
+    '#47=IFCSWEPTDISKSOLID(#46,0.01,$,$,$);',
+    "#48=IFCSHAPEREPRESENTATION(#10,'Body','AdvancedSweptSolid',(#43,#47));",
+    '#49=IFCPRODUCTDEFINITIONSHAPE($,$,(#48));',
+    "#100=IFCREINFORCINGBAR('2O2Fr$t4X7Zf8NOew3FLOH',$,'LongSet',$,$,#21,#49,$,$,0.02,$,$,$,$);",
+    '#50=IFCCARTESIANPOINT((1.,-2.,0.));',
+    '#51=IFCCARTESIANPOINT((1.,2.,0.));',
+    '#52=IFCPOLYLINE((#50,#51));',
+    '#53=IFCSWEPTDISKSOLID(#52,0.01,$,$,$);',
+    '#54=IFCCARTESIANPOINT((8.,-2.,0.));',
+    '#55=IFCCARTESIANPOINT((8.,2.,0.));',
+    '#56=IFCPOLYLINE((#54,#55));',
+    '#57=IFCSWEPTDISKSOLID(#56,0.01,$,$,$);',
+    "#58=IFCSHAPEREPRESENTATION(#10,'Body','AdvancedSweptSolid',(#53,#57));",
+    '#59=IFCPRODUCTDEFINITIONSHAPE($,$,(#58));',
+    "#200=IFCREINFORCINGBAR('3P3Gs$u5Y8Ag9OPfx4GMPI',$,'TransSet',$,$,#21,#59,$,$,0.02,$,$,$,$);",
+    "#300=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000004',$,$,$,(#100,#200),#20);",
+    'ENDSEC;',
+    'END-ISO-10303-21;'
+  ].join('\r\n') + '\r\n';
+
+  const model = new wasm.Model(new TextEncoder().encode(multiPartIfc));
+  try {
+    // #100 has 2 longitudinal bars 5 m apart in Y; the bar at Y=0 must classify as longitudinal (1).
+    const spanLong = model.elementSlabSpan(100, 1, 0, 1.0, 0.0, 0.0, 0.15, 2.5, 0.25);
+    assert.ok(spanLong);
+    assert.equal(spanLong[0], 1, 'multi-bar longitudinal set must classify clashing bar as longitudinal');
+    assert.equal(spanLong[1], spanLong[2], 'longitudinal bar slab must have zero depth');
+
+    // #200 has 2 transverse bars at X=1 and X=8; clash at X=1 must only span the bar at X=1 (~0.02 m, not 0.25 m).
+    const spanTrans = model.elementSlabSpan(200, 1, 0, 1.0, 0.0, 0.0, 0.15, 2.5, 0.25);
+    assert.ok(spanTrans);
+    assert.equal(spanTrans[0], 0, 'multi-bar transverse set must classify clashing bar as transverse');
+    assert.ok(spanTrans[2] - spanTrans[1] < 0.05, 'transverse bar slab must match single bar thickness (~20 mm)');
+
+    // Culling at X in [0.98, 1.02] must prune the far sub-mesh at X=8 from slabChunkForElements.
+    const culled = model.cullElementsBySlab(1, 0, 0.98, 1.02, 0.05);
+    assert.ok(culled.includes(200));
+    const chunkFiltered = model.slabChunkForElements(new Uint32Array([200]), undefined);
+    // Culling covering both X=1 and X=8 includes both sub-meshes (larger chunk).
+    model.cullElementsBySlab(1, 0, 0.0, 10.0, 0.05);
+    const chunkAll = model.slabChunkForElements(new Uint32Array([200]), undefined);
+    assert.ok(chunkFiltered.byteLength < chunkAll.byteLength, 'out-of-slab sub-mesh must be pruned from chunk');
+  } finally {
+    model.free();
   }
 });
 
