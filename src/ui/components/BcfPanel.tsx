@@ -18,7 +18,7 @@ import {
   type BcfTopic,
   type BcfViewpoint
 } from '../viewer/bcf';
-import { filePort } from '../../infrastructure/composition';
+import type { FilePort } from '../../domain/files/FilePort';
 import { t } from '../i18n';
 
 const DEFAULT_TYPES = ['Issue', 'Clash', 'Request', 'Remark'];
@@ -76,12 +76,14 @@ function snapshotToDataUrl(snapshot: { bytes: Uint8Array; format: 'png' | 'jpg' 
 }
 
 export interface BcfPanelProps {
+  filePort: FilePort;
   onCaptureViewpoint: (index: number) => Promise<BcfViewpoint | null>;
   onApplyViewpoint: (viewpoint: BcfViewpoint) => Promise<void>;
   pendingTopic?: { seq: number; topic: BcfTopic } | null;
 }
 
 export const BcfPanel: React.FC<BcfPanelProps> = ({
+  filePort,
   onCaptureViewpoint,
   onApplyViewpoint,
   pendingTopic

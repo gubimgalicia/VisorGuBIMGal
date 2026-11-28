@@ -11,14 +11,14 @@ import {
   Info,
   X
 } from 'lucide-react';
-import type { OpenedFileSource } from '../../domain/files/FilePort';
+import type { FilePort, OpenedFileSource } from '../../domain/files/FilePort';
 import type { ViewPreset } from '../../domain/kernel/RendererPort';
-import { filePort } from '../../infrastructure/composition';
 import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
 import { t } from '../i18n';
 
 interface HeaderProps {
+  filePort: FilePort;
   onOpenFile: (file: OpenedFileSource) => void;
   onOpenFiles?: (files: readonly OpenedFileSource[]) => void;
   onLoadSample: (samplePath: string, name: string) => void;
@@ -32,6 +32,7 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  filePort,
   onOpenFile,
   onOpenFiles,
   onLoadSample,
@@ -79,7 +80,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="app-header">
+    <header className="app-header" data-testid="top-bar">
       <div className="brand">
         <div className="brand-icon">
           <Layers size={18} />

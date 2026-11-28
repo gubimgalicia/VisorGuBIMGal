@@ -1,0 +1,95 @@
+/* ==========================================================================
+ * Wave 2 CAD/BIM Design Tokens (docs/13_ui_redesign_solidjs.md)
+ * Shared by the current CSS (via legacy aliases in index.css) and all future
+ * SolidJS CSS Modules (*.module.css).
+ * ========================================================================== */
+
+:root {
+  /* Surface hierarchy (dark technical CAD palette) */
+  --surface-canvas: #0b1120;
+  --surface-base: #0f172a;
+  --surface-rail: #111c32;
+  --surface-panel: #1e293b;
+  --surface-elevated: #273549;
+  --surface-popover: rgba(15, 23, 42, 0.96);
+  --surface-hover: #334155;
+  --surface-active: rgba(56, 189, 248, 0.16);
+
+  /* Borders & dividers */
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-default: #334155;
+  --border-strong: #475569;
+  --border-focus: #38bdf8;
+
+  /* Text (WCAG AA on --surface-base / --surface-panel) */
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-inverse: #0f172a;
+
+  /* Brand & semantic accents */
+  --accent: #38bdf8;
+  --accent-strong: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-subtle: rgba(56, 189, 248, 0.14);
+  --status-ok: #10b981;
+  --status-warn: #f59e0b;
+  --status-danger: #ef4444;
+
+  /* Typography (tabular numerals for coordinates, PKs & measurements) */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  --font-numeric: tabular-nums lining-nums;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+
+  /* Spacing & radii */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 9999px;
+
+  /* Wave 2 workspace geometry (>80% canvas target) */
+  --topbar-height: 40px;
+  --rail-width: 44px;
+  --drawer-min-width: 280px;
+  --drawer-default-width: 300px;
+  --drawer-max-width: 380px;
+  --dock-height: 44px;
+  --dock-popover-max-width: 420px;
+
+  /* Elevation & layering */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --shadow-popover: 0 12px 32px rgba(2, 6, 23, 0.55);
+  --shadow-modal: 0 24px 64px rgba(2, 6, 23, 0.72);
+  --z-hud: 20;
+  --z-dock: 40;
+  --z-popover: 60;
+  --z-topbar: 100;
+  --z-modal: 200;
+
+  /* Accessibility focus ring (A1) */
+  --focus-ring: 0 0 0 2px var(--surface-base), 0 0 0 4px var(--border-focus);
+
+  /* Motion */
+  --transition-fast: 120ms ease;
+  --transition-normal: 180ms ease;
+}
+
+/* Global keyboard focus indicator (A1) */
+:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.tabular-nums {
+  font-variant-numeric: var(--font-numeric);
+}

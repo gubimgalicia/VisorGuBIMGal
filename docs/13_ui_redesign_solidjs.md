@@ -1,6 +1,6 @@
 # 13 — Propuesta de rediseño UI/UX y migración a SolidJS (U0–U2)
 
-**Estado:** propuesta para el siguiente sprint.  
+**Estado:** **U0 en curso** (almacenes agnósticos, `tokens.css`, contrato `data-testid` y saneamiento `filePort` implementados en rama `feat/ui-U0-stores-and-tokens`; U1/U2 siguientes).  
 **Alcance:** renovación completa de la interfaz hacia una experiencia CAD/BIM limpia y sustitución de React 18 por **SolidJS** (manteniendo Vite 7, el kernel Rust/WASM, el renderizador WebGPU/WebGL2 y `FilePort` sin cambios).
 
 ---
@@ -96,3 +96,24 @@ Extraer todo el estado y orquestación de `App.tsx` a almacenes planos en `src/u
 
 ## 6. Paralelismo con E9 (Win32 + WebView2)
 La carcasa de escritorio interactúa exclusivamente mediante `FilePort` (`src/domain/files/FilePort.ts`) y `vite build` (`base: './'`). **E9** y el bloque **U0–U2** no comparten archivos y pueden desarrollarse en paralelo.
+
+---
+
+## 7. Registro de avance U0 y frontera con K1 (paralelismo con Claude)
+
+### Implementado en `feat/ui-U0-stores-and-tokens`
+- **Almacenes agnósticos (`src/ui/stores/`):** `createStore.ts`, `useStore.ts` (puente React temporal), `workspaceStore.ts`, `modelsStore.ts`, `selectionStore.ts`, `displayStore.ts`, `sectionStore.ts`, `viewsStore.ts` e `index.ts`. Todos siguen el contrato `getState()` / `subscribe()` de `MeasureController` y están cableados en `src/App.tsx`.
+- **Tokens de diseño (`src/ui/styles/tokens.css`):** jerarquía de superficies CAD, bordes, tipografía tabular (`.tabular-nums`), contraste WCAG AA, anillo `:focus-visible` y constantes de geometría de Ola 2 (`--topbar-height: 40px`, `--rail-width: 44px`, `--drawer-default-width: 300px`, `--dock-height: 44px`). Importado por `src/ui/styles/index.css` manteniendo los alias legados para cero regresiones visuales.
+- **Contrato E2E `data-testid`:** añadido en `App.tsx` y `Header.tsx` (`app-shell`, `top-bar`, `workspace`, `sidebar-left`, `tab-models`, `tab-tree`, `tab-search`, `tab-compare`, `tab-clash`, `viewport-center`, `viewport-tools`, `sidebar-right`, `tab-props`, `tab-dxf`, `tab-ids`, `tab-bcf`), manteniendo intactas las clases CSS existentes.
+- **Saneamiento hexagonal:** `Header.tsx` y `BcfPanel.tsx` reciben `filePort` por `props` (sin importar `infrastructure/composition`). Mover `isFatalWorkerErrorCode`/`ModelFileSource` a `src/domain/` queda registrado como `REQUEST` R4 en `COORDINATION.md` para no modificar `src/domain/` sin confirmación.
+- **Pruebas:** `test/t172-ui-stores-test.mjs` añadida a `npm run test:unit`.
+
+### Frontera sin conflictos con K1 (Claude)
+Mientras Claude implementa **K1** (umbral de penetración en choques), esta rama **no modifica**:
+- `src/ui/components/ClashPanel.tsx` (sus `props` en `App.tsx` siguen intactas)
+- `src/ui/viewer/clashDetector.ts` ni `src/ui/viewer/clashAlignmentExport.ts`
+- `src/domain/clash/ClashTypes.ts`
+- `src/ui/i18n/es.ts`
+- `test/t168-clash-test.mjs` ni `test/t171-clash-dxf-export-test.mjs`
+
+`clashStore.ts` y la migración de `ClashPanel` entrarán en **U2** una vez integrado **K1**.
