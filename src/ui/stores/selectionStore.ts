@@ -35,6 +35,16 @@ export function createSelectionStore() {
     },
 
     setHoveredRef(hoveredRef: ElementRef | null): void {
+      const prev = store.getState().hoveredRef;
+      if (
+        prev === hoveredRef ||
+        (prev !== null &&
+          hoveredRef !== null &&
+          prev.modelId === hoveredRef.modelId &&
+          prev.expressId === hoveredRef.expressId)
+      ) {
+        return;
+      }
       store.setState({ hoveredRef });
     },
 

@@ -1218,7 +1218,7 @@ export default function App() {
         onSetPreset={(p) => renderer.setViewPreset(p)}
         onFitView={() => renderer.fitToView()}
         isGisExpanded={isGisExpanded}
-        onToggleGis={() => workspaceStore.toggleGis()}
+        onToggleGis={workspaceStore.toggleGis}
         isWorking={isWorking}
         activeBackend={activeBackend}
         isWebGpuAvailable={activeBackend === 'webgpu'}
@@ -1337,8 +1337,8 @@ export default function App() {
             onOpenFile={(file) => void loadIfcFile(file)}
             onOpenFiles={(files) => void loadIfcFiles(files)}
             onSelectElement={(ref) => void handleSelectElement(ref)}
-            onHoverElement={(ref) => selectionStore.setHoveredRef(ref)}
-            onInitError={(err) => workspaceStore.setRendererError(err)}
+            onHoverElement={selectionStore.setHoveredRef}
+            onInitError={workspaceStore.setRendererError}
             hasSelection={selectedRef !== null}
             onZoomToSelection={() => void handleZoomToSelection()}
             onPoint={handleCanvasPoint}
@@ -1371,19 +1371,19 @@ export default function App() {
                 selectedRef={selectedRef}
                 onIsolate={handleIsolate}
                 onHide={handleHide}
-                onToggleGhost={() => displayStore.toggleGhost()}
-                onShowAll={() => displayStore.showAll()}
+                onToggleGhost={displayStore.toggleGhost}
+                onShowAll={displayStore.showAll}
                 onExportGlb={() => void handleExportGlb()}
                 onCancelGlb={handleCancelGlb}
                 isExportingGlb={isExportingGlb}
                 glbProgress={glbProgress}
                 showMinimap={showMinimap}
-                onToggleMinimap={() => workspaceStore.toggleMinimap()}
+                onToggleMinimap={workspaceStore.toggleMinimap}
               />
               <SectionBar
                 section={section}
                 bounds={bounds}
-                onChange={(next) => sectionStore.setSection(next)}
+                onChange={sectionStore.setSection}
                 isPickingFace={isPickingFace}
                 onTogglePickFace={handleTogglePickFace}
               />
@@ -1400,7 +1400,7 @@ export default function App() {
                 compareActive={colorOverrideMode === 'compare'}
                 overrideMode={colorOverrideMode}
                 onChangeMode={handleChangeColorByMode}
-                onChangePropertyName={(propName) => displayStore.setColorByPropName(propName)}
+                onChangePropertyName={displayStore.setColorByPropName}
               />
               <SavedViewsBar
                 views={savedViews}
@@ -1465,7 +1465,7 @@ export default function App() {
                 models={models}
                 kernel={kernel}
                 section={section}
-                onChangeSection={(next) => sectionStore.setSection(next)}
+                onChangeSection={sectionStore.setSection}
                 isPickingFace={isPickingFace}
                 onTogglePickFace={handleTogglePickFace}
                 spatialTrees={spatialTrees}

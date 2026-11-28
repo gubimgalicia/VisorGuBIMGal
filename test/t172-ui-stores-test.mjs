@@ -42,12 +42,14 @@ function test(name, fn) {
   console.log(`PASS ${name}`);
 }
 
-test('createStore notifies subscribers and skips no-op identity updates', () => {
+test('createStore notifies subscribers and skips no-op identity and shallow-equal partial updates', () => {
   const store = createStore(() => ({ count: 0, label: 'a' }));
   const seen = [];
   const stop = store.subscribe((s) => seen.push(s.count));
 
+  store.setState({ count: 0 }); // shallow-equal partial -> no notification
   store.setState({ count: 1 });
+  store.setState({ count: 1, label: 'a' }); // still unchanged -> no notification
   store.setState((prev) => prev); // identity -> no notification
   store.setState((prev) => ({ ...prev, count: prev.count + 2 }));
   store.reset();
@@ -56,6 +58,25 @@ test('createStore notifies subscribers and skips no-op identity updates', () => 
 
   assert.deepEqual(seen, [1, 3, 0]);
   assert.equal(store.getState().count, 99);
+});
+
+test('selectionStore.setHoveredRef deduplicates repeated null and identical ElementRef updates', () => {
+  const ss = createSelectionStore();
+  let calls = 0;
+  ss.subscribe(() => {
+    calls += 1;
+  });
+
+  // Detached method reference (as passed directly to React props / useEffect deps)
+  const { setHoveredRef } = ss;
+  setHoveredRef(null);
+  setHoveredRef({ modelId: 'm1', expressId: 10 });
+  setHoveredRef({ modelId: 'm1', expressId: 10 });
+  setHoveredRef({ modelId: 'm1', expressId: 11 });
+  setHoveredRef(null);
+  setHoveredRef(null);
+
+  assert.equal(calls, 3);
 });
 
 test('workspaceStore manages rail toggle, drawer width clamping, dock popover, and walkStorey', () => {

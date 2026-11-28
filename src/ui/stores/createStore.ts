@@ -30,10 +30,20 @@ export function createStore<T extends object>(initialFactory: () => T): Store<T>
     getState: () => state,
 
     setState: (updater: StateUpdater<T>): void => {
-      const next =
-        typeof updater === 'function'
-          ? updater(state)
-          : { ...state, ...updater };
+      let next: T;
+      if (typeof updater === 'function') {
+        next = updater(state);
+      } else {
+        let changed = false;
+        for (const key of Object.keys(updater) as Array<keyof T>) {
+          if (!Object.is(state[key], updater[key])) {
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) return;
+        next = { ...state, ...updater };
+      }
       if (Object.is(next, state)) return;
       state = next;
       notify();

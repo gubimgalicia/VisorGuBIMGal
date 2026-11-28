@@ -125,6 +125,7 @@ export function createDisplayStore() {
     },
 
     setColorLegend(colorLegend: ColorLegendItem[]): void {
+      if (colorLegend.length === 0 && store.getState().colorLegend.length === 0) return;
       store.setState({ colorLegend });
     },
 
