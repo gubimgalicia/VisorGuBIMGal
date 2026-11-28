@@ -6,19 +6,19 @@ Visor BIM y GIS de código abierto ejecutado íntegramente en local (client-side
 
 ## Características principales
 
-- **100 % en local (Client-side):** Procesamiento íntegro de archivos IFC mediante nuestro kernel soberano en Rust/WebAssembly, con un Web Worker y una instancia WASM aislada por modelo y caché persistente de geometría en **OPFS** (hasta 2 GiB LRU). Ningún archivo ni geometría sale del equipo.
+- **100 % en local (Client-side):** Procesamiento íntegro de archivos IFC mediante nuestro kernel soberano en Rust/WebAssembly, con un Web Worker y una instancia WASM aislada por modelo, caché persistente de geometría en **OPFS** (hasta 2 GiB LRU) y persistencia local de sesión en **IndexedDB (P1)** (vistas guardadas, incidencias BCF con capturas, reglas/umbral de choques y preferencias de interfaz). Ningún archivo ni geometría sale del equipo.
 - **Federación multimodelo:** Apertura e inspección simultánea de múltiples modelos IFC con identidad compuesta `(modelId, expressId)`, árbol espacial, panel de propiedades/cantidades, búsqueda avanzada y diagnósticos de carga.
 - **Renderizador propio WebGPU + WebGL2:** Pipeline gráfico nativo con respaldo automático a WebGL2, compresión de vértices (`q16`) y normales octaédricas, instanciación en GPU de formas repetidas, niveles de detalle adaptativos (LoD), descarte por frustum/caras traseras y aristas por profundidad.
 - **Navegación, visualización y medición:** Órbita sobre el punto de superficie señalado, cubo de vistas, proyección perspectiva/ortográfica, recorrido por planta en primera persona con minimapa, corte 3D (plano, caja y por cara en cualquier ángulo), aislar/ocultar/fantasma, color por propiedad/clase/planta/material, vistas guardadas, monitor de rendimiento y mediciones en `f64` (distancia, desnivel, área, ángulo) con ajuste a vértices/aristas y exportación a CSV.
-- **Planos 2D vectoriales (DXF, SVG y PDF):** Cortes en planta, sección y plano arbitrario por cara sobre modelos federados mediante el motor propio `cad-slicer`, con líneas ocultas, tramas por material, rótulos de espacios (`IfcSpace`) con área, cotas generales y exportación a DXF R12, SVG y PDF vectorial a escala (`1:50`, `1:100`, `1:200` en A4/A3) con aviso de desbordamiento.
+- **Planos 2D vectoriales (DXF, SVG y PDF) y alineaciones LandXML (L1–L2):** Cortes en planta, sección y plano arbitrario por cara sobre modelos federados mediante el motor propio `cad-slicer`, con líneas ocultas, tramas por material, rótulos de espacios (`IfcSpace`) con área, cotas generales y exportación a DXF R12, SVG y PDF vectorial a escala (`1:50`, `1:100`, `1:200` en A4/A3) con aviso de desbordamiento. Importador LandXML independiente (`.xml`/`.landxml`) con visualización del eje en 3D y mapa GIS, secciones transversales por PK (individual y lote `.zip` cada N m), planta del eje con rótulos de PK y perfil longitudinal con guitarra (`<Profile><ProfAlign>`).
 - **Coordinación openBIM:**
   - **BCF 3.0 / 2.1:** importar y exportar temas, comentarios y puntos de vista 3D con miniatura PNG.
   - **IDS 1.0:** validación de especificaciones `.ids` de buildingSMART con aislamiento de incumplimientos.
   - **Comparación de modelos:** diferencias por `GlobalId` (añadidos, eliminados, cambiados por tipo/nombre/propiedades/geometría) y vista coloreada.
-  - **Detección de interferencias (Clash Detection) y planos DXF por alineación LandXML (F1–F5):** choques duros y blandos (con holgura en mm) dentro de un modelo o entre modelos federados, reglas por clase IFC/planta, punto de máxima penetración y volumen CSG, aislamiento de pares, guardado como incidencia BCF (`Clash`), exportación por lotes a `.zip` de secciones transversales DXF perpendiculares a ejes LandXML (`individual/` + `clashes_all.dxf` + `summary.csv` + vista previa SVG) y reimportación round-trip DXF → parcheo quirúrgico STEP IFC.
+  - **Detección de interferencias (Clash Detection) y planos DXF por alineación LandXML (F1–F5, K1):** choques duros y blandos (con holgura y umbral mínimo de penetración en mm), reglas por clase IFC/planta, punto de máxima penetración y volumen CSG, aislamiento de pares, guardado como incidencia BCF (`Clash`), exportación por lotes a `.zip` de secciones transversales DXF perpendiculares a ejes LandXML (`individual/` + `clashes_all.dxf` + `summary.csv` + vista previa SVG) y reimportación round-trip DXF → parcheo quirúrgico STEP IFC.
   - **Exportación glTF/GLB:** exportación de la escena visible a `.glb` 2.0.
-- **Contexto GIS 2D:** Mapa Leaflet con capas IGN PNOA (WMS) y OpenStreetMap, transformación geodésica con Proj4js (`IfcMapConversion` / UTM 29N `EPSG:25829` y otros CRS) y estado explícito sin conexión.
-- **Interfaz en castellano con capa i18n:** Todos los textos salen del catálogo `src/ui/i18n/es.ts`, listo para añadir gallego e inglés.
+- **Contexto GIS 2D:** Mapa Leaflet con capas IGN PNOA (WMS) y OpenStreetMap, transformación geodésica con Proj4js (`IfcMapConversion` / UTM 29N `EPSG:25829` y otros CRS), ejes LandXML proyectados y estado explícito sin conexión.
+- **Interfaz CAD/BIM accesible en castellano (U0–U2, A1):** Migrada a SolidJS con espacio de trabajo CAD en modo oscuro (paleta Galicia con contraste verificado WCAG 2.1 AA), navegación por teclado y atajos CAD (`F`, `H`, `I`, `M`, `Esc`, `1–6`), `:focus-visible`, `aria-live` y capa i18n (`src/ui/i18n/es.ts`) lista para añadir gallego e inglés.
 - **Aplicación de escritorio Windows (experimental):** Carcasa propia en Rust puro (Win32 + WebView2, sin Tauri ni dependencias MPL-2.0, **E9**) con apertura por doble clic en `.ifc`, instancia única, diálogos nativos, `FilePort` desacoplado en `composition.ts`, lectura de archivos grandes por tramos e instalador NSIS sin firmar.
 
 ## Pila tecnológica
@@ -51,12 +51,12 @@ npm run typecheck     # Verificación de tipos TypeScript
 ### Batería de pruebas
 
 ```bash
-npm run test:unit                                    # 18 suites unitarias en Node
-npm run test:drawings                                # 31 pruebas de regresión visual y geométrica 2D (SVG/DXF/PDF)
-npm run test:e2e                                     # 24 suites E2E en navegador (WebGPU, WebGL2 y sin adaptador)
+npm run test:unit                                    # 23 suites unitarias en Node
+npm run test:drawings                                # 32 pruebas de regresión visual y geométrica 2D (SVG/DXF/PDF)
+npm run test:e2e                                     # 39 suites E2E en navegador (13 suites × WebGPU, WebGL2 y sin adaptador)
 npm run bench                                        # Banco de rendimiento del kernel (D2)
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                               # >500 pruebas unitarias y de integración en Rust
+cargo test --workspace                               # >550 pruebas unitarias y de integración en Rust (+8 en desktop/)
 ```
 
 ### Escritorio (Windows)
@@ -77,7 +77,7 @@ La documentación técnica completa se organiza en [`docs/`](./docs/00_index.md)
 - [02 — Análisis de riesgos técnicos y mitigaciones](./docs/02_technical_risks.md)
 - [03 — Especificación del kernel BIM/CAD soberano (Rust/WASM)](./docs/03_sovereign_kernel_spec.md)
 - [04 — Plan de trabajo paralelo](./docs/04_team_distribution.md)
-- [05 — Contrato del kernel y del renderizador](./docs/05_kernel_contract.md) (v2, revisión 13)
+- [05 — Contrato del kernel y del renderizador](./docs/05_kernel_contract.md) (v2, revisión 14)
 - [06 — Hoja de mejoras y estado del sprint](./docs/06_mejoras.md)
 - [08 — Estudio de modelos reales](./docs/08_model_survey.md)
 - [09 — Compresión de vértices e instanciación](./docs/09_propuesta_instancias_compresion.md)
@@ -98,6 +98,7 @@ La documentación técnica completa se organiza en [`docs/`](./docs/00_index.md)
 - [ ] **Próximo sprint:**
   - **Prioridad 1 — E8:** Kernel nativo en Rust (`x86-64`) dentro de la carcasa de escritorio `desktop/` (sin límite de 4 GB WASM, transferencia por `WebView2 SharedBuffer`, evaluación multihilo y caché local en disco).
   - **Prioridad 2 — G1:** Proyección real del modelo BIM sobre el mapa GIS (`GisMapPanel` / `LeafletService`): contornos vectoriales georreferenciados + vista cenital ortográfica («captura superior») con opacidad regulable sobre PNOA/OSM.
+  - **Iteraciones siguientes (aprobadas):** terreno TIN LandXML `<Surfaces>` en 3D y planos L2 (**T1**), mediciones/QTO con verificación geométrica de volúmenes (**Q1**), planificación 4D reutilizando la lógica de `godot_4d` (**S4D**), conjuntos de selección inteligentes (**F6**) y cajetín configurable en planos 2D (**P2**).
   - *(En reserva)* **C18:** Idiomas adicionales (gallego e inglés) sobre la capa i18n existente.
 
 ## Licencia y avisos
