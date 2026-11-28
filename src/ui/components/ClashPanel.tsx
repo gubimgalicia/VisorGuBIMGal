@@ -31,6 +31,7 @@ import {
 } from '../viewer/clashDetector';
 import { formatNumber, t, type I18nKey } from '../i18n';
 import { skippedReasons } from '../viewer/clashRoundTrip';
+import { parseIgnoreBelowMm, splitByPenetrationThreshold } from '../viewer/clashThreshold';
 
 interface ClashPanelProps {
   models: ModelRecord[];
@@ -143,6 +144,11 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
   const [storeyA, setStoreyA] = useState<string>('');
   const [storeyB, setStoreyB] = useState<string>('');
   const [clearanceText, setClearanceText] = useState<string>('0');
+  // K1: hard clashes below this penetration are left out of the list, the counts, the DXF/CSV
+  // export and BCF. It filters the current result; it does not run the detection again.
+  const [ignoreBelowText, setIgnoreBelowText] = useState<string>('0');
+  const [showIgnored, setShowIgnored] = useState(false);
+  const ignoreBelowMm = parseIgnoreBelowMm(ignoreBelowText);
 
   const [report, setReport] = useState<ClashReport | null>(null);
   const [entries, setEntries] = useState<ClashDisplayEntry[]>([]);
@@ -308,6 +314,7 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
     setEntries([]);
     setActiveId(null);
     setError(null);
+    setShowIgnored(false);
     onClearClashView();
   };
 
@@ -484,7 +491,7 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
       }
 
       const newEntries = await executeClashDetection(nextModels, nextTrees);
-      const remaining = newEntries ? newEntries.length : entries.length;
+      const remaining = splitByPenetrationThreshold(newEntries ?? entries, ignoreBelowMm).kept.length;
       setExportStatus(
         rtResult.skipped > 0
           ? t('clash.roundTripDoneWithSkipped', {
@@ -555,11 +562,15 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
     }
   };
 
-  const summary = useMemo(() => summarizeClashes(entries), [entries]);
+  const thresholdSplit = useMemo(
+    () => splitByPenetrationThreshold(entries, ignoreBelowMm),
+    [entries, ignoreBelowMm]
+  );
+  const summary = useMemo(() => summarizeClashes(thresholdSplit.kept), [thresholdSplit]);
   const filteredEntries = useMemo(() => {
-    if (kindFilter === 'all') return entries;
-    return entries.filter((e) => e.kind === kindFilter);
-  }, [entries, kindFilter]);
+    if (kindFilter === 'all') return thresholdSplit.kept;
+    return thresholdSplit.kept.filter((e) => e.kind === kindFilter);
+  }, [thresholdSplit, kindFilter]);
 
   if (readyModels.length === 0) {
     return <div className="clash-empty">{t('clash.needModel')}</div>;
@@ -569,6 +580,108 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
   const structMatchCount = STRUCTURE_CLASH_CLASSES.filter((c) => catalog.classes.includes(c)).length;
   const visibleEntries = filteredEntries.slice(0, MAX_DISPLAY_ROWS);
   const hiddenCount = Math.max(0, filteredEntries.length - visibleEntries.length);
+
+  const thresholdMmText = formatNumber(ignoreBelowMm, { maximumFractionDigits: 1 });
+
+  /** One clash card. An ignored card (K1, below the threshold) can be inspected but not saved as BCF. */
+  const renderCard = (entry: ClashDisplayEntry, ignored: boolean) => {
+    const isSelected = activeId === entry.id;
+    const mmVal =
+      entry.kind === 'hard'
+        ? formatNumber(entry.penetrationM * 1000, { maximumFractionDigits: 1 })
+        : formatNumber(entry.gapM * 1000, { maximumFractionDigits: 1 });
+    return (
+      <div
+        key={entry.id}
+        className={`clash-card ${entry.kind} ${ignored ? 'ignored' : ''} ${isSelected ? 'active' : ''}`}
+        onClick={() => handleSelectEntry(entry)}
+        title={t('clash.inspectPairTitle')}
+        data-clash-id={entry.id}
+        data-clash-kind={entry.kind}
+        data-clash-ignored={ignored ? 'true' : undefined}
+      >
+        <div className="clash-card-top">
+          <span className={`clash-badge ${entry.kind}`}>
+            <AlertTriangle size={11} />
+            <span>
+              {entry.kind === 'hard' ? t('clash.kindHard') : t('clash.kindSoft')}
+            </span>
+          </span>
+          <span className="clash-metric">
+            {entry.kind === 'hard'
+              ? t('clash.penetrationLabel', { mm: mmVal })
+              : t('clash.gapLabel', { mm: mmVal })}
+          </span>
+          {!ignored && boundAlignment && kernel.exportClashAlignmentDxf && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={previewBusyId === entry.id}
+              onClick={(e) => void handlePreviewSvg(e, entry)}
+              title={t('clash.previewSvgTitle')}
+            >
+              <Eye size={12} />
+              <span>{t('clash.previewSvgBtn')}</span>
+            </button>
+          )}
+          {!ignored && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs clash-bcf-btn"
+              disabled={savingBcfId === entry.id}
+              onClick={(e) => void handleSaveEntryBcf(e, entry)}
+              title={t('clash.saveBcfTitle')}
+            >
+              <BookmarkPlus size={12} />
+              <span>{t('clash.saveBcfBtn')}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="clash-pair-body">
+          <div className="clash-elem clash-elem-a">
+            <div className="clash-elem-name">
+              {t('clash.pairElementLine', {
+                name: entry.metaA.name,
+                type: entry.metaA.type
+              })}
+            </div>
+            <div className="clash-elem-meta">
+              {entry.metaA.storey
+                ? t('clash.pairMetaLine', {
+                    model: entry.metaA.modelName,
+                    storey: entry.metaA.storey
+                  })
+                : t('clash.pairMetaNoStorey', { model: entry.metaA.modelName })}
+            </div>
+          </div>
+          <div className="clash-elem clash-elem-b">
+            <div className="clash-elem-name">
+              {t('clash.pairElementLine', {
+                name: entry.metaB.name,
+                type: entry.metaB.type
+              })}
+            </div>
+            <div className="clash-elem-meta">
+              {entry.metaB.storey
+                ? t('clash.pairMetaLine', {
+                    model: entry.metaB.modelName,
+                    storey: entry.metaB.storey
+                  })
+                : t('clash.pairMetaNoStorey', { model: entry.metaB.modelName })}
+            </div>
+          </div>
+          {entry.volumeM3 !== undefined && (
+            <div className="clash-volume">
+              {t('clash.volumeLabel', {
+                cm3: formatNumber(entry.volumeM3 * 1e6, { maximumFractionDigits: 1 })
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="clash-panel">
@@ -719,6 +832,20 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
           />
         </label>
 
+        <label className="clash-field">
+          <span className="clash-label">{t('clash.ignoreBelowLabel')}</span>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            className="input clash-ignore-below-input"
+            data-testid="clash-ignore-below"
+            value={ignoreBelowText}
+            onChange={(e) => setIgnoreBelowText(e.target.value)}
+            title={t('clash.ignoreBelowTitle')}
+          />
+        </label>
+
         <div className="clash-actions">
           <button
             type="submit"
@@ -785,6 +912,27 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
           {report.truncated && (
             <div className="clash-notice">
               {t('clash.truncatedNotice', { count: entries.length })}
+            </div>
+          )}
+
+          {thresholdSplit.ignored.length > 0 && (
+            <div className="clash-notice clash-threshold-notice" data-testid="clash-threshold-notice">
+              <span>
+                {thresholdSplit.ignored.length === 1
+                  ? t('clash.thresholdHiddenOne', { mm: thresholdMmText })
+                  : t('clash.thresholdHiddenMany', {
+                      count: thresholdSplit.ignored.length,
+                      mm: thresholdMmText
+                    })}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                data-testid="clash-threshold-toggle"
+                onClick={() => setShowIgnored((v) => !v)}
+              >
+                <span>{showIgnored ? t('clash.thresholdHideBtn') : t('clash.thresholdShowBtn')}</span>
+              </button>
             </div>
           )}
 
@@ -1025,107 +1173,33 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
           )}
 
           {filteredEntries.length === 0 ? (
-            <div className="clash-empty">{t('clash.noClashes')}</div>
+            <div className="clash-empty">
+              {thresholdSplit.ignored.length > 0 && kindFilter !== 'soft'
+                ? t('clash.thresholdAllHidden')
+                : t('clash.noClashes')}
+            </div>
           ) : (
             <div className="clash-list">
-              {visibleEntries.map((entry) => {
-                const isSelected = activeId === entry.id;
-                const mmVal =
-                  entry.kind === 'hard'
-                    ? formatNumber(entry.penetrationM * 1000, { maximumFractionDigits: 1 })
-                    : formatNumber(entry.gapM * 1000, { maximumFractionDigits: 1 });
-                return (
-                  <div
-                    key={entry.id}
-                    className={`clash-card ${entry.kind} ${isSelected ? 'active' : ''}`}
-                    onClick={() => handleSelectEntry(entry)}
-                    title={t('clash.inspectPairTitle')}
-                    data-clash-id={entry.id}
-                    data-clash-kind={entry.kind}
-                  >
-                    <div className="clash-card-top">
-                      <span className={`clash-badge ${entry.kind}`}>
-                        <AlertTriangle size={11} />
-                        <span>
-                          {entry.kind === 'hard' ? t('clash.kindHard') : t('clash.kindSoft')}
-                        </span>
-                      </span>
-                      <span className="clash-metric">
-                        {entry.kind === 'hard'
-                          ? t('clash.penetrationLabel', { mm: mmVal })
-                          : t('clash.gapLabel', { mm: mmVal })}
-                      </span>
-                      {boundAlignment && kernel.exportClashAlignmentDxf && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-xs"
-                          disabled={previewBusyId === entry.id}
-                          onClick={(e) => void handlePreviewSvg(e, entry)}
-                          title={t('clash.previewSvgTitle')}
-                        >
-                          <Eye size={12} />
-                          <span>{t('clash.previewSvgBtn')}</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-xs clash-bcf-btn"
-                        disabled={savingBcfId === entry.id}
-                        onClick={(e) => void handleSaveEntryBcf(e, entry)}
-                        title={t('clash.saveBcfTitle')}
-                      >
-                        <BookmarkPlus size={12} />
-                        <span>{t('clash.saveBcfBtn')}</span>
-                      </button>
-                    </div>
-
-                    <div className="clash-pair-body">
-                      <div className="clash-elem clash-elem-a">
-                        <div className="clash-elem-name">
-                          {t('clash.pairElementLine', {
-                            name: entry.metaA.name,
-                            type: entry.metaA.type
-                          })}
-                        </div>
-                        <div className="clash-elem-meta">
-                          {entry.metaA.storey
-                            ? t('clash.pairMetaLine', {
-                                model: entry.metaA.modelName,
-                                storey: entry.metaA.storey
-                              })
-                            : t('clash.pairMetaNoStorey', { model: entry.metaA.modelName })}
-                        </div>
-                      </div>
-                      <div className="clash-elem clash-elem-b">
-                        <div className="clash-elem-name">
-                          {t('clash.pairElementLine', {
-                            name: entry.metaB.name,
-                            type: entry.metaB.type
-                          })}
-                        </div>
-                        <div className="clash-elem-meta">
-                          {entry.metaB.storey
-                            ? t('clash.pairMetaLine', {
-                                model: entry.metaB.modelName,
-                                storey: entry.metaB.storey
-                              })
-                            : t('clash.pairMetaNoStorey', { model: entry.metaB.modelName })}
-                        </div>
-                      </div>
-                      {entry.volumeM3 !== undefined && (
-                        <div className="clash-volume">
-                          {t('clash.volumeLabel', {
-                            cm3: formatNumber(entry.volumeM3 * 1e6, { maximumFractionDigits: 1 })
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {visibleEntries.map((entry) => renderCard(entry, false))}
               {hiddenCount > 0 && (
                 <div className="clash-more">
                   {t('common.ellipsisAndMore', { count: hiddenCount })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {showIgnored && thresholdSplit.ignored.length > 0 && (
+            <div className="clash-list clash-ignored-list" data-testid="clash-ignored-list">
+              <div className="clash-ignored-title">
+                {t('clash.thresholdIgnoredTitle', { mm: thresholdMmText })}
+              </div>
+              {thresholdSplit.ignored.slice(0, MAX_DISPLAY_ROWS).map((entry) => renderCard(entry, true))}
+              {thresholdSplit.ignored.length > MAX_DISPLAY_ROWS && (
+                <div className="clash-more">
+                  {t('common.ellipsisAndMore', {
+                    count: thresholdSplit.ignored.length - MAX_DISPLAY_ROWS
+                  })}
                 </div>
               )}
             </div>

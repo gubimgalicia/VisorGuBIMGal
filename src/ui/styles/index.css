@@ -1518,6 +1518,30 @@ canvas.bim-viewport {
   padding: 4px;
 }
 
+/* K1: clashes hidden by the penetration threshold */
+.clash-threshold-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.clash-ignored-list {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.clash-ignored-title {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.clash-card.ignored {
+  opacity: 0.6;
+}
+
 /* GIS offline state (E5, T-169) */
 .gis-map-stage {
   position: relative;
