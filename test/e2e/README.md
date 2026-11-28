@@ -36,6 +36,7 @@ Needs Google Chrome and Node 22 or later (global `WebSocket`).
 - `e2e.mjs`: T-135 navigation, T-136 BCF, T-137 face cut.
 - `glb-check.mjs`: T-138 GLB export, read back with its own parser.
 - `f5-check.mjs`: F1–F5 (`docs/12`). Clash sections along a LandXML axis, the DXF ZIP, and the DXF → IFC round trip on a generated bridge with a decoy copy: every DXF value fits R12, a re-import is idempotent, a DXF from an earlier session never patches another model, and the downloaded IFC is checked by the kernel in Node.
+- `k1-check.mjs`: K1 (`docs/14`). «Ignorar penetraciones menores de XX mm» on a generated slab with beams 3, 15 and 40 mm into it and one 30 mm above: the threshold filters the current result without a new detection, and the hidden clashes leave the list, the counts, the DXF ZIP, `summary.csv` and BCF; «Ver» lists them; a new run keeps the threshold.
 - `smoke.mjs`: the production build (`vite preview`) loads a sample: `node test/e2e/smoke.mjs gpu "http://127.0.0.1:4173/VisorGuBIMGal/?model=/VisorGuBIMGal/samples/ManySimpleWalls.ifc" "$TEMP/gubim-e2e"`.
 
 ## CI
