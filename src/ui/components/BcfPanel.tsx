@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createEffect, createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import {
   Camera,
   Download,
@@ -7,7 +7,7 @@ import {
   Plus,
   Trash2,
   Upload
-} from 'lucide-react';
+} from './icons';
 import {
   emptyExtensions,
   newGuid,
@@ -82,48 +82,45 @@ export interface BcfPanelProps {
   pendingTopic?: { seq: number; topic: BcfTopic } | null;
 }
 
-export const BcfPanel: React.FC<BcfPanelProps> = ({
-  filePort,
-  onCaptureViewpoint,
-  onApplyViewpoint,
-  pendingTopic
-}) => {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const lastPendingSeqRef = useRef<number>(0);
-  const [project, setProject] = useState<BcfProject>(() => createInitialProject());
-  const [activeTopicGuid, setActiveTopicGuid] = useState<string | null>(null);
-  const [errorText, setErrorText] = useState<string | null>(null);
-  const [isBusy, setIsBusy] = useState<boolean>(false);
+export const BcfPanel: Component<BcfPanelProps> = (props) => {
+  let fileInputRef: HTMLInputElement | undefined;
+  let lastPendingSeq = 0;
+  const [project, setProject] = createSignal<BcfProject>(createInitialProject());
+  const [activeTopicGuid, setActiveTopicGuid] = createSignal<string | null>(null);
+  const [errorText, setErrorText] = createSignal<string | null>(null);
+  const [isBusy, setIsBusy] = createSignal<boolean>(false);
 
   // New topic form state
-  const [newTitle, setNewTitle] = useState<string>('');
-  const [newType, setNewType] = useState<string>('Issue');
-  const [newStatus, setNewStatus] = useState<string>('Open');
-  const [newPriority, setNewPriority] = useState<string>('Normal');
-  const [newAuthor, setNewAuthor] = useState<string>('guBIM');
-  const [newDescription, setNewDescription] = useState<string>('');
+  const [newTitle, setNewTitle] = createSignal<string>('');
+  const [newType, setNewType] = createSignal<string>('Issue');
+  const [newStatus, setNewStatus] = createSignal<string>('Open');
+  const [newPriority, setNewPriority] = createSignal<string>('Normal');
+  const [newAuthor, setNewAuthor] = createSignal<string>('guBIM');
+  const [newDescription, setNewDescription] = createSignal<string>('');
 
   // New comment form state
-  const [commentText, setCommentText] = useState<string>('');
-  const [commentViewpointGuid, setCommentViewpointGuid] = useState<string>('');
+  const [commentText, setCommentText] = createSignal<string>('');
+  const [commentViewpointGuid, setCommentViewpointGuid] = createSignal<string>('');
 
-  const activeTopic = useMemo(
-    () => project.topics.find((t) => t.guid === activeTopicGuid) ?? project.topics[0] ?? null,
-    [project.topics, activeTopicGuid]
+  const activeTopic = createMemo(
+    () => project().topics.find((topic) => topic.guid === activeTopicGuid()) ?? project().topics[0] ?? null
   );
 
-  useEffect(() => {
-    if (activeTopic && activeTopic.guid !== activeTopicGuid) {
-      setActiveTopicGuid(activeTopic.guid);
-    } else if (!activeTopic && activeTopicGuid !== null) {
+  createEffect(() => {
+    const cur = activeTopic();
+    const guid = activeTopicGuid();
+    if (cur && cur.guid !== guid) {
+      setActiveTopicGuid(cur.guid);
+    } else if (!cur && guid !== null) {
       setActiveTopicGuid(null);
     }
-  }, [activeTopic, activeTopicGuid]);
+  });
 
-  useEffect(() => {
-    if (!pendingTopic || pendingTopic.seq === lastPendingSeqRef.current) return;
-    lastPendingSeqRef.current = pendingTopic.seq;
-    const incoming = pendingTopic.topic;
+  createEffect(() => {
+    const pending = props.pendingTopic;
+    if (!pending || pending.seq === lastPendingSeq) return;
+    lastPendingSeq = pending.seq;
+    const incoming = pending.topic;
     setProject((prev) => ({
       ...prev,
       extensions: {
@@ -139,24 +136,15 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
     }));
     setActiveTopicGuid(incoming.guid);
     setErrorText(null);
-  }, [pendingTopic]);
+  });
 
-  const topicTypes = useMemo(
-    () => [...new Set([...DEFAULT_TYPES, ...project.extensions.topicTypes])],
-    [project.extensions.topicTypes]
-  );
-  const topicStatuses = useMemo(
-    () => [...new Set([...DEFAULT_STATUSES, ...project.extensions.topicStatuses])],
-    [project.extensions.topicStatuses]
-  );
-  const priorities = useMemo(
-    () => [...new Set([...DEFAULT_PRIORITIES, ...project.extensions.priorities])],
-    [project.extensions.priorities]
-  );
+  const topicTypes = createMemo(() => [...new Set([...DEFAULT_TYPES, ...project().extensions.topicTypes])]);
+  const topicStatuses = createMemo(() => [...new Set([...DEFAULT_STATUSES, ...project().extensions.topicStatuses])]);
+  const priorities = createMemo(() => [...new Set([...DEFAULT_PRIORITIES, ...project().extensions.priorities])]);
 
-  const handleImportFile = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
+  const handleImportFile = async (event: Event & { currentTarget: HTMLInputElement }) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
     if (!file) return;
     setIsBusy(true);
     setErrorText(null);
@@ -170,23 +158,24 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
     } finally {
       setIsBusy(false);
     }
-  }, []);
+  };
 
-  const handleExportBcf = useCallback(async () => {
-    if (project.topics.length === 0) return;
+  const handleExportBcf = async () => {
+    const curProject = project();
+    if (curProject.topics.length === 0) return;
     setIsBusy(true);
     setErrorText(null);
     try {
-      const bytes = await writeBcf(project);
+      const bytes = await writeBcf(curProject);
       const filename = t('bcf.exportFilename');
       if (typeof window !== 'undefined') {
         (window as unknown as Record<string, unknown>).__gubim_last_bcf__ = {
           filename,
           bytes,
-          topicCount: project.topics.length
+          topicCount: curProject.topics.length
         };
       }
-      await filePort.saveFile({
+      await props.filePort.saveFile({
         defaultName: filename,
         content: bytes,
         mimeType: 'application/octet-stream',
@@ -198,24 +187,25 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
     } finally {
       setIsBusy(false);
     }
-  }, [project]);
+  };
 
-  const handleAddTopic = useCallback(() => {
+  const handleAddTopic = () => {
+    const curProject = project();
     const trimmedTitle =
-      newTitle.trim() || t('bcf.defaultTopicTitle', { index: project.topics.length + 1 });
-    const trimmedAuthor = newAuthor.trim() || 'guBIM';
-    const trimmedDesc = newDescription.trim();
+      newTitle().trim() || t('bcf.defaultTopicTitle', { index: curProject.topics.length + 1 });
+    const trimmedAuthor = newAuthor().trim() || 'guBIM';
+    const trimmedDesc = newDescription().trim();
     const nowIso = new Date().toISOString();
     const guid = newGuid();
 
     const topic: BcfTopic = {
       guid,
-      topicType: newType,
-      topicStatus: newStatus,
+      topicType: newType(),
+      topicStatus: newStatus(),
       referenceLinks: [],
       title: trimmedTitle,
-      priority: newPriority,
-      index: project.topics.length + 1,
+      priority: newPriority(),
+      index: curProject.topics.length + 1,
       labels: [],
       creationDate: nowIso,
       creationAuthor: trimmedAuthor,
@@ -235,37 +225,38 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
     setNewTitle('');
     setNewDescription('');
     setErrorText(null);
-  }, [newTitle, newAuthor, newDescription, newType, newStatus, newPriority, project.topics.length]);
+  };
 
-  const handleUpdateTopicStatus = useCallback((guid: string, nextStatus: string) => {
+  const handleUpdateTopicStatus = (guid: string, nextStatus: string) => {
     const nowIso = new Date().toISOString();
     setProject((prev) => ({
       ...prev,
-      topics: prev.topics.map((t) =>
-        t.guid === guid ? { ...t, topicStatus: nextStatus, modifiedDate: nowIso } : t
+      topics: prev.topics.map((topic) =>
+        topic.guid === guid ? { ...topic, topicStatus: nextStatus, modifiedDate: nowIso } : topic
       )
     }));
-  }, []);
+  };
 
-  const handleDeleteTopic = useCallback((guid: string) => {
+  const handleDeleteTopic = (guid: string) => {
     setProject((prev) => ({
       ...prev,
-      topics: prev.topics.filter((t) => t.guid !== guid)
+      topics: prev.topics.filter((topic) => topic.guid !== guid)
     }));
-  }, []);
+  };
 
-  const handleCaptureViewpoint = useCallback(async () => {
-    if (!activeTopic) return;
+  const handleCaptureViewpoint = async () => {
+    const cur = activeTopic();
+    if (!cur) return;
     setIsBusy(true);
     setErrorText(null);
     try {
-      const nextIndex = activeTopic.viewpoints.length + 1;
-      const vp = await onCaptureViewpoint(nextIndex);
+      const nextIndex = cur.viewpoints.length + 1;
+      const vp = await props.onCaptureViewpoint(nextIndex);
       if (!vp) return;
       setProject((prev) => ({
         ...prev,
-        topics: prev.topics.map((t) =>
-          t.guid === activeTopic.guid ? { ...t, viewpoints: [...t.viewpoints, vp] } : t
+        topics: prev.topics.map((topic) =>
+          topic.guid === cur.guid ? { ...topic, viewpoints: [...topic.viewpoints, vp] } : topic
         )
       }));
     } catch (err) {
@@ -273,52 +264,53 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
     } finally {
       setIsBusy(false);
     }
-  }, [activeTopic, onCaptureViewpoint]);
+  };
 
-  const handleDeleteViewpoint = useCallback((topicGuid: string, vpGuid: string) => {
+  const handleDeleteViewpoint = (topicGuid: string, vpGuid: string) => {
     setProject((prev) => ({
       ...prev,
-      topics: prev.topics.map((t) =>
-        t.guid === topicGuid
+      topics: prev.topics.map((topic) =>
+        topic.guid === topicGuid
           ? {
-              ...t,
-              viewpoints: t.viewpoints.filter((v) => v.guid !== vpGuid),
-              comments: t.comments.map((c) =>
+              ...topic,
+              viewpoints: topic.viewpoints.filter((v) => v.guid !== vpGuid),
+              comments: topic.comments.map((c) =>
                 c.viewpointGuid === vpGuid ? { ...c, viewpointGuid: undefined } : c
               )
             }
-          : t
+          : topic
       )
     }));
     setCommentViewpointGuid((prev) => (prev === vpGuid ? '' : prev));
-  }, []);
+  };
 
-  const handleAddComment = useCallback(() => {
-    if (!activeTopic) return;
-    const text = commentText.trim();
+  const handleAddComment = () => {
+    const cur = activeTopic();
+    if (!cur) return;
+    const text = commentText().trim();
     if (!text) return;
-    const author = newAuthor.trim() || 'guBIM';
+    const author = newAuthor().trim() || 'guBIM';
     const newComment: BcfComment = {
       guid: newGuid(),
       date: new Date().toISOString(),
       author,
       comment: text,
-      viewpointGuid: commentViewpointGuid || undefined
+      viewpointGuid: commentViewpointGuid() || undefined
     };
     setProject((prev) => ({
       ...prev,
-      topics: prev.topics.map((t) =>
-        t.guid === activeTopic.guid ? { ...t, comments: [...t.comments, newComment] } : t
+      topics: prev.topics.map((topic) =>
+        topic.guid === cur.guid ? { ...topic, comments: [...topic.comments, newComment] } : topic
       )
     }));
     setCommentText('');
-  }, [activeTopic, commentText, newAuthor, commentViewpointGuid]);
+  };
 
   return (
-    <div className="bcf-panel" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+    <div class="bcf-panel" style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
       <input
         ref={fileInputRef}
-        className="bcf-file-input"
+        class="bcf-file-input"
         type="file"
         accept=".bcf,.bcfzip,.zip"
         style={{ display: 'none' }}
@@ -326,13 +318,13 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
       />
 
       {/* Import / Export toolbar */}
-      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: '6px', 'align-items': 'center' }}>
         <button
           type="button"
-          className="btn btn-secondary btn-sm bcf-import-btn"
+          class="btn btn-secondary btn-sm bcf-import-btn"
           style={{ flex: 1 }}
-          disabled={isBusy}
-          onClick={() => fileInputRef.current?.click()}
+          disabled={isBusy()}
+          onClick={() => fileInputRef?.click()}
           title={t('bcf.importTitle')}
         >
           <Upload size={13} />
@@ -340,9 +332,9 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
         </button>
         <button
           type="button"
-          className="btn btn-primary btn-sm bcf-export-btn"
+          class="btn btn-primary btn-sm bcf-export-btn"
           style={{ flex: 1 }}
-          disabled={isBusy || project.topics.length === 0}
+          disabled={isBusy() || project().topics.length === 0}
           onClick={() => void handleExportBcf()}
           title={t('bcf.exportTitle')}
         >
@@ -351,159 +343,156 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
         </button>
       </div>
 
-      {errorText && (
+      <Show when={errorText()}>
         <div
-          className="bcf-error"
+          class="bcf-error"
           style={{
             padding: '8px',
-            borderRadius: '6px',
-            backgroundColor: 'rgba(248, 113, 113, 0.12)',
+            'border-radius': '6px',
+            'background-color': 'rgba(248, 113, 113, 0.12)',
             color: '#f87171',
-            fontSize: '11px'
+            'font-size': '11px'
           }}
         >
-          {errorText}
+          {errorText()}
         </div>
-      )}
+      </Show>
 
       {/* New topic form */}
       <div
-        className="bcf-new-topic-box"
+        class="bcf-new-topic-box"
         style={{
           padding: '8px 10px',
-          borderRadius: '6px',
-          backgroundColor: 'rgba(30, 41, 59, 0.65)',
+          'border-radius': '6px',
+          'background-color': 'rgba(30, 41, 59, 0.65)',
           border: '1px solid rgba(255, 255, 255, 0.08)',
           display: 'flex',
-          flexDirection: 'column',
+          'flex-direction': 'column',
           gap: '6px'
         }}
       >
-        <div style={{ fontSize: '11px', fontWeight: 600, color: '#cbd5e1' }}>
+        <div style={{ 'font-size': '11px', 'font-weight': 600, color: '#cbd5e1' }}>
           {t('bcf.newTopicHeading')}
         </div>
         <input
           type="text"
-          className="bcf-new-topic-title"
+          class="bcf-new-topic-title"
           placeholder={t('bcf.titlePlaceholder')}
-          value={newTitle}
-          onChange={(e) => setNewTitle(e.target.value)}
+          value={newTitle()}
+          onInput={(e) => setNewTitle(e.currentTarget.value)}
+          onChange={(e) => setNewTitle(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleAddTopic();
           }}
           style={{
             width: '100%',
             padding: '5px 8px',
-            fontSize: '12px',
-            borderRadius: '4px',
+            'font-size': '12px',
+            'border-radius': '4px',
             border: '1px solid rgba(255,255,255,0.12)',
-            backgroundColor: 'rgba(15, 23, 42, 0.8)',
+            'background-color': 'rgba(15, 23, 42, 0.8)',
             color: '#f8fafc'
           }}
         />
         <div style={{ display: 'flex', gap: '4px' }}>
           <select
-            className="bcf-new-topic-type"
-            value={newType}
-            onChange={(e) => setNewType(e.target.value)}
+            class="bcf-new-topic-type"
+            value={newType()}
+            onChange={(e) => setNewType(e.currentTarget.value)}
             aria-label={t('bcf.typeAriaLabel')}
             style={{
               flex: 1,
               padding: '4px 6px',
-              fontSize: '11px',
-              borderRadius: '4px',
+              'font-size': '11px',
+              'border-radius': '4px',
               border: '1px solid rgba(255,255,255,0.12)',
-              backgroundColor: 'rgba(15, 23, 42, 0.8)',
+              'background-color': 'rgba(15, 23, 42, 0.8)',
               color: '#e2e8f0'
             }}
           >
-            {topicTypes.map((topicType) => (
-              <option key={topicType} value={topicType}>
-                {topicType}
-              </option>
-            ))}
+            <For each={topicTypes()}>
+              {(topicType) => <option value={topicType}>{topicType}</option>}
+            </For>
           </select>
           <select
-            className="bcf-new-topic-status"
-            value={newStatus}
-            onChange={(e) => setNewStatus(e.target.value)}
+            class="bcf-new-topic-status"
+            value={newStatus()}
+            onChange={(e) => setNewStatus(e.currentTarget.value)}
             aria-label={t('bcf.statusAriaLabel')}
             style={{
               flex: 1,
               padding: '4px 6px',
-              fontSize: '11px',
-              borderRadius: '4px',
+              'font-size': '11px',
+              'border-radius': '4px',
               border: '1px solid rgba(255,255,255,0.12)',
-              backgroundColor: 'rgba(15, 23, 42, 0.8)',
+              'background-color': 'rgba(15, 23, 42, 0.8)',
               color: '#e2e8f0'
             }}
           >
-            {topicStatuses.map((s) => (
-              <option key={s} value={s}>
-                {getStatusLabel(s)}
-              </option>
-            ))}
+            <For each={topicStatuses()}>
+              {(s) => <option value={s}>{getStatusLabel(s)}</option>}
+            </For>
           </select>
           <select
-            className="bcf-new-topic-priority"
-            value={newPriority}
-            onChange={(e) => setNewPriority(e.target.value)}
+            class="bcf-new-topic-priority"
+            value={newPriority()}
+            onChange={(e) => setNewPriority(e.currentTarget.value)}
             aria-label={t('bcf.priorityAriaLabel')}
             style={{
               flex: 1,
               padding: '4px 6px',
-              fontSize: '11px',
-              borderRadius: '4px',
+              'font-size': '11px',
+              'border-radius': '4px',
               border: '1px solid rgba(255,255,255,0.12)',
-              backgroundColor: 'rgba(15, 23, 42, 0.8)',
+              'background-color': 'rgba(15, 23, 42, 0.8)',
               color: '#e2e8f0'
             }}
           >
-            {priorities.map((p) => (
-              <option key={p} value={p}>
-                {getPriorityLabel(p)}
-              </option>
-            ))}
+            <For each={priorities()}>
+              {(p) => <option value={p}>{getPriorityLabel(p)}</option>}
+            </For>
           </select>
         </div>
         <div style={{ display: 'flex', gap: '4px' }}>
           <input
             type="text"
-            className="bcf-new-topic-author"
+            class="bcf-new-topic-author"
             placeholder={t('bcf.authorPlaceholder')}
-            value={newAuthor}
-            onChange={(e) => setNewAuthor(e.target.value)}
+            value={newAuthor()}
+            onInput={(e) => setNewAuthor(e.currentTarget.value)}
+            onChange={(e) => setNewAuthor(e.currentTarget.value)}
             style={{
               width: '90px',
               padding: '4px 6px',
-              fontSize: '11px',
-              borderRadius: '4px',
+              'font-size': '11px',
+              'border-radius': '4px',
               border: '1px solid rgba(255,255,255,0.12)',
-              backgroundColor: 'rgba(15, 23, 42, 0.8)',
+              'background-color': 'rgba(15, 23, 42, 0.8)',
               color: '#e2e8f0'
             }}
           />
           <input
             type="text"
-            className="bcf-new-topic-desc"
+            class="bcf-new-topic-desc"
             placeholder={t('bcf.descriptionPlaceholder')}
-            value={newDescription}
-            onChange={(e) => setNewDescription(e.target.value)}
+            value={newDescription()}
+            onInput={(e) => setNewDescription(e.currentTarget.value)}
+            onChange={(e) => setNewDescription(e.currentTarget.value)}
             style={{
               flex: 1,
               padding: '4px 6px',
-              fontSize: '11px',
-              borderRadius: '4px',
+              'font-size': '11px',
+              'border-radius': '4px',
               border: '1px solid rgba(255,255,255,0.12)',
-              backgroundColor: 'rgba(15, 23, 42, 0.8)',
+              'background-color': 'rgba(15, 23, 42, 0.8)',
               color: '#e2e8f0'
             }}
           />
         </div>
         <button
           type="button"
-          className="btn btn-primary btn-sm bcf-add-topic-btn"
-          disabled={isBusy}
+          class="btn btn-primary btn-sm bcf-add-topic-btn"
+          disabled={isBusy()}
           onClick={handleAddTopic}
         >
           <Plus size={13} />
@@ -512,339 +501,355 @@ export const BcfPanel: React.FC<BcfPanelProps> = ({
       </div>
 
       {/* Topic list */}
-      {project.topics.length === 0 ? (
-        <div style={{ padding: '16px 10px', textAlign: 'center', color: '#64748b', fontSize: '12px' }}>
-          {t('bcf.emptyBeforeExt')}
-          <strong>{t('bcf.emptyExt')}</strong>
-          {t('bcf.emptyAfterExt')}
-        </div>
-      ) : (
-        <div className="bcf-topic-list" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>
-            {t('bcf.topicsHeading', { count: project.topics.length, version: project.version })}
+      <Show
+        when={project().topics.length > 0}
+        fallback={
+          <div style={{ padding: '16px 10px', 'text-align': 'center', color: 'var(--text-muted)', 'font-size': '12px' }}>
+            {t('bcf.emptyBeforeExt')}
+            <strong>{t('bcf.emptyExt')}</strong>
+            {t('bcf.emptyAfterExt')}
           </div>
-          {project.topics.map((topic) => {
-            const isSelected = activeTopic?.guid === topic.guid;
-            return (
-              <div
-                key={topic.guid}
-                className={`bcf-topic-card ${isSelected ? 'active' : ''}`}
-                data-guid={topic.guid}
-                onClick={() => setActiveTopicGuid(topic.guid)}
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  backgroundColor: isSelected ? 'rgba(30, 58, 138, 0.35)' : 'rgba(15, 23, 42, 0.65)',
-                  border: `1px solid ${
-                    isSelected ? 'rgba(56, 189, 248, 0.5)' : 'rgba(255, 255, 255, 0.08)'
-                  }`
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                  <span
-                    className="bcf-topic-title"
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      color: '#f8fafc',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis'
-                    }}
-                  >
-                    {topic.title || t('bcf.untitledTopic')}
-                  </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+        }
+      >
+        <div class="bcf-topic-list" style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+          <div style={{ 'font-size': '11px', color: 'var(--text-muted)', 'font-weight': 600 }}>
+            {t('bcf.topicsHeading', { count: project().topics.length, version: project().version })}
+          </div>
+          <For each={project().topics}>
+            {(topic) => {
+              const isSelected = () => activeTopic()?.guid === topic.guid;
+              return (
+                <div
+                  class={`bcf-topic-card ${isSelected() ? 'active' : ''}`}
+                  data-guid={topic.guid}
+                  onClick={() => setActiveTopicGuid(topic.guid)}
+                  style={{
+                    padding: '8px 10px',
+                    'border-radius': '6px',
+                    cursor: 'pointer',
+                    'background-color': isSelected() ? 'rgba(30, 58, 138, 0.35)' : 'rgba(15, 23, 42, 0.65)',
+                    border: `1px solid ${
+                      isSelected() ? 'rgba(56, 189, 248, 0.5)' : 'rgba(255, 255, 255, 0.08)'
+                    }`
+                  }}
+                >
+                  <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '6px' }}>
                     <span
-                      className="bcf-topic-status-badge"
+                      class="bcf-topic-title"
                       style={{
-                        fontSize: '10px',
-                        padding: '1px 5px',
-                        borderRadius: '4px',
-                        backgroundColor: 'rgba(56, 189, 248, 0.15)',
-                        color: '#38bdf8'
+                        'font-size': '12px',
+                        'font-weight': 600,
+                        color: '#f8fafc',
+                        overflow: 'hidden',
+                        'text-overflow': 'ellipsis'
                       }}
                     >
-                      {getStatusLabel(topic.topicStatus || DEFAULT_STATUSES[0])}
+                      {topic.title || t('bcf.untitledTopic')}
                     </span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon bcf-delete-topic-btn"
-                      style={{ width: '20px', height: '20px', padding: 0 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteTopic(topic.guid);
-                      }}
-                      title={t('bcf.deleteTopicTitle')}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: '8px', marginTop: '4px', fontSize: '10px', color: '#94a3b8' }}>
-                  <span>{topic.topicType || DEFAULT_TYPES[0]}</span>
-                  {topic.priority && <span>{t('bcf.priorityLine', { priority: getPriorityLabel(topic.priority) })}</span>}
-                  <span>{t('bcf.viewsLine', { count: topic.viewpoints.length })}</span>
-                  <span>{t('bcf.commentsLine', { count: topic.comments.length })}</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Active topic detail: status, description, viewpoints, comments */}
-      {activeTopic && (
-        <div
-          className="bcf-topic-detail"
-          style={{
-            padding: '10px',
-            borderRadius: '6px',
-            backgroundColor: 'rgba(15, 23, 42, 0.8)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px'
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-            <div style={{ fontSize: '12px', fontWeight: 600, color: '#e2e8f0' }}>
-              {activeTopic.title}
-            </div>
-            <select
-              className="bcf-topic-status-select"
-              value={activeTopic.topicStatus || 'Open'}
-              onChange={(e) => handleUpdateTopicStatus(activeTopic.guid, e.target.value)}
-              style={{
-                padding: '3px 6px',
-                fontSize: '11px',
-                borderRadius: '4px',
-                border: '1px solid rgba(255,255,255,0.15)',
-                backgroundColor: 'rgba(30, 41, 59, 0.9)',
-                color: '#f8fafc'
-              }}
-            >
-              {topicStatuses.map((s) => (
-                <option key={s} value={s}>
-                  {getStatusLabel(s)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {activeTopic.description && (
-            <div className="bcf-topic-description" style={{ fontSize: '11px', color: '#cbd5e1' }}>
-              {activeTopic.description}
-            </div>
-          )}
-
-          {/* Viewpoints section */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '11px', fontWeight: 600, color: '#94a3b8' }}>
-                {t('bcf.viewpointsHeading', { count: activeTopic.viewpoints.length })}
-              </span>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm bcf-capture-viewpoint-btn"
-                disabled={isBusy}
-                onClick={() => void handleCaptureViewpoint()}
-                title={t('bcf.captureViewpointTitle')}
-              >
-                <Camera size={12} />
-                <span>{t('bcf.captureViewpointBtn')}</span>
-              </button>
-            </div>
-
-            {activeTopic.viewpoints.map((vp, idx) => {
-              const thumbUrl = vp.snapshot ? snapshotToDataUrl(vp.snapshot) : null;
-              return (
-                <div
-                  key={vp.guid}
-                  className="bcf-viewpoint-card"
-                  data-guid={vp.guid}
-                  style={{
-                    padding: '6px 8px',
-                    borderRadius: '6px',
-                    backgroundColor: 'rgba(30, 41, 59, 0.7)',
-                    border: '1px solid rgba(255, 255, 255, 0.08)',
-                    display: 'flex',
-                    gap: '8px',
-                    alignItems: 'center'
-                  }}
-                >
-                  {thumbUrl && (
-                    <img
-                      src={thumbUrl}
-                      alt={t('bcf.viewpointAlt', { index: idx + 1 })}
-                      className="bcf-viewpoint-thumb"
-                      onClick={() => void onApplyViewpoint(vp)}
-                      style={{
-                        width: '64px',
-                        height: '42px',
-                        objectFit: 'cover',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        border: '1px solid rgba(255,255,255,0.12)'
-                      }}
-                    />
-                  )}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '11px', fontWeight: 600, color: '#e2e8f0' }}>
-                      {t('bcf.viewpointHeader', { index: vp.index ?? idx + 1 })}
-                      <span style={{ fontWeight: 400, color: '#94a3b8', fontSize: '10px' }}>
-                        {t('bcf.viewpointKindParen', {
-                          kind: vp.camera?.kind === 'orthogonal' ? t('common.orthoShort') : t('common.perspShort')
-                        })}
+                    <div style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
+                      <span
+                        class="bcf-topic-status-badge"
+                        style={{
+                          'font-size': '10px',
+                          padding: '1px 5px',
+                          'border-radius': '4px',
+                          'background-color': 'rgba(56, 189, 248, 0.15)',
+                          color: '#38bdf8'
+                        }}
+                      >
+                        {getStatusLabel(topic.topicStatus || DEFAULT_STATUSES[0])}
                       </span>
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>
-                      {vp.selection.length > 0 && (
-                        <span className="bcf-vp-sel-count">{t('bcf.vpSelCount', { count: vp.selection.length })}</span>
-                      )}
-                      {vp.visibility && vp.visibility.exceptions.length > 0 && (
-                        <span className="bcf-vp-vis-count">
-                          {t('bcf.vpVisCount', {
-                            label: vp.visibility.defaultVisibility
-                              ? t('bcf.vpHiddenLabel')
-                              : t('bcf.vpIsolatedLabel'),
-                            count: vp.visibility.exceptions.length
-                          })}
-                        </span>
-                      )}
-                      {vp.coloring.length > 0 && (
-                        <span className="bcf-vp-color-count">{t('bcf.vpColorCount', { count: vp.coloring.length })}</span>
-                      )}
-                      {vp.clippingPlanes.length > 0 && (
-                        <span className="bcf-vp-planes-count">{t('bcf.vpPlanesCount', { count: vp.clippingPlanes.length })}</span>
-                      )}
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-icon bcf-delete-topic-btn"
+                        style={{ width: '20px', height: '20px', padding: 0 }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteTopic(topic.guid);
+                        }}
+                        title={t('bcf.deleteTopicTitle')}
+                      >
+                        <Trash2 size={12} />
+                      </button>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm bcf-apply-viewpoint-btn"
-                      style={{ padding: '3px 6px', fontSize: '10px' }}
-                      onClick={() => void onApplyViewpoint(vp)}
-                      title={t('bcf.applyViewpointTitle')}
-                    >
-                      <Eye size={12} />
-                      <span>{t('bcf.applyViewpointBtn')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon bcf-delete-viewpoint-btn"
-                      style={{ width: '22px', height: '22px', padding: 0 }}
-                      onClick={() => handleDeleteViewpoint(activeTopic.guid, vp.guid)}
-                      title={t('bcf.deleteViewpointTitle')}
-                    >
-                      <Trash2 size={12} />
-                    </button>
+                  <div style={{ display: 'flex', gap: '8px', 'margin-top': '4px', 'font-size': '10px', color: 'var(--text-muted)' }}>
+                    <span>{topic.topicType || DEFAULT_TYPES[0]}</span>
+                    <Show when={topic.priority}>
+                      <span>{t('bcf.priorityLine', { priority: getPriorityLabel(topic.priority!) })}</span>
+                    </Show>
+                    <span>{t('bcf.viewsLine', { count: topic.viewpoints.length })}</span>
+                    <span>{t('bcf.commentsLine', { count: topic.comments.length })}</span>
                   </div>
                 </div>
               );
-            })}
-          </div>
+            }}
+          </For>
+        </div>
+      </Show>
 
-          {/* Comments section */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 600, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <MessageSquare size={12} />
-              <span>{t('bcf.commentsHeading', { count: activeTopic.comments.length })}</span>
-            </div>
-
-            {activeTopic.comments.map((c) => {
-              const linkedVp = c.viewpointGuid
-                ? activeTopic.viewpoints.find((v) => v.guid === c.viewpointGuid)
-                : undefined;
-              return (
-                <div
-                  key={c.guid}
-                  className="bcf-comment-item"
-                  style={{
-                    padding: '6px 8px',
-                    borderRadius: '4px',
-                    backgroundColor: 'rgba(30, 41, 59, 0.55)',
-                    fontSize: '11px'
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', color: '#94a3b8', fontSize: '10px' }}>
-                    <strong>{c.author || t('bcf.anonymousAuthor')}</strong>
-                    <span>{c.date ? c.date.slice(0, 10) : ''}</span>
-                  </div>
-                  <div className="bcf-comment-text" style={{ color: '#e2e8f0', marginTop: '2px' }}>
-                    {c.comment}
-                  </div>
-                  {linkedVp && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm bcf-comment-viewpoint-btn"
-                      style={{ marginTop: '4px', padding: '1px 5px', fontSize: '10px', color: '#38bdf8' }}
-                      onClick={() => void onApplyViewpoint(linkedVp)}
-                    >
-                      <Eye size={10} />
-                      <span>{t('bcf.goToLinkedViewpoint')}</span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-
-            <div style={{ display: 'flex', gap: '4px', marginTop: '2px' }}>
-              <input
-                type="text"
-                className="bcf-comment-input"
-                placeholder={t('bcf.commentPlaceholder')}
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAddComment();
-                }}
+      {/* Active topic detail */}
+      <Show when={activeTopic()}>
+        {(topic) => (
+          <div
+            class="bcf-topic-detail"
+            style={{
+              padding: '10px',
+              'border-radius': '6px',
+              'background-color': 'rgba(15, 23, 42, 0.8)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              display: 'flex',
+              'flex-direction': 'column',
+              gap: '10px'
+            }}
+          >
+            <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '6px' }}>
+              <div style={{ 'font-size': '12px', 'font-weight': 600, color: '#e2e8f0' }}>
+                {topic().title}
+              </div>
+              <select
+                class="bcf-topic-status-select"
+                value={topic().topicStatus || 'Open'}
+                onChange={(e) => handleUpdateTopicStatus(topic().guid, e.currentTarget.value)}
                 style={{
-                  flex: 1,
-                  padding: '4px 6px',
-                  fontSize: '11px',
-                  borderRadius: '4px',
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                  padding: '3px 6px',
+                  'font-size': '11px',
+                  'border-radius': '4px',
+                  border: '1px solid rgba(255,255,255,0.15)',
+                  'background-color': 'rgba(30, 41, 59, 0.9)',
                   color: '#f8fafc'
                 }}
-              />
-              {activeTopic.viewpoints.length > 0 && (
-                <select
-                  className="bcf-comment-viewpoint-select"
-                  value={commentViewpointGuid}
-                  onChange={(e) => setCommentViewpointGuid(e.target.value)}
-                  aria-label={t('bcf.linkViewpointAriaLabel')}
-                  style={{
-                    width: '82px',
-                    padding: '4px',
-                    fontSize: '10px',
-                    borderRadius: '4px',
-                    border: '1px solid rgba(255,255,255,0.12)',
-                    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-                    color: '#cbd5e1'
-                  }}
-                >
-                  <option value="">{t('bcf.noLinkedViewpoint')}</option>
-                  {activeTopic.viewpoints.map((vp, idx) => (
-                    <option key={vp.guid} value={vp.guid}>
-                      {t('bcf.viewpointOption', { index: vp.index ?? idx + 1 })}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm bcf-add-comment-btn"
-                onClick={handleAddComment}
               >
-                {t('common.add')}
-              </button>
+                <For each={topicStatuses()}>
+                  {(s) => <option value={s}>{getStatusLabel(s)}</option>}
+                </For>
+              </select>
+            </div>
+
+            <Show when={topic().description}>
+              <div class="bcf-topic-description" style={{ 'font-size': '11px', color: '#cbd5e1' }}>
+                {topic().description}
+              </div>
+            </Show>
+
+            {/* Viewpoints section */}
+            <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+                <span style={{ 'font-size': '11px', 'font-weight': 600, color: 'var(--text-muted)' }}>
+                  {t('bcf.viewpointsHeading', { count: topic().viewpoints.length })}
+                </span>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm bcf-capture-viewpoint-btn"
+                  disabled={isBusy()}
+                  onClick={() => void handleCaptureViewpoint()}
+                  title={t('bcf.captureViewpointTitle')}
+                >
+                  <Camera size={12} />
+                  <span>{t('bcf.captureViewpointBtn')}</span>
+                </button>
+              </div>
+
+              <For each={topic().viewpoints}>
+                {(vp, idx) => {
+                  const thumbUrl = () => (vp.snapshot ? snapshotToDataUrl(vp.snapshot) : null);
+                  return (
+                    <div
+                      class="bcf-viewpoint-card"
+                      data-guid={vp.guid}
+                      style={{
+                        padding: '6px 8px',
+                        'border-radius': '6px',
+                        'background-color': 'rgba(30, 41, 59, 0.7)',
+                        border: '1px solid rgba(255, 255, 255, 0.08)',
+                        display: 'flex',
+                        gap: '8px',
+                        'align-items': 'center'
+                      }}
+                    >
+                      <Show when={thumbUrl()}>
+                        {(url) => (
+                          <img
+                            src={url()}
+                            alt={t('bcf.viewpointAlt', { index: idx() + 1 })}
+                            class="bcf-viewpoint-thumb"
+                            onClick={() => void props.onApplyViewpoint(vp)}
+                            style={{
+                              width: '64px',
+                              height: '42px',
+                              'object-fit': 'cover',
+                              'border-radius': '4px',
+                              cursor: 'pointer',
+                              border: '1px solid rgba(255,255,255,0.12)'
+                            }}
+                          />
+                        )}
+                      </Show>
+                      <div style={{ flex: 1, 'min-width': 0 }}>
+                        <div style={{ 'font-size': '11px', 'font-weight': 600, color: '#e2e8f0' }}>
+                          {t('bcf.viewpointHeader', { index: vp.index ?? idx() + 1 })}
+                          <span style={{ 'font-weight': 400, color: 'var(--text-muted)', 'font-size': '10px' }}>
+                            {t('bcf.viewpointKindParen', {
+                              kind: vp.camera?.kind === 'orthogonal' ? t('common.orthoShort') : t('common.perspShort')
+                            })}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '6px', 'font-size': '10px', color: 'var(--text-muted)', 'margin-top': '2px' }}>
+                          <Show when={vp.selection.length > 0}>
+                            <span class="bcf-vp-sel-count">{t('bcf.vpSelCount', { count: vp.selection.length })}</span>
+                          </Show>
+                          <Show when={vp.visibility && vp.visibility.exceptions.length > 0}>
+                            <span class="bcf-vp-vis-count">
+                              {t('bcf.vpVisCount', {
+                                label: vp.visibility!.defaultVisibility
+                                  ? t('bcf.vpHiddenLabel')
+                                  : t('bcf.vpIsolatedLabel'),
+                                count: vp.visibility!.exceptions.length
+                              })}
+                            </span>
+                          </Show>
+                          <Show when={vp.coloring.length > 0}>
+                            <span class="bcf-vp-color-count">{t('bcf.vpColorCount', { count: vp.coloring.length })}</span>
+                          </Show>
+                          <Show when={vp.clippingPlanes.length > 0}>
+                            <span class="bcf-vp-planes-count">{t('bcf.vpPlanesCount', { count: vp.clippingPlanes.length })}</span>
+                          </Show>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '4px', 'align-items': 'center' }}>
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm bcf-apply-viewpoint-btn"
+                          style={{ padding: '3px 6px', 'font-size': '10px' }}
+                          onClick={() => void props.onApplyViewpoint(vp)}
+                          title={t('bcf.applyViewpointTitle')}
+                        >
+                          <Eye size={12} />
+                          <span>{t('bcf.applyViewpointBtn')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon bcf-delete-viewpoint-btn"
+                          style={{ width: '22px', height: '22px', padding: 0 }}
+                          onClick={() => handleDeleteViewpoint(topic().guid, vp.guid)}
+                          title={t('bcf.deleteViewpointTitle')}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+
+            {/* Comments section */}
+            <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+              <div style={{ 'font-size': '11px', 'font-weight': 600, color: 'var(--text-muted)', display: 'flex', 'align-items': 'center', gap: '4px' }}>
+                <MessageSquare size={12} />
+                <span>{t('bcf.commentsHeading', { count: topic().comments.length })}</span>
+              </div>
+
+              <For each={topic().comments}>
+                {(c) => {
+                  const linkedVp = () =>
+                    c.viewpointGuid
+                      ? topic().viewpoints.find((v) => v.guid === c.viewpointGuid)
+                      : undefined;
+                  return (
+                    <div
+                      class="bcf-comment-item"
+                      style={{
+                        padding: '6px 8px',
+                        'border-radius': '4px',
+                        'background-color': 'rgba(30, 41, 59, 0.55)',
+                        'font-size': '11px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', 'justify-content': 'space-between', color: 'var(--text-muted)', 'font-size': '10px' }}>
+                        <strong>{c.author || t('bcf.anonymousAuthor')}</strong>
+                        <span>{c.date ? c.date.slice(0, 10) : ''}</span>
+                      </div>
+                      <div class="bcf-comment-text" style={{ color: '#e2e8f0', 'margin-top': '2px' }}>
+                        {c.comment}
+                      </div>
+                      <Show when={linkedVp()}>
+                        {(vp) => (
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-sm bcf-comment-viewpoint-btn"
+                            style={{ 'margin-top': '4px', padding: '1px 5px', 'font-size': '10px', color: '#38bdf8' }}
+                            onClick={() => void props.onApplyViewpoint(vp())}
+                          >
+                            <Eye size={10} />
+                            <span>{t('bcf.goToLinkedViewpoint')}</span>
+                          </button>
+                        )}
+                      </Show>
+                    </div>
+                  );
+                }}
+              </For>
+
+              <div style={{ display: 'flex', gap: '4px', 'margin-top': '2px' }}>
+                <input
+                  type="text"
+                  class="bcf-comment-input"
+                  placeholder={t('bcf.commentPlaceholder')}
+                  value={commentText()}
+                  onInput={(e) => setCommentText(e.currentTarget.value)}
+                  onChange={(e) => setCommentText(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddComment();
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '4px 6px',
+                    'font-size': '11px',
+                    'border-radius': '4px',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    'background-color': 'rgba(15, 23, 42, 0.9)',
+                    color: '#f8fafc'
+                  }}
+                />
+                <Show when={topic().viewpoints.length > 0}>
+                  <select
+                    class="bcf-comment-viewpoint-select"
+                    value={commentViewpointGuid()}
+                    onChange={(e) => setCommentViewpointGuid(e.currentTarget.value)}
+                    aria-label={t('bcf.linkViewpointAriaLabel')}
+                    style={{
+                      width: '82px',
+                      padding: '4px',
+                      'font-size': '10px',
+                      'border-radius': '4px',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      'background-color': 'rgba(15, 23, 42, 0.9)',
+                      color: '#cbd5e1'
+                    }}
+                  >
+                    <option value="">{t('bcf.noLinkedViewpoint')}</option>
+                    <For each={topic().viewpoints}>
+                      {(vp, idx) => (
+                        <option value={vp.guid}>
+                          {t('bcf.viewpointOption', { index: vp.index ?? idx() + 1 })}
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                </Show>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm bcf-add-comment-btn"
+                  onClick={handleAddComment}
+                >
+                  {t('common.add')}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Show>
     </div>
   );
 };

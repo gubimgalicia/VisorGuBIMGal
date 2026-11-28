@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BookmarkPlus, Download, Eye, FileUp, Play, RefreshCw, X } from 'lucide-react';
+import { createEffect, createMemo, createSignal, For, Show, type Component } from 'solid-js';
+import { AlertTriangle, BookmarkPlus, Download, Eye, FileUp, Play, RefreshCw, X } from './icons';
 import {
   bindAlignmentToModel,
   parseLandXml,
@@ -102,13 +102,11 @@ const SKIP_REASONS = new Set([
   'edit-conflict'
 ]);
 
-/** Elements another section edited after the imported DXF was exported (F7). */
 interface PendingRoundTripConflict {
   dxfBytes: Uint8Array;
   elements: { key: string; label: string }[];
 }
 
-/** «2 GlobalId distinto, 1 ya aplicado» from the skipped edits of a round trip. */
 function describeSkippedReasons(edits: Parameters<typeof skippedReasons>[0]): string {
   return Object.entries(skippedReasons(edits))
     .map(([reason, count]) => {
@@ -117,111 +115,101 @@ function describeSkippedReasons(edits: Parameters<typeof skippedReasons>[0]): st
     })
     .join(', ');
 }
+
 const PRESET_PIPES_SENTINEL = '__preset_pipes__';
 const PRESET_STRUCTURE_SENTINEL = '__preset_structure__';
 
-export const ClashPanel: React.FC<ClashPanelProps> = ({
-  models,
-  spatialTrees,
-  kernel,
-  filePort,
-  onInspectPair,
-  onClearClashView,
-  onSaveAsBcf,
-  onReloadPatchedModel
-}) => {
-  const readyModels = useMemo(() => models.filter((m) => m.status === 'ready'), [models]);
-  const catalog = useMemo(
-    () => collectClashCatalog(readyModels, spatialTrees),
-    [readyModels, spatialTrees]
-  );
+export const ClashPanel: Component<ClashPanelProps> = (props) => {
+  const readyModels = createMemo(() => props.models.filter((m) => m.status === 'ready'));
+  const catalog = createMemo(() => collectClashCatalog(readyModels(), props.spatialTrees));
 
-  const [preset, setPreset] = useState<ClashPresetId>('all-vs-all');
-  const [modelA, setModelA] = useState<ModelId | '*'>('*');
-  const [modelB, setModelB] = useState<ModelId | '*'>('*');
-  const [classA, setClassA] = useState<string>('');
-  const [classB, setClassB] = useState<string>('');
-  const [storeyA, setStoreyA] = useState<string>('');
-  const [storeyB, setStoreyB] = useState<string>('');
-  const [clearanceText, setClearanceText] = useState<string>('0');
+  const [preset, setPreset] = createSignal<ClashPresetId>('all-vs-all');
+  const [modelA, setModelA] = createSignal<ModelId | '*'>('*');
+  const [modelB, setModelB] = createSignal<ModelId | '*'>('*');
+  const [classA, setClassA] = createSignal<string>('');
+  const [classB, setClassB] = createSignal<string>('');
+  const [storeyA, setStoreyA] = createSignal<string>('');
+  const [storeyB, setStoreyB] = createSignal<string>('');
+  const [clearanceText, setClearanceText] = createSignal<string>('0');
   // K1: hard clashes below this penetration are left out of the list, the counts, the DXF/CSV
   // export and BCF. It filters the current result; it does not run the detection again.
-  const [ignoreBelowText, setIgnoreBelowText] = useState<string>('0');
-  const [showIgnored, setShowIgnored] = useState(false);
-  const ignoreBelowMm = parseIgnoreBelowMm(ignoreBelowText);
+  const [ignoreBelowText, setIgnoreBelowText] = createSignal<string>('0');
+  const [showIgnored, setShowIgnored] = createSignal(false);
+  const ignoreBelowMm = createMemo(() => parseIgnoreBelowMm(ignoreBelowText()));
 
-  const [report, setReport] = useState<ClashReport | null>(null);
-  const [entries, setEntries] = useState<ClashDisplayEntry[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [kindFilter, setKindFilter] = useState<'all' | 'hard' | 'soft'>('all');
-  const [busy, setBusy] = useState(false);
-  const [savingBcfId, setSavingBcfId] = useState<string | null>(null);
-  const [progressText, setProgressText] = useState<string>('');
-  const [error, setError] = useState<string | null>(null);
-  const latestRun = useRef(0);
-  const initializedModelsCountRef = useRef(0);
+  const [report, setReport] = createSignal<ClashReport | null>(null);
+  const [entries, setEntries] = createSignal<ClashDisplayEntry[]>([]);
+  const [activeId, setActiveId] = createSignal<string | null>(null);
+  const [kindFilter, setKindFilter] = createSignal<'all' | 'hard' | 'soft'>('all');
+  const [busy, setBusy] = createSignal(false);
+  const [savingBcfId, setSavingBcfId] = createSignal<string | null>(null);
+  const [progressText, setProgressText] = createSignal<string>('');
+  const [error, setError] = createSignal<string | null>(null);
+  let latestRun = 0;
+  let initializedModelsCount = 0;
 
   // F4 & F5: LandXML alignment, batch DXF export & DXF -> STEP round-trip state
-  const landXmlInputRef = useRef<HTMLInputElement | null>(null);
-  const roundTripDxfInputRef = useRef<HTMLInputElement | null>(null);
-  const exportAbortRef = useRef<AbortController | null>(null);
-  const [landXmlFileName, setLandXmlFileName] = useState<string | null>(null);
-  const [alignments, setAlignments] = useState<HorizontalAlignment[]>([]);
-  const [selectedAlignmentIdx, setSelectedAlignmentIdx] = useState<number>(0);
-  const [mergeToleranceText, setMergeToleranceText] = useState<string>('20');
-  const [exportBusy, setExportBusy] = useState(false);
-  const [roundTripBusy, setRoundTripBusy] = useState(false);
-  const [exportProgressText, setExportProgressText] = useState<string>('');
-  const [exportStatus, setExportStatus] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
-  const [roundTripResult, setRoundTripResult] = useState<ClashDxfRoundTripResult | null>(null);
-  const [pendingConflict, setPendingConflict] = useState<PendingRoundTripConflict | null>(null);
-  const [previewBusyId, setPreviewBusyId] = useState<string | null>(null);
-  const [svgPreview, setSvgPreview] = useState<{
+  let landXmlInputRef: HTMLInputElement | undefined;
+  let roundTripDxfInputRef: HTMLInputElement | undefined;
+  let exportAbort: AbortController | null = null;
+  const [landXmlFileName, setLandXmlFileName] = createSignal<string | null>(null);
+  const [alignments, setAlignments] = createSignal<HorizontalAlignment[]>([]);
+  const [selectedAlignmentIdx, setSelectedAlignmentIdx] = createSignal<number>(0);
+  const [mergeToleranceText, setMergeToleranceText] = createSignal<string>('20');
+  const [exportBusy, setExportBusy] = createSignal(false);
+  const [roundTripBusy, setRoundTripBusy] = createSignal(false);
+  const [exportProgressText, setExportProgressText] = createSignal<string>('');
+  const [exportStatus, setExportStatus] = createSignal<string | null>(null);
+  const [exportError, setExportError] = createSignal<string | null>(null);
+  const [roundTripResult, setRoundTripResult] = createSignal<ClashDxfRoundTripResult | null>(null);
+  const [pendingConflict, setPendingConflict] = createSignal<PendingRoundTripConflict | null>(null);
+  const [previewBusyId, setPreviewBusyId] = createSignal<string | null>(null);
+  const [svgPreview, setSvgPreview] = createSignal<{
     svg: string;
     pkLabel: string;
     depthMm: number;
     orientation: 'transverse' | 'longitudinal';
   } | null>(null);
 
-  const selectedAlignment = alignments[selectedAlignmentIdx] ?? null;
-  const primaryModel = useMemo(
-    () => readyModels.find((m) => m.id === modelA) ?? readyModels[0] ?? null,
-    [readyModels, modelA]
+  const selectedAlignment = createMemo(() => alignments()[selectedAlignmentIdx()] ?? null);
+  const primaryModel = createMemo(
+    () => readyModels().find((m) => m.id === modelA()) ?? readyModels()[0] ?? null
   );
-  const boundAlignment = useMemo(() => {
-    if (!selectedAlignment) return null;
-    return bindAlignmentToModel(
-      selectedAlignment,
-      primaryModel?.coordinateReference,
-      primaryModel?.bounds
-    );
-  }, [selectedAlignment, primaryModel]);
+  const boundAlignment = createMemo(() => {
+    const sel = selectedAlignment();
+    if (!sel) return null;
+    const pm = primaryModel();
+    return bindAlignmentToModel(sel, pm?.coordinateReference, pm?.bounds);
+  });
 
   // Sync sensible default pair when models are loaded or removed.
-  useEffect(() => {
-    const validIds = new Set(readyModels.map((m) => m.id));
-    if (readyModels.length === 0) {
+  createEffect(() => {
+    const ready = readyModels();
+    const curA = modelA();
+    const curB = modelB();
+    const curPreset = preset();
+    const validIds = new Set(ready.map((m) => m.id));
+    if (ready.length === 0) {
       setReport(null);
       setEntries([]);
       setActiveId(null);
-      initializedModelsCountRef.current = 0;
+      initializedModelsCount = 0;
       return;
     }
-    if (initializedModelsCountRef.current !== readyModels.length && preset === 'all-vs-all') {
-      initializedModelsCountRef.current = readyModels.length;
-      setModelA(readyModels[0].id);
-      setModelB(readyModels[1]?.id ?? readyModels[0].id);
+    if (initializedModelsCount !== ready.length && curPreset === 'all-vs-all') {
+      initializedModelsCount = ready.length;
+      setModelA(ready[0].id);
+      setModelB(ready[1]?.id ?? ready[0].id);
       return;
     }
-    if (modelA !== '*' && !validIds.has(modelA)) setModelA(readyModels[0].id);
-    if (modelB !== '*' && !validIds.has(modelB)) setModelB(readyModels[1]?.id ?? readyModels[0].id);
-  }, [readyModels, modelA, modelB, preset]);
+    if (curA !== '*' && !validIds.has(curA)) setModelA(ready[0].id);
+    if (curB !== '*' && !validIds.has(curB)) setModelB(ready[1]?.id ?? ready[0].id);
+  });
 
   const applyPreset = (nextPreset: ClashPresetId) => {
     setPreset(nextPreset);
     if (nextPreset === 'custom') return;
-    const rule = createPresetRule(nextPreset, readyModels, catalog.classes);
+    const rule = createPresetRule(nextPreset, readyModels(), catalog().classes);
     setModelA(rule.setA.modelId);
     setModelB(rule.setB.modelId);
     setStoreyA('');
@@ -237,12 +225,13 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
 
   const resolveClassList = (val: string): string[] => {
     if (!val) return [];
+    const classes = catalog().classes;
     if (val === PRESET_PIPES_SENTINEL) {
-      const present = PIPE_CLASH_CLASSES.filter((c) => catalog.classes.includes(c));
+      const present = PIPE_CLASH_CLASSES.filter((c) => classes.includes(c));
       return present.length > 0 ? present : [...PIPE_CLASH_CLASSES];
     }
     if (val === PRESET_STRUCTURE_SENTINEL) {
-      const present = STRUCTURE_CLASH_CLASSES.filter((c) => catalog.classes.includes(c));
+      const present = STRUCTURE_CLASH_CLASSES.filter((c) => classes.includes(c));
       return present.length > 0 ? present : [...STRUCTURE_CLASH_CLASSES];
     }
     return [val];
@@ -252,39 +241,39 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
     activeReadyModels: ModelRecord[],
     activeSpatialTrees: Record<ModelId, SpatialTree>
   ): Promise<ClashDisplayEntry[] | null> => {
-    if (!kernel.detectClashes) {
+    if (!props.kernel.detectClashes) {
       setError(t('clash.unsupportedKernel'));
       return null;
     }
-    const ticket = ++latestRun.current;
+    const ticket = ++latestRun;
     setBusy(true);
     setError(null);
     setProgressText('');
     try {
       const activeCatalog = collectClashCatalog(activeReadyModels, activeSpatialTrees);
-      const parsedClearance = Number(clearanceText.replace(',', '.'));
+      const parsedClearance = Number(clearanceText().replace(',', '.'));
       const clearanceMm = Number.isFinite(parsedClearance) && parsedClearance > 0 ? parsedClearance : 0;
       const rule: ClashRule = {
-        name: preset,
+        name: preset(),
         setA: {
-          modelId: modelA,
-          ifcClasses: resolveClassList(classA),
-          storeys: storeyA ? [storeyA] : []
+          modelId: modelA(),
+          ifcClasses: resolveClassList(classA()),
+          storeys: storeyA() ? [storeyA()] : []
         },
         setB: {
-          modelId: modelB,
-          ifcClasses: resolveClassList(classB),
-          storeys: storeyB ? [storeyB] : []
+          modelId: modelB(),
+          ifcClasses: resolveClassList(classB()),
+          storeys: storeyB() ? [storeyB()] : []
         },
         clearanceMm
       };
       const request = buildClashRequest(rule, activeReadyModels, activeCatalog);
-      const result = await kernel.detectClashes(request, (phase, pct) => {
-        if (ticket === latestRun.current) {
+      const result = await props.kernel.detectClashes(request, (phase, pct) => {
+        if (ticket === latestRun) {
           setProgressText(t('app.statusPhaseProgress', { phase, pct }));
         }
       });
-      if (ticket !== latestRun.current) return null;
+      if (ticket !== latestRun) return null;
       const built = buildClashDisplayEntries(result, activeCatalog);
       setReport(result);
       setEntries(built);
@@ -292,54 +281,51 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
       setKindFilter('all');
       return built;
     } catch (err) {
-      if (ticket !== latestRun.current) return null;
+      if (ticket !== latestRun) return null;
       setError(err instanceof Error ? err.message : t('clash.errorFallback'));
       return null;
     } finally {
-      if (ticket === latestRun.current) {
+      if (ticket === latestRun) {
         setBusy(false);
         setProgressText('');
       }
     }
   };
 
-  const handleRun = async (event: React.FormEvent) => {
+  const handleRun = async (event: SubmitEvent) => {
     event.preventDefault();
-    await executeClashDetection(readyModels, spatialTrees);
+    await executeClashDetection(readyModels(), props.spatialTrees);
   };
 
   const handleClear = () => {
-    latestRun.current++;
+    latestRun++;
     setReport(null);
     setEntries([]);
     setActiveId(null);
     setError(null);
     setShowIgnored(false);
-    onClearClashView();
+    props.onClearClashView();
   };
 
   const handleSelectEntry = (entry: ClashDisplayEntry) => {
     setActiveId(entry.id);
-    onInspectPair(entry);
+    props.onInspectPair(entry);
   };
 
-  const handleSaveEntryBcf = async (
-    event: React.MouseEvent,
-    entry: ClashDisplayEntry
-  ) => {
+  const handleSaveEntryBcf = async (event: MouseEvent, entry: ClashDisplayEntry) => {
     event.stopPropagation();
     setSavingBcfId(entry.id);
     setActiveId(entry.id);
     try {
-      await onSaveAsBcf(entry);
+      await props.onSaveAsBcf(entry);
     } finally {
       setSavingBcfId(null);
     }
   };
 
-  const handleLoadLandXml = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
+  const handleLoadLandXml = async (event: Event & { currentTarget: HTMLInputElement }) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
     if (!file) return;
     setExportError(null);
     setExportStatus(null);
@@ -359,22 +345,32 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
     }
   };
 
+  const thresholdSplit = createMemo(() => splitByPenetrationThreshold(entries(), ignoreBelowMm()));
+  const summary = createMemo(() => summarizeClashes(thresholdSplit().kept));
+  const filteredEntries = createMemo(() => {
+    const kept = thresholdSplit().kept;
+    if (kindFilter() === 'all') return kept;
+    return kept.filter((e) => e.kind === kindFilter());
+  });
+
   const handleExportDxfZip = async () => {
-    if (!boundAlignment || filteredEntries.length === 0) return;
+    const bound = boundAlignment();
+    const list = filteredEntries();
+    if (!bound || list.length === 0) return;
     const abort = new AbortController();
-    exportAbortRef.current = abort;
+    exportAbort = abort;
     setExportBusy(true);
     setExportError(null);
     setExportStatus(null);
     setExportProgressText('');
     try {
-      const parsedTol = Number(mergeToleranceText.replace(',', '.'));
+      const parsedTol = Number(mergeToleranceText().replace(',', '.'));
       const mergeToleranceMm = Number.isFinite(parsedTol) && parsedTol >= 0 ? parsedTol : 20;
       const result = await exportClashAlignmentZip(
-        filteredEntries,
-        readyModels.map((m) => m.id),
-        boundAlignment,
-        kernel,
+        list,
+        readyModels().map((m) => m.id),
+        bound,
+        props.kernel,
         {
           mergeToleranceMm,
           signal: abort.signal,
@@ -383,7 +379,7 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
           }
         }
       );
-      await saveOutputWithFallback(filePort, {
+      await saveOutputWithFallback(props.filePort, {
         defaultName: result.fileName,
         content: result.zipBytes,
         mimeType: 'application/zip',
@@ -398,45 +394,24 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
         setExportError(err instanceof Error ? err.message : t('clash.exportErrorFallback'));
       }
     } finally {
-      exportAbortRef.current = null;
+      exportAbort = null;
       setExportBusy(false);
       setExportProgressText('');
     }
   };
 
   const handleCancelExport = () => {
-    exportAbortRef.current?.abort();
-  };
-
-  const handleReimportDxf = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file || !kernel.applyClashDxfRoundTrip || !primaryModel) return;
-    setPendingConflict(null);
-    await runRoundTrip(new Uint8Array(await file.arrayBuffer()), 'ask');
-  };
-
-  /** The user's answer to the F7 warning: apply the same DXF again with that policy. */
-  const handleResolveConflict = (policy: Exclude<ClashDxfConflictPolicy, 'ask'> | 'cancel') => {
-    const pending = pendingConflict;
-    setPendingConflict(null);
-    if (!pending) return;
-    if (policy === 'cancel') {
-      setExportStatus(t('clash.roundTripConflictCancelled'));
-      return;
-    }
-    void runRoundTrip(pending.dxfBytes, policy);
+    exportAbort?.abort();
   };
 
   const runRoundTrip = async (dxfBytes: Uint8Array, conflict: ClashDxfConflictPolicy) => {
-    if (!kernel.applyClashDxfRoundTrip || !primaryModel) return;
+    const pm = primaryModel();
+    if (!props.kernel.applyClashDxfRoundTrip || !pm) return;
     setRoundTripBusy(true);
     setExportError(null);
     setExportStatus(t('clash.roundTripBusyStatus'));
     try {
-      const rtResult = await kernel.applyClashDxfRoundTrip(primaryModel.id, dxfBytes, { conflict });
-      // Elements another section edited after this DXF was exported: nothing is kept from
-      // this pass until the user says whether to add, replace or skip them.
+      const rtResult = await props.kernel.applyClashDxfRoundTrip(pm.id, dxfBytes, { conflict });
       const conflicted = rtResult.edits.filter(
         (e) => e.status === 'skipped' && e.reason === 'edit-conflict'
       );
@@ -463,8 +438,6 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
         (rtResult.applied > 0
           ? [{ modelId: rtResult.modelId, patchedIfcBytes: rtResult.patchedIfcBytes, applied: rtResult.applied }]
           : []);
-      // The change log stays downloadable after an import that applied nothing, and so does a
-      // model an earlier import patched: what is in memory is still that patched file.
       setRoundTripResult((prev) => {
         const byModel = new Map((prev?.patchedModels ?? []).map((m) => [m.modelId, m]));
         for (const m of patchedNow) byModel.set(m.modelId, m);
@@ -476,11 +449,11 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
         return;
       }
 
-      let nextModels = readyModels;
-      let nextTrees = spatialTrees;
-      if (onReloadPatchedModel) {
+      let nextModels = readyModels();
+      let nextTrees = props.spatialTrees;
+      if (props.onReloadPatchedModel) {
         for (const patched of patchedNow) {
-          const reloaded = await onReloadPatchedModel(patched.modelId, patched.patchedIfcBytes);
+          const reloaded = await props.onReloadPatchedModel(patched.modelId, patched.patchedIfcBytes);
           if (reloaded) {
             nextModels = nextModels.map((m) => (m.id === reloaded.model.id ? reloaded.model : m));
             if (reloaded.tree) {
@@ -491,7 +464,7 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
       }
 
       const newEntries = await executeClashDetection(nextModels, nextTrees);
-      const remaining = splitByPenetrationThreshold(newEntries ?? entries, ignoreBelowMm).kept.length;
+      const remaining = splitByPenetrationThreshold(newEntries ?? entries(), ignoreBelowMm()).kept.length;
       setExportStatus(
         rtResult.skipped > 0
           ? t('clash.roundTripDoneWithSkipped', {
@@ -513,13 +486,33 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
     }
   };
 
+  const handleReimportDxf = async (event: Event & { currentTarget: HTMLInputElement }) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || !props.kernel.applyClashDxfRoundTrip || !primaryModel()) return;
+    setPendingConflict(null);
+    await runRoundTrip(new Uint8Array(await file.arrayBuffer()), 'ask');
+  };
+
+  const handleResolveConflict = (policy: Exclude<ClashDxfConflictPolicy, 'ask'> | 'cancel') => {
+    const pending = pendingConflict();
+    setPendingConflict(null);
+    if (!pending) return;
+    if (policy === 'cancel') {
+      setExportStatus(t('clash.roundTripConflictCancelled'));
+      return;
+    }
+    void runRoundTrip(pending.dxfBytes, policy);
+  };
+
   const handleDownloadPatchedIfc = async () => {
-    if (!roundTripResult) return;
-    for (const patched of roundTripResult.patchedModels ?? []) {
-      const targetModel = readyModels.find((m) => m.id === patched.modelId);
+    const rt = roundTripResult();
+    if (!rt) return;
+    for (const patched of rt.patchedModels ?? []) {
+      const targetModel = readyModels().find((m) => m.id === patched.modelId);
       const origName = targetModel?.fileName ?? 'model.ifc';
       const patchedName = origName.replace(/\.ifc$/i, '') + '_patched.ifc';
-      await saveOutputWithFallback(filePort, {
+      await saveOutputWithFallback(props.filePort, {
         defaultName: patchedName,
         content: patched.patchedIfcBytes,
         mimeType: 'application/x-step',
@@ -530,29 +523,31 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
   };
 
   const handleDownloadRoundTripCsv = async () => {
-    if (!roundTripResult) return;
-    const targetModel = readyModels.find((m) => m.id === roundTripResult.modelId) ?? primaryModel;
+    const rt = roundTripResult();
+    if (!rt) return;
+    const targetModel = readyModels().find((m) => m.id === rt.modelId) ?? primaryModel();
     const origName = (targetModel?.fileName ?? 'model').replace(/\.ifc$/i, '');
-    await saveOutputWithFallback(filePort, {
+    await saveOutputWithFallback(props.filePort, {
       defaultName: `${origName}_roundtrip_changes.csv`,
-      content: roundTripResult.auditCsv,
+      content: rt.auditCsv,
       mimeType: 'text/csv;charset=utf-8',
       filterName: 'CSV',
       extensions: ['csv']
     });
   };
 
-  const handlePreviewSvg = async (event: React.MouseEvent, entry: ClashDisplayEntry) => {
+  const handlePreviewSvg = async (event: MouseEvent, entry: ClashDisplayEntry) => {
     event.stopPropagation();
-    if (!boundAlignment) return;
+    const bound = boundAlignment();
+    if (!bound) return;
     setPreviewBusyId(entry.id);
     setExportError(null);
     try {
       const preview = await previewSingleClashSectionSvg(
         entry,
-        readyModels.map((m) => m.id),
-        boundAlignment,
-        kernel
+        readyModels().map((m) => m.id),
+        bound,
+        props.kernel
       );
       setSvgPreview(preview);
     } catch (err) {
@@ -562,391 +557,381 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
     }
   };
 
-  const thresholdSplit = useMemo(
-    () => splitByPenetrationThreshold(entries, ignoreBelowMm),
-    [entries, ignoreBelowMm]
+  const pipeMatchCount = createMemo(
+    () => PIPE_CLASH_CLASSES.filter((c) => catalog().classes.includes(c)).length
   );
-  const summary = useMemo(() => summarizeClashes(thresholdSplit.kept), [thresholdSplit]);
-  const filteredEntries = useMemo(() => {
-    if (kindFilter === 'all') return thresholdSplit.kept;
-    return thresholdSplit.kept.filter((e) => e.kind === kindFilter);
-  }, [thresholdSplit, kindFilter]);
+  const structMatchCount = createMemo(
+    () => STRUCTURE_CLASH_CLASSES.filter((c) => catalog().classes.includes(c)).length
+  );
+  const visibleEntries = createMemo(() => filteredEntries().slice(0, MAX_DISPLAY_ROWS));
+  const hiddenCount = createMemo(() => Math.max(0, filteredEntries().length - visibleEntries().length));
+  const thresholdMmText = createMemo(() => formatNumber(ignoreBelowMm(), { maximumFractionDigits: 1 }));
 
-  if (readyModels.length === 0) {
-    return <div className="clash-empty">{t('clash.needModel')}</div>;
-  }
+  const ClashCard: Component<{ entry: ClashDisplayEntry; ignored: boolean }> = (cardProps) => {
+    const isSelected = () => activeId() === cardProps.entry.id;
+    const mmVal = () =>
+      cardProps.entry.kind === 'hard'
+        ? formatNumber(cardProps.entry.penetrationM * 1000, { maximumFractionDigits: 1 })
+        : formatNumber(cardProps.entry.gapM * 1000, { maximumFractionDigits: 1 });
 
-  const pipeMatchCount = PIPE_CLASH_CLASSES.filter((c) => catalog.classes.includes(c)).length;
-  const structMatchCount = STRUCTURE_CLASH_CLASSES.filter((c) => catalog.classes.includes(c)).length;
-  const visibleEntries = filteredEntries.slice(0, MAX_DISPLAY_ROWS);
-  const hiddenCount = Math.max(0, filteredEntries.length - visibleEntries.length);
-
-  const thresholdMmText = formatNumber(ignoreBelowMm, { maximumFractionDigits: 1 });
-
-  /** One clash card. An ignored card (K1, below the threshold) can be inspected but not saved as BCF. */
-  const renderCard = (entry: ClashDisplayEntry, ignored: boolean) => {
-    const isSelected = activeId === entry.id;
-    const mmVal =
-      entry.kind === 'hard'
-        ? formatNumber(entry.penetrationM * 1000, { maximumFractionDigits: 1 })
-        : formatNumber(entry.gapM * 1000, { maximumFractionDigits: 1 });
     return (
       <div
-        key={entry.id}
-        className={`clash-card ${entry.kind} ${ignored ? 'ignored' : ''} ${isSelected ? 'active' : ''}`}
-        onClick={() => handleSelectEntry(entry)}
+        class={`clash-card ${cardProps.entry.kind} ${cardProps.ignored ? 'ignored' : ''} ${isSelected() ? 'active' : ''}`}
+        onClick={() => handleSelectEntry(cardProps.entry)}
         title={t('clash.inspectPairTitle')}
-        data-clash-id={entry.id}
-        data-clash-kind={entry.kind}
-        data-clash-ignored={ignored ? 'true' : undefined}
+        data-clash-id={cardProps.entry.id}
+        data-clash-kind={cardProps.entry.kind}
+        data-clash-ignored={cardProps.ignored ? 'true' : undefined}
       >
-        <div className="clash-card-top">
-          <span className={`clash-badge ${entry.kind}`}>
+        <div class="clash-card-top">
+          <span class={`clash-badge ${cardProps.entry.kind}`}>
             <AlertTriangle size={11} />
             <span>
-              {entry.kind === 'hard' ? t('clash.kindHard') : t('clash.kindSoft')}
+              {cardProps.entry.kind === 'hard' ? t('clash.kindHard') : t('clash.kindSoft')}
             </span>
           </span>
-          <span className="clash-metric">
-            {entry.kind === 'hard'
-              ? t('clash.penetrationLabel', { mm: mmVal })
-              : t('clash.gapLabel', { mm: mmVal })}
+          <span class="clash-metric tabular-nums">
+            {cardProps.entry.kind === 'hard'
+              ? t('clash.penetrationLabel', { mm: mmVal() })
+              : t('clash.gapLabel', { mm: mmVal() })}
           </span>
-          {!ignored && boundAlignment && kernel.exportClashAlignmentDxf && (
+          <Show when={!cardProps.ignored && boundAlignment() && props.kernel.exportClashAlignmentDxf}>
             <button
               type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={previewBusyId === entry.id}
-              onClick={(e) => void handlePreviewSvg(e, entry)}
+              class="btn btn-secondary btn-xs"
+              disabled={previewBusyId() === cardProps.entry.id}
+              onClick={(e) => void handlePreviewSvg(e, cardProps.entry)}
               title={t('clash.previewSvgTitle')}
             >
               <Eye size={12} />
               <span>{t('clash.previewSvgBtn')}</span>
             </button>
-          )}
-          {!ignored && (
+          </Show>
+          <Show when={!cardProps.ignored}>
             <button
               type="button"
-              className="btn btn-secondary btn-xs clash-bcf-btn"
-              disabled={savingBcfId === entry.id}
-              onClick={(e) => void handleSaveEntryBcf(e, entry)}
+              class="btn btn-secondary btn-xs clash-bcf-btn"
+              disabled={savingBcfId() === cardProps.entry.id}
+              onClick={(e) => void handleSaveEntryBcf(e, cardProps.entry)}
               title={t('clash.saveBcfTitle')}
             >
               <BookmarkPlus size={12} />
               <span>{t('clash.saveBcfBtn')}</span>
             </button>
-          )}
+          </Show>
         </div>
 
-        <div className="clash-pair-body">
-          <div className="clash-elem clash-elem-a">
-            <div className="clash-elem-name">
+        <div class="clash-pair-body">
+          <div class="clash-elem clash-elem-a">
+            <div class="clash-elem-name">
               {t('clash.pairElementLine', {
-                name: entry.metaA.name,
-                type: entry.metaA.type
+                name: cardProps.entry.metaA.name,
+                type: cardProps.entry.metaA.type
               })}
             </div>
-            <div className="clash-elem-meta">
-              {entry.metaA.storey
+            <div class="clash-elem-meta">
+              {cardProps.entry.metaA.storey
                 ? t('clash.pairMetaLine', {
-                    model: entry.metaA.modelName,
-                    storey: entry.metaA.storey
+                    model: cardProps.entry.metaA.modelName,
+                    storey: cardProps.entry.metaA.storey
                   })
-                : t('clash.pairMetaNoStorey', { model: entry.metaA.modelName })}
+                : t('clash.pairMetaNoStorey', { model: cardProps.entry.metaA.modelName })}
             </div>
           </div>
-          <div className="clash-elem clash-elem-b">
-            <div className="clash-elem-name">
+          <div class="clash-elem clash-elem-b">
+            <div class="clash-elem-name">
               {t('clash.pairElementLine', {
-                name: entry.metaB.name,
-                type: entry.metaB.type
+                name: cardProps.entry.metaB.name,
+                type: cardProps.entry.metaB.type
               })}
             </div>
-            <div className="clash-elem-meta">
-              {entry.metaB.storey
+            <div class="clash-elem-meta">
+              {cardProps.entry.metaB.storey
                 ? t('clash.pairMetaLine', {
-                    model: entry.metaB.modelName,
-                    storey: entry.metaB.storey
+                    model: cardProps.entry.metaB.modelName,
+                    storey: cardProps.entry.metaB.storey
                   })
-                : t('clash.pairMetaNoStorey', { model: entry.metaB.modelName })}
+                : t('clash.pairMetaNoStorey', { model: cardProps.entry.metaB.modelName })}
             </div>
           </div>
-          {entry.volumeM3 !== undefined && (
-            <div className="clash-volume">
+          <Show when={cardProps.entry.volumeM3 !== undefined}>
+            <div class="clash-volume tabular-nums">
               {t('clash.volumeLabel', {
-                cm3: formatNumber(entry.volumeM3 * 1e6, { maximumFractionDigits: 1 })
+                cm3: formatNumber(cardProps.entry.volumeM3! * 1e6, { maximumFractionDigits: 1 })
               })}
             </div>
-          )}
+          </Show>
         </div>
       </div>
     );
   };
 
   return (
-    <div className="clash-panel">
-      <form className="clash-form" onSubmit={(e) => void handleRun(e)}>
-        <label className="clash-field">
-          <span className="clash-label">{t('clash.presetLabel')}</span>
-          <select
-            className="select clash-preset-select"
-            value={preset}
-            onChange={(e) => applyPreset(e.target.value as ClashPresetId)}
-          >
-            <option value="all-vs-all">{t('clash.presetAllVsAll')}</option>
-            <option value="pipes-vs-structure">{t('clash.presetPipesVsStructure')}</option>
-            <option value="custom">{t('clash.presetCustom')}</option>
-          </select>
-        </label>
-
-        <div className="clash-set-box">
-          <div className="clash-set-title">{t('clash.setALabel')}</div>
-          <select
-            className="select clash-model-a"
-            value={modelA}
-            onChange={(e) => {
-              setPreset('custom');
-              setModelA(e.target.value);
-            }}
-            title={t('clash.modelSelectTitle', { set: t('clash.setALabel') })}
-          >
-            <option value="*">{t('clash.modelAll')}</option>
-            {readyModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.fileName}
-              </option>
-            ))}
-          </select>
-          <select
-            className="select clash-class-a"
-            value={classA}
-            onChange={(e) => {
-              setPreset('custom');
-              setClassA(e.target.value);
-            }}
-            title={t('clash.classSelectTitle', { set: t('clash.setALabel') })}
-          >
-            <option value="">{t('clash.classAll')}</option>
-            <option value={PRESET_PIPES_SENTINEL}>
-              {t('clash.classPresetPipes', { count: pipeMatchCount })}
-            </option>
-            <option value={PRESET_STRUCTURE_SENTINEL}>
-              {t('clash.classPresetStructure', { count: structMatchCount })}
-            </option>
-            {catalog.classes.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          {catalog.storeys.length > 0 && (
+    <Show
+      when={readyModels().length > 0}
+      fallback={<div class="clash-empty">{t('clash.needModel')}</div>}
+    >
+      <div class="clash-panel">
+        <form class="clash-form" onSubmit={(e) => void handleRun(e)}>
+          <label class="clash-field">
+            <span class="clash-label">{t('clash.presetLabel')}</span>
             <select
-              className="select clash-storey-a"
-              value={storeyA}
+              class="select clash-preset-select"
+              value={preset()}
+              onChange={(e) => applyPreset(e.currentTarget.value as ClashPresetId)}
+            >
+              <option value="all-vs-all">{t('clash.presetAllVsAll')}</option>
+              <option value="pipes-vs-structure">{t('clash.presetPipesVsStructure')}</option>
+              <option value="custom">{t('clash.presetCustom')}</option>
+            </select>
+          </label>
+
+          <div class="clash-set-box">
+            <div class="clash-set-title">{t('clash.setALabel')}</div>
+            <select
+              class="select clash-model-a"
+              value={modelA()}
               onChange={(e) => {
                 setPreset('custom');
-                setStoreyA(e.target.value);
+                setModelA(e.currentTarget.value);
               }}
-              title={t('clash.storeySelectTitle', { set: t('clash.setALabel') })}
+              title={t('clash.modelSelectTitle', { set: t('clash.setALabel') })}
             >
-              <option value="">{t('clash.storeyAll')}</option>
-              {catalog.storeys.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
+              <option value="*">{t('clash.modelAll')}</option>
+              <For each={readyModels()}>
+                {(m) => <option value={m.id}>{m.fileName}</option>}
+              </For>
             </select>
-          )}
-        </div>
-
-        <div className="clash-set-box">
-          <div className="clash-set-title">{t('clash.setBLabel')}</div>
-          <select
-            className="select clash-model-b"
-            value={modelB}
-            onChange={(e) => {
-              setPreset('custom');
-              setModelB(e.target.value);
-            }}
-            title={t('clash.modelSelectTitle', { set: t('clash.setBLabel') })}
-          >
-            <option value="*">{t('clash.modelAll')}</option>
-            {readyModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.fileName}
-              </option>
-            ))}
-          </select>
-          <select
-            className="select clash-class-b"
-            value={classB}
-            onChange={(e) => {
-              setPreset('custom');
-              setClassB(e.target.value);
-            }}
-            title={t('clash.classSelectTitle', { set: t('clash.setBLabel') })}
-          >
-            <option value="">{t('clash.classAll')}</option>
-            <option value={PRESET_PIPES_SENTINEL}>
-              {t('clash.classPresetPipes', { count: pipeMatchCount })}
-            </option>
-            <option value={PRESET_STRUCTURE_SENTINEL}>
-              {t('clash.classPresetStructure', { count: structMatchCount })}
-            </option>
-            {catalog.classes.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          {catalog.storeys.length > 0 && (
             <select
-              className="select clash-storey-b"
-              value={storeyB}
+              class="select clash-class-a"
+              value={classA()}
               onChange={(e) => {
                 setPreset('custom');
-                setStoreyB(e.target.value);
+                setClassA(e.currentTarget.value);
               }}
-              title={t('clash.storeySelectTitle', { set: t('clash.setBLabel') })}
+              title={t('clash.classSelectTitle', { set: t('clash.setALabel') })}
             >
-              <option value="">{t('clash.storeyAll')}</option>
-              {catalog.storeys.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
+              <option value="">{t('clash.classAll')}</option>
+              <option value={PRESET_PIPES_SENTINEL}>
+                {t('clash.classPresetPipes', { count: pipeMatchCount() })}
+              </option>
+              <option value={PRESET_STRUCTURE_SENTINEL}>
+                {t('clash.classPresetStructure', { count: structMatchCount() })}
+              </option>
+              <For each={catalog().classes}>
+                {(c) => <option value={c}>{c}</option>}
+              </For>
             </select>
-          )}
-        </div>
-
-        <label className="clash-field">
-          <span className="clash-label">{t('clash.clearanceLabel')}</span>
-          <input
-            type="number"
-            min={0}
-            step={5}
-            className="input clash-clearance-input"
-            value={clearanceText}
-            onChange={(e) => setClearanceText(e.target.value)}
-            title={t('clash.clearanceTitle')}
-          />
-        </label>
-
-        <label className="clash-field">
-          <span className="clash-label">{t('clash.ignoreBelowLabel')}</span>
-          <input
-            type="number"
-            min={0}
-            step={1}
-            className="input clash-ignore-below-input"
-            data-testid="clash-ignore-below"
-            value={ignoreBelowText}
-            onChange={(e) => setIgnoreBelowText(e.target.value)}
-            title={t('clash.ignoreBelowTitle')}
-          />
-        </label>
-
-        <div className="clash-actions">
-          <button
-            type="submit"
-            className="btn btn-primary clash-run-btn"
-            style={{ flex: 1, justifyContent: 'center' }}
-            disabled={busy}
-          >
-            <Play size={13} />
-            <span>{busy ? t('clash.running') : t('clash.runBtn')}</span>
-          </button>
-          {report && (
-            <button
-              type="button"
-              className="btn btn-secondary clash-clear-btn"
-              onClick={handleClear}
-              title={t('clash.clearTitle')}
-            >
-              <X size={13} />
-              <span>{t('clash.clearBtn')}</span>
-            </button>
-          )}
-        </div>
-
-        {busy && progressText && <div className="clash-progress">{progressText}</div>}
-      </form>
-
-      {error && <div className="clash-error">{error}</div>}
-
-      {report && (
-        <div className="clash-results">
-          <div className="clash-summary">
-            <div className="clash-summary-stats">
-              {t('clash.summaryStats', {
-                total: summary.total,
-                broad: report.broadPhasePairs,
-                ms: report.elapsedMs
-              })}
-            </div>
-            <div className="clash-filter-pills">
-              <button
-                type="button"
-                className={`clash-pill ${kindFilter === 'all' ? 'active' : ''}`}
-                onClick={() => setKindFilter('all')}
+            <Show when={catalog().storeys.length > 0}>
+              <select
+                class="select clash-storey-a"
+                value={storeyA()}
+                onChange={(e) => {
+                  setPreset('custom');
+                  setStoreyA(e.currentTarget.value);
+                }}
+                title={t('clash.storeySelectTitle', { set: t('clash.setALabel') })}
               >
-                {t('clash.filterAll', { count: summary.total })}
-              </button>
-              <button
-                type="button"
-                className={`clash-pill hard ${kindFilter === 'hard' ? 'active' : ''}`}
-                onClick={() => setKindFilter('hard')}
-              >
-                {t('clash.filterHard', { count: summary.hard })}
-              </button>
-              <button
-                type="button"
-                className={`clash-pill soft ${kindFilter === 'soft' ? 'active' : ''}`}
-                onClick={() => setKindFilter('soft')}
-              >
-                {t('clash.filterSoft', { count: summary.soft })}
-              </button>
-            </div>
+                <option value="">{t('clash.storeyAll')}</option>
+                <For each={catalog().storeys}>
+                  {(s) => <option value={s}>{s}</option>}
+                </For>
+              </select>
+            </Show>
           </div>
 
-          {report.truncated && (
-            <div className="clash-notice">
-              {t('clash.truncatedNotice', { count: entries.length })}
-            </div>
-          )}
+          <div class="clash-set-box">
+            <div class="clash-set-title">{t('clash.setBLabel')}</div>
+            <select
+              class="select clash-model-b"
+              value={modelB()}
+              onChange={(e) => {
+                setPreset('custom');
+                setModelB(e.currentTarget.value);
+              }}
+              title={t('clash.modelSelectTitle', { set: t('clash.setBLabel') })}
+            >
+              <option value="*">{t('clash.modelAll')}</option>
+              <For each={readyModels()}>
+                {(m) => <option value={m.id}>{m.fileName}</option>}
+              </For>
+            </select>
+            <select
+              class="select clash-class-b"
+              value={classB()}
+              onChange={(e) => {
+                setPreset('custom');
+                setClassB(e.currentTarget.value);
+              }}
+              title={t('clash.classSelectTitle', { set: t('clash.setBLabel') })}
+            >
+              <option value="">{t('clash.classAll')}</option>
+              <option value={PRESET_PIPES_SENTINEL}>
+                {t('clash.classPresetPipes', { count: pipeMatchCount() })}
+              </option>
+              <option value={PRESET_STRUCTURE_SENTINEL}>
+                {t('clash.classPresetStructure', { count: structMatchCount() })}
+              </option>
+              <For each={catalog().classes}>
+                {(c) => <option value={c}>{c}</option>}
+              </For>
+            </select>
+            <Show when={catalog().storeys.length > 0}>
+              <select
+                class="select clash-storey-b"
+                value={storeyB()}
+                onChange={(e) => {
+                  setPreset('custom');
+                  setStoreyB(e.currentTarget.value);
+                }}
+                title={t('clash.storeySelectTitle', { set: t('clash.setBLabel') })}
+              >
+                <option value="">{t('clash.storeyAll')}</option>
+                <For each={catalog().storeys}>
+                  {(s) => <option value={s}>{s}</option>}
+                </For>
+              </select>
+            </Show>
+          </div>
 
-          {thresholdSplit.ignored.length > 0 && (
-            <div className="clash-notice clash-threshold-notice" data-testid="clash-threshold-notice">
-              <span>
-                {thresholdSplit.ignored.length === 1
-                  ? t('clash.thresholdHiddenOne', { mm: thresholdMmText })
-                  : t('clash.thresholdHiddenMany', {
-                      count: thresholdSplit.ignored.length,
-                      mm: thresholdMmText
-                    })}
-              </span>
+          <label class="clash-field">
+            <span class="clash-label">{t('clash.clearanceLabel')}</span>
+            <input
+              type="number"
+              min={0}
+              step={5}
+              class="input clash-clearance-input"
+              value={clearanceText()}
+              onInput={(e) => setClearanceText(e.currentTarget.value)}
+              onChange={(e) => setClearanceText(e.currentTarget.value)}
+              title={t('clash.clearanceTitle')}
+            />
+          </label>
+
+          <label class="clash-field">
+            <span class="clash-label">{t('clash.ignoreBelowLabel')}</span>
+            <input
+              type="number"
+              min={0}
+              step={1}
+              class="input clash-ignore-below-input"
+              data-testid="clash-ignore-below"
+              value={ignoreBelowText()}
+              onInput={(e) => setIgnoreBelowText(e.currentTarget.value)}
+              onChange={(e) => setIgnoreBelowText(e.currentTarget.value)}
+              title={t('clash.ignoreBelowTitle')}
+            />
+          </label>
+
+          <div class="clash-actions">
+            <button
+              type="submit"
+              class="btn btn-primary clash-run-btn"
+              style={{ flex: 1, 'justify-content': 'center' }}
+              disabled={busy()}
+            >
+              <Play size={13} />
+              <span>{busy() ? t('clash.running') : t('clash.runBtn')}</span>
+            </button>
+            <Show when={report()}>
               <button
                 type="button"
-                className="btn btn-secondary btn-xs"
-                data-testid="clash-threshold-toggle"
-                onClick={() => setShowIgnored((v) => !v)}
+                class="btn btn-secondary clash-clear-btn"
+                onClick={handleClear}
+                title={t('clash.clearTitle')}
               >
-                <span>{showIgnored ? t('clash.thresholdHideBtn') : t('clash.thresholdShowBtn')}</span>
+                <X size={13} />
+                <span>{t('clash.clearBtn')}</span>
               </button>
-            </div>
-          )}
+            </Show>
+          </div>
 
-          {(filteredEntries.length > 0 ||
-            boundAlignment !== null ||
-            roundTripResult !== null ||
-            pendingConflict !== null) &&
-            (kernel.exportClashAlignmentDxf || kernel.applyClashDxfRoundTrip) && (
-              <div className="clash-alignment-box" data-testid="clash-alignment-dxf">
-                <div className="clash-alignment-header">
-                  <span>{t('clash.dxfTitle')}</span>
-                  <div className="clash-alignment-actions">
-                    {kernel.exportClashAlignmentDxf && (
-                      <>
+          <Show when={busy() && progressText()}>
+            <div class="clash-progress">{progressText()}</div>
+          </Show>
+        </form>
+
+        <Show when={error()}>
+          <div class="clash-error">{error()}</div>
+        </Show>
+
+        <Show when={report()}>
+          {(rep) => (
+            <div class="clash-results">
+              <div class="clash-summary">
+                <div class="clash-summary-stats">
+                  {t('clash.summaryStats', {
+                    total: summary().total,
+                    broad: rep().broadPhasePairs,
+                    ms: rep().elapsedMs
+                  })}
+                </div>
+                <div class="clash-filter-pills">
+                  <button
+                    type="button"
+                    class={`clash-pill ${kindFilter() === 'all' ? 'active' : ''}`}
+                    onClick={() => setKindFilter('all')}
+                  >
+                    {t('clash.filterAll', { count: summary().total })}
+                  </button>
+                  <button
+                    type="button"
+                    class={`clash-pill hard ${kindFilter() === 'hard' ? 'active' : ''}`}
+                    onClick={() => setKindFilter('hard')}
+                  >
+                    {t('clash.filterHard', { count: summary().hard })}
+                  </button>
+                  <button
+                    type="button"
+                    class={`clash-pill soft ${kindFilter() === 'soft' ? 'active' : ''}`}
+                    onClick={() => setKindFilter('soft')}
+                  >
+                    {t('clash.filterSoft', { count: summary().soft })}
+                  </button>
+                </div>
+              </div>
+
+              <Show when={rep().truncated}>
+                <div class="clash-notice">
+                  {t('clash.truncatedNotice', { count: entries().length })}
+                </div>
+              </Show>
+
+              <Show when={thresholdSplit().ignored.length > 0}>
+                <div class="clash-notice clash-threshold-notice" data-testid="clash-threshold-notice">
+                  <span>
+                    {thresholdSplit().ignored.length === 1
+                      ? t('clash.thresholdHiddenOne', { mm: thresholdMmText() })
+                      : t('clash.thresholdHiddenMany', {
+                          count: thresholdSplit().ignored.length,
+                          mm: thresholdMmText()
+                        })}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    data-testid="clash-threshold-toggle"
+                    onClick={() => setShowIgnored((v) => !v)}
+                  >
+                    <span>{showIgnored() ? t('clash.thresholdHideBtn') : t('clash.thresholdShowBtn')}</span>
+                  </button>
+                </div>
+              </Show>
+
+              <Show
+                when={
+                  (filteredEntries().length > 0 ||
+                    boundAlignment() !== null ||
+                    roundTripResult() !== null ||
+                    pendingConflict() !== null) &&
+                  (props.kernel.exportClashAlignmentDxf || props.kernel.applyClashDxfRoundTrip)
+                }
+              >
+                <div class="clash-alignment-box" data-testid="clash-alignment-dxf">
+                  <div class="clash-alignment-header">
+                    <span>{t('clash.dxfTitle')}</span>
+                    <div class="clash-alignment-actions">
+                      <Show when={props.kernel.exportClashAlignmentDxf}>
                         <input
                           ref={landXmlInputRef}
                           type="file"
@@ -956,19 +941,17 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
                         />
                         <button
                           type="button"
-                          className="btn btn-secondary btn-xs"
-                          onClick={() => landXmlInputRef.current?.click()}
+                          class="btn btn-secondary btn-xs"
+                          onClick={() => landXmlInputRef?.click()}
                           title={t('clash.loadLandXmlTitle')}
                         >
                           <FileUp size={12} />
                           <span>
-                            {landXmlFileName ? t('clash.changeLandXmlBtn') : t('clash.loadLandXmlBtn')}
+                            {landXmlFileName() ? t('clash.changeLandXmlBtn') : t('clash.loadLandXmlBtn')}
                           </span>
                         </button>
-                      </>
-                    )}
-                    {kernel.applyClashDxfRoundTrip && (
-                      <>
+                      </Show>
+                      <Show when={props.kernel.applyClashDxfRoundTrip}>
                         <input
                           ref={roundTripDxfInputRef}
                           type="file"
@@ -978,234 +961,250 @@ export const ClashPanel: React.FC<ClashPanelProps> = ({
                         />
                         <button
                           type="button"
-                          className="btn btn-secondary btn-xs"
+                          class="btn btn-secondary btn-xs"
                           data-testid="clash-reimport-dxf-btn"
-                          disabled={roundTripBusy}
-                          onClick={() => roundTripDxfInputRef.current?.click()}
+                          disabled={roundTripBusy()}
+                          onClick={() => roundTripDxfInputRef?.click()}
                           title={t('clash.reimportDxfTitle')}
                         >
                           <RefreshCw size={12} />
                           <span>{t('clash.reimportDxfBtn')}</span>
                         </button>
-                      </>
+                      </Show>
+                    </div>
+                  </div>
+
+                  <Show when={boundAlignment()}>
+                    <div class="clash-alignment-controls">
+                      <Show when={alignments().length > 1}>
+                        <label class="clash-inline-field">
+                          <span>{t('clash.alignmentSelectLabel')}</span>
+                          <select
+                            value={selectedAlignmentIdx()}
+                            onChange={(e) => setSelectedAlignmentIdx(Number(e.currentTarget.value))}
+                            title={t('clash.alignmentSelectTitle')}
+                          >
+                            <For each={alignments()}>
+                              {(al, i) => <option value={i()}>{al.name}</option>}
+                            </For>
+                          </select>
+                        </label>
+                      </Show>
+
+                      <label class="clash-inline-field">
+                        <span>{t('clash.mergeTolLabel')}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="5"
+                          value={mergeToleranceText()}
+                          onInput={(e) => setMergeToleranceText(e.currentTarget.value)}
+                          onChange={(e) => setMergeToleranceText(e.currentTarget.value)}
+                          title={t('clash.mergeTolTitle')}
+                        />
+                      </label>
+
+                      <div class="clash-alignment-actions">
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-xs"
+                          disabled={exportBusy()}
+                          onClick={() => void handleExportDxfZip()}
+                          title={t('clash.exportDxfZipTitle')}
+                        >
+                          <Download size={12} />
+                          <span>{t('clash.exportDxfZipBtn')}</span>
+                        </button>
+                        <Show when={exportBusy()}>
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-xs"
+                            onClick={handleCancelExport}
+                            title={t('clash.cancelExportTitle')}
+                          >
+                            <X size={12} />
+                            <span>{t('clash.cancelExportBtn')}</span>
+                          </button>
+                        </Show>
+                      </div>
+                    </div>
+                  </Show>
+
+                  <Show when={boundAlignment()?.warnings.some((w) => w.code === 'no-map-conversion-disjoint-bounds')}>
+                    <div class="clash-notice">{t('clash.landXmlDisjointWarning')}</div>
+                  </Show>
+                  <Show when={exportProgressText()}>
+                    <div class="clash-progress">{exportProgressText()}</div>
+                  </Show>
+                  <Show when={exportStatus()}>
+                    <div class="clash-notice">{exportStatus()}</div>
+                  </Show>
+                  <Show when={pendingConflict()}>
+                    {(conflict) => (
+                      <div class="clash-notice clash-roundtrip-conflict" data-testid="clash-roundtrip-conflict">
+                        <div class="clash-roundtrip-conflict-text">
+                          <AlertTriangle size={12} />
+                          <span>
+                            {t('clash.roundTripConflictText', { count: conflict().elements.length })}
+                          </span>
+                        </div>
+                        <ul class="clash-roundtrip-conflict-list">
+                          <For each={conflict().elements.slice(0, 8)}>
+                            {(el) => <li>{el.label}</li>}
+                          </For>
+                          <Show when={conflict().elements.length > 8}>
+                            <li>{t('clash.roundTripConflictMore', { count: conflict().elements.length - 8 })}</li>
+                          </Show>
+                        </ul>
+                        <div class="clash-alignment-actions">
+                          <button
+                            type="button"
+                            class="btn btn-primary btn-xs"
+                            data-testid="clash-conflict-replace"
+                            disabled={roundTripBusy()}
+                            onClick={() => handleResolveConflict('replace')}
+                            title={t('clash.roundTripConflictReplaceTitle')}
+                          >
+                            <span>{t('clash.roundTripConflictReplace')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-xs"
+                            data-testid="clash-conflict-add"
+                            disabled={roundTripBusy()}
+                            onClick={() => handleResolveConflict('add')}
+                            title={t('clash.roundTripConflictAddTitle')}
+                          >
+                            <span>{t('clash.roundTripConflictAdd')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-xs"
+                            data-testid="clash-conflict-skip"
+                            disabled={roundTripBusy()}
+                            onClick={() => handleResolveConflict('skip')}
+                            title={t('clash.roundTripConflictSkipTitle')}
+                          >
+                            <span>{t('clash.roundTripConflictSkip')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-xs"
+                            data-testid="clash-conflict-cancel"
+                            disabled={roundTripBusy()}
+                            onClick={() => handleResolveConflict('cancel')}
+                          >
+                            <X size={12} />
+                            <span>{t('clash.roundTripConflictCancel')}</span>
+                          </button>
+                        </div>
+                      </div>
                     )}
-                  </div>
-                </div>
-
-              {boundAlignment && (
-                <div className="clash-alignment-controls">
-                  {alignments.length > 1 && (
-                    <label className="clash-inline-field">
-                      <span>{t('clash.alignmentSelectLabel')}</span>
-                      <select
-                        value={selectedAlignmentIdx}
-                        onChange={(e) => setSelectedAlignmentIdx(Number(e.target.value))}
-                        title={t('clash.alignmentSelectTitle')}
-                      >
-                        {alignments.map((al, i) => (
-                          <option key={`${al.name}-${i}`} value={i}>
-                            {al.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-
-                  <label className="clash-inline-field">
-                    <span>{t('clash.mergeTolLabel')}</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="5"
-                      value={mergeToleranceText}
-                      onChange={(e) => setMergeToleranceText(e.target.value)}
-                      title={t('clash.mergeTolTitle')}
-                    />
-                  </label>
-
-                  <div className="clash-alignment-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-xs"
-                      disabled={exportBusy}
-                      onClick={() => void handleExportDxfZip()}
-                      title={t('clash.exportDxfZipTitle')}
-                    >
-                      <Download size={12} />
-                      <span>{t('clash.exportDxfZipBtn')}</span>
-                    </button>
-                    {exportBusy && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-xs"
-                        onClick={handleCancelExport}
-                        title={t('clash.cancelExportTitle')}
-                      >
-                        <X size={12} />
-                        <span>{t('clash.cancelExportBtn')}</span>
-                      </button>
+                  </Show>
+                  <Show when={roundTripResult()}>
+                    {(rt) => (
+                      <div class="clash-alignment-actions" data-testid="clash-roundtrip-downloads">
+                        <Show when={(rt().patchedModels?.length ?? 0) > 0}>
+                          <button
+                            type="button"
+                            class="btn btn-primary btn-xs"
+                            onClick={() => void handleDownloadPatchedIfc()}
+                            title={t('clash.downloadPatchedIfcTitle')}
+                          >
+                            <Download size={12} />
+                            <span>{t('clash.downloadPatchedIfcBtn')}</span>
+                          </button>
+                        </Show>
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-xs"
+                          onClick={() => void handleDownloadRoundTripCsv()}
+                          title={t('clash.downloadRoundTripCsvTitle')}
+                        >
+                          <Download size={12} />
+                          <span>{t('clash.downloadRoundTripCsvBtn')}</span>
+                        </button>
+                      </div>
                     )}
-                  </div>
-                </div>
-              )}
+                  </Show>
+                  <Show when={exportError()}>
+                    <div class="clash-error">{exportError()}</div>
+                  </Show>
 
-              {boundAlignment?.warnings.some((w) => w.code === 'no-map-conversion-disjoint-bounds') && (
-                <div className="clash-notice">{t('clash.landXmlDisjointWarning')}</div>
-              )}
-              {exportProgressText && <div className="clash-progress">{exportProgressText}</div>}
-              {exportStatus && <div className="clash-notice">{exportStatus}</div>}
-              {pendingConflict && (
-                <div className="clash-notice clash-roundtrip-conflict" data-testid="clash-roundtrip-conflict">
-                  <div className="clash-roundtrip-conflict-text">
-                    <AlertTriangle size={12} />
-                    <span>
-                      {t('clash.roundTripConflictText', { count: pendingConflict.elements.length })}
-                    </span>
-                  </div>
-                  <ul className="clash-roundtrip-conflict-list">
-                    {pendingConflict.elements.slice(0, 8).map((el) => (
-                      <li key={el.key}>{el.label}</li>
-                    ))}
-                    {pendingConflict.elements.length > 8 && (
-                      <li>{t('clash.roundTripConflictMore', { count: pendingConflict.elements.length - 8 })}</li>
+                  <Show when={svgPreview()}>
+                    {(preview) => (
+                      <div class="clash-svg-preview" data-testid="clash-svg-preview">
+                        <div class="clash-svg-preview-bar">
+                          <span>
+                            {t('clash.previewHeader', {
+                              pk: preview().pkLabel,
+                              mode:
+                                preview().orientation === 'transverse'
+                                  ? t('clash.previewModeTransverse', {
+                                      mm: formatNumber(preview().depthMm, { maximumFractionDigits: 1 })
+                                    })
+                                  : t('clash.previewModeLongitudinal')
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-xs"
+                            onClick={() => setSvgPreview(null)}
+                            title={t('clash.previewCloseBtn')}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                        <div class="clash-svg-preview-stage" innerHTML={preview().svg} />
+                      </div>
                     )}
-                  </ul>
-                  <div className="clash-alignment-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-xs"
-                      data-testid="clash-conflict-replace"
-                      disabled={roundTripBusy}
-                      onClick={() => handleResolveConflict('replace')}
-                      title={t('clash.roundTripConflictReplaceTitle')}
-                    >
-                      <span>{t('clash.roundTripConflictReplace')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      data-testid="clash-conflict-add"
-                      disabled={roundTripBusy}
-                      onClick={() => handleResolveConflict('add')}
-                      title={t('clash.roundTripConflictAddTitle')}
-                    >
-                      <span>{t('clash.roundTripConflictAdd')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      data-testid="clash-conflict-skip"
-                      disabled={roundTripBusy}
-                      onClick={() => handleResolveConflict('skip')}
-                      title={t('clash.roundTripConflictSkipTitle')}
-                    >
-                      <span>{t('clash.roundTripConflictSkip')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      data-testid="clash-conflict-cancel"
-                      disabled={roundTripBusy}
-                      onClick={() => handleResolveConflict('cancel')}
-                    >
-                      <X size={12} />
-                      <span>{t('clash.roundTripConflictCancel')}</span>
-                    </button>
-                  </div>
+                  </Show>
                 </div>
-              )}
-              {roundTripResult && (
-                <div className="clash-alignment-actions" data-testid="clash-roundtrip-downloads">
-                  {(roundTripResult.patchedModels?.length ?? 0) > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-xs"
-                      onClick={() => void handleDownloadPatchedIfc()}
-                      title={t('clash.downloadPatchedIfcTitle')}
-                    >
-                      <Download size={12} />
-                      <span>{t('clash.downloadPatchedIfcBtn')}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={() => void handleDownloadRoundTripCsv()}
-                    title={t('clash.downloadRoundTripCsvTitle')}
-                  >
-                    <Download size={12} />
-                    <span>{t('clash.downloadRoundTripCsvBtn')}</span>
-                  </button>
-                </div>
-              )}
-              {exportError && <div className="clash-error">{exportError}</div>}
+              </Show>
 
-              {svgPreview && (
-                <div className="clash-svg-preview" data-testid="clash-svg-preview">
-                  <div className="clash-svg-preview-bar">
-                    <span>
-                      {t('clash.previewHeader', {
-                        pk: svgPreview.pkLabel,
-                        mode:
-                          svgPreview.orientation === 'transverse'
-                            ? t('clash.previewModeTransverse', {
-                                mm: formatNumber(svgPreview.depthMm, { maximumFractionDigits: 1 })
-                              })
-                            : t('clash.previewModeLongitudinal')
+              <Show
+                when={filteredEntries().length > 0}
+                fallback={
+                  <div class="clash-empty">
+                    {thresholdSplit().ignored.length > 0 && kindFilter() !== 'soft'
+                      ? t('clash.thresholdAllHidden')
+                      : t('clash.noClashes')}
+                  </div>
+                }
+              >
+                <div class="clash-list">
+                  <For each={visibleEntries()}>
+                    {(entry) => <ClashCard entry={entry} ignored={false} />}
+                  </For>
+                  <Show when={hiddenCount() > 0}>
+                    <div class="clash-more">
+                      {t('common.ellipsisAndMore', { count: hiddenCount() })}
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+
+              <Show when={showIgnored() && thresholdSplit().ignored.length > 0}>
+                <div class="clash-list clash-ignored-list" data-testid="clash-ignored-list">
+                  <div class="clash-ignored-title">
+                    {t('clash.thresholdIgnoredTitle', { mm: thresholdMmText() })}
+                  </div>
+                  <For each={thresholdSplit().ignored.slice(0, MAX_DISPLAY_ROWS)}>
+                    {(entry) => <ClashCard entry={entry} ignored={true} />}
+                  </For>
+                  <Show when={thresholdSplit().ignored.length > MAX_DISPLAY_ROWS}>
+                    <div class="clash-more">
+                      {t('common.ellipsisAndMore', {
+                        count: thresholdSplit().ignored.length - MAX_DISPLAY_ROWS
                       })}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => setSvgPreview(null)}
-                      title={t('clash.previewCloseBtn')}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                  <div
-                    className="clash-svg-preview-stage"
-                    dangerouslySetInnerHTML={{ __html: svgPreview.svg }}
-                  />
+                    </div>
+                  </Show>
                 </div>
-              )}
+              </Show>
             </div>
           )}
-
-          {filteredEntries.length === 0 ? (
-            <div className="clash-empty">
-              {thresholdSplit.ignored.length > 0 && kindFilter !== 'soft'
-                ? t('clash.thresholdAllHidden')
-                : t('clash.noClashes')}
-            </div>
-          ) : (
-            <div className="clash-list">
-              {visibleEntries.map((entry) => renderCard(entry, false))}
-              {hiddenCount > 0 && (
-                <div className="clash-more">
-                  {t('common.ellipsisAndMore', { count: hiddenCount })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {showIgnored && thresholdSplit.ignored.length > 0 && (
-            <div className="clash-list clash-ignored-list" data-testid="clash-ignored-list">
-              <div className="clash-ignored-title">
-                {t('clash.thresholdIgnoredTitle', { mm: thresholdMmText })}
-              </div>
-              {thresholdSplit.ignored.slice(0, MAX_DISPLAY_ROWS).map((entry) => renderCard(entry, true))}
-              {thresholdSplit.ignored.length > MAX_DISPLAY_ROWS && (
-                <div className="clash-more">
-                  {t('common.ellipsisAndMore', {
-                    count: thresholdSplit.ignored.length - MAX_DISPLAY_ROWS
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+        </Show>
+      </div>
+    </Show>
   );
 };

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { createSignal, onMount, Show, type Component } from 'solid-js';
+import { Trash2 } from './icons';
 import { cacheUsage, clearCache } from '../../infrastructure/kernel/geometryCache';
 import { formatNumber, t } from '../i18n';
 
@@ -12,16 +12,17 @@ const megabytes = (bytes: number) =>
  * What the geometry cache holds in this browser, and a way to empty it. Reopening a cached model
  * replays its geometry instead of evaluating it; the files never leave the browser.
  */
-export const GeometryCacheControl: React.FC = () => {
-  const [usage, setUsage] = useState<{ models: number; bytes: number } | null>(null);
-  const [busy, setBusy] = useState(false);
+export const GeometryCacheControl: Component = () => {
+  const [usage, setUsage] = createSignal<{ models: number; bytes: number } | null>(null);
+  const [busy, setBusy] = createSignal(false);
 
   const refresh = () => {
     cacheUsage()
-      .then(setUsage)
+      .then((res) => setUsage(res))
       .catch(() => setUsage(null));
   };
-  useEffect(refresh, []);
+
+  onMount(refresh);
 
   const empty = async () => {
     setBusy(true);
@@ -33,22 +34,36 @@ export const GeometryCacheControl: React.FC = () => {
     }
   };
 
-  const label =
-    usage === null
+  const label = () => {
+    const u = usage();
+    return u === null
       ? t('cache.unavailable')
-      : t('cache.summary', { count: usage.models, size: megabytes(usage.bytes) });
+      : t('cache.summary', { count: u.models, size: megabytes(u.bytes) });
+  };
 
   return (
-    <div className="geometry-cache" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#94a3b8' }}>
-      <span title={t('cache.tooltip')}>
-        {label}
-      </span>
-      {usage !== null && usage.models > 0 && (
-        <button className="btn btn-ghost" onClick={empty} disabled={busy} title={t('cache.emptyTitle')}>
+    <div
+      class="geometry-cache"
+      style={{
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+        'font-size': '12px',
+        color: 'var(--text-muted)'
+      }}
+    >
+      <span title={t('cache.tooltip')}>{label()}</span>
+      <Show when={usage() !== null && usage()!.models > 0}>
+        <button
+          class="btn btn-ghost"
+          onClick={() => void empty()}
+          disabled={busy()}
+          title={t('cache.emptyTitle')}
+        >
           <Trash2 size={14} />
           <span>{t('common.empty')}</span>
         </button>
-      )}
+      </Show>
     </div>
   );
 };

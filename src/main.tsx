@@ -1,9 +1,9 @@
-import React from 'react';
-import ReactDOM from 'react-dom/client';
+import { render } from 'solid-js/web';
 import 'leaflet/dist/leaflet.css';
 import App from './App';
 import './ui/styles/index.css';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <App />
-);
+const root = document.getElementById('root');
+if (root) {
+  render(() => <App />, root);
+}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component } from 'solid-js';
 import {
   Scissors,
   Download,
@@ -8,8 +8,9 @@ import {
   RefreshCw,
   MousePointerClick,
   FlipVertical2
-} from 'lucide-react';
+} from './icons';
 import type { DrawingCut, DrawingOptions } from '../../domain/drawings/DrawingTypes';
+import type { FilePort } from '../../domain/files/FilePort';
 import type {
   ExportedDrawing,
   GeneratedDrawing,
@@ -28,55 +29,28 @@ import {
   type PdfPaper,
   type PdfScale
 } from '../viewer/svgToPdf';
-import { filePort } from '../../infrastructure/composition';
 import { widenForPreview } from './drawingPreview';
 import { formatFixed, formatLength, formatNumber, t } from '../i18n';
 
 interface SectionDxfPanelProps {
   models: ModelRecord[];
   kernel: KernelPort;
+  filePort: Pick<FilePort, 'saveFile'>;
   section: SectionState;
   onChangeSection: (next: SectionState) => void;
   isPickingFace?: boolean;
   onTogglePickFace?: (active?: boolean) => void;
-  /** Spatial trees by model id: storey levels give a plan its default projection depth. */
   spatialTrees?: Record<string, SpatialTree | null | undefined>;
-  /** Which end of a plan's view range is waiting for a click on the model, if any. */
   pickingHeight?: 'top' | 'bottom' | null;
   onPickHeight?: (target: 'top' | 'bottom' | null) => void;
-  /** The height picked last; `seq` changes on every pick. */
   pickedHeight?: { target: 'top' | 'bottom'; z: number; seq: number } | null;
 }
 
-/** Where a plan's view range ends below the cut, as the panel offers it. */
 type BottomMode = 'storey' | 'height' | 'none';
-/** A plan cut this far above a storey's floor, when the storey is chosen for the top. Metres. */
 const CUT_ABOVE_FLOOR = 1.2;
-
-/**
- * 'auto': plans down to their storey (defaultPlanDepth), sections and face cuts without limit.
- * 'none': no limit. 'custom': the depth typed in the field.
- */
 type DepthMode = 'auto' | 'none' | 'custom';
-
 type CutPreset = 'plan' | 'section-x' | 'section-y' | 'face';
 
-function downloadBytes(content: string | Uint8Array, mimeType: string, filename: string): void {
-  const ext = filename.includes('.') ? filename.slice(filename.lastIndexOf('.') + 1).toLowerCase() : '';
-  void filePort.saveFile({
-    defaultName: filename,
-    content,
-    mimeType,
-    filterName: ext ? ext.toUpperCase() : undefined,
-    extensions: ext ? [ext] : undefined
-  });
-}
-
-function downloadExportedDrawing(res: ExportedDrawing): void {
-  downloadBytes(res.content, res.mimeType, res.filename);
-}
-
-/** Diagnostics that mean a whole model is not in the drawing. */
 const OMITS_MODEL = new Set([
   'drawing-model-lost',
   'map-frame-no-georeference',
@@ -84,7 +58,6 @@ const OMITS_MODEL = new Set([
   'bad-drawing-chunk'
 ]);
 
-/** A drawing that lost lines must not read as a success. */
 function drawingStatus(diagnostics: readonly KernelDiagnostic[]): string {
   const warnings = diagnostics.filter((item) => item.severity !== 'info');
   if (warnings.length === 0) return t('sectionDxf.drawingOk');
@@ -95,119 +68,141 @@ function drawingStatus(diagnostics: readonly KernelDiagnostic[]): string {
   return incomplete ? t('sectionDxf.drawingWarningsIncomplete', { summary }) : summary;
 }
 
-export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
-  models,
-  kernel,
-  section,
-  onChangeSection,
-  isPickingFace = false,
-  onTogglePickFace,
-  spatialTrees = {},
-  pickingHeight = null,
-  onPickHeight,
-  pickedHeight = null
-}) => {
-  const [cutPreset, setCutPreset] = useState<CutPreset>('plan');
-  const [position, setPosition] = useState<number>(1.2); // 1.2m typical floor cut
-  const [depthStr, setDepthStr] = useState<string>(''); // Projection depth when depthMode is 'custom'
-  const [depthMode, setDepthMode] = useState<DepthMode>('auto');
-  const [bottomMode, setBottomMode] = useState<BottomMode>('storey');
-  const [bottomStr, setBottomStr] = useState<string>('');
-  const [includeHidden, setIncludeHidden] = useState<boolean>(true);
-  const [includeHatching, setIncludeHatching] = useState<boolean>(true);
-  const [includeSpaceLabels, setIncludeSpaceLabels] = useState<boolean>(false);
-  const [includeDimensions, setIncludeDimensions] = useState<boolean>(false);
-  const [pdfScale, setPdfScale] = useState<PdfScale>(100);
-  const [pdfPaper, setPdfPaper] = useState<PdfPaper>('A4');
-  const [isGenerating, setIsGenerating] = useState<boolean>(false);
-  const [statusMessage, setStatusMessage] = useState<string>('');
-  const [previewSvg, setPreviewSvg] = useState<string | null>(null);
-  const [currentDrawing, setCurrentDrawing] = useState<GeneratedDrawing | null>(null);
-  const [drawingModelIds, setDrawingModelIds] = useState<ModelId[]>([]);
-  const [drawingFirstModelFileName, setDrawingFirstModelFileName] = useState<string | null>(null);
+export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
+  const [cutPreset, setCutPreset] = createSignal<CutPreset>('plan');
+  const [position, setPosition] = createSignal<number>(1.2);
+  const [depthStr, setDepthStr] = createSignal<string>('');
+  const [depthMode, setDepthMode] = createSignal<DepthMode>('auto');
+  const [bottomMode, setBottomMode] = createSignal<BottomMode>('storey');
+  const [bottomStr, setBottomStr] = createSignal<string>('');
+  const [includeHidden, setIncludeHidden] = createSignal<boolean>(true);
+  const [includeHatching, setIncludeHatching] = createSignal<boolean>(true);
+  const [includeSpaceLabels, setIncludeSpaceLabels] = createSignal<boolean>(false);
+  const [includeDimensions, setIncludeDimensions] = createSignal<boolean>(false);
+  const [pdfScale, setPdfScale] = createSignal<PdfScale>(100);
+  const [pdfPaper, setPdfPaper] = createSignal<PdfPaper>('A4');
+  const [isGenerating, setIsGenerating] = createSignal<boolean>(false);
+  const [statusMessage, setStatusMessage] = createSignal<string>('');
+  const [previewSvg, setPreviewSvg] = createSignal<string | null>(null);
+  const [currentDrawing, setCurrentDrawing] = createSignal<GeneratedDrawing | null>(null);
+  const [drawingModelIds, setDrawingModelIds] = createSignal<ModelId[]>([]);
+  const [drawingFirstModelFileName, setDrawingFirstModelFileName] = createSignal<string | null>(null);
 
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  // Automatically switch preset to 'face' when the user picks a 3D face section
-  useEffect(() => {
-    if (section.mode === 'face' && section.face) {
-      setCutPreset('face');
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+    const drawing = currentDrawing();
+    if (drawing) {
+      void props.kernel.discardDrawing(drawing.drawingId);
     }
-  }, [section.mode, section.face]);
+  });
 
-  // Discard drawing on unmount or when drawing changes
-  useEffect(() => {
-    return () => {
-      if (currentDrawing) {
-        void kernel.discardDrawing(currentDrawing.drawingId);
+  const downloadBytes = (content: string | Uint8Array, mimeType: string, filename: string): void => {
+    const ext = filename.includes('.') ? filename.slice(filename.lastIndexOf('.') + 1).toLowerCase() : '';
+    void props.filePort.saveFile({
+      defaultName: filename,
+      content,
+      mimeType,
+      filterName: ext ? ext.toUpperCase() : undefined,
+      extensions: ext ? [ext] : undefined
+    });
+  };
+
+  const downloadExportedDrawing = (res: ExportedDrawing): void => {
+    downloadBytes(res.content, res.mimeType, res.filename);
+  };
+
+  // Automatically switch preset to 'face' only when section.mode or section.face actually changes
+  createEffect(
+    on([() => props.section.mode, () => props.section.face], ([mode, face]) => {
+      if (mode === 'face' && face) {
+        setCutPreset('face');
       }
-    };
-  }, [currentDrawing, kernel]);
+    })
+  );
 
   // When a model that a shown drawing came from is closed, clear preview, status, and discard drawing
-  useEffect(() => {
-    if (!currentDrawing || drawingModelIds.length === 0) return;
-    const currentModelIds = new Set(models.map((m) => m.id));
-    const anyClosed = drawingModelIds.some((id) => !currentModelIds.has(id));
-    if (anyClosed) {
-      void kernel.discardDrawing(currentDrawing.drawingId);
+  createEffect(() => {
+    const drawing = currentDrawing();
+    const ids = drawingModelIds();
+    if (!drawing || ids.length === 0) return;
+    const currentModelIds = new Set(props.models.map((m) => m.id));
+    if (ids.some((id) => !currentModelIds.has(id))) {
+      void props.kernel.discardDrawing(drawing.drawingId);
       setCurrentDrawing(null);
       setPreviewSvg(null);
       setStatusMessage('');
       setDrawingModelIds([]);
       setDrawingFirstModelFileName(null);
     }
-  }, [models, currentDrawing, drawingModelIds, kernel]);
+  });
 
-  const visibleTrees = models.filter((m) => m.visible).map((m) => spatialTrees[m.id]);
-  const trees = visibleTrees.length ? visibleTrees : models.map((m) => spatialTrees[m.id]);
-  // One entry per distinct storey, lowest first, for the storey lists.
-  const storeys = storeyLevels(trees)
-    .sort((a, b) => a.level - b.level)
-    .filter((storey, i, all) => i === 0 || storey.name !== all[i - 1].name || storey.level !== all[i - 1].level);
-  const bottom: PlanBottom =
-    bottomMode === 'none'
-      ? { kind: 'none' }
-      : bottomMode === 'height'
-        ? { kind: 'height', height: bottomStr.trim() === '' ? Number.NaN : parseFloat(bottomStr) }
-        : { kind: 'storey' };
-  const range = planRange(position, bottom, trees);
+  const trees = createMemo(() => {
+    const st = props.spatialTrees ?? {};
+    const visibleTrees = props.models.filter((m) => m.visible).map((m) => st[m.id]);
+    return visibleTrees.length ? visibleTrees : props.models.map((m) => st[m.id]);
+  });
+
+  const storeys = createMemo(() =>
+    storeyLevels(trees())
+      .sort((a, b) => a.level - b.level)
+      .filter((storey, i, all) => i === 0 || storey.name !== all[i - 1].name || storey.level !== all[i - 1].level)
+  );
+
+  const range = createMemo(() => {
+    const bm = bottomMode();
+    const bs = bottomStr();
+    const bottom: PlanBottom =
+      bm === 'none'
+        ? { kind: 'none' }
+        : bm === 'height'
+          ? { kind: 'height', height: bs.trim() === '' ? Number.NaN : parseFloat(bs) }
+          : { kind: 'storey' };
+    return planRange(position(), bottom, trees());
+  });
 
   // A height picked on the model fills the end it was picked for.
-  useEffect(() => {
-    if (!pickedHeight) return;
-    if (pickedHeight.target === 'top') {
-      setPosition(Number(pickedHeight.z.toFixed(3)));
-    } else {
-      setBottomMode('height');
-      setBottomStr(pickedHeight.z.toFixed(3));
-    }
-  }, [pickedHeight?.seq]);
+  createEffect(
+    on(
+      () => props.pickedHeight?.seq,
+      () => {
+        const picked = props.pickedHeight;
+        if (!picked) return;
+        if (picked.target === 'top') {
+          setPosition(Number(picked.z.toFixed(3)));
+        } else {
+          setBottomMode('height');
+          setBottomStr(picked.z.toFixed(3));
+        }
+      },
+      { defer: true }
+    )
+  );
 
-  /** The view range as a section box in 3D, across the models' plan extent. */
   const showRangeIn3d = () => {
-    const boxes = models.filter((m) => m.bounds).map((m) => m.bounds!);
-    if (boxes.length === 0 || range.error) return;
-    const low = { x: Math.min(...boxes.map((b) => b.min.x)), y: Math.min(...boxes.map((b) => b.min.y)), z: Math.min(...boxes.map((b) => b.min.z)) };
-    const high = { x: Math.max(...boxes.map((b) => b.max.x)), y: Math.max(...boxes.map((b) => b.max.y)) };
-    onChangeSection({
-      ...section,
+    const curRange = range();
+    const boxes = props.models.filter((m) => m.bounds).map((m) => m.bounds!);
+    if (boxes.length === 0 || curRange.error) return;
+    const low = {
+      x: Math.min(...boxes.map((b) => b.min.x)),
+      y: Math.min(...boxes.map((b) => b.min.y)),
+      z: Math.min(...boxes.map((b) => b.min.z))
+    };
+    const high = {
+      x: Math.max(...boxes.map((b) => b.max.x)),
+      y: Math.max(...boxes.map((b) => b.max.y))
+    };
+    props.onChangeSection({
+      ...props.section,
       mode: 'box',
-      boxMin: { x: low.x, y: low.y, z: range.bottom ?? low.z },
-      boxMax: { x: high.x, y: high.y, z: position }
+      boxMin: { x: low.x, y: low.y, z: curRange.bottom ?? low.z },
+      boxMax: { x: high.x, y: high.y, z: position() }
     });
   };
 
   const handleGenerate = async () => {
-    const visibleIds = models.filter((m) => m.visible).map((m) => m.id);
-    const modelIds = visibleIds.length > 0 ? visibleIds : models.map((m) => m.id);
+    const visibleIds = props.models.filter((m) => m.visible).map((m) => m.id);
+    const modelIds = visibleIds.length > 0 ? visibleIds : props.models.map((m) => m.id);
     if (modelIds.length === 0) {
       alert(t('sectionDxf.alertNoMeshes'));
       return;
@@ -219,20 +214,20 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
 
     let generated: GeneratedDrawing | null = null;
     try {
-      const parsedDepth = depthStr.trim() !== '' ? parseFloat(depthStr) : undefined;
-      const typed =
-        parsedDepth !== undefined && !Number.isNaN(parsedDepth) ? parsedDepth : undefined;
-      if (cutPreset === 'plan' && range.error) {
-        setStatusMessage(range.error);
+      const preset = cutPreset();
+      const curRange = range();
+      const parsedDepth = depthStr().trim() !== '' ? parseFloat(depthStr()) : undefined;
+      const typed = parsedDepth !== undefined && !Number.isNaN(parsedDepth) ? parsedDepth : undefined;
+      if (preset === 'plan' && curRange.error) {
+        setStatusMessage(curRange.error);
         setIsGenerating(false);
         return;
       }
-      // Plans take their view range; vertical cuts their depth field.
-      const depth = cutPreset === 'plan' ? range.depth : depthMode === 'custom' ? typed : undefined;
+      const depth = preset === 'plan' ? curRange.depth : depthMode() === 'custom' ? typed : undefined;
 
       let cut: DrawingCut;
-      if (cutPreset === 'face') {
-        const resolvedFace = faceCutPlane(section);
+      if (preset === 'face') {
+        const resolvedFace = faceCutPlane(props.section);
         if (!resolvedFace) {
           setStatusMessage(t('sectionDxf.statusPickFaceFirst'));
           setIsGenerating(false);
@@ -244,13 +239,13 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
           normal: resolvedFace.normal,
           ...(depth !== undefined ? { depth } : {})
         };
-      } else if (cutPreset === 'plan') {
-        cut = { kind: 'plan', elevation: position, ...(depth !== undefined ? { depth } : {}) };
+      } else if (preset === 'plan') {
+        cut = { kind: 'plan', elevation: position(), ...(depth !== undefined ? { depth } : {}) };
       } else {
         cut = {
           kind: 'section',
-          axis: cutPreset === 'section-x' ? 'x' : 'y',
-          position,
+          axis: preset === 'section-x' ? 'x' : 'y',
+          position: position(),
           look: 'positive',
           ...(depth !== undefined ? { depth } : {})
         };
@@ -260,33 +255,33 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
         cut,
         frame: { kind: 'project' },
         includeProjection: true,
-        includeHiddenLines: includeHidden,
-        includeHatching,
-        ...(cutPreset === 'plan' && includeSpaceLabels ? { includeSpaceLabels: true } : {}),
-        ...(cutPreset === 'plan' && includeDimensions ? { includeDimensions: true } : {})
+        includeHiddenLines: includeHidden(),
+        includeHatching: includeHatching(),
+        ...(preset === 'plan' && includeSpaceLabels() ? { includeSpaceLabels: true } : {}),
+        ...(preset === 'plan' && includeDimensions() ? { includeDimensions: true } : {})
       };
 
-      generated = await kernel.generateDrawing(modelIds, options, (stage, pct) => {
-        if (mountedRef.current) {
+      generated = await props.kernel.generateDrawing(modelIds, options, (stage, pct) => {
+        if (mounted) {
           setStatusMessage(t('sectionDxf.statusStageProgress', { stage, pct }));
         }
       });
 
-      if (!mountedRef.current) {
-        void kernel.discardDrawing(generated.drawingId);
+      if (!mounted) {
+        void props.kernel.discardDrawing(generated.drawingId);
         return;
       }
 
-      const svgRes = await kernel.exportDrawing(generated.drawingId, {
+      const svgRes = await props.kernel.exportDrawing(generated.drawingId, {
         format: 'svg',
         fileName: 'preview',
         units: 'm',
-        showHiddenLines: includeHidden,
-        showHatching: includeHatching
+        showHiddenLines: includeHidden(),
+        showHatching: includeHatching()
       });
 
-      if (!mountedRef.current) {
-        void kernel.discardDrawing(generated.drawingId);
+      if (!mounted) {
+        void props.kernel.discardDrawing(generated.drawingId);
         return;
       }
 
@@ -295,16 +290,16 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
           ? svgRes.content
           : new TextDecoder().decode(svgRes.content);
 
-      if (currentDrawing) {
-        void kernel.discardDrawing(currentDrawing.drawingId);
+      const prevDrawing = currentDrawing();
+      if (prevDrawing) {
+        void props.kernel.discardDrawing(prevDrawing.drawingId);
       }
 
-      // A model left out is not in this drawing, so closing it must not clear the drawing.
       const omitted = generated.diagnostics
         .filter((item) => OMITS_MODEL.has(item.code))
         .map((item) => item.modelId);
       const drawnIds = modelIds.filter((id) => !omitted.includes(id));
-      const firstModel = models.find((m) => m.id === drawnIds[0]);
+      const firstModel = props.models.find((m) => m.id === drawnIds[0]);
       setDrawingFirstModelFileName(firstModel ? firstModel.fileName : null);
       setDrawingModelIds(drawnIds);
       setCurrentDrawing(generated);
@@ -320,10 +315,10 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
         })
       );
     } catch (err) {
-      if (generated && !mountedRef.current) {
-        void kernel.discardDrawing(generated.drawingId);
+      if (generated && !mounted) {
+        void props.kernel.discardDrawing(generated.drawingId);
       }
-      if (mountedRef.current) {
+      if (mounted) {
         console.error(err);
         setStatusMessage(
           t('sectionDxf.statusError', {
@@ -332,30 +327,30 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
         );
       }
     } finally {
-      if (mountedRef.current) {
+      if (mounted) {
         setIsGenerating(false);
       }
     }
   };
 
   const handleExport = async (format: 'dxf' | 'svg') => {
-    if (!currentDrawing) {
+    const drawing = currentDrawing();
+    if (!drawing) {
       alert(t('sectionDxf.alertNoDrawing'));
       return;
     }
     try {
-      const baseName = drawingFirstModelFileName
-        ? drawingFirstModelFileName.replace(/\.ifc$/i, '')
-        : 'plano-ifc';
-      const fileName = `${baseName}-${cutPreset}`;
+      const firstName = drawingFirstModelFileName();
+      const baseName = firstName ? firstName.replace(/\.ifc$/i, '') : 'plano-ifc';
+      const fileName = `${baseName}-${cutPreset()}`;
 
-      const res = await kernel.exportDrawing(currentDrawing.drawingId, {
+      const res = await props.kernel.exportDrawing(drawing.drawingId, {
         format,
         fileName,
-        crsComment: currentDrawing.crsId,
+        crsComment: drawing.crsId,
         units: 'm',
-        showHiddenLines: includeHidden,
-        showHatching: includeHatching
+        showHiddenLines: includeHidden(),
+        showHatching: includeHatching()
       });
 
       downloadExportedDrawing(res);
@@ -365,32 +360,32 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
   };
 
   const handleExportPdf = async () => {
-    if (!currentDrawing) {
+    const drawing = currentDrawing();
+    if (!drawing) {
       alert(t('sectionDxf.alertNoDrawing'));
       return;
     }
     try {
-      const baseName = drawingFirstModelFileName
-        ? drawingFirstModelFileName.replace(/\.ifc$/i, '')
-        : 'plano-ifc';
-      const fileName = `${baseName}-${cutPreset}`;
+      const firstName = drawingFirstModelFileName();
+      const baseName = firstName ? firstName.replace(/\.ifc$/i, '') : 'plano-ifc';
+      const fileName = `${baseName}-${cutPreset()}`;
 
-      const res = await kernel.exportDrawing(currentDrawing.drawingId, {
+      const res = await props.kernel.exportDrawing(drawing.drawingId, {
         format: 'svg',
         fileName,
-        crsComment: currentDrawing.crsId,
+        crsComment: drawing.crsId,
         units: 'm',
-        showHiddenLines: includeHidden,
-        showHatching: includeHatching
+        showHiddenLines: includeHidden(),
+        showHatching: includeHatching()
       });
 
       const svgText =
         typeof res.content === 'string' ? res.content : new TextDecoder().decode(res.content);
       const pdfBytes = svgToPdf(svgText, {
-        scale: pdfScale,
-        paper: pdfPaper,
+        scale: pdfScale(),
+        paper: pdfPaper(),
         title: fileName,
-        footerLabel: t('sectionDxf.pdfFooter', { scale: pdfScale, paper: pdfPaper })
+        footerLabel: t('sectionDxf.pdfFooter', { scale: pdfScale(), paper: pdfPaper() })
       });
       downloadBytes(pdfBytes, 'application/pdf', `${fileName}.pdf`);
     } catch (err) {
@@ -398,29 +393,32 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
     }
   };
 
-  const resolvedFace = faceCutPlane(section);
-  const pdfScaleFits = previewSvg
-    ? new Map(PDF_SCALES.map((scale) => [scale, checkPdfScaleFit(previewSvg, scale, pdfPaper)]))
-    : null;
-  const currentPdfFit = pdfScaleFits?.get(pdfScale) ?? null;
+  const resolvedFace = createMemo(() => faceCutPlane(props.section));
+  const pdfScaleFits = createMemo(() => {
+    const svg = previewSvg();
+    return svg
+      ? new Map(PDF_SCALES.map((scale) => [scale, checkPdfScaleFit(svg, scale, pdfPaper())]))
+      : null;
+  });
+  const currentPdfFit = createMemo(() => pdfScaleFits()?.get(pdfScale()) ?? null);
 
   return (
-    <div style={{ fontSize: '13px' }}>
-      <div style={{ marginBottom: '8px' }}>
-        <label style={{ display: 'block', fontSize: '11px', color: '#94a3b8', marginBottom: '4px', fontWeight: 600 }}>
+    <div style={{ 'font-size': '13px' }}>
+      <div style={{ 'margin-bottom': '8px' }}>
+        <label style={{ display: 'block', 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '4px', 'font-weight': 600 }}>
           {t('sectionDxf.cutTypeLabel')}
         </label>
         <select
-          className="select dxf-cut-preset"
+          class="select dxf-cut-preset"
           style={{ width: '100%' }}
-          value={cutPreset}
+          value={cutPreset()}
           onChange={(e) => {
-            const next = e.target.value as CutPreset;
+            const next = e.currentTarget.value as CutPreset;
             setCutPreset(next);
-            if (next === 'face' && section.mode !== 'face') {
-              onChangeSection({ ...section, mode: 'face' });
-              if (!section.face) {
-                onTogglePickFace?.(true);
+            if (next === 'face' && props.section.mode !== 'face') {
+              props.onChangeSection({ ...props.section, mode: 'face' });
+              if (!props.section.face) {
+                props.onTogglePickFace?.(true);
               }
             }
           }}
@@ -432,489 +430,519 @@ export const SectionDxfPanel: React.FC<SectionDxfPanelProps> = ({
         </select>
       </div>
 
-      {cutPreset !== 'face' ? (
-        <div style={{ marginBottom: '8px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-            <label style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>
-              {cutPreset === 'plan' ? t('sectionDxf.cutElevationTopLabel') : t('sectionDxf.cutPositionLabel')}
+      <Show
+        when={cutPreset() !== 'face'}
+        fallback={
+          <div style={{ 'margin-bottom': '12px', display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                type="button"
+                class={`btn btn-secondary dxf-pick-face-btn ${props.isPickingFace ? 'active' : ''}`}
+                style={{ flex: 1, 'justify-content': 'center', padding: '7px 10px' }}
+                disabled={props.models.length === 0}
+                onClick={() => props.onTogglePickFace?.(!props.isPickingFace)}
+              >
+                <MousePointerClick size={14} />
+                <span>
+                  {props.isPickingFace
+                    ? t('sectionDxf.pickingFacePrompt')
+                    : props.section.face
+                      ? t('sectionDxf.pickAnotherFace3d')
+                      : t('sectionDxf.pickFace3d')}
+                </span>
+              </button>
+              <Show when={props.section.face}>
+                <button
+                  type="button"
+                  class={`btn btn-secondary dxf-face-flip ${props.section.flip ? 'active' : ''}`}
+                  aria-pressed={props.section.flip}
+                  onClick={() =>
+                    props.onChangeSection({
+                      ...props.section,
+                      mode: 'face',
+                      flip: !props.section.flip
+                    })
+                  }
+                  title={t('sectionDxf.flipFaceTitle')}
+                >
+                  <FlipVertical2 size={14} />
+                  <span>{t('sectionDxf.invertLabel')}</span>
+                </button>
+              </Show>
+            </div>
+
+            <Show
+              when={props.section.face && resolvedFace()}
+              fallback={
+                <div
+                  style={{
+                    padding: '6px 8px',
+                    background: 'rgba(15, 23, 42, 0.5)',
+                    'border-radius': '4px',
+                    'font-size': '11px',
+                    color: 'var(--text-muted)'
+                  }}
+                >
+                  {t('sectionDxf.faceHint')}
+                </div>
+              }
+            >
+              <>
+                <div
+                  class="dxf-face-summary tabular-nums"
+                  style={{
+                    padding: '6px 8px',
+                    background: 'rgba(15, 23, 42, 0.5)',
+                    'border-radius': '4px',
+                    'font-size': '11px',
+                    'font-family': 'var(--font-mono)',
+                    color: '#cbd5e1',
+                    'line-height': 1.4
+                  }}
+                >
+                  <div>
+                    {t('sectionDxf.faceOrigin', {
+                      x: formatFixed(resolvedFace()!.origin[0], 2),
+                      y: formatFixed(resolvedFace()!.origin[1], 2),
+                      z: formatFixed(resolvedFace()!.origin[2], 2)
+                    })}
+                  </div>
+                  <div>
+                    {t('sectionDxf.faceNormal', {
+                      x: formatFixed(resolvedFace()!.normal[0], 3),
+                      y: formatFixed(resolvedFace()!.normal[1], 3),
+                      z: formatFixed(resolvedFace()!.normal[2], 3)
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '4px' }}>
+                    <label style={{ 'font-size': '11px', color: 'var(--text-muted)', 'font-weight': 600 }}>
+                      {t('sectionDxf.faceOffsetLabel')}
+                    </label>
+                    <span class="tabular-nums" style={{ 'font-family': 'var(--font-mono)', color: 'var(--accent)' }}>
+                      {formatLength(props.section.face!.offset, 2)}
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.1"
+                    class="select dxf-face-offset"
+                    style={{ width: '100%' }}
+                    value={props.section.face!.offset}
+                    onInput={(e) => {
+                      const nextOffset = parseFloat(e.currentTarget.value);
+                      props.onChangeSection({
+                        ...props.section,
+                        mode: 'face',
+                        face: {
+                          ...props.section.face!,
+                          offset: Number.isFinite(nextOffset) ? nextOffset : 0
+                        }
+                      });
+                    }}
+                    onChange={(e) => {
+                      const nextOffset = parseFloat(e.currentTarget.value);
+                      props.onChangeSection({
+                        ...props.section,
+                        mode: 'face',
+                        face: {
+                          ...props.section.face!,
+                          offset: Number.isFinite(nextOffset) ? nextOffset : 0
+                        }
+                      });
+                    }}
+                  />
+                </div>
+              </>
+            </Show>
+          </div>
+        }
+      >
+        <div style={{ 'margin-bottom': '8px' }}>
+          <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '4px' }}>
+            <label style={{ 'font-size': '11px', color: 'var(--text-muted)', 'font-weight': 600 }}>
+              {cutPreset() === 'plan' ? t('sectionDxf.cutElevationTopLabel') : t('sectionDxf.cutPositionLabel')}
             </label>
-            <span style={{ fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>{formatLength(position, 2)}</span>
+            <span class="tabular-nums" style={{ 'font-family': 'var(--font-mono)', color: 'var(--accent)' }}>
+              {formatLength(position(), 2)}
+            </span>
           </div>
           <input
             type="number"
             step="0.1"
-            className="select"
+            class="select"
             style={{ width: '100%' }}
-            value={position}
-            onChange={(e) => setPosition(parseFloat(e.target.value) || 0)}
+            value={position()}
+            onInput={(e) => setPosition(parseFloat(e.currentTarget.value) || 0)}
+            onChange={(e) => setPosition(parseFloat(e.currentTarget.value) || 0)}
           />
-          {cutPreset === 'plan' && (
-            <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
+          <Show when={cutPreset() === 'plan'}>
+            <div style={{ display: 'flex', gap: '6px', 'margin-top': '6px' }}>
               <select
-                className="select dxf-top-storey"
+                class="select dxf-top-storey"
                 style={{ flex: 1 }}
                 value=""
-                disabled={storeys.length === 0}
+                disabled={storeys().length === 0}
                 onChange={(e) => {
-                  const storey = storeys[Number(e.target.value)];
+                  const storey = storeys()[Number(e.currentTarget.value)];
                   if (storey) setPosition(Number((storey.level + CUT_ABOVE_FLOOR).toFixed(3)));
                 }}
               >
-                <option value="">{storeys.length ? t('sectionDxf.cutAtStoreyPlaceholder') : t('sectionDxf.noStoreys')}</option>
-                {storeys.map((storey, i) => (
-                  <option key={`${storey.name}-${i}`} value={i}>
-                    {t('sectionDxf.storeyPlusOffset', {
-                      name: storey.name,
-                      offset: formatLength(CUT_ABOVE_FLOOR, 2)
-                    })}
-                  </option>
-                ))}
+                <option value="">{storeys().length ? t('sectionDxf.cutAtStoreyPlaceholder') : t('sectionDxf.noStoreys')}</option>
+                <For each={storeys()}>
+                  {(storey, i) => (
+                    <option value={i()}>
+                      {t('sectionDxf.storeyPlusOffset', {
+                        name: storey.name,
+                        offset: formatLength(CUT_ABOVE_FLOOR, 2)
+                      })}
+                    </option>
+                  )}
+                </For>
               </select>
               <button
                 type="button"
-                className={`btn btn-secondary dxf-pick-top ${pickingHeight === 'top' ? 'active' : ''}`}
+                class={`btn btn-secondary dxf-pick-top ${props.pickingHeight === 'top' ? 'active' : ''}`}
                 title={t('sectionDxf.pickTopTitle')}
-                disabled={models.length === 0}
-                onClick={() => onPickHeight?.(pickingHeight === 'top' ? null : 'top')}
+                disabled={props.models.length === 0}
+                onClick={() => props.onPickHeight?.(props.pickingHeight === 'top' ? null : 'top')}
               >
                 <MousePointerClick size={14} />
               </button>
             </div>
-          )}
+          </Show>
         </div>
-      ) : (
-        <div style={{ marginBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <button
-              type="button"
-              className={`btn btn-secondary dxf-pick-face-btn ${isPickingFace ? 'active' : ''}`}
-              style={{ flex: 1, justifyContent: 'center', padding: '7px 10px' }}
-              disabled={models.length === 0}
-              onClick={() => onTogglePickFace?.(!isPickingFace)}
-            >
-              <MousePointerClick size={14} />
-              <span>
-                {isPickingFace
-                  ? t('sectionDxf.pickingFacePrompt')
-                  : section.face
-                    ? t('sectionDxf.pickAnotherFace3d')
-                    : t('sectionDxf.pickFace3d')}
-              </span>
-            </button>
-            {section.face && (
-              <button
-                type="button"
-                className={`btn btn-secondary dxf-face-flip ${section.flip ? 'active' : ''}`}
-                aria-pressed={section.flip}
-                onClick={() =>
-                  onChangeSection({
-                    ...section,
-                    mode: 'face',
-                    flip: !section.flip
-                  })
-                }
-                title={t('sectionDxf.flipFaceTitle')}
-              >
-                <FlipVertical2 size={14} />
-                <span>{t('sectionDxf.invertLabel')}</span>
-              </button>
-            )}
-          </div>
+      </Show>
 
-          {section.face && resolvedFace ? (
-            <>
-              <div
-                className="dxf-face-summary"
-                style={{
-                  padding: '6px 8px',
-                  background: 'rgba(15, 23, 42, 0.5)',
-                  borderRadius: '4px',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-mono)',
-                  color: '#cbd5e1',
-                  lineHeight: 1.4
-                }}
-              >
-                <div>
-                  {t('sectionDxf.faceOrigin', {
-                    x: formatFixed(resolvedFace.origin[0], 2),
-                    y: formatFixed(resolvedFace.origin[1], 2),
-                    z: formatFixed(resolvedFace.origin[2], 2)
-                  })}
-                </div>
-                <div>
-                  {t('sectionDxf.faceNormal', {
-                    x: formatFixed(resolvedFace.normal[0], 3),
-                    y: formatFixed(resolvedFace.normal[1], 3),
-                    z: formatFixed(resolvedFace.normal[2], 3)
-                  })}
-                </div>
-              </div>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                  <label style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>
-                    {t('sectionDxf.faceOffsetLabel')}
-                  </label>
-                  <span style={{ fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>
-                    {formatLength(section.face.offset, 2)}
-                  </span>
-                </div>
-                <input
-                  type="number"
-                  step="0.1"
-                  className="select dxf-face-offset"
-                  style={{ width: '100%' }}
-                  value={section.face.offset}
-                  onChange={(e) => {
-                    const nextOffset = parseFloat(e.target.value);
-                    onChangeSection({
-                      ...section,
-                      mode: 'face',
-                      face: {
-                        ...section.face!,
-                        offset: Number.isFinite(nextOffset) ? nextOffset : 0
-                      }
-                    });
-                  }}
-                />
-              </div>
-            </>
-          ) : (
-            <div
-              style={{
-                padding: '6px 8px',
-                background: 'rgba(15, 23, 42, 0.5)',
-                borderRadius: '4px',
-                fontSize: '11px',
-                color: '#94a3b8'
-              }}
-            >
-              {t('sectionDxf.faceHint')}
-            </div>
-          )}
-        </div>
-      )}
-
-      {cutPreset === 'plan' && (
-        <div style={{ marginBottom: '8px' }}>
-          <label style={{ display: 'block', fontSize: '11px', color: '#94a3b8', marginBottom: '4px', fontWeight: 600 }}>
+      <Show when={cutPreset() === 'plan'}>
+        <div style={{ 'margin-bottom': '8px' }}>
+          <label style={{ display: 'block', 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '4px', 'font-weight': 600 }}>
             {t('sectionDxf.bottomLabel')}
           </label>
           <select
-            className="select dxf-bottom-mode"
+            class="select dxf-bottom-mode"
             style={{ width: '100%' }}
-            value={bottomMode}
-            onChange={(e) => setBottomMode(e.target.value as BottomMode)}
+            value={bottomMode()}
+            onChange={(e) => setBottomMode(e.currentTarget.value as BottomMode)}
           >
             <option value="storey">{t('sectionDxf.bottomStorey')}</option>
             <option value="height">{t('sectionDxf.bottomHeight')}</option>
             <option value="none">{t('sectionDxf.bottomNone')}</option>
           </select>
-          {bottomMode === 'height' && (
-            <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
+          <Show when={bottomMode() === 'height'}>
+            <div style={{ display: 'flex', gap: '6px', 'margin-top': '6px' }}>
               <input
                 type="number"
                 step="0.1"
                 placeholder={t('sectionDxf.bottomPlaceholder')}
-                className="select dxf-bottom"
-                style={{ flex: 1, minWidth: 0 }}
-                value={bottomStr}
-                onChange={(e) => setBottomStr(e.target.value)}
+                class="select dxf-bottom"
+                style={{ flex: 1, 'min-width': 0 }}
+                value={bottomStr()}
+                onInput={(e) => setBottomStr(e.currentTarget.value)}
+                onChange={(e) => setBottomStr(e.currentTarget.value)}
               />
               <select
-                className="select dxf-bottom-storey"
-                style={{ flex: 1, minWidth: 0 }}
+                class="select dxf-bottom-storey"
+                style={{ flex: 1, 'min-width': 0 }}
                 value=""
-                disabled={storeys.length === 0}
+                disabled={storeys().length === 0}
                 onChange={(e) => {
-                  const storey = storeys[Number(e.target.value)];
+                  const storey = storeys()[Number(e.currentTarget.value)];
                   if (storey) setBottomStr(storey.level.toFixed(3));
                 }}
               >
-                <option value="">{storeys.length ? t('sectionDxf.storeyPlaceholder') : t('sectionDxf.noStoreys')}</option>
-                {storeys.map((storey, i) => (
-                  <option key={`${storey.name}-${i}`} value={i}>
-                    {t('sectionDxf.storeyWithLevel', {
-                      name: storey.name,
-                      level: formatLength(storey.level, 2)
-                    })}
-                  </option>
-                ))}
+                <option value="">{storeys().length ? t('sectionDxf.storeyPlaceholder') : t('sectionDxf.noStoreys')}</option>
+                <For each={storeys()}>
+                  {(storey, i) => (
+                    <option value={i()}>
+                      {t('sectionDxf.storeyWithLevel', {
+                        name: storey.name,
+                        level: formatLength(storey.level, 2)
+                      })}
+                    </option>
+                  )}
+                </For>
               </select>
               <button
                 type="button"
-                className={`btn btn-secondary dxf-pick-bottom ${pickingHeight === 'bottom' ? 'active' : ''}`}
+                class={`btn btn-secondary dxf-pick-bottom ${props.pickingHeight === 'bottom' ? 'active' : ''}`}
                 title={t('sectionDxf.pickBottomTitle')}
-                disabled={models.length === 0}
-                onClick={() => onPickHeight?.(pickingHeight === 'bottom' ? null : 'bottom')}
+                disabled={props.models.length === 0}
+                onClick={() => props.onPickHeight?.(props.pickingHeight === 'bottom' ? null : 'bottom')}
               >
                 <MousePointerClick size={14} />
               </button>
             </div>
-          )}
-          <div className="dxf-range-summary" style={{ fontSize: '11px', color: range.error ? '#f87171' : '#94a3b8', marginTop: '6px' }}>
-            {range.error
-              ? range.error
-              : range.bottom === null
+          </Show>
+          <div class="dxf-range-summary" style={{ 'font-size': '11px', color: range().error ? '#f87171' : 'var(--text-muted)', 'margin-top': '6px' }}>
+            {range().error
+              ? range().error
+              : range().bottom === null
                 ? t('sectionDxf.rangeUnlimited')
                 : t('sectionDxf.rangeBand', {
-                    top: formatLength(position, 2),
-                    bottom: formatLength(range.bottom, 2),
-                    depth: formatLength(range.depth ?? 0, 2),
-                    suffix: range.storey
-                      ? t('sectionDxf.rangeStoreySuffix', { name: range.storey.name })
-                      : bottomMode === 'storey'
+                    top: formatLength(position(), 2),
+                    bottom: formatLength(range().bottom!, 2),
+                    depth: formatLength(range().depth ?? 0, 2),
+                    suffix: range().storey
+                      ? t('sectionDxf.rangeStoreySuffix', { name: range().storey!.name })
+                      : bottomMode() === 'storey'
                         ? t('sectionDxf.rangeNoStoreySuffix')
                         : ''
                   })}
           </div>
           <button
             type="button"
-            className="btn btn-secondary dxf-show-range"
-            style={{ width: '100%', justifyContent: 'center', marginTop: '6px', fontSize: '11px' }}
-            disabled={!!range.error || !models.some((m) => m.bounds)}
+            class="btn btn-secondary dxf-show-range"
+            style={{ width: '100%', 'justify-content': 'center', 'margin-top': '6px', 'font-size': '11px' }}
+            disabled={!!range().error || !props.models.some((m) => m.bounds)}
             onClick={showRangeIn3d}
           >
             {t('sectionDxf.showRange3d')}
           </button>
         </div>
-      )}
+      </Show>
 
-      {cutPreset !== 'plan' && (
-      <div style={{ marginBottom: '12px' }}>
-        <label style={{ display: 'block', fontSize: '11px', color: '#94a3b8', marginBottom: '4px', fontWeight: 600 }}>
-          {t('sectionDxf.depthLabel')}
-        </label>
-        <select
-          className="select dxf-depth-mode"
-          style={{ width: '100%', marginBottom: depthMode === 'custom' ? '6px' : 0 }}
-          value={depthMode}
-          onChange={(e) => setDepthMode(e.target.value as DepthMode)}
-        >
-          <option value="auto">{t('sectionDxf.depthAuto')}</option>
-          <option value="none">{t('sectionDxf.depthNone')}</option>
-          <option value="custom">{t('sectionDxf.depthCustom')}</option>
-        </select>
-        {depthMode === 'custom' && (
-          <input
-            type="number"
-            step="0.1"
-            min="0"
-            placeholder={t('sectionDxf.depthPlaceholder')}
-            className="select dxf-depth"
-            style={{ width: '100%' }}
-            value={depthStr}
-            onChange={(e) => setDepthStr(e.target.value)}
-          />
-        )}
-      </div>
-      )}
+      <Show when={cutPreset() !== 'plan'}>
+        <div style={{ 'margin-bottom': '12px' }}>
+          <label style={{ display: 'block', 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '4px', 'font-weight': 600 }}>
+            {t('sectionDxf.depthLabel')}
+          </label>
+          <select
+            class="select dxf-depth-mode"
+            style={{ width: '100%', 'margin-bottom': depthMode() === 'custom' ? '6px' : 0 }}
+            value={depthMode()}
+            onChange={(e) => setDepthMode(e.currentTarget.value as DepthMode)}
+          >
+            <option value="auto">{t('sectionDxf.depthAuto')}</option>
+            <option value="none">{t('sectionDxf.depthNone')}</option>
+            <option value="custom">{t('sectionDxf.depthCustom')}</option>
+          </select>
+          <Show when={depthMode() === 'custom'}>
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              placeholder={t('sectionDxf.depthPlaceholder')}
+              class="select dxf-depth"
+              style={{ width: '100%' }}
+              value={depthStr()}
+              onInput={(e) => setDepthStr(e.currentTarget.value)}
+              onChange={(e) => setDepthStr(e.currentTarget.value)}
+            />
+          </Show>
+        </div>
+      </Show>
 
-      <div style={{ marginBottom: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', color: '#cbd5e1' }}>
+      <div style={{ 'margin-bottom': '8px', display: 'flex', 'flex-direction': 'column', gap: '5px' }}>
+        <label style={{ display: 'flex', 'align-items': 'center', gap: '8px', cursor: 'pointer', color: '#cbd5e1' }}>
           <input
             type="checkbox"
-            checked={includeHidden}
-            onChange={(e) => setIncludeHidden(e.target.checked)}
+            checked={includeHidden()}
+            onChange={(e) => setIncludeHidden(e.currentTarget.checked)}
           />
           <span>{t('sectionDxf.includeHidden')}</span>
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', color: '#cbd5e1' }}>
+        <label style={{ display: 'flex', 'align-items': 'center', gap: '8px', cursor: 'pointer', color: '#cbd5e1' }}>
           <input
             type="checkbox"
-            checked={includeHatching}
-            onChange={(e) => setIncludeHatching(e.target.checked)}
+            checked={includeHatching()}
+            onChange={(e) => setIncludeHatching(e.currentTarget.checked)}
           />
           <span>{t('sectionDxf.includeHatching')}</span>
         </label>
-        {cutPreset === 'plan' && (
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <Show when={cutPreset() === 'plan'}>
+          <div style={{ display: 'flex', gap: '10px', 'flex-wrap': 'wrap' }}>
             <label
               title={t('sectionDxf.includeSpaceLabelsTitle')}
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#cbd5e1' }}
+              style={{ display: 'flex', 'align-items': 'center', gap: '6px', cursor: 'pointer', color: '#cbd5e1' }}
             >
               <input
                 type="checkbox"
-                className="dxf-space-labels"
-                checked={includeSpaceLabels}
-                onChange={(e) => setIncludeSpaceLabels(e.target.checked)}
+                class="dxf-space-labels"
+                checked={includeSpaceLabels()}
+                onChange={(e) => setIncludeSpaceLabels(e.currentTarget.checked)}
               />
               <span>{t('sectionDxf.includeSpaceLabels')}</span>
             </label>
             <label
               title={t('sectionDxf.includeDimensionsTitle')}
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#cbd5e1' }}
+              style={{ display: 'flex', 'align-items': 'center', gap: '6px', cursor: 'pointer', color: '#cbd5e1' }}
             >
               <input
                 type="checkbox"
-                className="dxf-dimensions"
-                checked={includeDimensions}
-                onChange={(e) => setIncludeDimensions(e.target.checked)}
+                class="dxf-dimensions"
+                checked={includeDimensions()}
+                onChange={(e) => setIncludeDimensions(e.currentTarget.checked)}
               />
               <span>{t('sectionDxf.includeDimensions')}</span>
             </label>
           </div>
-        )}
+        </Show>
       </div>
 
       <button
-        className="btn btn-primary dxf-generate-btn"
-        style={{ width: '100%', justifyContent: 'center', padding: '7px 8px' }}
-        disabled={isGenerating || models.length === 0 || (cutPreset === 'face' && !resolvedFace)}
+        class="btn btn-primary dxf-generate-btn"
+        style={{ width: '100%', 'justify-content': 'center', padding: '7px 8px' }}
+        disabled={isGenerating() || props.models.length === 0 || (cutPreset() === 'face' && !resolvedFace())}
         onClick={() => void handleGenerate()}
       >
-        {isGenerating ? <RefreshCw size={15} className="spin" /> : <Scissors size={15} />}
-        <span>{isGenerating ? t('sectionDxf.generating') : t('sectionDxf.generate')}</span>
+        <Show when={isGenerating()} fallback={<Scissors size={15} />}>
+          <RefreshCw size={15} class="spin" />
+        </Show>
+        <span>{isGenerating() ? t('sectionDxf.generating') : t('sectionDxf.generate')}</span>
       </button>
 
-      {statusMessage && (
+      <Show when={statusMessage()}>
         <div
           style={{
-            marginTop: '6px',
+            'margin-top': '6px',
             padding: '6px 8px',
             background: 'rgba(15, 23, 42, 0.5)',
-            borderRadius: '4px',
-            fontSize: '11px',
-            color: '#94a3b8',
+            'border-radius': '4px',
+            'font-size': '11px',
+            color: 'var(--text-muted)',
             display: 'flex',
-            alignItems: 'center',
+            'align-items': 'center',
             gap: '6px'
           }}
         >
           <CheckCircle size={13} color="#38bdf8" />
-          <span>{statusMessage}</span>
+          <span>{statusMessage()}</span>
         </div>
-      )}
+      </Show>
 
-      {/* SVG Preview container */}
-      {previewSvg && (
-        <div style={{ marginTop: '8px' }}>
-          <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '6px', fontWeight: 600 }}>
-            {t('sectionDxf.previewHeading')}
-          </div>
-          <div
-            className="drawing-preview"
-            style={{
-              width: '100%',
-              height: '180px',
-              backgroundColor: '#ffffff',
-              border: '1px solid #334155',
-              borderRadius: '6px',
-              overflow: 'hidden',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '6px'
-            }}
-            dangerouslySetInnerHTML={{ __html: widenForPreview(previewSvg) }}
-          />
-
-          <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
-            <button
-              className="btn btn-secondary"
-              style={{ flex: 1, justifyContent: 'center' }}
-              onClick={() => void handleExport('dxf')}
-            >
-              <Download size={14} />
-              <span>{t('sectionDxf.exportDxf')}</span>
-            </button>
-            <button
-              className="btn btn-secondary"
-              style={{ flex: 1, justifyContent: 'center' }}
-              onClick={() => void handleExport('svg')}
-            >
-              <FileCode size={14} />
-              <span>{t('sectionDxf.exportSvg')}</span>
-            </button>
-          </div>
-
-          <div
-            style={{
-              marginTop: '10px',
-              padding: '8px',
-              background: 'rgba(15, 23, 42, 0.45)',
-              borderRadius: '6px',
-              border: '1px solid #334155'
-            }}
-          >
-            <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '6px', fontWeight: 600 }}>
-              {t('sectionDxf.pdfHeading')}
+      <Show when={previewSvg()}>
+        {(svg) => (
+          <div style={{ 'margin-top': '8px' }}>
+            <div style={{ 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '6px', 'font-weight': 600 }}>
+              {t('sectionDxf.previewHeading')}
             </div>
-            <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
-              <select
-                className="select dxf-pdf-scale"
-                aria-label={t('sectionDxf.pdfScaleLabel')}
-                style={{ flex: 1 }}
-                value={pdfScale}
-                onChange={(e) => setPdfScale(Number(e.target.value) as PdfScale)}
+            <div
+              class="drawing-preview"
+              style={{
+                width: '100%',
+                height: '180px',
+                'background-color': '#ffffff',
+                border: '1px solid var(--border-default)',
+                'border-radius': '6px',
+                overflow: 'hidden',
+                display: 'flex',
+                'align-items': 'center',
+                'justify-content': 'center',
+                padding: '6px'
+              }}
+              innerHTML={widenForPreview(svg())}
+            />
+
+            <div style={{ display: 'flex', gap: '8px', 'margin-top': '10px' }}>
+              <button
+                class="btn btn-secondary"
+                style={{ flex: 1, 'justify-content': 'center' }}
+                onClick={() => void handleExport('dxf')}
               >
-                {PDF_SCALES.map((scale) => {
-                  const fits = pdfScaleFits?.get(scale)?.fits ?? true;
-                  return (
-                    <option key={scale} value={scale}>
-                      {fits
-                        ? t('sectionDxf.pdfScaleOption', { scale })
-                        : t('sectionDxf.pdfScaleOptionNoFit', { scale })}
-                    </option>
-                  );
-                })}
-              </select>
-              <select
-                className="select dxf-pdf-paper"
-                aria-label={t('sectionDxf.pdfPaperLabel')}
-                style={{ flex: 1 }}
-                value={pdfPaper}
-                onChange={(e) => setPdfPaper(e.target.value as PdfPaper)}
+                <Download size={14} />
+                <span>{t('sectionDxf.exportDxf')}</span>
+              </button>
+              <button
+                class="btn btn-secondary"
+                style={{ flex: 1, 'justify-content': 'center' }}
+                onClick={() => void handleExport('svg')}
               >
-                {PDF_PAPERS.map((paper) => (
-                  <option key={paper} value={paper}>
-                    {t('sectionDxf.pdfPaperOption', { paper })}
-                  </option>
-                ))}
-              </select>
+                <FileCode size={14} />
+                <span>{t('sectionDxf.exportSvg')}</span>
+              </button>
             </div>
-            {currentPdfFit && !currentPdfFit.fits && (
-              <div
-                className="dxf-pdf-overflow-warning"
-                style={{
-                  marginBottom: '8px',
-                  padding: '6px 8px',
-                  background: 'rgba(245, 158, 11, 0.14)',
-                  border: '1px solid rgba(245, 158, 11, 0.45)',
-                  borderRadius: '4px',
-                  fontSize: '11px',
-                  color: '#fcd34d',
-                  lineHeight: 1.35
-                }}
-              >
-                {t('sectionDxf.pdfOverflowWarning', {
-                  scale: pdfScale,
-                  paper: pdfPaper,
-                  drawW: Math.round(currentPdfFit.drawingWidthMm),
-                  drawH: Math.round(currentPdfFit.drawingHeightMm),
-                  frameW: Math.round(currentPdfFit.printableWidthMm),
-                  frameH: Math.round(currentPdfFit.printableHeightMm),
-                  hint:
-                    pdfPaper === 'A4'
-                      ? t('sectionDxf.pdfOverflowSuggestPaper')
-                      : pdfScale !== 200
-                        ? t('sectionDxf.pdfOverflowSuggestScale')
-                        : ''
-                })}
+
+            <div
+              style={{
+                'margin-top': '10px',
+                padding: '8px',
+                background: 'rgba(15, 23, 42, 0.45)',
+                'border-radius': '6px',
+                border: '1px solid var(--border-default)'
+              }}
+            >
+              <div style={{ 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '6px', 'font-weight': 600 }}>
+                {t('sectionDxf.pdfHeading')}
               </div>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary dxf-export-pdf-btn"
-              style={{ width: '100%', justifyContent: 'center' }}
-              onClick={() => void handleExportPdf()}
-            >
-              <FileText size={14} />
-              <span>{t('sectionDxf.exportPdf')}</span>
-            </button>
+              <div style={{ display: 'flex', gap: '6px', 'margin-bottom': '8px' }}>
+                <select
+                  class="select dxf-pdf-scale"
+                  aria-label={t('sectionDxf.pdfScaleLabel')}
+                  style={{ flex: 1 }}
+                  value={pdfScale()}
+                  onChange={(e) => setPdfScale(Number(e.currentTarget.value) as PdfScale)}
+                >
+                  <For each={PDF_SCALES}>
+                    {(scale) => (
+                      <option value={scale}>
+                        {(pdfScaleFits()?.get(scale)?.fits ?? true)
+                          ? t('sectionDxf.pdfScaleOption', { scale })
+                          : t('sectionDxf.pdfScaleOptionNoFit', { scale })}
+                      </option>
+                    )}
+                  </For>
+                </select>
+                <select
+                  class="select dxf-pdf-paper"
+                  aria-label={t('sectionDxf.pdfPaperLabel')}
+                  style={{ flex: 1 }}
+                  value={pdfPaper()}
+                  onChange={(e) => setPdfPaper(e.currentTarget.value as PdfPaper)}
+                >
+                  <For each={PDF_PAPERS}>
+                    {(paper) => (
+                      <option value={paper}>
+                        {t('sectionDxf.pdfPaperOption', { paper })}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              </div>
+              <Show when={currentPdfFit() && !currentPdfFit()!.fits}>
+                <div
+                  class="dxf-pdf-overflow-warning"
+                  style={{
+                    'margin-bottom': '8px',
+                    padding: '6px 8px',
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    'border-radius': '4px',
+                    'font-size': '11px',
+                    color: '#fcd34d',
+                    'line-height': 1.35
+                  }}
+                >
+                  {t('sectionDxf.pdfOverflowWarning', {
+                    scale: pdfScale(),
+                    paper: pdfPaper(),
+                    drawW: Math.round(currentPdfFit()!.drawingWidthMm),
+                    drawH: Math.round(currentPdfFit()!.drawingHeightMm),
+                    frameW: Math.round(currentPdfFit()!.printableWidthMm),
+                    frameH: Math.round(currentPdfFit()!.printableHeightMm),
+                    hint:
+                      pdfPaper() === 'A4'
+                        ? t('sectionDxf.pdfOverflowSuggestPaper')
+                        : pdfScale() !== 200
+                          ? t('sectionDxf.pdfOverflowSuggestScale')
+                          : ''
+                  })}
+                </div>
+              </Show>
+              <button
+                type="button"
+                class="btn btn-secondary dxf-export-pdf-btn"
+                style={{ width: '100%', 'justify-content': 'center' }}
+                onClick={() => void handleExportPdf()}
+              >
+                <FileText size={14} />
+                <span>{t('sectionDxf.exportPdf')}</span>
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Show>
     </div>
   );
 };

@@ -244,8 +244,12 @@ test('Wave 2 tokens.css defines required layout & surface tokens and index.css i
   }
 });
 
-test('Hexagonal cleanup: Header.tsx and BcfPanel.tsx receive filePort via props, not infrastructure/composition', () => {
-  for (const rel of ['src/ui/components/Header.tsx', 'src/ui/components/BcfPanel.tsx']) {
+test('Hexagonal cleanup: Header.tsx, BcfPanel.tsx, and SectionDxfPanel.tsx receive filePort via props', () => {
+  for (const rel of [
+    'src/ui/components/Header.tsx',
+    'src/ui/components/BcfPanel.tsx',
+    'src/ui/components/SectionDxfPanel.tsx'
+  ]) {
     const src = readFileSync(path.join(REPO, rel), 'utf8');
     assert.doesNotMatch(
       src,
@@ -253,6 +257,21 @@ test('Hexagonal cleanup: Header.tsx and BcfPanel.tsx receive filePort via props,
       `${rel} must not import infrastructure/composition directly`
     );
   }
+});
+
+test('Wave 2 SolidJS migration: React removed, SolidJS configured, and BottomDock/WorkspaceShell CSS Modules present', () => {
+  const pkg = JSON.parse(readFileSync(path.join(REPO, 'package.json'), 'utf8'));
+  const allDeps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+  for (const removed of ['react', 'react-dom', '@types/react', '@types/react-dom', '@vitejs/plugin-react', 'lucide-react']) {
+    assert.equal(removed in allDeps, false, `${removed} should be removed after SolidJS migration`);
+  }
+  assert.ok('solid-js' in allDeps, 'solid-js must be installed');
+  assert.ok('vite-plugin-solid' in allDeps, 'vite-plugin-solid must be installed');
+  assert.ok('lucide-solid' in allDeps, 'lucide-solid must be installed');
+  assert.ok(existsSync(path.join(REPO, 'src/ui/components/BottomDock.tsx')));
+  assert.ok(existsSync(path.join(REPO, 'src/ui/components/BottomDock.module.css')));
+  assert.ok(existsSync(path.join(REPO, 'src/ui/styles/WorkspaceShell.module.css')));
+  assert.ok(existsSync(path.join(REPO, 'src/ui/components/icons.ts')));
 });
 
 console.log(`ALL ${passed} U0 store & design-token tests passed.`);

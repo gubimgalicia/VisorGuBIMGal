@@ -1,0 +1,132 @@
+.dockWrapper {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-dock);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  max-width: calc(100% - 24px);
+}
+
+.popover {
+  pointer-events: auto;
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(360px, 50vh);
+  overflow-y: auto;
+  background: var(--surface-popover);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.popoverHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.popoverBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Flatten inner legacy floating bar chrome when rendered inside the single dock popover */
+.popoverBody :global(.display-bar),
+.popoverBody :global(.section-bar),
+.popoverBody :global(.measure-bar),
+.popoverBody :global(.saved-views-bar),
+.popoverBody :global(.color-by-bar) {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  padding: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.dockBar {
+  pointer-events: auto;
+  height: var(--dock-height);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--surface-popover);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-popover);
+}
+
+.dockBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.dockBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.dockBtnActive {
+  background: var(--surface-active);
+  color: var(--accent);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.dockSeparator {
+  width: 1px;
+  height: 20px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}
+
+.indicatorDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.badgeCount {
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: var(--font-numeric);
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+}

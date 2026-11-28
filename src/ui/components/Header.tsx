@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createSignal, Show, type Component } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import {
   Upload,
   Layers,
@@ -9,8 +9,10 @@ import {
   RefreshCw,
   Compass,
   Info,
-  X
-} from 'lucide-react';
+  X,
+  PanelRightOpen,
+  PanelRightClose
+} from './icons';
 import type { FilePort, OpenedFileSource } from '../../domain/files/FilePort';
 import type { ViewPreset } from '../../domain/kernel/RendererPort';
 import noticeText from '../../../NOTICE.md?raw';
@@ -29,43 +31,36 @@ interface HeaderProps {
   isWorking: boolean;
   activeBackend?: 'webgpu' | 'webgl2' | null;
   isWebGpuAvailable?: boolean;
+  modelCount?: number;
+  rightDrawerOpen?: boolean;
+  onToggleRightDrawer?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({
-  filePort,
-  onOpenFile,
-  onOpenFiles,
-  onLoadSample,
-  onSetPreset,
-  onFitView,
-  isGisExpanded,
-  onToggleGis,
-  isWorking,
-  activeBackend,
-  isWebGpuAvailable
-}) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [showAbout, setShowAbout] = useState(false);
-  const backend =
-    activeBackend !== undefined
-      ? activeBackend
-      : (isWebGpuAvailable ?? (typeof navigator !== 'undefined' && 'gpu' in navigator))
-      ? 'webgpu'
-      : null;
+export const Header: Component<HeaderProps> = (props) => {
+  let fileInputRef: HTMLInputElement | undefined;
+  const [showAbout, setShowAbout] = createSignal(false);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
+  const backend = () =>
+    props.activeBackend !== undefined
+      ? props.activeBackend
+      : (props.isWebGpuAvailable ?? (typeof navigator !== 'undefined' && 'gpu' in navigator))
+        ? 'webgpu'
+        : null;
+
+  const handleFileChange = (e: Event & { currentTarget: HTMLInputElement }) => {
+    const files = Array.from(e.currentTarget.files ?? []);
     if (files.length > 0) {
-      if (onOpenFiles) {
-        onOpenFiles(files);
+      if (props.onOpenFiles) {
+        props.onOpenFiles(files);
       } else {
-        onOpenFile(files[0]);
+        props.onOpenFile(files[0]);
       }
-      e.target.value = '';
+      e.currentTarget.value = '';
     }
   };
 
   const handleOpenClick = async () => {
+    const { filePort, onOpenFiles, onOpenFile } = props;
     if (filePort.usesNativePicker) {
       const picked = await filePort.pickIfcFiles();
       if (picked.length === 0) return;
@@ -76,78 +71,47 @@ export const Header: React.FC<HeaderProps> = ({
       }
       return;
     }
-    fileInputRef.current?.click();
+    fileInputRef?.click();
   };
 
   return (
-    <header className="app-header" data-testid="top-bar">
-      <div className="brand">
-        <div className="brand-icon">
-          <Layers size={18} />
+    <header class="app-header" data-testid="top-bar">
+      <div class="brand">
+        <div class="brand-icon">
+          <Layers size={15} />
         </div>
-        <div>
-          <span className="brand-title">VisorGuBIMGal</span>
-        </div>
+        <span class="brand-title">VisorGuBIMGal</span>
+        <Show when={(props.modelCount ?? 0) > 0}>
+          <span class="brand-badge tabular-nums">{props.modelCount}</span>
+        </Show>
       </div>
 
-      <div className="header-actions">
-        {/* WebGPU / WebGL2 Status Indicator */}
-        <span
-          className={`status-badge ${backend ? 'ready' : 'error'}`}
-          title={
-            backend === 'webgpu'
-              ? t('header.backendTitleWebGpu')
-              : backend === 'webgl2'
-              ? t('header.backendTitleWebGl2')
-              : t('header.backendTitleNone')
-          }
+      <div class="header-actions">
+        {/* Upload Button (Primary action first in CAD topbar) */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".ifc"
+          multiple
+          style={{ display: 'none' }}
+          onChange={handleFileChange}
+        />
+        <button
+          class="btn btn-primary btn-sm"
+          disabled={props.isWorking}
+          onClick={() => void handleOpenClick()}
         >
-          {backend === 'webgpu'
-            ? t('header.backendBadgeWebGpu')
-            : backend === 'webgl2'
-            ? t('header.backendBadgeWebGl2')
-            : t('header.backendBadgeNone')}
-        </span>
-
-        {/* View presets */}
-        <div style={{ display: 'flex', gap: '2px', background: '#1e293b', padding: '2px', borderRadius: '6px' }}>
-          <button
-            className="btn btn-ghost btn-icon"
-            onClick={() => onSetPreset('iso')}
-            title={t('header.presetIsoTitle')}
-          >
-            <Box size={16} />
-          </button>
-          <button
-            className="btn btn-ghost btn-icon"
-            onClick={() => onSetPreset('top')}
-            title={t('header.presetTopTitle')}
-          >
-            <Compass size={16} />
-          </button>
-          <button
-            className="btn btn-ghost btn-icon"
-            onClick={() => onSetPreset('front')}
-            title={t('header.presetFrontTitle')}
-          >
-            <Eye size={16} />
-          </button>
-          <button
-            className="btn btn-ghost btn-icon"
-            onClick={onFitView}
-            title={t('header.fitAllTitle')}
-          >
-            <RefreshCw size={15} />
-          </button>
-        </div>
+          <Upload size={14} />
+          <span>{props.isWorking ? t('header.loadingEllipsis') : t('header.openIfc')}</span>
+        </button>
 
         {/* Sample models */}
-        <div style={{ display: 'flex', gap: '4px' }}>
+        <div class="header-group">
           <button
-            className="btn btn-secondary"
-            disabled={isWorking}
+            class="btn btn-ghost btn-sm"
+            disabled={props.isWorking}
             onClick={() =>
-              onLoadSample(
+              props.onLoadSample(
                 `${import.meta.env.BASE_URL}samples/SimpleWall.ifc`,
                 t('header.sampleSimpleWallName')
               )
@@ -157,10 +121,10 @@ export const Header: React.FC<HeaderProps> = ({
             <span>SimpleWall</span>
           </button>
           <button
-            className="btn btn-secondary"
-            disabled={isWorking}
+            class="btn btn-ghost btn-sm"
+            disabled={props.isWorking}
             onClick={() =>
-              onLoadSample(
+              props.onLoadSample(
                 `${import.meta.env.BASE_URL}samples/ManySimpleWalls.ifc`,
                 t('header.sampleManyWallsName')
               )
@@ -171,141 +135,190 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Upload Button */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".ifc"
-          multiple
-          style={{ display: 'none' }}
-          onChange={handleFileChange}
-        />
-        <button
-          className="btn btn-primary"
-          disabled={isWorking}
-          onClick={() => void handleOpenClick()}
-        >
-          <Upload size={15} />
-          <span>{isWorking ? t('header.loadingEllipsis') : t('header.openIfc')}</span>
-        </button>
+        {/* View presets */}
+        <div class="header-group">
+          <button
+            class="btn btn-ghost btn-icon"
+            onClick={() => props.onSetPreset('iso')}
+            title={t('header.presetIsoTitle')}
+          >
+            <Box size={15} />
+          </button>
+          <button
+            class="btn btn-ghost btn-icon"
+            onClick={() => props.onSetPreset('top')}
+            title={t('header.presetTopTitle')}
+          >
+            <Compass size={15} />
+          </button>
+          <button
+            class="btn btn-ghost btn-icon"
+            onClick={() => props.onSetPreset('front')}
+            title={t('header.presetFrontTitle')}
+          >
+            <Eye size={15} />
+          </button>
+          <button
+            class="btn btn-ghost btn-icon"
+            onClick={() => props.onFitView()}
+            title={t('header.fitAllTitle')}
+          >
+            <RefreshCw size={14} />
+          </button>
+        </div>
 
         {/* GIS Toggle */}
         <button
-          className={`btn ${isGisExpanded ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={onToggleGis}
+          class={`btn btn-sm ${props.isGisExpanded ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => props.onToggleGis()}
           title={t('header.gisTitle')}
         >
-          <MapPin size={15} />
+          <MapPin size={14} />
           <span>{t('header.gisLabel')}</span>
         </button>
 
+        {/* WebGPU / WebGL2 Status Indicator */}
+        <span
+          class={`status-badge ${backend() ? 'ready' : 'error'}`}
+          title={
+            backend() === 'webgpu'
+              ? t('header.backendTitleWebGpu')
+              : backend() === 'webgl2'
+                ? t('header.backendTitleWebGl2')
+                : t('header.backendTitleNone')
+          }
+        >
+          {backend() === 'webgpu'
+            ? t('header.backendBadgeWebGpu')
+            : backend() === 'webgl2'
+              ? t('header.backendBadgeWebGl2')
+              : t('header.backendBadgeNone')}
+        </span>
+
         {/* Acerca de Button */}
         <button
-          className="btn btn-secondary"
+          class="btn btn-ghost btn-sm"
           onClick={() => setShowAbout(true)}
           title={t('header.aboutTitle')}
         >
-          <Info size={15} />
+          <Info size={14} />
           <span>{t('header.aboutLabel')}</span>
         </button>
+
+        {/* Right inspector collapse toggle */}
+        <Show when={props.onToggleRightDrawer}>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            data-testid="toggle-right-drawer"
+            aria-pressed={props.rightDrawerOpen ?? true}
+            onClick={() => props.onToggleRightDrawer?.()}
+            title={t('app.tabs.properties')}
+          >
+            <Show when={props.rightDrawerOpen} fallback={<PanelRightOpen size={15} />}>
+              <PanelRightClose size={15} />
+            </Show>
+          </button>
+        </Show>
       </div>
 
       {/* Acerca de modal panel */}
-      {showAbout && createPortal(
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '20px'
-          }}
-          onClick={() => setShowAbout(false)}
-        >
+      <Show when={showAbout()}>
+        <Portal>
           <div
+            role="dialog"
+            aria-modal="true"
             style={{
-              backgroundColor: '#0f172a',
-              border: '1px solid #334155',
-              borderRadius: '8px',
-              maxWidth: '680px',
-              width: '100%',
-              maxHeight: '80vh',
+              position: 'fixed',
+              inset: 0,
+              'background-color': 'rgba(0, 0, 0, 0.7)',
+              'backdrop-filter': 'blur(4px)',
               display: 'flex',
-              flexDirection: 'column',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-              overflow: 'hidden'
+              'align-items': 'center',
+              'justify-content': 'center',
+              'z-index': 9999,
+              padding: '20px'
             }}
-            onClick={(e) => e.stopPropagation()}
+            onClick={() => setShowAbout(false)}
           >
             <div
               style={{
+                'background-color': 'var(--surface-base)',
+                border: '1px solid var(--border-default)',
+                'border-radius': '8px',
+                'max-width': '680px',
+                width: '100%',
+                'max-height': '80vh',
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '12px 16px',
-                borderBottom: '1px solid #1e293b',
-                backgroundColor: '#1e293b'
+                'flex-direction': 'column',
+                'box-shadow': 'var(--shadow-modal)',
+                overflow: 'hidden'
               }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '14px', color: '#f8fafc' }}>
-                <Info size={16} color="#38bdf8" />
-                <span>{t('header.aboutModalTitle')}</span>
-              </div>
-              <button
-                className="btn btn-ghost btn-icon"
-                onClick={() => setShowAbout(false)}
-                title={t('common.close')}
-                style={{ padding: '4px' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div
-              style={{
-                padding: '16px',
-                overflowY: 'auto',
-                fontSize: '12px',
-                lineHeight: 1.6,
-                color: '#cbd5e1'
-              }}
-            >
-              <pre
+              <div
                 style={{
-                  fontFamily: 'var(--font-mono, monospace)',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  margin: 0
+                  display: 'flex',
+                  'align-items': 'center',
+                  'justify-content': 'space-between',
+                  padding: '12px 16px',
+                  'border-bottom': '1px solid var(--surface-panel)',
+                  'background-color': 'var(--surface-panel)'
                 }}
               >
-                {noticeText}
-              </pre>
-            </div>
-            <div
-              style={{
-                padding: '10px 16px',
-                borderTop: '1px solid #1e293b',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '12px',
-                backgroundColor: '#0f172a'
-              }}
-            >
-              <GeometryCacheControl />
-              <button className="btn btn-secondary" onClick={() => setShowAbout(false)}>
-                {t('common.close')}
-              </button>
+                <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-weight': 600, 'font-size': '14px', color: 'var(--text-primary)' }}>
+                  <Info size={16} color="#38bdf8" />
+                  <span>{t('header.aboutModalTitle')}</span>
+                </div>
+                <button
+                  class="btn btn-ghost btn-icon"
+                  onClick={() => setShowAbout(false)}
+                  title={t('common.close')}
+                  style={{ padding: '4px' }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div
+                style={{
+                  padding: '16px',
+                  'overflow-y': 'auto',
+                  'font-size': '12px',
+                  'line-height': 1.6,
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                <pre
+                  style={{
+                    'font-family': 'var(--font-mono)',
+                    'white-space': 'pre-wrap',
+                    'word-break': 'break-word',
+                    margin: 0
+                  }}
+                >
+                  {noticeText}
+                </pre>
+              </div>
+              <div
+                style={{
+                  padding: '10px 16px',
+                  'border-top': '1px solid var(--surface-panel)',
+                  display: 'flex',
+                  'justify-content': 'space-between',
+                  'align-items': 'center',
+                  gap: '12px',
+                  'background-color': 'var(--surface-base)'
+                }}
+              >
+                <GeometryCacheControl />
+                <button class="btn btn-secondary" onClick={() => setShowAbout(false)}>
+                  {t('common.close')}
+                </button>
+              </div>
             </div>
           </div>
-        </div>,
-        document.body
-      )}
+        </Portal>
+      </Show>
     </header>
   );
 };

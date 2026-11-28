@@ -1,4 +1,4 @@
-import React from 'react';
+import { For, Show, type Component } from 'solid-js';
 import type { ColorByMode, ColorLegendItem } from '../viewer/colorByProperty';
 import { t } from '../i18n';
 
@@ -13,31 +13,29 @@ interface ColorByBarProps {
   onChangePropertyName: (name: string) => void;
 }
 
-export const ColorByBar: React.FC<ColorByBarProps> = ({
-  mode,
-  propertyName,
-  availableProperties,
-  legend,
-  compareActive = false,
-  overrideMode,
-  onChangeMode,
-  onChangePropertyName
-}) => {
-  const activeOverride = overrideMode !== undefined ? overrideMode : compareActive ? 'compare' : null;
+export const ColorByBar: Component<ColorByBarProps> = (props) => {
+  const activeOverride = () =>
+    props.overrideMode !== undefined
+      ? props.overrideMode
+      : props.compareActive
+        ? 'compare'
+        : null;
+
   return (
     <div
-      className="display-bar color-by-bar"
+      class="display-bar color-by-bar"
       role="region"
       aria-label={t('colorBy.regionAriaLabel')}
     >
-      <div className="display-bar-row">
-        <span className="display-bar-label">{t('colorBy.label')}</span>
+      <div class="display-bar-row">
+        <span class="display-bar-label">{t('colorBy.label')}</span>
         <select
-          className="select color-by-select"
-          value={activeOverride ?? mode}
+          class="select color-by-select"
+          value={activeOverride() ?? props.mode}
           onChange={(e) => {
-            if (e.target.value !== 'compare' && e.target.value !== 'clash') {
-              onChangeMode(e.target.value as ColorByMode);
+            const v = e.currentTarget.value;
+            if (v !== 'compare' && v !== 'clash') {
+              props.onChangeMode(v as ColorByMode);
             }
           }}
           title={t('colorBy.selectTitle')}
@@ -47,107 +45,112 @@ export const ColorByBar: React.FC<ColorByBarProps> = ({
           <option value="storey">{t('colorBy.modeStorey')}</option>
           <option value="material">{t('colorBy.modeMaterial')}</option>
           <option value="property">{t('colorBy.modeProperty')}</option>
-          {activeOverride === 'compare' && <option value="compare">{t('colorBy.modeCompare')}</option>}
-          {activeOverride === 'clash' && <option value="clash">{t('colorBy.modeClash')}</option>}
+          <Show when={activeOverride() === 'compare'}>
+            <option value="compare">{t('colorBy.modeCompare')}</option>
+          </Show>
+          <Show when={activeOverride() === 'clash'}>
+            <option value="clash">{t('colorBy.modeClash')}</option>
+          </Show>
         </select>
       </div>
 
-      {!activeOverride && mode === 'property' && (
-        <div className="display-bar-row" style={{ marginTop: '2px' }}>
+      <Show when={!activeOverride() && props.mode === 'property'}>
+        <div class="display-bar-row" style={{ 'margin-top': '2px' }}>
           <input
             type="text"
-            className="input color-prop-input"
+            class="input color-prop-input"
             list="color-prop-suggestions"
-            value={propertyName}
-            onChange={(e) => onChangePropertyName(e.target.value)}
+            value={props.propertyName}
+            onInput={(e) => props.onChangePropertyName(e.currentTarget.value)}
+            onChange={(e) => props.onChangePropertyName(e.currentTarget.value)}
             placeholder={t('colorBy.propertyPlaceholder')}
             style={{
               flex: 1,
-              minWidth: 0,
+              'min-width': 0,
               height: '24px',
               padding: '2px 6px',
-              fontSize: '11px',
-              borderRadius: '4px',
+              'font-size': '11px',
+              'border-radius': '4px',
               border: '1px solid rgba(255, 255, 255, 0.12)',
-              backgroundColor: 'rgba(30, 41, 59, 0.9)',
+              'background-color': 'rgba(30, 41, 59, 0.9)',
               color: '#f8fafc'
             }}
           />
           <datalist id="color-prop-suggestions">
-            {availableProperties.map((prop) => (
-              <option key={prop} value={prop} />
-            ))}
+            <For each={props.availableProperties}>
+              {(prop) => <option value={prop} />}
+            </For>
           </datalist>
         </div>
-      )}
+      </Show>
 
-      {legend.length > 0 && (
+      <Show when={props.legend.length > 0}>
         <ul
-          className="color-legend"
+          class="color-legend"
           style={{
-            listStyle: 'none',
+            'list-style': 'none',
             padding: '4px 4px 2px',
             margin: 0,
-            maxHeight: '140px',
-            overflowY: 'auto',
+            'max-height': '140px',
+            'overflow-y': 'auto',
             display: 'flex',
-            flexDirection: 'column',
+            'flex-direction': 'column',
             gap: '3px'
           }}
         >
-          {legend.map((item) => (
-            <li
-              key={item.label}
-              className="color-legend-item"
-              data-label={item.label}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '6px',
-                fontSize: '11px',
-                color: '#e2e8f0'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
-                <span
-                  className="color-legend-swatch"
-                  style={{
-                    width: '10px',
-                    height: '10px',
-                    borderRadius: '2px',
-                    backgroundColor: item.hex,
-                    flexShrink: 0,
-                    border: '1px solid rgba(255, 255, 255, 0.25)'
-                  }}
-                />
-                <span
-                  className="color-legend-label"
-                  style={{
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
-                  }}
-                  title={item.label}
-                >
-                  {item.label}
-                </span>
-              </div>
-              <span
-                className="color-legend-count"
+          <For each={props.legend}>
+            {(item) => (
+              <li
+                class="color-legend-item"
+                data-label={item.label}
                 style={{
-                  color: '#94a3b8',
-                  fontSize: '10px',
-                  fontVariantNumeric: 'tabular-nums',
-                  flexShrink: 0
+                  display: 'flex',
+                  'align-items': 'center',
+                  'justify-content': 'space-between',
+                  gap: '6px',
+                  'font-size': '11px',
+                  color: '#e2e8f0'
                 }}
               >
-                {item.count}
-              </span>
-            </li>
-          ))}
+                <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'min-width': 0, flex: 1 }}>
+                  <span
+                    class="color-legend-swatch"
+                    style={{
+                      width: '10px',
+                      height: '10px',
+                      'border-radius': '2px',
+                      'background-color': item.hex,
+                      'flex-shrink': 0,
+                      border: '1px solid rgba(255, 255, 255, 0.25)'
+                    }}
+                  />
+                  <span
+                    class="color-legend-label"
+                    style={{
+                      overflow: 'hidden',
+                      'text-overflow': 'ellipsis',
+                      'white-space': 'nowrap'
+                    }}
+                    title={item.label}
+                  >
+                    {item.label}
+                  </span>
+                </div>
+                <span
+                  class="color-legend-count tabular-nums"
+                  style={{
+                    color: 'var(--text-muted)',
+                    'font-size': '10px',
+                    'flex-shrink': 0
+                  }}
+                >
+                  {item.count}
+                </span>
+              </li>
+            )}
+          </For>
         </ul>
-      )}
+      </Show>
     </div>
   );
 };

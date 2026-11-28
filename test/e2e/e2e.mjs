@@ -226,6 +226,7 @@ try {
   await shot('many-ortho');
 
   // N4: a saved view keeps the projection.
+  await evaluate(`if (!document.querySelector('.saved-view-add')) document.querySelector('[data-testid="dock-views"]')?.click(); __t.frames(2)`);
   const hasSaved = await evaluate(`!!document.querySelector('.saved-view-add')`);
   if (hasSaved) {
     await evaluate(`document.querySelector('.saved-view-add').click(), __t.frames(2)`);
@@ -443,6 +444,7 @@ try {
     // F1: top view, ortho, pick the top face.
     await evaluate(`__t.R().fitToView(), __t.R().setViewPreset('top'), __t.R().setProjection('orthographic'), __t.frames(3)`);
     await evaluate(`__t.btnByText('.tab-btn', 'Planos').click(), __t.frames(2)`);
+    await evaluate(`if (!document.querySelector('.section-pick-face-btn')) document.querySelector('[data-testid="dock-section"]')?.click(); __t.frames(2)`);
     await evaluate(`document.querySelector('.section-pick-face-btn').click(), __t.frames(2)`);
     const topPx = await evaluate(`__t.R().project([${cx}, ${cy}, ${box.max[2]}])`);
     await canvasClick(topPx.x, topPx.y);

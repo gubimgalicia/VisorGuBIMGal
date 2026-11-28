@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { BookmarkPlus, X } from 'lucide-react';
+import { createSignal, For, Show, type Component } from 'solid-js';
+import { BookmarkPlus, X } from './icons';
 import type { SavedView } from '../viewer/savedViews';
 import { t } from '../i18n';
 
@@ -11,30 +11,25 @@ interface SavedViewsBarProps {
   onDelete: (id: string) => void;
 }
 
-export const SavedViewsBar: React.FC<SavedViewsBarProps> = ({
-  views,
-  nextIndex,
-  onSave,
-  onApply,
-  onDelete
-}) => {
-  const [name, setName] = useState('');
+export const SavedViewsBar: Component<SavedViewsBarProps> = (props) => {
+  const [name, setName] = createSignal('');
 
   const handleSave = () => {
-    onSave(name);
+    props.onSave(name());
     setName('');
   };
 
   return (
-    <div className="saved-views-bar">
-      <div className="display-bar-row">
-        <span className="display-bar-label">{t('savedViews.label')}</span>
+    <div class="saved-views-bar">
+      <div class="display-bar-row">
+        <span class="display-bar-label">{t('savedViews.label')}</span>
         <input
           type="text"
-          className="select saved-view-name"
-          placeholder={t('savedViews.defaultName', { index: nextIndex })}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
+          class="select saved-view-name"
+          placeholder={t('savedViews.defaultName', { index: props.nextIndex })}
+          value={name()}
+          onInput={(event) => setName(event.currentTarget.value)}
+          onChange={(event) => setName(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
@@ -45,7 +40,7 @@ export const SavedViewsBar: React.FC<SavedViewsBarProps> = ({
         />
         <button
           type="button"
-          className="btn btn-ghost btn-icon saved-view-add"
+          class="btn btn-ghost btn-icon saved-view-add"
           onClick={handleSave}
           title={t('savedViews.saveTitle')}
         >
@@ -53,30 +48,32 @@ export const SavedViewsBar: React.FC<SavedViewsBarProps> = ({
         </button>
       </div>
 
-      {views.length > 0 && (
-        <ul className="saved-views-list">
-          {views.map((view) => (
-            <li key={view.id} className="saved-view-item" data-id={view.id}>
-              <button
-                type="button"
-                className="saved-view-apply"
-                onClick={() => onApply(view)}
-                title={t('savedViews.applyTitle', { name: view.name })}
-              >
-                {view.name}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon saved-view-delete"
-                onClick={() => onDelete(view.id)}
-                title={t('savedViews.deleteTitle', { name: view.name })}
-              >
-                <X size={12} />
-              </button>
-            </li>
-          ))}
+      <Show when={props.views.length > 0}>
+        <ul class="saved-views-list">
+          <For each={props.views}>
+            {(view) => (
+              <li class="saved-view-item" data-id={view.id}>
+                <button
+                  type="button"
+                  class="saved-view-apply"
+                  onClick={() => props.onApply(view)}
+                  title={t('savedViews.applyTitle', { name: view.name })}
+                >
+                  {view.name}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-icon saved-view-delete"
+                  onClick={() => props.onDelete(view.id)}
+                  title={t('savedViews.deleteTitle', { name: view.name })}
+                >
+                  <X size={12} />
+                </button>
+              </li>
+            )}
+          </For>
         </ul>
-      )}
+      </Show>
     </div>
   );
 };

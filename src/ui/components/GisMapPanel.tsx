@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, RefreshCw, WifiOff, X, Navigation } from 'lucide-react';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { MapPin, RefreshCw, WifiOff, X, Navigation } from './icons';
 import { leafletService } from '../../infrastructure/gis/LeafletService';
 import type { ModelRecord } from '../../domain/models/ModelRecord';
 import {
@@ -15,48 +15,37 @@ interface GisMapPanelProps {
   onUpdateModelLocation?: (modelId: string, lat: number, lng: number) => void;
 }
 
-export const GisMapPanel: React.FC<GisMapPanelProps> = ({
-  models,
-  onClose,
-  onUpdateModelLocation
-}) => {
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const modelsRef = useRef(models);
-  modelsRef.current = models;
-  const onUpdateRef = useRef(onUpdateModelLocation);
-  onUpdateRef.current = onUpdateModelLocation;
-  const [clickedCoords, setClickedCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [conn, setConn] = useState<GisOnlineState>(() =>
+export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
+  let mapContainerRef: HTMLDivElement | undefined;
+  const [clickedCoords, setClickedCoords] = createSignal<{ lat: number; lng: number } | null>(null);
+  const [conn, setConn] = createSignal<GisOnlineState>(
     initialGisOnlineState(typeof navigator !== 'undefined' ? navigator.onLine : true)
   );
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleOnline = () => {
-      setConn((prev) => reduceGisOnlineState(prev, 'browser-online'));
-      leafletService.redrawTiles();
-    };
-    const handleOffline = () => {
-      setConn((prev) => reduceGisOnlineState(prev, 'browser-offline'));
-    };
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
+  onMount(() => {
+    if (typeof window !== 'undefined') {
+      const handleOnline = () => {
+        setConn((prev) => reduceGisOnlineState(prev, 'browser-online'));
+        leafletService.redrawTiles();
+      };
+      const handleOffline = () => {
+        setConn((prev) => reduceGisOnlineState(prev, 'browser-offline'));
+      };
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
+      onCleanup(() => {
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
+      });
+    }
 
-  useEffect(() => {
-    if (!mapContainerRef.current) return;
-
+    if (!mapContainerRef) return;
     leafletService.initialize(
-      mapContainerRef.current,
+      mapContainerRef,
       (lat, lng) => {
         setClickedCoords({ lat, lng });
-        const current = modelsRef.current;
-        if (current.length > 0 && onUpdateRef.current) {
-          onUpdateRef.current(current[0].id, lat, lng);
+        if (props.models.length > 0 && props.onUpdateModelLocation) {
+          props.onUpdateModelLocation(props.models[0].id, lat, lng);
         }
       },
       (ok) => {
@@ -65,19 +54,19 @@ export const GisMapPanel: React.FC<GisMapPanelProps> = ({
     );
 
     const raf = requestAnimationFrame(() => leafletService.invalidateSize());
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       leafletService.invalidateSize();
     }, 200);
 
-    return () => {
+    onCleanup(() => {
       cancelAnimationFrame(raf);
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       leafletService.destroy();
-    };
-  }, []);
+    });
+  });
 
-  useEffect(() => {
-    const markers = models
+  createEffect(() => {
+    const markers = props.models
       .filter((m) => m.coordinateReference?.latLng)
       .map((m) => ({
         id: m.id,
@@ -87,108 +76,109 @@ export const GisMapPanel: React.FC<GisMapPanelProps> = ({
       }));
 
     leafletService.updateModelMarkers(markers);
-  }, [models]);
+  });
 
   const handleCenterModel = () => {
-    const firstWithCoords = models.find((m) => m.coordinateReference?.latLng);
+    const firstWithCoords = props.models.find((m) => m.coordinateReference?.latLng);
     if (firstWithCoords?.coordinateReference?.latLng) {
       const [lat, lng] = firstWithCoords.coordinateReference.latLng;
       leafletService.setCenter(lat, lng, 16);
     }
   };
 
-  const handleRetryTiles = useCallback(() => {
+  const handleRetryTiles = () => {
     setConn((prev) => reduceGisOnlineState(prev, 'retry'));
     leafletService.redrawTiles();
-  }, []);
+  };
 
-  const georefModels = useMemo(
-    () => models.filter((m) => m.coordinateReference?.latLng),
-    [models]
+  const georefModels = createMemo(() =>
+    props.models.filter((m) => m.coordinateReference?.latLng)
   );
 
   return (
-    <div className="gis-drawer">
+    <div class="gis-drawer">
       <div
         style={{
           padding: '6px 12px',
-          background: '#0f172a',
-          borderBottom: '1px solid #334155',
+          background: 'var(--surface-base)',
+          'border-bottom': '1px solid var(--border-default)',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          fontSize: '12px',
-          color: '#cbd5e1'
+          'align-items': 'center',
+          'justify-content': 'space-between',
+          'font-size': '12px',
+          color: 'var(--text-secondary)'
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
           <MapPin size={14} color="#38bdf8" />
-          <span style={{ fontWeight: 600 }}>{t('gis.headerTitle')}</span>
-          {conn.status === 'offline' && (
-            <span className="gis-offline-badge">
+          <span style={{ 'font-weight': 600 }}>{t('gis.headerTitle')}</span>
+          <Show when={conn().status === 'offline'}>
+            <span class="gis-offline-badge">
               <WifiOff size={12} />
               <span>{t('gis.offlineBadge')}</span>
             </span>
-          )}
-          {clickedCoords && (
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#94a3b8' }}>
+          </Show>
+          <Show when={clickedCoords()}>
+            <span class="tabular-nums" style={{ 'font-family': 'var(--font-mono)', 'font-size': '11px', color: 'var(--text-muted)' }}>
               {t('gis.coordsLabel', {
-                lat: formatFixed(clickedCoords.lat, 5),
-                lng: formatFixed(clickedCoords.lng, 5)
+                lat: formatFixed(clickedCoords()!.lat, 5),
+                lng: formatFixed(clickedCoords()!.lng, 5)
               })}
             </span>
-          )}
+          </Show>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
           <button
-            className="btn btn-ghost btn-icon"
+            class="btn btn-ghost btn-icon"
             onClick={handleCenterModel}
             title={t('gis.centerModelTitle')}
           >
             <Navigation size={14} />
           </button>
-          <button className="btn btn-ghost btn-icon" onClick={onClose} title={t('gis.closeTitle')}>
+          <button class="btn btn-ghost btn-icon" onClick={() => props.onClose()} title={t('gis.closeTitle')}>
             <X size={14} />
           </button>
         </div>
       </div>
 
-      <div className="gis-map-stage">
-        <div ref={mapContainerRef} className="gis-map-view" />
-        {conn.status === 'offline' && (
-          <div className="gis-offline-banner" role="status">
-            <div className="gis-offline-title">
+      <div class="gis-map-stage">
+        <div ref={mapContainerRef} class="gis-map-view" />
+        <Show when={conn().status === 'offline'}>
+          <div class="gis-offline-banner" role="status">
+            <div class="gis-offline-title">
               <WifiOff size={15} />
               <span>{t('gis.offlineTitle')}</span>
             </div>
-            <p className="gis-offline-desc">{t('gis.offlineDescription')}</p>
-            {georefModels.length > 0 && (
-              <div className="gis-offline-coords">
-                {georefModels.map((m) => (
-                  <div key={m.id} className="gis-offline-coord-row">
-                    <span>
-                      {t('gis.offlineModelCoord', {
-                        fileName: m.fileName,
-                        crs: m.coordinateReference?.crsId ?? t('gis.crsLocal'),
-                        lat: formatFixed(m.coordinateReference!.latLng![0], 5),
-                        lng: formatFixed(m.coordinateReference!.latLng![1], 5)
-                      })}
-                    </span>
-                  </div>
-                ))}
+            <p class="gis-offline-desc">{t('gis.offlineDescription')}</p>
+            <Show when={georefModels().length > 0}>
+              <div class="gis-offline-coords">
+                <For each={georefModels()}>
+                  {(m) => (
+                    <div class="gis-offline-coord-row">
+                      <span>
+                        {t('gis.offlineModelCoord', {
+                          fileName: m.fileName,
+                          crs: m.coordinateReference?.crsId ?? t('gis.crsLocal'),
+                          lat: formatFixed(m.coordinateReference!.latLng![0], 5),
+                          lng: formatFixed(m.coordinateReference!.latLng![1], 5)
+                        })}
+                      </span>
+                    </div>
+                  )}
+                </For>
               </div>
-            )}
+            </Show>
             <button
               type="button"
-              className="btn btn-secondary btn-sm gis-offline-retry-btn"
+              class="btn btn-secondary btn-sm gis-offline-retry-btn"
               onClick={handleRetryTiles}
             >
               <RefreshCw size={12} />
               <span>{t('gis.offlineRetryBtn')}</span>
             </button>
           </div>
-        )}
+        </Show>
       </div>
     </div>
   );

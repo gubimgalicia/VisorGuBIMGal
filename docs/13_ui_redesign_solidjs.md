@@ -1,6 +1,6 @@
 # 13 — Propuesta de rediseño UI/UX y migración a SolidJS (U0–U2)
 
-**Estado:** **U0 en curso** (almacenes agnósticos, `tokens.css`, contrato `data-testid` y saneamiento `filePort` implementados en rama `feat/ui-U0-stores-and-tokens`; U1/U2 siguientes).  
+**Estado:** **U0 + U1 + U2 completados en `feat/ui-solid-shell`** (migración completa React 18 → SolidJS 1.9.20, diseño CAD/BIM con raíl de 44 px, paneles plegables/redimensionables, `BottomDock` único flotante, atajos CAD A1 e integración de K1 de Claude).  
 **Alcance:** renovación completa de la interfaz hacia una experiencia CAD/BIM limpia y sustitución de React 18 por **SolidJS** (manteniendo Vite 7, el kernel Rust/WASM, el renderizador WebGPU/WebGL2 y `FilePort` sin cambios).
 
 ---
@@ -108,12 +108,10 @@ La carcasa de escritorio interactúa exclusivamente mediante `FilePort` (`src/do
 - **Saneamiento hexagonal:** `Header.tsx` y `BcfPanel.tsx` reciben `filePort` por `props` (sin importar `infrastructure/composition`). Mover `isFatalWorkerErrorCode`/`ModelFileSource` a `src/domain/` queda registrado como `REQUEST` R4 en `COORDINATION.md` para no modificar `src/domain/` sin confirmación.
 - **Pruebas:** `test/t172-ui-stores-test.mjs` añadida a `npm run test:unit`.
 
-### Frontera sin conflictos con K1 (Claude)
-Mientras Claude implementa **K1** (umbral de penetración en choques), esta rama **no modifica**:
-- `src/ui/components/ClashPanel.tsx` (sus `props` en `App.tsx` siguen intactas)
-- `src/ui/viewer/clashDetector.ts` ni `src/ui/viewer/clashAlignmentExport.ts`
-- `src/domain/clash/ClashTypes.ts`
-- `src/ui/i18n/es.ts`
-- `test/t168-clash-test.mjs` ni `test/t171-clash-dxf-export-test.mjs`
-
-`clashStore.ts` y la migración de `ClashPanel` entrarán en **U2** una vez integrado **K1**.
+### Frontera sin conflictos con K1 (Claude) y migración completa (`feat/ui-solid-shell`)
+- `feat/clash-threshold-K1` (`9552fb3`) de Claude fue integrado limpiamente en `feat/ui-solid-shell` antes de la migración a SolidJS.
+- **Migración completa a SolidJS (`solid-js@1.9.20` MIT, `vite-plugin-solid@2.11.17` MIT, `lucide-solid@1.83.0` ISC):** eliminados `react`, `react-dom`, `@types/react`, `@types/react-dom`, `@vitejs/plugin-react` y `lucide-react`. Los 62 iconos usados se importan directamente en `src/ui/components/icons.ts` (reduciendo el grafo de desarrollo de ~2 675 a 283 módulos y el build de 17,4 s a 5,1 s).
+- **Nuevo espacio de trabajo CAD/BIM:** barra superior compacta de 40 px (`Header.tsx`), raíl izquierdo de 44 px (`WorkspaceShell.module.css`) con cajón izquierdo e inspector derecho plegables y redimensionables, dock inferior único flotante (`BottomDock.tsx` + `BottomDock.module.css`) que sustituye las 5 barras apiladas por un único popover activo, píldora de estado con `aria-live="polite"`, y atajos de teclado CAD (`F`/`Shift+F`, `H`, `I`, `M`, `Esc`, `1`–`6`).
+- **Saneamiento hexagonal:** `Header.tsx`, `BcfPanel.tsx` y `SectionDxfPanel.tsx` reciben `filePort` por `props`.
+- **K1 preservado íntegramente en SolidJS:** `ClashPanel.tsx` mantiene `ignoreBelowText`, `showIgnored`, `splitByPenetrationThreshold` y todos los `data-testid` (`clash-ignore-below`, `clash-threshold-notice`, `clash-threshold-toggle`, `clash-ignored-list`, `data-clash-ignored`); `test/e2e/k1-check.mjs` pasa 6/6.
+- **Nota CI Linux:** las capturas de referencia `test/e2e/ref/win32-*` se actualizaron para el nuevo lienzo más amplio (`732×709` y vista previa `269×180`); en Linux CI deberán regenerarse `test/e2e/ref/linux-*` al activar la rama.

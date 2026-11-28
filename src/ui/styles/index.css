@@ -38,40 +38,41 @@ body {
   width: 100vw;
 }
 
-/* Header */
+/* Header (Wave 2 compact 40px CAD topbar) */
 .app-header {
-  height: 54px;
-  background-color: rgba(15, 23, 42, 0.95);
+  height: var(--topbar-height);
+  flex-shrink: 0;
+  background-color: rgba(15, 23, 42, 0.96);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
-  z-index: 100;
+  padding: 0 10px;
+  z-index: var(--z-topbar);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand-icon {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   background: linear-gradient(135deg, #0284c7, #38bdf8);
-  border-radius: 8px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: white;
   font-weight: 700;
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
 }
 
 .brand-title {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-main);
   letter-spacing: -0.02em;
@@ -81,15 +82,25 @@ body {
   font-size: 10px;
   background-color: var(--bg-tertiary);
   color: var(--accent-color);
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
   font-family: var(--font-mono);
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.header-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--surface-panel);
+  padding: 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
 }
 
 /* Buttons */
@@ -535,7 +546,8 @@ body {
 }
 
 .sidebar-left {
-  width: 320px;
+  width: var(--drawer-default-width);
+  flex-shrink: 0;
   border-right: 1px solid var(--border-color);
 }
 
@@ -548,7 +560,8 @@ body {
 }
 
 .sidebar-right {
-  width: 360px;
+  width: var(--drawer-default-width);
+  flex-shrink: 0;
   border-left: 1px solid var(--border-color);
 }
 
@@ -651,13 +664,11 @@ canvas.bim-viewport {
   outline: none;
 }
 
-/* Floating overlay toolbar on viewport */
-/* Between the controls column on the left (12 + 250 px) and the view cube on the right (168 px),
-   centred there; it wraps to a second row rather than slide under either. */
+/* Floating overlay toolbar on viewport (single sleek row; ViewCube sits on the right) */
 .viewport-overlay-toolbar {
   position: absolute;
   top: 12px;
-  left: 270px;
+  left: 12px;
   right: 176px;
   width: fit-content;
   margin: 0 auto;
@@ -676,15 +687,9 @@ canvas.bim-viewport {
 }
 
 /* Isolate, hide and ghost controls, then the 3D section, top left of the viewport */
+/* Positioned by BottomDock.module.css (Wave 2 single floating bottom dock) */
 .viewport-tools {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  width: 250px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  z-index: 10;
+  z-index: var(--z-dock);
 }
 
 .display-bar,

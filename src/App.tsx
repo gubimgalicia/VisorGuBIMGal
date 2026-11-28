@@ -1,20 +1,16 @@
-import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js';
 import { Header } from './ui/components/Header';
 import { ModelsPanel } from './ui/components/ModelsPanel';
 import { SpatialTreePanel } from './ui/components/SpatialTreePanel';
 import { PropertiesPanel } from './ui/components/PropertiesPanel';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
-import { DisplayBar } from './ui/components/DisplayBar';
-import { SectionBar } from './ui/components/SectionBar';
 import { SearchPanel } from './ui/components/SearchPanel';
 import { ComparePanel } from './ui/components/ComparePanel';
 import { ClashPanel } from './ui/components/ClashPanel';
 import { IdsPanel } from './ui/components/IdsPanel';
 import { BcfPanel } from './ui/components/BcfPanel';
-import { MeasureBar } from './ui/components/MeasureBar';
-import { SavedViewsBar } from './ui/components/SavedViewsBar';
-import { ColorByBar } from './ui/components/ColorByBar';
+import { BottomDock } from './ui/components/BottomDock';
 import { newGuid, type BcfTopic, type BcfViewpoint } from './ui/viewer/bcf';
 import {
   buildClashBcfTopic,
@@ -71,21 +67,21 @@ import {
   sectionStore,
   selectionStore,
   useStore,
+  useStoreSelector,
   viewsStore,
-  workspaceStore
+  workspaceStore,
+  type LeftTabId
 } from './ui/stores';
-
 import type {
   ElementRef,
   ModelBounds,
   ModelId,
-  ModelRecord,
-  SelectedElementDetails
+  ModelRecord
 } from './domain/models/ModelRecord';
 import type { KernelDiagnostic, SpatialTree } from './domain/kernel/KernelPort';
+import type { ViewPreset } from './domain/kernel/RendererPort';
 import { filePort, kernel, renderer } from './infrastructure/composition';
 import { leafletService } from './infrastructure/gis/LeafletService';
-
 import {
   Layers,
   FolderTree,
@@ -95,492 +91,540 @@ import {
   GitCompareArrows,
   AlertTriangle,
   ShieldCheck,
-  MessageSquareWarning
-} from 'lucide-react';
+  MessageSquareWarning,
+  PanelLeftClose,
+  PanelLeftOpen
+} from './ui/components/icons';
 import { formatLength, formatNumber, t } from './ui/i18n';
+import shellStyles from './ui/styles/WorkspaceShell.module.css';
+
+const PRESET_KEYS: Record<string, ViewPreset> = {
+  '1': 'iso',
+  '2': 'top',
+  '3': 'front',
+  '4': 'back',
+  '5': 'left',
+  '6': 'right'
+};
 
 export default function App() {
-  const { models, spatialTrees } = useStore(modelsStore);
-  const { selectedRef, selectedElement } = useStore(selectionStore);
-  const {
-    displayRule,
-    colorByMode,
-    colorByPropName,
-    colorLegend,
-    availableColorProps,
-    compareColorScheme,
-    colorOverrideMode
-  } = useStore(displayStore);
-  const { section, isPickingFace, heightPick, pickedHeight } = useStore(sectionStore);
-  const { savedViews, nextIndex: nextSavedViewIndex } = useStore(viewsStore);
-  const {
-    leftTab,
-    rightTab,
-    isGisExpanded,
-    showMinimap,
-    walkStorey,
-    statusText,
-    isWorking,
-    activeBackend
-  } = useStore(workspaceStore);
-  const [isExportingCsv, setIsExportingCsv] = useState<boolean>(false);
-  const [isExportingGlb, setIsExportingGlb] = useState<boolean>(false);
-  const [glbProgress, setGlbProgress] = useState<{ completed: number; total: number } | null>(null);
-  const glbAbortControllerRef = useRef<AbortController | null>(null);
-  const snapshotWaitersRef = useRef<Array<() => void>>([]);
+  const modelsState = useStore(modelsStore);
+  const selectionState = useStore(selectionStore);
+  const displayState = useStore(displayStore);
+  const sectionState = useStore(sectionStore);
+  const viewsState = useStore(viewsStore);
+  const workspaceState = useStore(workspaceStore);
+
+  const [isExportingCsv, setIsExportingCsv] = createSignal(false);
+  const [isExportingGlb, setIsExportingGlb] = createSignal(false);
+  const [glbProgress, setGlbProgress] = createSignal<{ completed: number; total: number } | null>(null);
+  const [pendingBcfTopic, setPendingBcfTopic] = createSignal<{ seq: number; topic: BcfTopic } | null>(null);
+  const [resizingSide, setResizingSide] = createSignal<'left' | 'right' | null>(null);
+
+  let glbAbortController: AbortController | null = null;
+  let bcfSeq = 0;
+  let urlModelLoaded = false;
+  let externalFilesConsumed = false;
+  const snapshotWaiters: Array<() => void> = [];
+
+  const models = () => modelsState().models;
+  const spatialTrees = () => modelsState().spatialTrees;
+  const selectedRef = () => selectionState().selectedRef;
+  const selectedElement = () => selectionState().selectedElement;
+  const displayRule = useStoreSelector(displayStore, (s) => s.displayRule);
+  const compareColorScheme = useStoreSelector(displayStore, (s) => s.compareColorScheme);
+  const colorByMode = useStoreSelector(displayStore, (s) => s.colorByMode);
+  const colorByPropName = useStoreSelector(displayStore, (s) => s.colorByPropName);
+  const section = useStoreSelector(sectionStore, (s) => s.section);
+  const isPickingFace = useStoreSelector(sectionStore, (s) => s.isPickingFace);
+  const heightPick = useStoreSelector(sectionStore, (s) => s.heightPick);
+  const pickedHeight = useStoreSelector(sectionStore, (s) => s.pickedHeight);
 
   // Every model follows the display rule, including one loaded after the rule was set
-  useEffect(() => {
-    for (const model of models) {
-      const { others, entries } = modelDisplay(displayRule, model.id, spatialTrees[model.id]);
+  createEffect(() => {
+    const curModels = models();
+    const trees = spatialTrees();
+    const rule = displayRule();
+    for (const model of curModels) {
+      const { others, entries } = modelDisplay(rule, model.id, trees[model.id]);
       renderer.setElementDisplay(model.id, others, entries);
     }
-  }, [displayRule, models, spatialTrees]);
+  });
 
-  const ifcClasses = useMemo(() => classCounts(Object.values(spatialTrees)), [spatialTrees]);
+  const ifcClasses = createMemo(() => classCounts(Object.values(spatialTrees())));
+  const measure = new MeasureController(renderer, kernel);
 
-  const measure = useMemo(() => new MeasureController(renderer, kernel), []);
-
-  // After-frame signal for the minimap: the renderer's handlers stay the viewer's.
-  const minimapFrames = useMemo(() => {
-    const listeners = new Set<() => void>();
-    return {
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-      notify: () => {
-        for (const listener of listeners) listener();
-      }
-    };
-  }, []);
-
-  // C24: the storeys a user can walk. Picking one stands the eye on it, held at that height, and
-  // shows its cut in the minimap; `null` lets the camera move freely again.
-  const storeys = useMemo(() => walkStoreys(models.map((model) => spatialTrees[model.id])), [models, spatialTrees]);
-  const handleWalkStorey = useCallback(
-    (index: number | null) => {
-      const storey = index === null ? undefined : storeys[index];
-      if (!storey) {
-        renderer.walkAt(null);
-        workspaceStore.setWalkStorey(null);
-        return;
-      }
-      renderer.walkAt(walkStart(renderer.getCameraPose(), sceneBounds(models), storey.level));
-      workspaceStore.setWalkStorey(storey);
+  // After-frame signal for the minimap
+  const minimapListeners = new Set<() => void>();
+  const minimapFrames = {
+    subscribe: (listener: () => void) => {
+      minimapListeners.add(listener);
+      return () => {
+        minimapListeners.delete(listener);
+      };
     },
-    [storeys, models]
-  );
-  // The menu shows the walked storey by its place in the list, which opening a model can change.
-  const walkIndex = useMemo(() => {
-    if (!walkStorey) return null;
-    const index = storeys.findIndex((storey) => storey.name === walkStorey.name && storey.level === walkStorey.level);
-    return index >= 0 ? index : null;
-  }, [storeys, walkStorey]);
-  // Its model removed, the walked storey is gone from the list: let the camera move freely.
-  useEffect(() => {
-    if (walkStorey && walkIndex === null) handleWalkStorey(null);
-  }, [walkStorey, walkIndex, handleWalkStorey]);
+    notify: () => {
+      for (const listener of minimapListeners) listener();
+    }
+  };
 
-  const bounds = useMemo(() => sceneBounds(models), [models]);
-  useEffect(() => {
-    const planes = sectionPlanes(section, bounds);
+  // C24: the storeys a user can walk
+  const storeys = createMemo(() => walkStoreys(models().map((model) => spatialTrees()[model.id])));
+  const handleWalkStorey = (index: number | null) => {
+    const storey = index === null ? undefined : storeys()[index];
+    if (!storey) {
+      renderer.walkAt(null);
+      workspaceStore.setWalkStorey(null);
+      return;
+    }
+    renderer.walkAt(walkStart(renderer.getCameraPose(), sceneBounds(models()), storey.level));
+    workspaceStore.setWalkStorey(storey);
+  };
+
+  const walkIndex = createMemo(() => {
+    const ws = workspaceState().walkStorey;
+    if (!ws) return null;
+    const index = storeys().findIndex((storey) => storey.name === ws.name && storey.level === ws.level);
+    return index >= 0 ? index : null;
+  });
+
+  createEffect(() => {
+    if (workspaceState().walkStorey && walkIndex() === null) {
+      handleWalkStorey(null);
+    }
+  });
+
+  const bounds = createMemo(() => sceneBounds(models()));
+
+  createEffect(() => {
+    const planes = sectionPlanes(section(), bounds());
     renderer.setSectionPlanes(planes);
     measure.setPlanes(planes);
-  }, [section, bounds, measure]);
+  });
 
-  useEffect(() => {
-    return measure.subscribe(() => {
+  onMount(() => {
+    const stopMeasure = measure.subscribe(() => {
       if (measure.getState().kind !== null) {
         sectionStore.setPickingFace(false);
       }
     });
-  }, [measure]);
+    const stopBackend = renderer.onBackendChange((backend) => workspaceStore.setActiveBackend(backend));
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__gubim_kernel__ = kernel;
+    }
+    const stopCrash = kernel.onModelCrash?.((modelId, error) => {
+      modelsStore.markCrashed(modelId, error.message);
+      workspaceStore.setStatusText(error.message);
+    });
 
-  const handleTogglePickFace = useCallback(
-    (active?: boolean) => {
-      const next = active ?? !isPickingFace;
-      if (next) {
-        measure.setKind(null);
-        renderer.setPointerMode('measure');
-        sectionStore.setPickingFace(true);
-        workspaceStore.setStatusText(t('app.statusPickFace'));
-      } else {
-        sectionStore.setPickingFace(false);
-        renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    // A1: Global CAD keyboard shortcuts (F/H/I/M/Esc/1-6)
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
       }
-    },
-    [isPickingFace, measure]
-  );
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
 
-  const handlePickHeight = useCallback(
-    (target: 'top' | 'bottom' | null) => {
-      sectionStore.setHeightPick(target);
-      if (target) {
-        measure.setKind(null);
-        renderer.setPointerMode('measure');
-        workspaceStore.setStatusText(
-          target === 'top'
-            ? t('app.statusPickHeightTop')
-            : t('app.statusPickHeightBottom')
-        );
-      } else {
-        renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      const key = event.key;
+      if (key === 'Escape') {
+        if (workspaceStore.getState().activeDockTool !== null) {
+          workspaceStore.closeDockTool();
+          return;
+        }
+        if (sectionStore.getState().isPickingFace) {
+          handleTogglePickFace(false);
+          return;
+        }
+        if (sectionStore.getState().heightPick) {
+          handlePickHeight(null);
+          return;
+        }
+        if (selectionStore.getState().selectedRef !== null && !measure.getState().kind) {
+          void handleSelectElement(null);
+        }
+        return;
       }
-    },
-    [measure]
-  );
 
-  const handleCanvasPoint = useCallback(
-    async (x: number, y: number): Promise<void> => {
-      if (!isPickingFace && !heightPick) {
-        await measure.point(x, y);
+      if (PRESET_KEYS[key]) {
+        renderer.setViewPreset(PRESET_KEYS[key]);
         return;
       }
-      const probes: readonly (readonly [number, number])[] = [
-        [0, 0],
-        [VERTEX_RADIUS / 2, 0],
-        [-VERTEX_RADIUS / 2, 0],
-        [0, VERTEX_RADIUS / 2],
-        [0, -VERTEX_RADIUS / 2]
-      ];
-      let ref: ElementRef | null = null;
-      let hitX = x;
-      let hitY = y;
-      if (renderer.pickFirst) {
-        // One pick pass for every probe (A15).
-        const first = await renderer.pickFirst(x, y, probes);
-        if (first) {
-          ref = first.ref;
-          hitX = x + first.offset[0];
-          hitY = y + first.offset[1];
+
+      const lower = key.toLowerCase();
+      if (lower === 'f') {
+        if (event.shiftKey && selectionStore.getState().selectedRef) {
+          void handleZoomToSelection();
+        } else {
+          renderer.fitToView();
         }
-      } else {
-        for (const [dx, dy] of probes) {
-          ref = await renderer.pick(x + dx, y + dy);
-          if (ref) {
-            hitX = x + dx;
-            hitY = y + dy;
-            break;
-          }
-        }
+      } else if (lower === 'h') {
+        const ref = selectionStore.getState().selectedRef;
+        if (ref) displayStore.hide({ by: 'element', ref });
+      } else if (lower === 'i') {
+        const ref = selectionStore.getState().selectedRef;
+        if (ref) displayStore.isolate({ by: 'element', ref });
+      } else if (lower === 'm' && modelsStore.getState().models.length > 0) {
+        workspaceStore.toggleDockTool('measure');
       }
-      const ray = renderer.rayAt(hitX, hitY) ?? renderer.rayAt(x, y);
-      if (!ref || !ray) {
-        workspaceStore.setStatusText(t('app.statusNoFaceUnderCursor'));
-        return;
-      }
-      const mesh = await kernel.elementMesh(ref.modelId, ref.expressId);
-      if (!mesh) return;
-      const activePlanes = sectionPlanes(section, bounds);
-      const hit = pickFace(mesh, ray, activePlanes) ?? pickFace(mesh, ray, []);
-      if (!hit) {
-        workspaceStore.setStatusText(t('app.statusFaceDetermineFailed'));
-        return;
-      }
-      if (heightPick) {
-        sectionStore.recordPickedHeight(heightPick, hit.point[2]);
-        renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
-        const value = formatLength(hit.point[2], 2);
-        workspaceStore.setStatusText(
-          heightPick === 'top'
-            ? t('app.statusHeightTopPicked', { value })
-            : t('app.statusHeightBottomPicked', { value })
-        );
-        return;
-      }
-      sectionStore.setSection((prev) => ({
-        ...prev,
-        mode: 'face',
-        flip: false,
-        face: {
-          origin: [hit.point[0], hit.point[1], hit.point[2]],
-          normal: [hit.normal[0], hit.normal[1], hit.normal[2]],
-          offset: 0
-        }
-      }));
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+
+    onCleanup(() => {
+      stopMeasure();
+      stopBackend();
+      stopCrash?.();
+      window.removeEventListener('keydown', onGlobalKeyDown);
+    });
+  });
+
+  const handleTogglePickFace = (active?: boolean) => {
+    const next = active ?? !isPickingFace();
+    if (next) {
+      measure.setKind(null);
+      renderer.setPointerMode('measure');
+      sectionStore.setPickingFace(true);
+      workspaceStore.setStatusText(t('app.statusPickFace'));
+    } else {
       sectionStore.setPickingFace(false);
       renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
-      workspaceStore.setStatusText(t('app.statusFaceCutFixed'));
-    },
-    [isPickingFace, heightPick, measure, section, bounds]
-  );
+    }
+  };
+
+  const handlePickHeight = (target: 'top' | 'bottom' | null) => {
+    sectionStore.setHeightPick(target);
+    if (target) {
+      measure.setKind(null);
+      renderer.setPointerMode('measure');
+      workspaceStore.setStatusText(
+        target === 'top' ? t('app.statusPickHeightTop') : t('app.statusPickHeightBottom')
+      );
+    } else {
+      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    }
+  };
+
+  const handleCanvasPoint = async (x: number, y: number): Promise<void> => {
+    const pickingFace = isPickingFace();
+    const curHeightPick = heightPick();
+    if (!pickingFace && !curHeightPick) {
+      await measure.point(x, y);
+      return;
+    }
+    const probes: readonly (readonly [number, number])[] = [
+      [0, 0],
+      [VERTEX_RADIUS / 2, 0],
+      [-VERTEX_RADIUS / 2, 0],
+      [0, VERTEX_RADIUS / 2],
+      [0, -VERTEX_RADIUS / 2]
+    ];
+    let ref: ElementRef | null = null;
+    let hitX = x;
+    let hitY = y;
+    if (renderer.pickFirst) {
+      const first = await renderer.pickFirst(x, y, probes);
+      if (first) {
+        ref = first.ref;
+        hitX = x + first.offset[0];
+        hitY = y + first.offset[1];
+      }
+    } else {
+      for (const [dx, dy] of probes) {
+        ref = await renderer.pick(x + dx, y + dy);
+        if (ref) {
+          hitX = x + dx;
+          hitY = y + dy;
+          break;
+        }
+      }
+    }
+    const ray = renderer.rayAt(hitX, hitY) ?? renderer.rayAt(x, y);
+    if (!ref || !ray) {
+      workspaceStore.setStatusText(t('app.statusNoFaceUnderCursor'));
+      return;
+    }
+    const mesh = await kernel.elementMesh(ref.modelId, ref.expressId);
+    if (!mesh) return;
+    const activePlanes = sectionPlanes(section(), bounds());
+    const hit = pickFace(mesh, ray, activePlanes) ?? pickFace(mesh, ray, []);
+    if (!hit) {
+      workspaceStore.setStatusText(t('app.statusFaceDetermineFailed'));
+      return;
+    }
+    if (curHeightPick) {
+      sectionStore.recordPickedHeight(curHeightPick, hit.point[2]);
+      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      const value = formatLength(hit.point[2], 2);
+      workspaceStore.setStatusText(
+        curHeightPick === 'top'
+          ? t('app.statusHeightTopPicked', { value })
+          : t('app.statusHeightBottomPicked', { value })
+      );
+      return;
+    }
+    sectionStore.setSection((prev) => ({
+      ...prev,
+      mode: 'face',
+      flip: false,
+      face: {
+        origin: [hit.point[0], hit.point[1], hit.point[2]],
+        normal: [hit.normal[0], hit.normal[1], hit.normal[2]],
+        offset: 0
+      }
+    }));
+    sectionStore.setPickingFace(false);
+    renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    workspaceStore.setStatusText(t('app.statusFaceCutFixed'));
+  };
 
   // With no model left there is nothing to measure on
-  useEffect(() => {
-    if (models.length === 0) {
+  createEffect(() => {
+    if (models().length === 0) {
       sectionStore.clearPickModes();
       measure.setKind(null);
       measure.clear();
       viewsStore.clearAll();
       displayStore.resetForEmptyScene();
-      glbAbortControllerRef.current?.abort();
-      glbAbortControllerRef.current = null;
+      workspaceStore.closeDockTool();
+      glbAbortController?.abort();
+      glbAbortController = null;
     }
-  }, [models.length, measure]);
+  });
 
-  useEffect(() => {
-    let cancelled = false;
-    if (compareColorScheme && models.length > 0) {
-      displayStore.setColorLegend(compareColorScheme.legend);
-      displayStore.setActiveColorsByModel(compareColorScheme.colorsByModel);
-      for (const m of models) {
-        renderer.setElementColors(m.id, compareColorScheme.colorsByModel.get(m.id) ?? new Map());
-      }
-      return;
-    }
-    if (colorByMode === 'none' || models.length === 0) {
-      displayStore.setColorLegend([]);
-      const nextColors = new Map<ModelId, Map<number, number>>();
-      const bcfColors = displayStore.getBcfColorsByModel();
-      for (const m of models) {
-        const bcfMap = bcfColors.get(m.id) ?? new Map<number, number>();
-        if (bcfMap.size > 0) nextColors.set(m.id, bcfMap);
-        renderer.setElementColors(m.id, bcfMap);
-      }
-      displayStore.setActiveColorsByModel(nextColors);
-      return;
-    }
-    displayStore.clearBcfColors();
-    void (async () => {
-      const readyModels = models.filter((m) => m.status === 'ready');
-      const elements: ColorableElement[] = readyModels.flatMap((m) =>
-        extractSpatialElements(m.id, m.fileName, spatialTrees[m.id])
-      );
-      if (colorByMode === 'material' || colorByMode === 'property') {
-        for (const el of elements) {
+  // Sync element coloring with renderer (tracks only fine-grained inputs, never legend/availableProps outputs)
+  createEffect(
+    on(
+      [models, spatialTrees, compareColorScheme, colorByMode, colorByPropName],
+      ([curModels, trees, activeCompareScheme, mode, propName]) => {
+        let cancelled = false;
+
+        if (activeCompareScheme && curModels.length > 0) {
+          displayStore.setColorLegend(activeCompareScheme.legend);
+          displayStore.setActiveColorsByModel(activeCompareScheme.colorsByModel);
+          for (const m of curModels) {
+            renderer.setElementColors(m.id, activeCompareScheme.colorsByModel.get(m.id) ?? new Map());
+          }
+          return;
+        }
+        if (mode === 'none' || curModels.length === 0) {
+          displayStore.setColorLegend([]);
+          const nextColors = new Map<ModelId, Map<number, number>>();
+          const bcfColors = displayStore.getBcfColorsByModel();
+          for (const m of curModels) {
+            const bcfMap = bcfColors.get(m.id) ?? new Map<number, number>();
+            if (bcfMap.size > 0) nextColors.set(m.id, bcfMap);
+            renderer.setElementColors(m.id, bcfMap);
+          }
+          displayStore.setActiveColorsByModel(nextColors);
+          return;
+        }
+
+        displayStore.clearBcfColors();
+        void (async () => {
+          const readyModels = curModels.filter((m) => m.status === 'ready');
+          const elements: ColorableElement[] = readyModels.flatMap((m) =>
+            extractSpatialElements(m.id, m.fileName, trees[m.id])
+          );
+          if (mode === 'material' || mode === 'property') {
+            for (const el of elements) {
+              if (cancelled) return;
+              el.details = await kernel.getElementDetails({ modelId: el.modelId, expressId: el.expressId });
+            }
+            if (!cancelled) {
+              displayStore.setAvailableColorProps(collectAvailablePropertyNames(elements));
+            }
+          }
           if (cancelled) return;
-          el.details = await kernel.getElementDetails({ modelId: el.modelId, expressId: el.expressId });
-        }
-        if (!cancelled) {
-          displayStore.setAvailableColorProps(collectAvailablePropertyNames(elements));
-        }
-      }
-      if (cancelled) return;
-      const scheme = buildColorScheme(elements, colorByMode, colorByPropName);
-      displayStore.setColorLegend(scheme.legend);
-      displayStore.setActiveColorsByModel(scheme.colorsByModel);
-      for (const m of models) {
-        renderer.setElementColors(m.id, scheme.colorsByModel.get(m.id) ?? new Map());
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [compareColorScheme, colorByMode, colorByPropName, models, spatialTrees]);
-
-  const handleChangeColorByMode = useCallback((nextMode: ColorByMode) => {
-    displayStore.changeColorByMode(nextMode);
-  }, []);
-
-  const handleApplyCompareColors = useCallback(
-    (scheme: ColorSchemeResult, kind: 'compare' | 'clash' = 'compare') => {
-      displayStore.applyColorOverride(scheme, kind);
-    },
-    []
-  );
-
-  const handleClearCompareColors = useCallback(() => {
-    displayStore.clearColorOverride();
-  }, []);
-
-  const handleIsolate = useCallback((target: DisplayTarget) => {
-    displayStore.isolate(target);
-  }, []);
-
-  const handleHide = useCallback((target: DisplayTarget) => {
-    displayStore.hide(target);
-  }, []);
-
-  // Subscribe to renderer backend changes
-  useEffect(() => {
-    const stop = renderer.onBackendChange((backend) => workspaceStore.setActiveBackend(backend));
-    return () => void stop();
-  }, []);
-
-  // Subscribe to model Worker crashes and expose kernel for E2E crash recovery tests
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      (window as unknown as Record<string, unknown>).__gubim_kernel__ = kernel;
-    }
-    const stop = kernel.onModelCrash?.((modelId, error) => {
-      modelsStore.markCrashed(modelId, error.message);
-      workspaceStore.setStatusText(error.message);
-    });
-    return () => void stop?.();
-  }, []);
-
-  const [pendingBcfTopic, setPendingBcfTopic] = useState<{ seq: number; topic: BcfTopic } | null>(null);
-  const bcfSeqRef = useRef(0);
-
-  // Load IFC file handler (local File, static fetch, or retry of an existing modelId)
-  const loadIfcFile = useCallback(
-    async (
-      fileInput: ModelFileSource,
-      existingModelId?: ModelId
-    ): Promise<{ model: ModelRecord; tree: SpatialTree | null } | null> => {
-      const modelId: ModelId =
-        existingModelId ?? `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      modelsStore.setSource(modelId, fileInput);
-      let opened = false;
-      workspaceStore.setIsWorking(true);
-      workspaceStore.setStatusText(t('app.statusLoadingFile', { fileName: fileInput.name }));
-
-      try {
-        if (existingModelId) {
-          renderer.removeModel(modelId);
-          try {
-            await kernel.closeModel(modelId);
-          } catch {
-            // ignore close error
+          const scheme = buildColorScheme(elements, mode, propName);
+          displayStore.setColorLegend(scheme.legend);
+          displayStore.setActiveColorsByModel(scheme.colorsByModel);
+          for (const m of curModels) {
+            renderer.setElementColors(m.id, scheme.colorsByModel.get(m.id) ?? new Map());
           }
-        }
+        })();
 
-        const buffer = await fileInput.arrayBuffer();
-
-        // 1. Open model in kernel
-        const summary = await kernel.openModel(modelId, buffer, (phase, pct) => {
-          workspaceStore.setStatusText(t('app.statusPhaseProgress', { phase, pct }));
+        onCleanup(() => {
+          cancelled = true;
         });
-        opened = true;
+      }
+    )
+  );
 
-        // 2. Stream geometry from kernel to renderer
-        workspaceStore.setStatusText(
-          t('app.statusProcessingGeometry', {
-            backend: activeBackend === 'webgl2' ? 'WebGL2' : 'WebGPU'
-          })
-        );
-        renderer.addModel(modelId);
+  const handleChangeColorByMode = (nextMode: ColorByMode) => {
+    displayStore.changeColorByMode(nextMode);
+  };
 
-        let meshCount = 0;
-        let bounds: ModelBounds | undefined;
-        let streamDiagnostics: KernelDiagnostic[] = [];
-        let completed = false;
-        const batchMetaMap = new Map<number, ElementBatchMeta>();
+  const handleApplyCompareColors = (scheme: ColorSchemeResult, kind: 'compare' | 'clash' = 'compare') => {
+    displayStore.applyColorOverride(scheme, kind);
+    // Open the Color dock popover automatically so the user sees the comparison/clash legend.
+    workspaceStore.setState({ activeDockTool: 'color' });
+  };
 
-        for await (const event of kernel.streamGeometry(modelId)) {
-          if (event.type === 'batch') {
-            extractBatchElementMeta(event.batch.meshTable, batchMetaMap, event.batch.instanceTable);
-            renderer.addBatch(event.batch);
-          } else if (event.type === 'progress') {
-            workspaceStore.setStatusText(t('app.statusLoadedMeshesProgress', { count: event.processedElements }));
-          } else if (event.type === 'complete') {
-            completed = true;
-            meshCount = event.meshCount;
-            bounds = event.bounds;
-            streamDiagnostics = event.diagnostics;
-          }
+  const handleClearCompareColors = () => {
+    displayStore.clearColorOverride();
+  };
+
+  const handleIsolate = (target: DisplayTarget) => {
+    displayStore.isolate(target);
+  };
+
+  const handleHide = (target: DisplayTarget) => {
+    displayStore.hide(target);
+  };
+
+  // Load IFC file handler
+  const loadIfcFile = async (
+    fileInput: ModelFileSource,
+    existingModelId?: ModelId
+  ): Promise<{ model: ModelRecord; tree: SpatialTree | null } | null> => {
+    const modelId: ModelId =
+      existingModelId ?? `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    modelsStore.setSource(modelId, fileInput);
+    let opened = false;
+    workspaceStore.setIsWorking(true);
+    workspaceStore.setStatusText(t('app.statusLoadingFile', { fileName: fileInput.name }));
+
+    try {
+      if (existingModelId) {
+        renderer.removeModel(modelId);
+        try {
+          await kernel.closeModel(modelId);
+        } catch {
+          // ignore close error
         }
+      }
 
-        if (!completed) {
-          renderer.removeModel(modelId);
-          return null;
+      const buffer = await fileInput.arrayBuffer();
+      const summary = await kernel.openModel(modelId, buffer, (phase, pct) => {
+        workspaceStore.setStatusText(t('app.statusPhaseProgress', { phase, pct }));
+      });
+      opened = true;
+
+      workspaceStore.setStatusText(
+        t('app.statusProcessingGeometry', {
+          backend: workspaceStore.getState().activeBackend === 'webgl2' ? 'WebGL2' : 'WebGPU'
+        })
+      );
+      renderer.addModel(modelId);
+
+      let meshCount = 0;
+      let modelBounds: ModelBounds | undefined;
+      let streamDiagnostics: KernelDiagnostic[] = [];
+      let completed = false;
+      const batchMetaMap = new Map<number, ElementBatchMeta>();
+
+      for await (const event of kernel.streamGeometry(modelId)) {
+        if (event.type === 'batch') {
+          extractBatchElementMeta(event.batch.meshTable, batchMetaMap, event.batch.instanceTable);
+          renderer.addBatch(event.batch);
+        } else if (event.type === 'progress') {
+          workspaceStore.setStatusText(t('app.statusLoadedMeshesProgress', { count: event.processedElements }));
+        } else if (event.type === 'complete') {
+          completed = true;
+          meshCount = event.meshCount;
+          modelBounds = event.bounds;
+          streamDiagnostics = event.diagnostics;
         }
+      }
 
-        modelsStore.setBatchMeta(modelId, batchMetaMap);
-        renderer.finishModel(modelId, bounds);
-
-        // 3. Load spatial tree for the model
-        const tree = await kernel.getSpatialTree(modelId);
-        if (tree) {
-          modelsStore.setSpatialTree(modelId, tree);
-        }
-
-        const units: 'm' | 'mm' = summary.lengthUnitScale < 0.01 ? 'mm' : 'm';
-        const newModel: ModelRecord = {
-          id: modelId,
-          fileName: fileInput.name,
-          fileSize: fileInput.size,
-          schema: summary.schemaIdentifier || summary.schema,
-          status: 'ready',
-          visible: true,
-          units,
-          elementCount: summary.elementCount,
-          meshCount,
-          coordinateReference: summary.coordinateReference,
-          bounds,
-          diagnostics: [...summary.diagnostics, ...streamDiagnostics],
-          errorMessage: undefined
-        };
-
-        modelsStore.upsertModel(newModel);
-        workspaceStore.setStatusText(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
-        return { model: newModel, tree };
-      } catch (err) {
-        if (opened) {
-          renderer.removeModel(modelId);
-          try {
-            await kernel.closeModel(modelId);
-          } catch {
-            // ignore close error
-          }
-        }
-        const message = err instanceof Error ? err.message : t('common.error');
-        console.error('Error loading IFC:', err);
-        modelsStore.recordLoadFailure(modelId, fileInput, message);
-        workspaceStore.setStatusText(t('app.statusLoadError', { fileName: fileInput.name, message }));
+      if (!completed) {
+        renderer.removeModel(modelId);
         return null;
-      } finally {
-        workspaceStore.setIsWorking(false);
       }
-    },
-    [activeBackend]
-  );
 
-  const loadIfcFiles = useCallback(
-    async (files: readonly ModelFileSource[]) => {
-      for (const file of files) {
-        await loadIfcFile(file);
-      }
-      if (files.length > 1) {
-        renderer.fitToView();
-      }
-    },
-    [loadIfcFile]
-  );
+      modelsStore.setBatchMeta(modelId, batchMetaMap);
+      renderer.finishModel(modelId, modelBounds);
 
-  const handleRetryModel = useCallback(
-    (modelId: ModelId) => {
-      const source = modelsStore.getSource(modelId);
-      if (!source) return;
-      void loadIfcFile(source, modelId);
-    },
-    [loadIfcFile]
-  );
-
-  // Sample model loader
-  const handleLoadSample = useCallback(
-    async (sampleUrl: string, sampleName: string) => {
-      try {
-        workspaceStore.setIsWorking(true);
-        workspaceStore.setStatusText(t('app.statusDownloadingSample', { sampleName }));
-        const resp = await fetch(sampleUrl);
-        if (!resp.ok) throw new Error(t('app.httpStatusError', { status: resp.status }));
-        const blob = await resp.blob();
-        const file = new File([blob], sampleName.split(' ')[0] + '.ifc', { type: 'application/octet-stream' });
-        await loadIfcFile(file);
-      } catch (err) {
-        console.error(err);
-        workspaceStore.setStatusText(
-          t('app.statusDownloadSampleError', {
-            message: err instanceof Error ? err.message : t('common.error')
-          })
-        );
-        workspaceStore.setIsWorking(false);
+      const tree = await kernel.getSpatialTree(modelId);
+      if (tree) {
+        modelsStore.setSpatialTree(modelId, tree);
       }
-    },
-    [loadIfcFile]
-  );
+
+      const units: 'm' | 'mm' = summary.lengthUnitScale < 0.01 ? 'mm' : 'm';
+      const newModel: ModelRecord = {
+        id: modelId,
+        fileName: fileInput.name,
+        fileSize: fileInput.size,
+        schema: summary.schemaIdentifier || summary.schema,
+        status: 'ready',
+        visible: true,
+        units,
+        elementCount: summary.elementCount,
+        meshCount,
+        coordinateReference: summary.coordinateReference,
+        bounds: modelBounds,
+        diagnostics: [...summary.diagnostics, ...streamDiagnostics],
+        errorMessage: undefined
+      };
+
+      modelsStore.upsertModel(newModel);
+      workspaceStore.setStatusText(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
+      return { model: newModel, tree };
+    } catch (err) {
+      if (opened) {
+        renderer.removeModel(modelId);
+        try {
+          await kernel.closeModel(modelId);
+        } catch {
+          // ignore close error
+        }
+      }
+      const message = err instanceof Error ? err.message : t('common.error');
+      console.error('Error loading IFC:', err);
+      modelsStore.recordLoadFailure(modelId, fileInput, message);
+      workspaceStore.setStatusText(t('app.statusLoadError', { fileName: fileInput.name, message }));
+      return null;
+    } finally {
+      workspaceStore.setIsWorking(false);
+    }
+  };
+
+  const loadIfcFiles = async (files: readonly ModelFileSource[]) => {
+    for (const file of files) {
+      await loadIfcFile(file);
+    }
+    if (files.length > 1) {
+      renderer.fitToView();
+    }
+  };
+
+  const handleRetryModel = (modelId: ModelId) => {
+    const source = modelsStore.getSource(modelId);
+    if (!source) return;
+    void loadIfcFile(source, modelId);
+  };
+
+  const handleLoadSample = async (sampleUrl: string, sampleName: string) => {
+    try {
+      workspaceStore.setIsWorking(true);
+      workspaceStore.setStatusText(t('app.statusDownloadingSample', { sampleName }));
+      const resp = await fetch(sampleUrl);
+      if (!resp.ok) throw new Error(t('app.httpStatusError', { status: resp.status }));
+      const blob = await resp.blob();
+      const file = new File([blob], sampleName.split(' ')[0] + '.ifc', { type: 'application/octet-stream' });
+      await loadIfcFile(file);
+    } catch (err) {
+      console.error(err);
+      workspaceStore.setStatusText(
+        t('app.statusDownloadSampleError', {
+          message: err instanceof Error ? err.message : t('common.error')
+        })
+      );
+      workspaceStore.setIsWorking(false);
+    }
+  };
 
   // Load public model from ?model= or ?ifc= URL parameter once renderer is ready
-  const urlModelLoadedRef = useRef(false);
-  useEffect(() => {
-    if (!activeBackend || urlModelLoadedRef.current || typeof window === 'undefined') return;
+  createEffect(() => {
+    if (!workspaceState().activeBackend || urlModelLoaded || typeof window === 'undefined') return;
     const target = parseModelUrlParam(window.location.search, window.location.href);
     if (!target) return;
-    urlModelLoadedRef.current = true;
+    urlModelLoaded = true;
     void (async () => {
       try {
         workspaceStore.setIsWorking(true);
@@ -601,63 +645,56 @@ export default function App() {
         workspaceStore.setIsWorking(false);
       }
     })();
-  }, [activeBackend, loadIfcFile]);
+  });
 
-  // Subscribe to OS external file opens (e.g. Windows .ifc double-click / single instance) via FilePort
-  const externalFilesConsumedRef = useRef(false);
-  useEffect(() => {
-    if (!activeBackend) return;
+  // Subscribe to OS external file opens via FilePort
+  createEffect(() => {
+    if (!workspaceState().activeBackend) return;
     const stop = filePort.onExternalOpen((source) => {
       void loadIfcFile(source);
     });
-    if (!externalFilesConsumedRef.current) {
-      externalFilesConsumedRef.current = true;
+    if (!externalFilesConsumed) {
+      externalFilesConsumed = true;
       void filePort.consumeInitialFiles().then(async (initial) => {
         for (const source of initial) {
           await loadIfcFile(source);
         }
       });
     }
-    return () => stop();
-  }, [activeBackend, loadIfcFile]);
+    onCleanup(stop);
+  });
 
   // Selection handler keyed by ElementRef
-  const handleSelectElement = useCallback(
-    async (ref: ElementRef | null, keepRightTab = false) => {
-      selectionStore.setSelectedRef(ref);
-      renderer.setSelection(ref);
+  const handleSelectElement = async (ref: ElementRef | null, keepRightTab = false) => {
+    selectionStore.setSelectedRef(ref);
+    renderer.setSelection(ref);
 
-      if (!ref) {
-        return;
-      }
+    if (!ref) return;
 
-      const model = models.find((m) => m.id === ref.modelId) || models[0];
-      if (!model) return;
+    const curModels = modelsStore.getState().models;
+    const model = curModels.find((m) => m.id === ref.modelId) || curModels[0];
+    if (!model) return;
 
-      const resolvedRef: ElementRef = { modelId: model.id, expressId: ref.expressId, globalId: ref.globalId };
-      const details = await kernel.getElementDetails(resolvedRef);
-      if (details?.globalId) {
-        selectionStore.cacheGuid({ modelId: model.id, expressId: ref.expressId }, details.globalId);
-      }
+    const resolvedRef: ElementRef = { modelId: model.id, expressId: ref.expressId, globalId: ref.globalId };
+    const details = await kernel.getElementDetails(resolvedRef);
+    if (details?.globalId) {
+      selectionStore.cacheGuid({ modelId: model.id, expressId: ref.expressId }, details.globalId);
+    }
 
-      selectionStore.setSelectedElement(details ? { ...details, modelName: model.fileName } : null);
-      if (!keepRightTab) {
-        workspaceStore.setRightTab('props');
-      }
-    },
-    [models]
-  );
+    selectionStore.setSelectedElement(details ? { ...details, modelName: model.fileName } : null);
+    if (!keepRightTab) {
+      workspaceStore.setRightTab('props');
+    }
+  };
 
-  // Model visibility toggle
-  const handleToggleVisibility = useCallback((id: ModelId) => {
+  const handleToggleVisibility = (id: ModelId) => {
     const next = modelsStore.toggleModelVisibility(id);
     if (next !== null) {
       renderer.setModelVisibility(id, next);
     }
-  }, []);
+  };
 
-  // Remove model
-  const handleRemoveModel = useCallback((id: ModelId) => {
+  const handleRemoveModel = (id: ModelId) => {
     renderer.removeModel(id);
     void kernel.closeModel(id);
     modelsStore.removeModel(id);
@@ -667,108 +704,103 @@ export default function App() {
     displayStore.forgetModel(id);
     viewsStore.forgetModel(id);
     measure.forgetModel(id);
-  }, [measure]);
+  };
 
-  const handleSaveView = useCallback(
-    (name: string) => {
-      const camera = renderer.getCameraPose();
-      if (!camera) return;
-      const view = captureSavedView({
-        id: `view-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name,
-        index: nextSavedViewIndex,
-        camera,
-        models,
-        displayRule,
-        section,
-        selectedRef
-      });
-      viewsStore.addView(view);
-    },
-    [nextSavedViewIndex, models, displayRule, section, selectedRef]
-  );
+  const handleSaveView = (name: string) => {
+    const camera = renderer.getCameraPose();
+    if (!camera) return;
+    const view = captureSavedView({
+      id: `view-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      index: viewsStore.getState().nextIndex,
+      camera,
+      models: models(),
+      displayRule: displayRule(),
+      section: section(),
+      selectedRef: selectedRef()
+    });
+    viewsStore.addView(view);
+  };
 
-  const handleApplySavedView = useCallback(
-    (view: SavedView) => {
-      const applied = applySavedView(view, models);
-      renderer.setCameraPose(applied.camera);
-      for (const model of models) {
-        const nextVisible = applied.modelVisibilities.get(model.id) ?? model.visible;
-        if (nextVisible !== model.visible) {
-          renderer.setModelVisibility(model.id, nextVisible);
-        }
+  const handleApplySavedView = (view: SavedView) => {
+    const curModels = models();
+    const applied = applySavedView(view, curModels);
+    renderer.setCameraPose(applied.camera);
+    for (const model of curModels) {
+      const nextVisible = applied.modelVisibilities.get(model.id) ?? model.visible;
+      if (nextVisible !== model.visible) {
+        renderer.setModelVisibility(model.id, nextVisible);
       }
-      modelsStore.applyVisibilities(applied.modelVisibilities);
-      displayStore.setDisplayRule(applied.displayRule);
-      sectionStore.setSection(applied.section);
-      void handleSelectElement(applied.selectedRef);
-    },
-    [models, handleSelectElement]
-  );
+    }
+    modelsStore.applyVisibilities(applied.modelVisibilities);
+    displayStore.setDisplayRule(applied.displayRule);
+    sectionStore.setSection(applied.section);
+    void handleSelectElement(applied.selectedRef);
+  };
 
-  const handleDeleteSavedView = useCallback((id: string) => {
+  const handleDeleteSavedView = (id: string) => {
     viewsStore.deleteView(id);
-  }, []);
+  };
 
-  const handleExportCsv = useCallback(
-    async (groupBy: CsvGroupBy) => {
-      const visibleModels = models.filter((m) => m.visible);
-      const targetModels = visibleModels.length > 0 ? visibleModels : models;
-      if (targetModels.length === 0) return;
+  const handleExportCsv = async (groupBy: CsvGroupBy) => {
+    const curModels = models();
+    const trees = spatialTrees();
+    const visibleModels = curModels.filter((m) => m.visible);
+    const targetModels = visibleModels.length > 0 ? visibleModels : curModels;
+    if (targetModels.length === 0) return;
 
-      setIsExportingCsv(true);
-      workspaceStore.setStatusText(t('app.statusCalculatingCsv'));
-      try {
-        const entries = targetModels.flatMap((model) =>
-          extractSpatialElements(model.id, model.fileName, spatialTrees[model.id])
-        );
-        const rows: ElementQuantityRow[] = [];
-        for (const entry of entries) {
-          const ref: ElementRef = { modelId: entry.modelId, expressId: entry.expressId };
-          const [details, mesh] = await Promise.all([
-            kernel.getElementDetails(ref),
-            kernel.elementMesh(entry.modelId, entry.expressId)
-          ]);
-          const q = resolveElementQuantities(details, mesh);
-          rows.push({ ...entry, ...q });
-        }
-
-        const csv = buildMedicionesCsv(rows, groupBy);
-        const filename = groupBy === 'class' ? t('app.csvFilenameClass') : t('app.csvFilenameStorey');
-        if (typeof window !== 'undefined') {
-          (window as unknown as Record<string, unknown>).__gubim_last_csv__ = {
-            filename,
-            content: csv,
-            groupBy,
-            rowCount: rows.length
-          };
-        }
-        await filePort.saveFile({
-          defaultName: filename,
-          content: csv,
-          mimeType: 'text/csv;charset=utf-8',
-          filterName: 'CSV',
-          extensions: ['csv']
-        });
-        workspaceStore.setStatusText(t('app.statusCsvExported', { filename, count: rows.length }));
-      } catch (err) {
-        console.error('Error exporting CSV:', err);
-        workspaceStore.setStatusText(
-          t('app.statusCsvError', {
-            message: err instanceof Error ? err.message : t('common.error')
-          })
-        );
-      } finally {
-        setIsExportingCsv(false);
-      }
-    },
-    [models, spatialTrees]
-  );
-
-  const handleZoomToSelection = useCallback(async () => {
-    if (!selectedRef) return;
+    setIsExportingCsv(true);
+    workspaceStore.setStatusText(t('app.statusCalculatingCsv'));
     try {
-      const mesh = await kernel.elementMesh(selectedRef.modelId, selectedRef.expressId);
+      const entries = targetModels.flatMap((model) =>
+        extractSpatialElements(model.id, model.fileName, trees[model.id])
+      );
+      const rows: ElementQuantityRow[] = [];
+      for (const entry of entries) {
+        const ref: ElementRef = { modelId: entry.modelId, expressId: entry.expressId };
+        const [details, mesh] = await Promise.all([
+          kernel.getElementDetails(ref),
+          kernel.elementMesh(entry.modelId, entry.expressId)
+        ]);
+        const q = resolveElementQuantities(details, mesh);
+        rows.push({ ...entry, ...q });
+      }
+
+      const csv = buildMedicionesCsv(rows, groupBy);
+      const filename = groupBy === 'class' ? t('app.csvFilenameClass') : t('app.csvFilenameStorey');
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__gubim_last_csv__ = {
+          filename,
+          content: csv,
+          groupBy,
+          rowCount: rows.length
+        };
+      }
+      await filePort.saveFile({
+        defaultName: filename,
+        content: csv,
+        mimeType: 'text/csv;charset=utf-8',
+        filterName: 'CSV',
+        extensions: ['csv']
+      });
+      workspaceStore.setStatusText(t('app.statusCsvExported', { filename, count: rows.length }));
+    } catch (err) {
+      console.error('Error exporting CSV:', err);
+      workspaceStore.setStatusText(
+        t('app.statusCsvError', {
+          message: err instanceof Error ? err.message : t('common.error')
+        })
+      );
+    } finally {
+      setIsExportingCsv(false);
+    }
+  };
+
+  const handleZoomToSelection = async () => {
+    const ref = selectedRef();
+    if (!ref) return;
+    try {
+      const mesh = await kernel.elementMesh(ref.modelId, ref.expressId);
       const elemBounds = mesh ? computeElementMeshBounds(mesh.positions) : null;
       if (elemBounds) {
         renderer.fitToBounds(elemBounds, true);
@@ -776,34 +808,31 @@ export default function App() {
     } catch (err) {
       console.error('Error al encuadrar elemento seleccionado:', err);
     }
-  }, [selectedRef]);
+  };
 
-  const handleSelectAndFrame = useCallback(
-    async (ref: ElementRef) => {
-      await handleSelectElement(ref);
-      try {
-        const mesh = await kernel.elementMesh(ref.modelId, ref.expressId);
-        const elemBounds = mesh ? computeElementMeshBounds(mesh.positions) : null;
-        if (elemBounds) {
-          renderer.fitToBounds(elemBounds, true);
-        }
-      } catch (err) {
-        console.error('Error al encuadrar elemento seleccionado:', err);
+  const handleSelectAndFrame = async (ref: ElementRef) => {
+    await handleSelectElement(ref);
+    try {
+      const mesh = await kernel.elementMesh(ref.modelId, ref.expressId);
+      const elemBounds = mesh ? computeElementMeshBounds(mesh.positions) : null;
+      if (elemBounds) {
+        renderer.fitToBounds(elemBounds, true);
       }
-    },
-    [handleSelectElement]
-  );
+    } catch (err) {
+      console.error('Error al encuadrar elemento seleccionado:', err);
+    }
+  };
 
-  const handleViewportFrame = useCallback(() => {
+  const handleViewportFrame = () => {
     measure.frame();
     minimapFrames.notify();
-    if (snapshotWaitersRef.current.length > 0) {
-      const waiters = snapshotWaitersRef.current.splice(0);
+    if (snapshotWaiters.length > 0) {
+      const waiters = snapshotWaiters.splice(0);
       for (const w of waiters) w();
     }
-  }, [measure, minimapFrames]);
+  };
 
-  const resolveRefToGuid = useCallback(async (ref: ElementRef): Promise<string | null> => {
+  const resolveRefToGuid = async (ref: ElementRef): Promise<string | null> => {
     if (ref.globalId) {
       selectionStore.cacheGuid(ref, ref.globalId);
       return ref.globalId;
@@ -821,23 +850,26 @@ export default function App() {
       // ignore missing element details
     }
     return null;
-  }, []);
+  };
 
-  const handleCancelGlb = useCallback(() => {
-    glbAbortControllerRef.current?.abort();
-    glbAbortControllerRef.current = null;
-  }, []);
+  const handleCancelGlb = () => {
+    glbAbortController?.abort();
+    glbAbortController = null;
+  };
 
-  const handleExportGlb = useCallback(async () => {
-    const visibleModels = models.filter((m) => m.status === 'ready' && m.visible);
+  const handleExportGlb = async () => {
+    const curModels = models();
+    const trees = spatialTrees();
+    const rule = displayRule();
+    const visibleModels = curModels.filter((m) => m.status === 'ready' && m.visible);
     if (visibleModels.length === 0) {
       workspaceStore.setStatusText(t('app.statusNoVisibleModelsGlb'));
       return;
     }
 
-    glbAbortControllerRef.current?.abort();
+    glbAbortController?.abort();
     const controller = new AbortController();
-    glbAbortControllerRef.current = controller;
+    glbAbortController = controller;
 
     setIsExportingGlb(true);
     setGlbProgress({ completed: 0, total: 0 });
@@ -846,7 +878,7 @@ export default function App() {
     try {
       const activeColors = displayStore.getActiveColorsByModel();
       const exportInputs: ModelExportInput[] = visibleModels.map((model) => {
-        const { others, entries } = modelDisplay(displayRule, model.id, spatialTrees[model.id]);
+        const { others, entries } = modelDisplay(rule, model.id, trees[model.id]);
         return {
           id: model.id,
           visible: model.visible,
@@ -855,7 +887,7 @@ export default function App() {
           displayEntries: entries,
           colorOverrides: activeColors.get(model.id),
           batchMeta: modelsStore.getBatchMeta(model.id),
-          spatialTree: spatialTrees[model.id]
+          spatialTree: trees[model.id]
         };
       });
 
@@ -900,44 +932,41 @@ export default function App() {
         );
       }
     } finally {
-      if (glbAbortControllerRef.current === controller) {
-        glbAbortControllerRef.current = null;
+      if (glbAbortController === controller) {
+        glbAbortController = null;
       }
       setIsExportingGlb(false);
       setGlbProgress(null);
     }
-  }, [models, displayRule, spatialTrees, resolveRefToGuid]);
+  };
 
-  const resolveGuidToRef = useCallback(
-    async (ifcGuid: string): Promise<ElementRef | null> => {
-      const trimmed = ifcGuid.trim();
-      if (!trimmed) return null;
-      const readyModels = models.filter((m) => m.status === 'ready');
-      const cached = selectionStore.getCachedRef(trimmed);
-      if (cached && readyModels.some((m) => m.id === cached.modelId)) {
-        return cached;
-      }
-      for (const model of readyModels) {
-        try {
-          const ids = await kernel.findElements(model.id, { field: 'globalId', text: trimmed });
-          for (const expressId of ids) {
-            const details = await kernel.getElementDetails({ modelId: model.id, expressId });
-            if (details?.globalId === trimmed) {
-              const found: ElementRef = { modelId: model.id, expressId, globalId: trimmed };
-              selectionStore.cacheGuid(found, trimmed);
-              return found;
-            }
+  const resolveGuidToRef = async (ifcGuid: string): Promise<ElementRef | null> => {
+    const trimmed = ifcGuid.trim();
+    if (!trimmed) return null;
+    const readyModels = models().filter((m) => m.status === 'ready');
+    const cached = selectionStore.getCachedRef(trimmed);
+    if (cached && readyModels.some((m) => m.id === cached.modelId)) {
+      return cached;
+    }
+    for (const model of readyModels) {
+      try {
+        const ids = await kernel.findElements(model.id, { field: 'globalId', text: trimmed });
+        for (const expressId of ids) {
+          const details = await kernel.getElementDetails({ modelId: model.id, expressId });
+          if (details?.globalId === trimmed) {
+            const found: ElementRef = { modelId: model.id, expressId, globalId: trimmed };
+            selectionStore.cacheGuid(found, trimmed);
+            return found;
           }
-        } catch {
-          // ignore search failure on model
         }
+      } catch {
+        // ignore search failure on model
       }
-      return null;
-    },
-    [models]
-  );
+    }
+    return null;
+  };
 
-  const captureCanvasSnapshot = useCallback((): Promise<
+  const captureCanvasSnapshot = (): Promise<
     { bytes: Uint8Array; format: 'png'; aspectRatio: number } | undefined
   > => {
     if (typeof document === 'undefined') return Promise.resolve(undefined);
@@ -983,118 +1012,112 @@ export default function App() {
         }
       };
 
-      snapshotWaitersRef.current.push(grab);
+      snapshotWaiters.push(grab);
       const pose = renderer.getCameraPose();
       if (pose) {
         renderer.setCameraPose(pose);
       }
       setTimeout(grab, 180);
     });
-  }, []);
+  };
 
-  const handleCaptureBcfViewpoint = useCallback(
-    async (index: number): Promise<BcfViewpoint | null> => {
-      const camera = renderer.getCameraPose();
-      const snapshotResult = await captureCanvasSnapshot();
+  const handleCaptureBcfViewpoint = async (index: number): Promise<BcfViewpoint | null> => {
+    const camera = renderer.getCameraPose();
+    const snapshotResult = await captureCanvasSnapshot();
 
-      const selectedGuids: string[] = [];
-      if (selectedRef) {
-        const g = await resolveRefToGuid(selectedRef);
-        if (g) selectedGuids.push(g);
-      }
+    const selectedGuids: string[] = [];
+    const curSel = selectedRef();
+    if (curSel) {
+      const g = await resolveRefToGuid(curSel);
+      if (g) selectedGuids.push(g);
+    }
 
-      const { mode: visMode, refs: exceptionRefs } = collectDisplayExceptionRefs(
-        displayRule,
-        models,
-        spatialTrees
-      );
-      const exceptionGuids: string[] = [];
-      for (const ref of exceptionRefs) {
-        const g = await resolveRefToGuid(ref);
-        if (g && !exceptionGuids.includes(g)) exceptionGuids.push(g);
-      }
+    const { mode: visMode, refs: exceptionRefs } = collectDisplayExceptionRefs(
+      displayRule(),
+      models(),
+      spatialTrees()
+    );
+    const exceptionGuids: string[] = [];
+    for (const ref of exceptionRefs) {
+      const g = await resolveRefToGuid(ref);
+      if (g && !exceptionGuids.includes(g)) exceptionGuids.push(g);
+    }
 
-      const colorGroupMap = new Map<string, string[]>();
-      for (const [modelId, modelColorMap] of displayStore.getActiveColorsByModel().entries()) {
-        for (const [expressId, rgba] of modelColorMap.entries()) {
-          const g = await resolveRefToGuid({ modelId, expressId });
-          if (!g) continue;
-          const hex = rgbaU32ToBcfHex(rgba);
-          let list = colorGroupMap.get(hex);
-          if (!list) {
-            list = [];
-            colorGroupMap.set(hex, list);
-          }
-          if (!list.includes(g)) list.push(g);
+    const colorGroupMap = new Map<string, string[]>();
+    for (const [modelId, modelColorMap] of displayStore.getActiveColorsByModel().entries()) {
+      for (const [expressId, rgba] of modelColorMap.entries()) {
+        const g = await resolveRefToGuid({ modelId, expressId });
+        if (!g) continue;
+        const hex = rgbaU32ToBcfHex(rgba);
+        let list = colorGroupMap.get(hex);
+        if (!list) {
+          list = [];
+          colorGroupMap.set(hex, list);
         }
+        if (!list.includes(g)) list.push(g);
       }
-      const coloring = [...colorGroupMap.entries()].map(([color, ifcGuids]) => ({ color, ifcGuids }));
-      const activePlanes = sectionPlanes(section, bounds);
+    }
+    const coloring = [...colorGroupMap.entries()].map(([color, ifcGuids]) => ({ color, ifcGuids }));
+    const activePlanes = sectionPlanes(section(), bounds());
 
-      return buildBcfViewpoint({
-        index,
-        camera,
-        aspectRatio: snapshotResult?.aspectRatio,
-        selectedGuids,
-        visibility: { mode: visMode, exceptionGuids },
-        coloring,
-        sectionPlanes: activePlanes,
-        snapshot: snapshotResult
-          ? { bytes: snapshotResult.bytes, format: snapshotResult.format }
-          : undefined
-      });
-    },
-    [captureCanvasSnapshot, selectedRef, resolveRefToGuid, displayRule, models, spatialTrees, section, bounds]
-  );
+    return buildBcfViewpoint({
+      index,
+      camera,
+      aspectRatio: snapshotResult?.aspectRatio,
+      selectedGuids,
+      visibility: { mode: visMode, exceptionGuids },
+      coloring,
+      sectionPlanes: activePlanes,
+      snapshot: snapshotResult
+        ? { bytes: snapshotResult.bytes, format: snapshotResult.format }
+        : undefined
+    });
+  };
 
-  const handleApplyBcfViewpoint = useCallback(
-    async (viewpoint: BcfViewpoint): Promise<void> => {
-      const candidateGuids = new Set<string>();
-      for (const c of viewpoint.selection) {
+  const handleApplyBcfViewpoint = async (viewpoint: BcfViewpoint): Promise<void> => {
+    const candidateGuids = new Set<string>();
+    for (const c of viewpoint.selection) {
+      if (c.ifcGuid) candidateGuids.add(c.ifcGuid);
+    }
+    for (const c of viewpoint.visibility?.exceptions ?? []) {
+      if (c.ifcGuid) candidateGuids.add(c.ifcGuid);
+    }
+    for (const group of viewpoint.coloring) {
+      for (const c of group.components) {
         if (c.ifcGuid) candidateGuids.add(c.ifcGuid);
       }
-      for (const c of viewpoint.visibility?.exceptions ?? []) {
-        if (c.ifcGuid) candidateGuids.add(c.ifcGuid);
-      }
-      for (const group of viewpoint.coloring) {
-        for (const c of group.components) {
-          if (c.ifcGuid) candidateGuids.add(c.ifcGuid);
-        }
-      }
+    }
 
-      const resolvedMap = new Map<string, ElementRef>();
-      for (const guid of candidateGuids) {
-        const resolved = await resolveGuidToRef(guid);
-        if (resolved) resolvedMap.set(guid, resolved);
-      }
+    const resolvedMap = new Map<string, ElementRef>();
+    for (const guid of candidateGuids) {
+      const resolved = await resolveGuidToRef(guid);
+      if (resolved) resolvedMap.set(guid, resolved);
+    }
 
-      const currentPose = renderer.getCameraPose();
-      const interpreted = interpretBcfViewpoint(viewpoint, (guid) => resolvedMap.get(guid) ?? null, {
-        fallbackDistance: currentPose?.distance ?? 12,
-        referenceTarget: currentPose?.target,
-        ghost: displayRule.ghost
-      });
+    const currentPose = renderer.getCameraPose();
+    const interpreted = interpretBcfViewpoint(viewpoint, (guid) => resolvedMap.get(guid) ?? null, {
+      fallbackDistance: currentPose?.distance ?? 12,
+      referenceTarget: currentPose?.target,
+      ghost: displayRule().ghost
+    });
 
-      if (interpreted.camera) {
-        renderer.setCameraPose(interpreted.camera);
-      }
-      displayStore.setDisplayRule(interpreted.displayRule);
-      sectionStore.setSection(interpreted.sectionState);
-      renderer.setSectionPlanes(interpreted.sectionPlanes);
-      measure.setPlanes(interpreted.sectionPlanes);
+    if (interpreted.camera) {
+      renderer.setCameraPose(interpreted.camera);
+    }
+    displayStore.setDisplayRule(interpreted.displayRule);
+    sectionStore.setSection(interpreted.sectionState);
+    renderer.setSectionPlanes(interpreted.sectionPlanes);
+    measure.setPlanes(interpreted.sectionPlanes);
 
-      displayStore.applyBcfColors(interpreted.colorsByModel);
-      for (const m of models) {
-        renderer.setElementColors(m.id, interpreted.colorsByModel.get(m.id) ?? new Map());
-      }
+    displayStore.applyBcfColors(interpreted.colorsByModel);
+    for (const m of models()) {
+      renderer.setElementColors(m.id, interpreted.colorsByModel.get(m.id) ?? new Map());
+    }
 
-      await handleSelectElement(interpreted.selectedRef, true);
-    },
-    [resolveGuidToRef, displayRule.ghost, measure, models, handleSelectElement]
-  );
+    await handleSelectElement(interpreted.selectedRef, true);
+  };
 
-  // Locate model on GIS map
-  const handleLocateOnGis = useCallback((model: ModelRecord) => {
+  const handleLocateOnGis = (model: ModelRecord) => {
     workspaceStore.setGisExpanded(true);
     if (model.coordinateReference?.latLng) {
       const [lat, lng] = model.coordinateReference.latLng;
@@ -1102,223 +1125,293 @@ export default function App() {
         leafletService.setCenter(lat, lng, 16);
       }, 100);
     }
-  }, []);
+  };
 
-  const handleInspectClashPair = useCallback(
-    (entry: ClashDisplayEntry) => {
-      const label = t('clash.isolateLabel', { a: entry.metaA.name, b: entry.metaB.name });
-      const { displayTarget, colorsByModel } = buildClashPairIsolation(entry, label);
-      displayStore.isolate(displayTarget);
-      handleApplyCompareColors(
-        {
-          colorsByModel,
-          legend: [
-            { label: t('clash.legendA'), hex: '#ef4444', rgba: CLASH_COLOR_A_RGBA, count: 1 },
-            { label: t('clash.legendB'), hex: '#f97316', rgba: CLASH_COLOR_B_RGBA, count: 1 }
-          ]
-        },
-        'clash'
-      );
-      renderer.fitToBounds(entry.bounds, true);
-    },
-    [handleApplyCompareColors]
-  );
+  const handleInspectClashPair = (entry: ClashDisplayEntry) => {
+    const label = t('clash.isolateLabel', { a: entry.metaA.name, b: entry.metaB.name });
+    const { displayTarget, colorsByModel } = buildClashPairIsolation(entry, label);
+    displayStore.isolate(displayTarget);
+    handleApplyCompareColors(
+      {
+        colorsByModel,
+        legend: [
+          { label: t('clash.legendA'), hex: '#ef4444', rgba: CLASH_COLOR_A_RGBA, count: 1 },
+          { label: t('clash.legendB'), hex: '#f97316', rgba: CLASH_COLOR_B_RGBA, count: 1 }
+        ]
+      },
+      'clash'
+    );
+    renderer.fitToBounds(entry.bounds, true);
+  };
 
-  const handleClearClashView = useCallback(() => {
+  const handleClearClashView = () => {
     displayStore.showAll();
     handleClearCompareColors();
-  }, [handleClearCompareColors]);
+  };
 
-  const handleReloadPatchedModel = useCallback(
-    async (modelId: ModelId, patchedBytes: Uint8Array) => {
-      const existing = models.find((m) => m.id === modelId);
-      const baseName = existing?.fileName ?? `${modelId}.ifc`;
-      const file = new File([patchedBytes as Uint8Array<ArrayBuffer>], baseName, {
-        type: 'application/octet-stream'
-      });
-      return await loadIfcFile(file, modelId);
-    },
-    [models, loadIfcFile]
-  );
+  const handleReloadPatchedModel = async (modelId: ModelId, patchedBytes: Uint8Array) => {
+    const existing = models().find((m) => m.id === modelId);
+    const baseName = existing?.fileName ?? `${modelId}.ifc`;
+    const file = new File([patchedBytes as Uint8Array<ArrayBuffer>], baseName, {
+      type: 'application/octet-stream'
+    });
+    return await loadIfcFile(file, modelId);
+  };
 
-  const handleSaveClashAsBcf = useCallback(
-    async (entry: ClashDisplayEntry) => {
-      handleInspectClashPair(entry);
-      // Let the renderer draw the isolated and framed pair before capturing the snapshot.
-      await new Promise((resolve) => setTimeout(resolve, 90));
-      const camera = renderer.getCameraPose();
-      const snapshotResult = await captureCanvasSnapshot();
+  const handleSaveClashAsBcf = async (entry: ClashDisplayEntry) => {
+    handleInspectClashPair(entry);
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    const camera = renderer.getCameraPose();
+    const snapshotResult = await captureCanvasSnapshot();
 
-      const [guidA, guidB] = await Promise.all([
-        resolveRefToGuid(entry.elementA),
-        resolveRefToGuid(entry.elementB)
-      ]);
-      const pairGuids = [guidA, guidB].filter((g): g is string => Boolean(g));
-      const coloring: { color: string; ifcGuids: string[] }[] = [];
-      if (guidA) coloring.push({ color: rgbaU32ToBcfHex(CLASH_COLOR_A_RGBA), ifcGuids: [guidA] });
-      if (guidB) coloring.push({ color: rgbaU32ToBcfHex(CLASH_COLOR_B_RGBA), ifcGuids: [guidB] });
+    const [guidA, guidB] = await Promise.all([
+      resolveRefToGuid(entry.elementA),
+      resolveRefToGuid(entry.elementB)
+    ]);
+    const pairGuids = [guidA, guidB].filter((g): g is string => Boolean(g));
+    const coloring: { color: string; ifcGuids: string[] }[] = [];
+    if (guidA) coloring.push({ color: rgbaU32ToBcfHex(CLASH_COLOR_A_RGBA), ifcGuids: [guidA] });
+    if (guidB) coloring.push({ color: rgbaU32ToBcfHex(CLASH_COLOR_B_RGBA), ifcGuids: [guidB] });
 
-      const viewpoint = buildBcfViewpoint({
-        index: 1,
-        camera,
-        aspectRatio: snapshotResult?.aspectRatio,
-        selectedGuids: pairGuids,
-        visibility: { mode: 'isolate', exceptionGuids: pairGuids },
-        coloring,
-        sectionPlanes: sectionPlanes(section, bounds),
-        snapshot: snapshotResult
-          ? { bytes: snapshotResult.bytes, format: snapshotResult.format }
-          : undefined
-      });
+    const viewpoint = buildBcfViewpoint({
+      index: 1,
+      camera,
+      aspectRatio: snapshotResult?.aspectRatio,
+      selectedGuids: pairGuids,
+      visibility: { mode: 'isolate', exceptionGuids: pairGuids },
+      coloring,
+      sectionPlanes: sectionPlanes(section(), bounds()),
+      snapshot: snapshotResult
+        ? { bytes: snapshotResult.bytes, format: snapshotResult.format }
+        : undefined
+    });
 
-      const mm =
-        entry.kind === 'hard'
-          ? formatNumber(entry.penetrationM * 1000, { maximumFractionDigits: 1 })
-          : formatNumber(entry.gapM * 1000, { maximumFractionDigits: 1 });
-      const title =
-        entry.kind === 'hard'
-          ? t('clash.bcfTitleHard', { a: entry.metaA.name, b: entry.metaB.name })
-          : t('clash.bcfTitleSoft', { a: entry.metaA.name, b: entry.metaB.name });
-      const descParams = {
-        a: entry.metaA.name,
-        typeA: entry.metaA.type,
-        modelA: entry.metaA.modelName,
-        b: entry.metaB.name,
-        typeB: entry.metaB.type,
-        modelB: entry.metaB.modelName,
-        mm,
-        x: formatNumber(entry.point[0], { maximumFractionDigits: 3 }),
-        y: formatNumber(entry.point[1], { maximumFractionDigits: 3 }),
-        z: formatNumber(entry.point[2], { maximumFractionDigits: 3 })
-      };
-      const description =
-        entry.kind === 'hard'
-          ? t('clash.bcfDescriptionHard', descParams)
-          : t('clash.bcfDescriptionSoft', descParams);
+    const mm =
+      entry.kind === 'hard'
+        ? formatNumber(entry.penetrationM * 1000, { maximumFractionDigits: 1 })
+        : formatNumber(entry.gapM * 1000, { maximumFractionDigits: 1 });
+    const title =
+      entry.kind === 'hard'
+        ? t('clash.bcfTitleHard', { a: entry.metaA.name, b: entry.metaB.name })
+        : t('clash.bcfTitleSoft', { a: entry.metaA.name, b: entry.metaB.name });
+    const descParams = {
+      a: entry.metaA.name,
+      typeA: entry.metaA.type,
+      modelA: entry.metaA.modelName,
+      b: entry.metaB.name,
+      typeB: entry.metaB.type,
+      modelB: entry.metaB.modelName,
+      mm,
+      x: formatNumber(entry.point[0], { maximumFractionDigits: 3 }),
+      y: formatNumber(entry.point[1], { maximumFractionDigits: 3 }),
+      z: formatNumber(entry.point[2], { maximumFractionDigits: 3 })
+    };
+    const description =
+      entry.kind === 'hard'
+        ? t('clash.bcfDescriptionHard', descParams)
+        : t('clash.bcfDescriptionSoft', descParams);
 
-      bcfSeqRef.current += 1;
-      const topic = buildClashBcfTopic(entry, viewpoint, newGuid(), bcfSeqRef.current, {
-        title,
-        description
-      });
-      setPendingBcfTopic({ seq: bcfSeqRef.current, topic });
-      workspaceStore.setRightTab('bcf');
-      workspaceStore.setStatusText(t('clash.bcfSavedStatus'));
-    },
-    [handleInspectClashPair, captureCanvasSnapshot, resolveRefToGuid, section, bounds]
-  );
+    bcfSeq += 1;
+    const topic = buildClashBcfTopic(entry, viewpoint, newGuid(), bcfSeq, {
+      title,
+      description
+    });
+    setPendingBcfTopic({ seq: bcfSeq, topic });
+    workspaceStore.setRightTab('bcf');
+    workspaceStore.setStatusText(t('clash.bcfSavedStatus'));
+  };
+
+  // Resizable drawer pointer drag
+  const startDrawerResize = (side: 'left' | 'right', startEvent: MouseEvent) => {
+    startEvent.preventDefault();
+    const startX = startEvent.clientX;
+    const initialWidth =
+      side === 'left'
+        ? workspaceStore.getState().leftDrawerWidth
+        : workspaceStore.getState().rightDrawerWidth;
+    setResizingSide(side);
+
+    const onMove = (moveEvent: MouseEvent) => {
+      const dx = moveEvent.clientX - startX;
+      if (side === 'left') {
+        workspaceStore.setLeftDrawerWidth(initialWidth + dx);
+      } else {
+        workspaceStore.setRightDrawerWidth(initialWidth - dx);
+      }
+    };
+    const onUp = () => {
+      setResizingSide(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const leftTabTitle = () => {
+    const tab = workspaceState().leftTab;
+    switch (tab) {
+      case 'models':
+        return t('app.tabs.models');
+      case 'tree':
+        return t('app.tabs.tree');
+      case 'search':
+        return t('app.tabs.search');
+      case 'compare':
+        return t('app.tabs.compare');
+      case 'clash':
+        return t('app.tabs.clash');
+    }
+  };
+
+  const leftTabClick = (tab: LeftTabId) => {
+    workspaceStore.toggleLeftRailTab(tab);
+  };
 
   return (
-    <div className="app-container" data-testid="app-shell">
+    <div class="app-container" data-testid="app-shell">
       <Header
         filePort={filePort}
         onOpenFile={(file) => void loadIfcFile(file)}
         onOpenFiles={(files) => void loadIfcFiles(files)}
-        onLoadSample={handleLoadSample}
+        onLoadSample={(url, name) => void handleLoadSample(url, name)}
         onSetPreset={(p) => renderer.setViewPreset(p)}
         onFitView={() => renderer.fitToView()}
-        isGisExpanded={isGisExpanded}
+        isGisExpanded={workspaceState().isGisExpanded}
         onToggleGis={workspaceStore.toggleGis}
-        isWorking={isWorking}
-        activeBackend={activeBackend}
-        isWebGpuAvailable={activeBackend === 'webgpu'}
+        isWorking={workspaceState().isWorking}
+        activeBackend={workspaceState().activeBackend}
+        isWebGpuAvailable={workspaceState().activeBackend === 'webgpu'}
+        modelCount={models().length}
+        rightDrawerOpen={workspaceState().rightDrawerOpen}
+        onToggleRightDrawer={() => workspaceStore.toggleRightDrawer()}
       />
 
-      <div className="workspace" data-testid="workspace">
-        {/* Left Sidebar */}
-        <aside className="panel sidebar-left" data-testid="sidebar-left">
-          <div className="panel-tabs">
-            <button
-              className={`tab-btn ${leftTab === 'models' ? 'active' : ''}`}
-              data-testid="tab-models"
-              onClick={() => workspaceStore.setLeftTab('models')}
-            >
-              <Layers size={13} />
-              <span>{t('app.tabs.models')}</span>
-            </button>
-            <button
-              className={`tab-btn ${leftTab === 'tree' ? 'active' : ''}`}
-              data-testid="tab-tree"
-              onClick={() => workspaceStore.setLeftTab('tree')}
-            >
-              <FolderTree size={13} />
-              <span>{t('app.tabs.tree')}</span>
-            </button>
-            <button
-              className={`tab-btn tab-search ${leftTab === 'search' ? 'active' : ''}`}
-              data-testid="tab-search"
-              onClick={() => workspaceStore.setLeftTab('search')}
-            >
-              <Search size={13} />
-              <span>{t('app.tabs.search')}</span>
-            </button>
-            <button
-              className={`tab-btn tab-compare ${leftTab === 'compare' ? 'active' : ''}`}
-              data-testid="tab-compare"
-              onClick={() => workspaceStore.setLeftTab('compare')}
-            >
-              <GitCompareArrows size={13} />
-              <span>{t('app.tabs.compare')}</span>
-            </button>
-            <button
-              className={`tab-btn tab-clash ${leftTab === 'clash' ? 'active' : ''}`}
-              data-testid="tab-clash"
-              onClick={() => workspaceStore.setLeftTab('clash')}
-            >
-              <AlertTriangle size={13} />
-              <span>{t('app.tabs.clash')}</span>
-            </button>
+      <div class={`workspace ${shellStyles.workspace}`} data-testid="workspace">
+        {/* 44px Left Icon Rail */}
+        <nav class={shellStyles.leftRail} data-testid="left-rail" aria-label={t('app.tabs.models')}>
+          <button
+            type="button"
+            class={`tab-btn ${shellStyles.railBtn} ${workspaceState().leftTab === 'models' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
+            data-testid="tab-models"
+            onClick={() => leftTabClick('models')}
+            title={t('app.tabs.models')}
+          >
+            <Layers size={16} />
+            <span class={shellStyles.srOnly}>{t('app.tabs.models')}</span>
+          </button>
+          <button
+            type="button"
+            class={`tab-btn ${shellStyles.railBtn} ${workspaceState().leftTab === 'tree' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
+            data-testid="tab-tree"
+            onClick={() => leftTabClick('tree')}
+            title={t('app.tabs.tree')}
+          >
+            <FolderTree size={16} />
+            <span class={shellStyles.srOnly}>{t('app.tabs.tree')}</span>
+          </button>
+          <button
+            type="button"
+            class={`tab-btn tab-search ${shellStyles.railBtn} ${workspaceState().leftTab === 'search' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
+            data-testid="tab-search"
+            onClick={() => leftTabClick('search')}
+            title={t('app.tabs.search')}
+          >
+            <Search size={16} />
+            <span class={shellStyles.srOnly}>{t('app.tabs.search')}</span>
+          </button>
+          <button
+            type="button"
+            class={`tab-btn tab-compare ${shellStyles.railBtn} ${workspaceState().leftTab === 'compare' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
+            data-testid="tab-compare"
+            onClick={() => leftTabClick('compare')}
+            title={t('app.tabs.compare')}
+          >
+            <GitCompareArrows size={16} />
+            <span class={shellStyles.srOnly}>{t('app.tabs.compare')}</span>
+          </button>
+          <button
+            type="button"
+            class={`tab-btn tab-clash ${shellStyles.railBtn} ${workspaceState().leftTab === 'clash' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
+            data-testid="tab-clash"
+            onClick={() => leftTabClick('clash')}
+            title={t('app.tabs.clash')}
+          >
+            <AlertTriangle size={16} />
+            <span class={shellStyles.srOnly}>{t('app.tabs.clash')}</span>
+          </button>
+          <div class={shellStyles.railSpacer} />
+          <button
+            type="button"
+            class={shellStyles.railBtn}
+            data-testid="toggle-left-drawer"
+            aria-pressed={workspaceState().leftDrawerOpen}
+            onClick={() => workspaceStore.setLeftDrawerOpen(!workspaceState().leftDrawerOpen)}
+            title={leftTabTitle()}
+          >
+            <Show when={workspaceState().leftDrawerOpen} fallback={<PanelLeftOpen size={15} />}>
+              <PanelLeftClose size={15} />
+            </Show>
+          </button>
+        </nav>
+
+        {/* Collapsible & Resizable Left Drawer */}
+        <aside
+          class={`panel sidebar-left ${workspaceState().leftDrawerOpen ? '' : shellStyles.drawerCollapsed}`}
+          data-testid="sidebar-left"
+          style={{ width: `${workspaceState().leftDrawerWidth}px` }}
+        >
+          <div class={shellStyles.drawerHeader}>
+            <span>{leftTabTitle()}</span>
           </div>
 
-          <div className="panel-body">
-            {leftTab === 'models' && (
+          <div class="panel-body">
+            <Show when={workspaceState().leftTab === 'models'}>
               <ModelsPanel
-                models={models}
+                models={models()}
                 onToggleVisibility={handleToggleVisibility}
                 onRemoveModel={handleRemoveModel}
                 onLocateOnGis={handleLocateOnGis}
                 onSelectElement={(ref) => void handleSelectElement(ref)}
                 onRetryModel={handleRetryModel}
               />
-            )}
-            {leftTab === 'tree' && (
+            </Show>
+            <Show when={workspaceState().leftTab === 'tree'}>
               <SpatialTreePanel
-                models={models}
-                spatialTrees={spatialTrees}
+                models={models()}
+                spatialTrees={spatialTrees()}
                 onSelectElement={(ref) => void handleSelectElement(ref)}
-                selectedRef={selectedRef}
+                selectedRef={selectedRef()}
                 onIsolate={handleIsolate}
                 onHide={handleHide}
               />
-            )}
-            {/* Kept mounted, so the search and its results survive a change of tab */}
-            <div style={{ display: leftTab === 'search' ? 'block' : 'none' }}>
+            </Show>
+            {/* Kept mounted so search/compare/clash results survive switching tabs */}
+            <div style={{ display: workspaceState().leftTab === 'search' ? 'block' : 'none' }}>
               <SearchPanel
-                models={models}
-                spatialTrees={spatialTrees}
+                models={models()}
+                spatialTrees={spatialTrees()}
                 kernel={kernel}
-                selectedRef={selectedRef}
+                selectedRef={selectedRef()}
                 onSelectElement={(ref) => void handleSelectElement(ref)}
                 onIsolate={handleIsolate}
                 onHide={handleHide}
               />
             </div>
-            {/* Kept mounted, so the comparison result survives a change of tab */}
-            <div style={{ display: leftTab === 'compare' ? 'block' : 'none' }}>
+            <div style={{ display: workspaceState().leftTab === 'compare' ? 'block' : 'none' }}>
               <ComparePanel
-                models={models}
+                models={models()}
                 kernel={kernel}
-                selectedRef={selectedRef}
+                selectedRef={selectedRef()}
                 onSelectAndFrame={(ref) => void handleSelectAndFrame(ref)}
                 onApplyCompareColors={handleApplyCompareColors}
                 onClearCompareColors={handleClearCompareColors}
               />
             </div>
-            {/* Kept mounted, so clash rules and results survive a change of tab */}
-            <div style={{ display: leftTab === 'clash' ? 'block' : 'none' }}>
+            <div style={{ display: workspaceState().leftTab === 'clash' ? 'block' : 'none' }}>
               <ClashPanel
-                models={models}
-                spatialTrees={spatialTrees}
+                models={models()}
+                spatialTrees={spatialTrees()}
                 kernel={kernel}
                 filePort={filePort}
                 onInspectPair={handleInspectClashPair}
@@ -1330,8 +1423,16 @@ export default function App() {
           </div>
         </aside>
 
-        {/* Center Viewport */}
-        <main className="viewport-center" data-testid="viewport-center">
+        <Show when={workspaceState().leftDrawerOpen}>
+          <div
+            class={`${shellStyles.resizeHandle} ${resizingSide() === 'left' ? shellStyles.resizeHandleActive : ''}`}
+            data-testid="resize-left-drawer"
+            onMouseDown={(e) => startDrawerResize('left', e)}
+          />
+        </Show>
+
+        {/* Center 3D Viewport */}
+        <main class="viewport-center" data-testid="viewport-center">
           <BimViewer
             renderer={renderer}
             onOpenFile={(file) => void loadIfcFile(file)}
@@ -1339,93 +1440,98 @@ export default function App() {
             onSelectElement={(ref) => void handleSelectElement(ref)}
             onHoverElement={selectionStore.setHoveredRef}
             onInitError={workspaceStore.setRendererError}
-            hasSelection={selectedRef !== null}
+            hasSelection={selectedRef() !== null}
             onZoomToSelection={() => void handleZoomToSelection()}
             onPoint={handleCanvasPoint}
             onPointerMove={measure.hover}
             onFrame={handleViewportFrame}
-            statusText={statusText}
-            isWorking={isWorking}
-            storeys={storeys}
-            walkStorey={walkIndex}
+            statusText={workspaceState().statusText}
+            isWorking={workspaceState().isWorking}
+            storeys={storeys()}
+            walkStorey={walkIndex()}
             onWalkStorey={handleWalkStorey}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
-            {showMinimap && (
+            <Show when={workspaceState().showMinimap}>
               <Minimap
                 kernel={kernel}
                 renderer={renderer}
-                models={models}
-                spatialTrees={spatialTrees}
+                models={models()}
+                spatialTrees={spatialTrees()}
                 frames={minimapFrames}
-                storey={walkStorey}
+                storey={workspaceState().walkStorey}
               />
-            )}
+            </Show>
           </BimViewer>
 
-          {models.length > 0 && (
-            <div className="viewport-tools" data-testid="viewport-tools">
-              <DisplayBar
-                classes={ifcClasses}
-                rule={displayRule}
-                selectedRef={selectedRef}
-                onIsolate={handleIsolate}
-                onHide={handleHide}
-                onToggleGhost={displayStore.toggleGhost}
-                onShowAll={displayStore.showAll}
-                onExportGlb={() => void handleExportGlb()}
-                onCancelGlb={handleCancelGlb}
-                isExportingGlb={isExportingGlb}
-                glbProgress={glbProgress}
-                showMinimap={showMinimap}
-                onToggleMinimap={workspaceStore.toggleMinimap}
-              />
-              <SectionBar
-                section={section}
-                bounds={bounds}
-                onChange={sectionStore.setSection}
-                isPickingFace={isPickingFace}
-                onTogglePickFace={handleTogglePickFace}
-              />
-              <MeasureBar
-                controller={measure}
-                onExportCsv={(groupBy) => void handleExportCsv(groupBy)}
-                isExportingCsv={isExportingCsv}
-              />
-              <ColorByBar
-                mode={colorByMode}
-                propertyName={colorByPropName}
-                availableProperties={availableColorProps}
-                legend={colorLegend}
-                compareActive={colorOverrideMode === 'compare'}
-                overrideMode={colorOverrideMode}
-                onChangeMode={handleChangeColorByMode}
-                onChangePropertyName={displayStore.setColorByPropName}
-              />
-              <SavedViewsBar
-                views={savedViews}
-                nextIndex={nextSavedViewIndex}
-                onSave={handleSaveView}
-                onApply={handleApplySavedView}
-                onDelete={handleDeleteSavedView}
-              />
-            </div>
-          )}
+          {/* Single Floating Bottom Dock (replaces 5 stacked toolbars) */}
+          <Show when={models().length > 0}>
+            <BottomDock
+              activeTool={workspaceState().activeDockTool}
+              onToggleTool={workspaceStore.toggleDockTool}
+              onCloseTool={workspaceStore.closeDockTool}
+              classes={ifcClasses()}
+              displayRule={displayRule()}
+              selectedRef={selectedRef()}
+              onIsolate={handleIsolate}
+              onHide={handleHide}
+              onToggleGhost={displayStore.toggleGhost}
+              onShowAll={displayStore.showAll}
+              onExportGlb={() => void handleExportGlb()}
+              onCancelGlb={handleCancelGlb}
+              isExportingGlb={isExportingGlb()}
+              glbProgress={glbProgress()}
+              showMinimap={workspaceState().showMinimap}
+              onToggleMinimap={workspaceStore.toggleMinimap}
+              section={section()}
+              bounds={bounds()}
+              onChangeSection={sectionStore.setSection}
+              isPickingFace={isPickingFace()}
+              onTogglePickFace={handleTogglePickFace}
+              measure={measure}
+              onExportCsv={(groupBy) => void handleExportCsv(groupBy)}
+              isExportingCsv={isExportingCsv()}
+              colorByMode={displayState().colorByMode}
+              colorByPropName={displayState().colorByPropName}
+              availableColorProps={displayState().availableColorProps}
+              colorLegend={displayState().colorLegend}
+              colorOverrideMode={displayState().colorOverrideMode}
+              onChangeColorByMode={handleChangeColorByMode}
+              onChangeColorPropName={displayStore.setColorByPropName}
+              savedViews={viewsState().savedViews}
+              nextSavedViewIndex={viewsState().nextIndex}
+              onSaveView={handleSaveView}
+              onApplyView={handleApplySavedView}
+              onDeleteView={handleDeleteSavedView}
+            />
+          </Show>
 
-          {/* GIS Split Panel (Bottom) */}
-          {isGisExpanded && (
+          {/* GIS Split Panel (Bottom, mounted only when opened) */}
+          <Show when={workspaceState().isGisExpanded}>
             <GisMapPanel
-              models={models}
+              models={models()}
               onClose={() => workspaceStore.setGisExpanded(false)}
             />
-          )}
+          </Show>
         </main>
 
-        {/* Right Sidebar */}
-        <aside className="panel sidebar-right" data-testid="sidebar-right">
-          <div className="panel-tabs">
+        <Show when={workspaceState().rightDrawerOpen}>
+          <div
+            class={`${shellStyles.resizeHandle} ${resizingSide() === 'right' ? shellStyles.resizeHandleActive : ''}`}
+            data-testid="resize-right-drawer"
+            onMouseDown={(e) => startDrawerResize('right', e)}
+          />
+        </Show>
+
+        {/* Collapsible & Resizable Right Inspector */}
+        <aside
+          class={`panel sidebar-right ${workspaceState().rightDrawerOpen ? '' : shellStyles.drawerCollapsed}`}
+          data-testid="sidebar-right"
+          style={{ width: `${workspaceState().rightDrawerWidth}px` }}
+        >
+          <div class="panel-tabs">
             <button
-              className={`tab-btn ${rightTab === 'props' ? 'active' : ''}`}
+              class={`tab-btn ${workspaceState().rightTab === 'props' ? 'active' : ''}`}
               data-testid="tab-props"
               onClick={() => workspaceStore.setRightTab('props')}
             >
@@ -1433,7 +1539,7 @@ export default function App() {
               <span>{t('app.tabs.properties')}</span>
             </button>
             <button
-              className={`tab-btn ${rightTab === 'dxf' ? 'active' : ''}`}
+              class={`tab-btn ${workspaceState().rightTab === 'dxf' ? 'active' : ''}`}
               data-testid="tab-dxf"
               onClick={() => workspaceStore.setRightTab('dxf')}
             >
@@ -1441,7 +1547,7 @@ export default function App() {
               <span>{t('app.tabs.dxf')}</span>
             </button>
             <button
-              className={`tab-btn tab-ids ${rightTab === 'ids' ? 'active' : ''}`}
+              class={`tab-btn tab-ids ${workspaceState().rightTab === 'ids' ? 'active' : ''}`}
               data-testid="tab-ids"
               onClick={() => workspaceStore.setRightTab('ids')}
             >
@@ -1449,7 +1555,7 @@ export default function App() {
               <span>{t('app.tabs.ids')}</span>
             </button>
             <button
-              className={`tab-btn tab-bcf ${rightTab === 'bcf' ? 'active' : ''}`}
+              class={`tab-btn tab-bcf ${workspaceState().rightTab === 'bcf' ? 'active' : ''}`}
               data-testid="tab-bcf"
               onClick={() => workspaceStore.setRightTab('bcf')}
             >
@@ -1458,38 +1564,41 @@ export default function App() {
             </button>
           </div>
 
-          <div className="panel-body">
-            {rightTab === 'props' && <PropertiesPanel element={selectedElement} />}
-            {rightTab === 'dxf' && (
+          <div class="panel-body">
+            <Show when={workspaceState().rightTab === 'props'}>
+              <PropertiesPanel element={selectedElement()} />
+            </Show>
+            <Show when={workspaceState().rightTab === 'dxf'}>
               <SectionDxfPanel
-                models={models}
+                models={models()}
                 kernel={kernel}
-                section={section}
+                filePort={filePort}
+                section={section()}
                 onChangeSection={sectionStore.setSection}
-                isPickingFace={isPickingFace}
+                isPickingFace={isPickingFace()}
                 onTogglePickFace={handleTogglePickFace}
-                spatialTrees={spatialTrees}
-                pickingHeight={heightPick}
+                spatialTrees={spatialTrees()}
+                pickingHeight={heightPick()}
                 onPickHeight={handlePickHeight}
-                pickedHeight={pickedHeight}
+                pickedHeight={pickedHeight()}
               />
-            )}
-            <div style={{ display: rightTab === 'ids' ? 'block' : 'none' }}>
+            </Show>
+            <div style={{ display: workspaceState().rightTab === 'ids' ? 'block' : 'none' }}>
               <IdsPanel
-                models={models}
-                spatialTrees={spatialTrees}
+                models={models()}
+                spatialTrees={spatialTrees()}
                 kernel={kernel}
-                selectedRef={selectedRef}
+                selectedRef={selectedRef()}
                 onSelectElement={(ref) => void handleSelectElement(ref, true)}
                 onIsolate={handleIsolate}
               />
             </div>
-            <div style={{ display: rightTab === 'bcf' ? 'block' : 'none' }}>
+            <div style={{ display: workspaceState().rightTab === 'bcf' ? 'block' : 'none' }}>
               <BcfPanel
                 filePort={filePort}
                 onCaptureViewpoint={handleCaptureBcfViewpoint}
                 onApplyViewpoint={handleApplyBcfViewpoint}
-                pendingTopic={pendingBcfTopic}
+                pendingTopic={pendingBcfTopic()}
               />
             </div>
           </div>

@@ -152,6 +152,8 @@ try {
     for (const m of A.models.values()) n += m.expressIdToRecords.size;
     return n + A.models.get(${JSON.stringify(second)}).expressIdToRecords.size; })()`);
   await ev(`(() => { const R = window.__gubim_dev__.renderer; for (const id of window.__gubim_dev__.activeRenderer.models.keys()) R.setModelVisibility(id, true); return true; })()`);
+  await ev(`if (!document.querySelector('.gltf-export-btn')) document.querySelector('[data-testid="dock-display"]')?.click(); true`);
+  await waitFor(`!!document.querySelector('.gltf-export-btn')`);
   await ev(`window.__gubim_last_glb__ = undefined; [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Exportar GLB')).click()`);
   await waitFor(`!!window.__gubim_last_glb__`);
   const nodes = await ev(`(() => { const b = new Uint8Array(window.__gubim_last_glb__.bytes); const len = new DataView(b.buffer).getUint32(12, true); const json = JSON.parse(new TextDecoder().decode(b.subarray(20, 20 + len))); return json.nodes.filter((n) => n.mesh !== undefined).length; })()`);

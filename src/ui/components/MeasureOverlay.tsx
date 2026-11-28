@@ -1,8 +1,8 @@
-import React, { useEffect, useReducer, useSyncExternalStore } from 'react';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
 import type { RendererPort } from '../../domain/kernel/RendererPort';
 import type { Vec3 } from '../../domain/measure/geometry';
 import { measurementText, type Measurement } from '../viewer/measure';
-import type { MeasureController } from '../viewer/MeasureController';
+import type { MeasureController, MeasureState } from '../viewer/MeasureController';
 
 interface MeasureOverlayProps {
   controller: MeasureController;
@@ -41,90 +41,147 @@ function figure(
   }
 }
 
-export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({ controller, renderer }) => {
-  const state = useSyncExternalStore(controller.subscribe, controller.getState);
-  // Every drawn frame may have moved the camera.
-  const [, redraw] = useReducer((count: number) => count + 1, 0);
-  useEffect(() => controller.subscribeFrame(redraw), [controller]);
+interface OverlayLine {
+  className: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
 
-  const { draft, measurements, hover, kind } = state;
-  if (!kind && measurements.length === 0) return null;
+interface OverlayFill {
+  points: string;
+}
 
-  const project = (point: Vec3): Screen => renderer.project(point);
-  const lines: React.ReactNode[] = [];
-  const labels: React.ReactNode[] = [];
-  const dots: React.ReactNode[] = [];
-  const line = (key: string, a: Vec3, b: Vec3, className: string) => {
-    const pa = project(a);
-    const pb = project(b);
-    if (pa && pb) lines.push(<line key={key} className={className} x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} />);
+interface OverlayDot {
+  x: number;
+  y: number;
+}
+
+interface OverlayLabel {
+  id: number;
+  x: number;
+  y: number;
+  value: string;
+}
+
+export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
+  const [state, setState] = createSignal<MeasureState>(props.controller.getState());
+  const [frameTick, setFrameTick] = createSignal(0);
+
+  createEffect(() => {
+    const controller = props.controller;
+    setState(controller.getState());
+    const stopState = controller.subscribe(() => setState(controller.getState()));
+    const stopFrame = controller.subscribeFrame(() => setFrameTick((c) => c + 1));
+    onCleanup(() => {
+      stopState();
+      stopFrame();
+    });
+  });
+
+  const active = () => {
+    const s = state();
+    return Boolean(s.kind) || s.measurements.length > 0;
   };
-  const dot = (key: string, point: Vec3) => {
-    const at = project(point);
-    if (at) dots.push(<circle key={key} className="measure-point" cx={at.x} cy={at.y} r={3} />);
-  };
 
-  for (const measurement of measurements) {
-    const { segments, anchor, dashed } = figure(measurement, true);
-    segments.forEach(([a, b], i) => line(`m${measurement.id}-${i}`, a, b, 'measure-line'));
-    dashed.forEach(([a, b], i) => line(`m${measurement.id}-d${i}`, a, b, 'measure-line measure-dashed'));
-    if (measurement.kind === 'area') {
-      const corners = measurement.points.map(project);
-      if (corners.every(Boolean)) {
-        lines.unshift(
-          <polygon
-            key={`m${measurement.id}-fill`}
-            className="measure-fill"
-            points={corners.map((c) => `${c!.x},${c!.y}`).join(' ')}
-          />
-        );
+  const scene = createMemo(() => {
+    frameTick(); // track camera movement frames
+    const { draft, measurements, hover } = state();
+    const project = (point: Vec3): Screen => props.renderer.project(point);
+
+    const fills: OverlayFill[] = [];
+    const lines: OverlayLine[] = [];
+    const dots: OverlayDot[] = [];
+    const labels: OverlayLabel[] = [];
+
+    const pushLine = (a: Vec3, b: Vec3, className: string) => {
+      const pa = project(a);
+      const pb = project(b);
+      if (pa && pb) lines.push({ className, x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y });
+    };
+    const pushDot = (point: Vec3) => {
+      const at = project(point);
+      if (at) dots.push(at);
+    };
+
+    for (const measurement of measurements) {
+      const { segments, anchor, dashed } = figure(measurement, true);
+      if (measurement.kind === 'area') {
+        const corners = measurement.points.map(project);
+        if (corners.every(Boolean)) {
+          fills.push({ points: corners.map((c) => `${c!.x},${c!.y}`).join(' ') });
+        }
+      }
+      for (const [a, b] of segments) pushLine(a, b, 'measure-line');
+      for (const [a, b] of dashed) pushLine(a, b, 'measure-line measure-dashed');
+      for (const point of measurement.points) pushDot(point);
+      const at = anchor && project(anchor);
+      if (at) {
+        labels.push({ id: measurement.id, x: at.x, y: at.y, value: measurementText(measurement).value });
       }
     }
-    measurement.points.forEach((point, i) => dot(`m${measurement.id}-p${i}`, point));
-    const at = anchor && project(anchor);
-    if (at) {
-      labels.push(
-        <div
-          key={`m${measurement.id}-label`}
-          className="measure-label"
-          data-id={measurement.id}
-          style={{ left: at.x, top: at.y }}
-        >
-          {measurementText(measurement).value}
-        </div>
-      );
-    }
-  }
 
-  if (draft) {
-    const { segments } = figure(draft, false);
-    segments.forEach(([a, b], i) => line(`d-${i}`, a, b, 'measure-line measure-draft'));
-    draft.points.forEach((point, i) => dot(`d-p${i}`, point));
-    const last = draft.points[draft.points.length - 1];
-    if (last && hover) {
-      line('d-rubber', last, hover.point, 'measure-line measure-draft measure-dashed');
-      if (draft.kind === 'area' && draft.points.length >= 2) {
-        line('d-rubber-close', hover.point, draft.points[0], 'measure-line measure-draft measure-dashed');
+    if (draft) {
+      const { segments } = figure(draft, false);
+      for (const [a, b] of segments) pushLine(a, b, 'measure-line measure-draft');
+      for (const point of draft.points) pushDot(point);
+      const last = draft.points[draft.points.length - 1];
+      if (last && hover) {
+        pushLine(last, hover.point, 'measure-line measure-draft measure-dashed');
+        if (draft.kind === 'area' && draft.points.length >= 2) {
+          pushLine(hover.point, draft.points[0], 'measure-line measure-draft measure-dashed');
+        }
       }
     }
-  }
 
-  const marker = hover && project(hover.point);
+    const marker = hover ? project(hover.point) : null;
+    return { fills, lines, dots, labels, hover, marker };
+  });
 
   return (
-    <div className="measure-overlay">
-      <svg className="measure-svg">
-        {lines}
-        {dots}
-        {marker && hover && (
-          <g className="measure-snap" data-kind={hover.kind} transform={`translate(${marker.x} ${marker.y})`}>
-            {hover.kind === 'vertex' && <rect x={-5} y={-5} width={10} height={10} />}
-            {hover.kind === 'edge' && <polygon points="0,-6 6,0 0,6 -6,0" />}
-            {hover.kind === 'surface' && <circle r={4} />}
-          </g>
-        )}
-      </svg>
-      {labels}
-    </div>
+    <Show when={active()}>
+      <div class="measure-overlay">
+        <svg class="measure-svg">
+          <For each={scene().fills}>
+            {(fill) => <polygon class="measure-fill" points={fill.points} />}
+          </For>
+          <For each={scene().lines}>
+            {(ln) => <line class={ln.className} x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} />}
+          </For>
+          <For each={scene().dots}>
+            {(pt) => <circle class="measure-point" cx={pt.x} cy={pt.y} r={3} />}
+          </For>
+          <Show when={scene().marker && scene().hover}>
+            <g
+              class="measure-snap"
+              data-kind={scene().hover!.kind}
+              transform={`translate(${scene().marker!.x} ${scene().marker!.y})`}
+            >
+              <Show when={scene().hover!.kind === 'vertex'}>
+                <rect x={-5} y={-5} width={10} height={10} />
+              </Show>
+              <Show when={scene().hover!.kind === 'edge'}>
+                <polygon points="0,-6 6,0 0,6 -6,0" />
+              </Show>
+              <Show when={scene().hover!.kind === 'surface'}>
+                <circle r={4} />
+              </Show>
+            </g>
+          </Show>
+        </svg>
+        <For each={scene().labels}>
+          {(lbl) => (
+            <div
+              class="measure-label tabular-nums"
+              data-id={lbl.id}
+              style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
+            >
+              {lbl.value}
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 };
