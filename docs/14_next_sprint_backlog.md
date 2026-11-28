@@ -18,59 +18,69 @@
 
 ---
 
-## Siguiente sprint — Pista A: Carcasa de escritorio soberana (sin MPL-2.0)
+## Siguiente sprint — Pista A (hecha): Carcasa de escritorio soberana (sin MPL-2.0)
 *Sin solape con frontend ni crates del kernel (`FilePort`). Ver fila E9 en [`06_mejoras.md`](./06_mejoras.md).*
 
-| ID | Elemento | Tamaño | Dependencias |
+| ID | Elemento | Tamaño | Estado |
 |---|---|---|---|
-| **E9** | **Sustituir Tauri v2 por carcasa propia en Rust puro (Win32 + WebView2)** (`windows` MIT/Apache-2.0 + `webview2-com` MIT, instancia única `CreateMutexW`/`WM_COPYDATA`, diálogos nativos, `WebResourceRequested` para `.ifc` grandes, instalador NSIS, pasa `cargo deny check`) — **Hecho en `feat/desktop-E9`**, pendiente de revisión | M | Ninguna |
+| **E9** | **Sustituir Tauri v2 por carcasa propia en Rust puro (Win32 + WebView2)** (`windows` MIT/Apache-2.0 + `webview2-com` MIT, instancia única `CreateMutexW`/`WM_COPYDATA`, diálogos nativos, `WebResourceRequested` para `.ifc` grandes, instalador NSIS, pasa `cargo deny check`) | M | **Hecho** (`feat/desktop-E9` `19c68b9`, integrado en `feat/integration-e9-wave2-l2`) |
 
 ---
 
-## Siguiente sprint — Pista B: Rediseño UI/UX y migración a SolidJS
+## Siguiente sprint — Pista B (hecha): Rediseño UI/UX y migración a SolidJS
 *Especificación completa: [`13_ui_redesign_solidjs.md`](./13_ui_redesign_solidjs.md)*
 
-| ID | Elemento | Tamaño | Dependencias |
+| ID | Elemento | Tamaño | Estado |
 |---|---|---|---|
-| **U0** | **Extracción de almacenes `src/ui/stores/*` y contrato `data-testid` E2E** (descomponer `App.tsx`, corregir las 3 fugas hexagonales, mantener 16 unit + 24 E2E en verde) | M | Ninguna |
-| **U1** | **Carcasa SolidJS y nuevo diseño CAD/BIM** (React 18 → SolidJS + CSS Modules + `tokens.css`, barra superior ligera, raíl 44 px + paneles plegables, dock único inferior, `BimViewer` y paneles base) | L | U0 |
-| **U2** | **Migración de paneles de coordinación, 2D y GIS a SolidJS** (`SectionDxfPanel`, `SearchPanel`, `ComparePanel`, `ClashPanel` incl. F4/F5, `IdsPanel`, `BcfPanel`, `GisMapPanel`, `MeasureOverlay`, `Minimap`, `ViewCube`) | L | U1 |
+| **U0** | **Extracción de almacenes `src/ui/stores/*` y contrato `data-testid` E2E** (descomponer `App.tsx`, corregir las 3 fugas hexagonales) | M | **Hecho** (`9604039`, `97e7e70`) |
+| **U1** | **Carcasa SolidJS y nuevo diseño CAD/BIM** (React 18 → SolidJS + CSS Modules + `tokens.css`, barra superior ligera, raíl 44 px + paneles plegables, dock único inferior, `BimViewer` y paneles base) | L | **Hecho** (`2cf62a2`) |
+| **U2** | **Migración de paneles de coordinación, 2D y GIS a SolidJS** (`SectionDxfPanel`, `SearchPanel`, `ComparePanel`, `ClashPanel` incl. F4/F5, `IdsPanel`, `BcfPanel`, `GisMapPanel`, `MeasureOverlay`, `Minimap`, `ViewCube`) | L | **Hecho** (`2cf62a2`) |
 
 ---
 
 ## Siguiente sprint — Pista C: Persistencia, accesibilidad e idiomas
 *Se apoya directamente en los almacenes de U0 y el nuevo sistema de diseño de U1.*
 
-| ID | Elemento | Tamaño | Dependencias |
+| ID | Elemento | Tamaño | Estado |
 |---|---|---|---|
-| **P1** | **Persistencia de sesión en IndexedDB** (vistas guardadas, incidencias BCF con capturas PNG/JPG, reglas de choques incl. umbral K1 y preferencias de paneles/idioma, control de limpieza local en Acerca de; `sessionDb.ts`, `bcfStore.ts`, `clashStore.ts`, `sessionSync.ts`, `t174` + `p1-check.mjs`) | M | U0 |
-| **A1** | **Auditoría de accesibilidad, paleta Galicia en modo oscuro y atajos CAD** (colores de la bandera de Galicia `#0099CC` / `#005BBF` en modo oscuro, pruebas automáticas obligatorias de legibilidad WCAG 2.1 AA `test/t173-a11y-contrast-test.mjs`, navegación por teclado `F`/`Shift+F`/`H`/`I`/`M`/`Esc`/`1–6`, flechas en `tablist`, `:focus-visible`, `aria-live`, `prefers-reduced-motion`) | M | U1 |
-| **C18** | **Idiomas adicionales (`es`, `gl`, `en`)** (catálogos en gallego e inglés, selector conectado a `setLocale`, eliminar textos fijos en español en `AutoRenderer`/`WasmKernelAdapter`) | M | U1 |
+| **P1** | **Persistencia de sesión en IndexedDB** (vistas guardadas, incidencias BCF con capturas PNG/JPG, reglas de choques incl. umbral K1 y preferencias de paneles/idioma, control de limpieza local en Acerca de; `sessionDb.ts`, `bcfStore.ts`, `clashStore.ts`, `sessionSync.ts`, `t174` + `p1-check.mjs`) | M | **Hecho** (`4fec7db`) |
+| **A1** | **Auditoría de accesibilidad, paleta Galicia en modo oscuro y atajos CAD** (colores de la bandera de Galicia `#0099CC` / `#005BBF` en modo oscuro, pruebas automáticas obligatorias de legibilidad WCAG 2.1 AA `test/t173-a11y-contrast-test.mjs`, navegación por teclado `F`/`Shift+F`/`H`/`I`/`M`/`Esc`/`1–6`, flechas en `tablist`, `:focus-visible`, `aria-live`, `prefers-reduced-motion`) | M | **Hecho** (`6d8a23f`) |
+| **C18** | **Idiomas adicionales (`es`, `gl`, `en`)** (catálogos en gallego e inglés, selector conectado a `setLocale`, eliminar textos fijos en español en `AutoRenderer`/`WasmKernelAdapter`) | M | **Aplazado** (en reserva) |
 
 ---
 
-## Siguiente sprint — Pista D: Alineaciones LandXML fuera de los choques
-*Pedida por el propietario el 2026-11-27. Hoy el LandXML solo se carga dentro de `ClashPanel` (`handleLoadLandXml`, `ClashPanel.tsx`) y solo sirve para los planos de choques (F1–F4); `SectionDxfPanel` no sabe de alineaciones. El parser de F1 (`src/domain/alignment/landXml.ts`) lee solo la alineación horizontal (`Line`, `Curve`, `Spiral`), sin perfil longitudinal.*
+## Siguiente sprint — Pista D (hecha): Alineaciones LandXML fuera de los choques
+*Pedida por el propietario el 2026-11-27.*
 
-| ID | Elemento | Tamaño | Dependencias |
+| ID | Elemento | Tamaño | Estado |
 |---|---|---|---|
-| **L1** | **Importador LandXML propio, fuera de los choques** (barra superior + drag-and-drop en `BimViewer`, almacén compartido `alignmentStore.ts`, lista en `ModelsPanel` con PK inicio/fin, rasante y avisos, proyección 3D en `AlignmentOverlay.tsx`, polilínea en mapa GIS `LeafletService`/`GisMapPanel`; `ClashPanel` comparte `alignmentStore`) | M | Ninguna (su interfaz definitiva, con U1/U2) |
-| **L2** | **Planos y cortes desde la alineación** (sección transversal normal al eje en un PK con corte 3D + DXF/SVG, lote ZIP cada N m entre PK inicio y fin, planta del eje con rótulos de PK, perfil longitudinal desde `<Profile><ProfAlign>` con curvas parabólicas `ParaCurve`/`CircCurve`, guitarra PK/rasante/pendiente y exportación SVG + DXF R12; `alignmentDrawings.ts`, `SectionDxfPanel.tsx`, `t175` + `l1-l2-check.mjs`) | L | L1 |
+| **L1** | **Importador LandXML propio, fuera de los choques** (barra superior + drag-and-drop en `BimViewer`, almacén compartido `alignmentStore.ts`, lista en `ModelsPanel` con PK inicio/fin, rasante y avisos, proyección 3D en `AlignmentOverlay.tsx`, polilínea en mapa GIS `LeafletService`/`GisMapPanel`; `ClashPanel` comparte `alignmentStore`) | M | **Hecho** (`20a4eec`) |
+| **L2** | **Planos y cortes desde la alineación** (sección transversal normal al eje en un PK con corte 3D + DXF/SVG, lote ZIP cada N m entre PK inicio y fin, planta del eje con rótulos de PK, perfil longitudinal desde `<Profile><ProfAlign>` con curvas parabólicas `ParaCurve`/`CircCurve`, guitarra PK/rasante/pendiente y exportación SVG + DXF R12; `alignmentDrawings.ts`, `SectionDxfPanel.tsx`, `t175` + `l1-l2-check.mjs`) | L | **Hecho** (`20a4eec`) |
 
 ---
 
-## Siguiente sprint — Pista E: Revisión de choques
-*Pedida por el propietario el 2026-11-27: no debería hacer falta revisar uno a uno todos los choques. Hoy la lista de `ClashPanel` solo se filtra por tipo (duro/blando, `filteredEntries`), y esa misma lista alimenta la exportación DXF por alineación: en un eje real salieron 706 secciones.*
+## Siguiente sprint — Pista E (hecha): Revisión de choques
+*Pedida por el propietario el 2026-11-27.*
 
-| ID | Elemento | Tamaño | Dependencias |
+| ID | Elemento | Tamaño | Estado |
 |---|---|---|---|
-| **K1** | **Ignorar choques menores que un umbral** (campo «Ignorar penetraciones menores de XX mm» junto a la holgura; los choques duros con `penetrationM` por debajo quedan fuera de la lista, del recuento, de la exportación DXF/`summary.csv` y de los temas BCF, con un aviso «N choques ocultos por el umbral» y forma de verlos; el umbral se aplica al resultado sin repetir la detección, y se guarda con las reglas de choques cuando exista P1) | S | Ninguna (persistencia, con P1) |
+| **K1** | **Ignorar choques menores que un umbral** (campo «Ignorar penetraciones menores de XX mm» junto a la holgura; los choques duros con `penetrationM` por debajo quedan fuera de la lista, del recuento, de la exportación DXF/`summary.csv` y de los temas BCF, con un aviso «N choques ocultos por el umbral» y forma de verlos; el umbral se aplica al resultado sin repetir la detección, y se guarda con las reglas de choques en P1) | S | **Hecho** (`9552fb3`) |
+
+---
+
+## Próximo sprint (priorizado por el propietario el 2026-11-29)
+
+| Prioridad | ID | Elemento | Tamaño | Dependencias |
+|---|---|---|---|---|
+| **1** | **E8** | **Kernel nativo en Rust (`x86-64`) en la carcasa de escritorio `desktop/`** (compilar los mismos crates del kernel sin límite de 4 GB WASM ni copia de archivos por red local: extraer los módulos puros de `crates/wasm-api/`, alojar el gestor de modelos en hilos de fondo dentro de `desktop/`, transferencia binaria de lotes de geometría vía `WebView2 SharedBuffer`, segundo adaptador `NativeKernelAdapter` con `openModelFromPath?` en `KernelPort` elegido en `composition.ts`; Fase 2 opcional: evaluación multihilo con `rayon` + caché local en disco equivalente a OPFS) | L | E9 (hecha) |
+| **2** | **G1** | **Proyección real del modelo BIM sobre el mapa GIS (`GisMapPanel` / `LeafletService`)** — sustituir el marcador puntual solitario por una proyección georreferenciada real del modelo (usando `IfcMapConversion` / `localToMap` y `mapToLatLng`) con dos modos seleccionables y combinables: **(a) Contornos vectoriales** (huella/planta del modelo extraída con `cad-slicer` en marco `map` y proyectada a polilíneas/polígonos Leaflet sobre PNOA/OSM) y **(b) Vista cenital rasterizada («captura superior»)** (render ortográfico cenital con fondo transparente orientado al norte geográfico superpuesto sobre el mapa con control de opacidad y selector `Marcador` / `Contornos` / `Vista cenital` / `Ambos`) | M | Ninguna |
+| **Reserva** | **C18** | **Idiomas adicionales (`es`, `gl`, `en`)** sobre la capa i18n existente | M | Ninguna |
 
 ---
 
 ## Orden de ejecución recomendado
-1. ~~**Pista 0:** **F1 → F2 → F3 → F4 → F5**~~ (**Completada** — pendiente solo revisión en sesión dedicada y `test:e2e` en navegador).
-2. **Ola 1 (en paralelo):** **E9** (escritorio soberano) + **U0** (extracción de almacenes) + **P1** (IndexedDB).
-3. **Ola 2:** **U1 → U2** (rediseño CAD + SolidJS) integrando directamente **A1** y **C18** sobre los nuevos componentes.
-4. **K1** en cualquier momento: es pequeña, no depende de nada y reduce directamente el número de secciones exportadas.
-5. **Pista D:** **L1 → L2**. La lógica de L1 (cargar, guardar y compartir alineaciones) puede empezar en la Ola 1; su interfaz entra con U1/U2 para no diseñarla dos veces.
+1. ~~**Pista 0:** **F1 → F2 → F3 → F4 → F5**~~ (**Completada**).
+2. ~~**Ola 1 + Ola 2 + Pistas D y E:** **E9**, **U0 → U1 → U2**, **A1**, **P1**, **K1**, **L1 → L2**~~ (**Completadas** e integradas en `feat/integration-e9-wave2-l2`).
+3. **Próximo sprint — Prioridad 1:** **E8** (benchmark rápido 184 MB+ nativo vs. WASM → extracción de fachada pura Rust → puente `SharedBuffer` + `NativeKernelAdapter` → fase multihilo `rayon` y caché en disco).
+4. **Próximo sprint — Prioridad 2 (paralelizable con E8):** **G1** (proyección de contornos vectoriales + vista cenital ortográfica georreferenciada en `GisMapPanel`).
+5. **En reserva:** **C18** (`es`/`gl`/`en`) cuando se priorice.

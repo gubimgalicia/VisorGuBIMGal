@@ -23,7 +23,7 @@ Visor BIM y GIS de código abierto ejecutado íntegramente en local (client-side
 
 ## Pila tecnológica
 
-- **Frontend:** TypeScript, React 18, Vite 7.
+- **Frontend:** TypeScript, SolidJS, Vite 7.
 - **Kernel soberano (Rust → WASM, `crates/`):**
   - `step-parser`: lector léxico e índice STEP ISO 10303-21.
   - `ifc-schema`: tablas de esquemas `IFC2X3`, `IFC4` e `IFC4X3`.
@@ -94,10 +94,11 @@ La documentación técnica completa se organiza en [`docs/`](./docs/00_index.md)
 - [x] **Fase 2 (Planos y coordinación):** Cortes 2D (DXF R12, SVG, PDF vectorial), mediciones/CSV, BCF 3.0, IDS 1.0, comparación de modelos, exportación GLB y detección de interferencias.
 - [x] **Fase 3 (GIS y rendimiento):** Integración Leaflet + Proj4js con estado sin conexión, caché OPFS, compresión `q16`, instanciación en GPU y LoD adaptativo.
 - [x] **Fase 4a (CI/CD y caché local):** CI completo en GitHub Actions (`rust`, `licences`, `web`, `bench`, `browser`), despliegue continuo en GitHub Pages y caché de geometría en OPFS.
-- [ ] **Siguiente sprint:**
-  - Persistencia de sesión de trabajo en IndexedDB (vistas guardadas, incidencias BCF, reglas de choques y preferencias).
-  - Auditoría de accesibilidad (navegación por teclado, `:focus-visible`, `aria-live` y contraste WCAG).
-  - Idiomas adicionales (gallego e inglés, C18) sobre la capa i18n existente.
+- [x] **Fase 4b (Escritorio soberano, rediseño CAD, persistencia, accesibilidad y LandXML):** Carcasa propia Win32 + WebView2 sin Tauri ni MPL-2.0 (**E9**), migración a SolidJS (**U0–U2**), persistencia de sesión en IndexedDB (**P1**), auditoría de accesibilidad y paleta Galicia WCAG AA (**A1**), umbral de penetración de choques (**K1**) e importador/planos por alineación LandXML (**L1–L2**).
+- [ ] **Próximo sprint:**
+  - **Prioridad 1 — E8:** Kernel nativo en Rust (`x86-64`) dentro de la carcasa de escritorio `desktop/` (sin límite de 4 GB WASM, transferencia por `WebView2 SharedBuffer`, evaluación multihilo y caché local en disco).
+  - **Prioridad 2 — G1:** Proyección real del modelo BIM sobre el mapa GIS (`GisMapPanel` / `LeafletService`): contornos vectoriales georreferenciados + vista cenital ortográfica («captura superior») con opacidad regulable sobre PNOA/OSM.
+  - *(En reserva)* **C18:** Idiomas adicionales (gallego e inglés) sobre la capa i18n existente.
 
 ## Licencia y avisos
 
