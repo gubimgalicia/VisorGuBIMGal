@@ -553,8 +553,8 @@ export const BcfPanel: Component<BcfPanelProps> = (props) => {
                           'font-size': '10px',
                           padding: '1px 5px',
                           'border-radius': '4px',
-                          'background-color': 'rgba(56, 189, 248, 0.15)',
-                          color: '#38bdf8'
+                          'background-color': 'var(--surface-active)',
+                          color: 'var(--accent-text)'
                         }}
                       >
                         {getStatusLabel(topic.topicStatus || DEFAULT_STATUSES[0])}
@@ -778,7 +778,7 @@ export const BcfPanel: Component<BcfPanelProps> = (props) => {
                           <button
                             type="button"
                             class="btn btn-ghost btn-sm bcf-comment-viewpoint-btn"
-                            style={{ 'margin-top': '4px', padding: '1px 5px', 'font-size': '10px', color: '#38bdf8' }}
+                            style={{ 'margin-top': '4px', padding: '1px 5px', 'font-size': '10px', color: 'var(--accent-text)' }}
                             onClick={() => void props.onApplyViewpoint(vp())}
                           >
                             <Eye size={10} />

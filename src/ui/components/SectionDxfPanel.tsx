@@ -807,7 +807,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
             gap: '6px'
           }}
         >
-          <CheckCircle size={13} color="#38bdf8" />
+          <CheckCircle size={13} color="var(--accent-text)" />
           <span>{statusMessage()}</span>
         </div>
       </Show>

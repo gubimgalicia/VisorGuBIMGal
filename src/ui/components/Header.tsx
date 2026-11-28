@@ -1,4 +1,4 @@
-import { createSignal, Show, type Component } from 'solid-js';
+import { createEffect, createSignal, onCleanup, Show, type Component } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import {
   Upload,
@@ -39,6 +39,18 @@ interface HeaderProps {
 export const Header: Component<HeaderProps> = (props) => {
   let fileInputRef: HTMLInputElement | undefined;
   const [showAbout, setShowAbout] = createSignal(false);
+
+  createEffect(() => {
+    if (!showAbout()) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setShowAbout(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
+  });
 
   const backend = () =>
     props.activeBackend !== undefined
@@ -138,30 +150,38 @@ export const Header: Component<HeaderProps> = (props) => {
         {/* View presets */}
         <div class="header-group">
           <button
+            type="button"
             class="btn btn-ghost btn-icon"
             onClick={() => props.onSetPreset('iso')}
             title={t('header.presetIsoTitle')}
+            aria-label={t('header.presetIsoTitle')}
           >
             <Box size={15} />
           </button>
           <button
+            type="button"
             class="btn btn-ghost btn-icon"
             onClick={() => props.onSetPreset('top')}
             title={t('header.presetTopTitle')}
+            aria-label={t('header.presetTopTitle')}
           >
             <Compass size={15} />
           </button>
           <button
+            type="button"
             class="btn btn-ghost btn-icon"
             onClick={() => props.onSetPreset('front')}
             title={t('header.presetFrontTitle')}
+            aria-label={t('header.presetFrontTitle')}
           >
             <Eye size={15} />
           </button>
           <button
+            type="button"
             class="btn btn-ghost btn-icon"
             onClick={() => props.onFitView()}
             title={t('header.fitAllTitle')}
+            aria-label={t('header.fitAllTitle')}
           >
             <RefreshCw size={14} />
           </button>
@@ -212,6 +232,7 @@ export const Header: Component<HeaderProps> = (props) => {
             class="btn btn-ghost btn-icon"
             data-testid="toggle-right-drawer"
             aria-pressed={props.rightDrawerOpen ?? true}
+            aria-label={t('app.tabs.properties')}
             onClick={() => props.onToggleRightDrawer?.()}
             title={t('app.tabs.properties')}
           >
@@ -228,6 +249,7 @@ export const Header: Component<HeaderProps> = (props) => {
           <div
             role="dialog"
             aria-modal="true"
+            aria-labelledby="about-modal-title"
             style={{
               position: 'fixed',
               inset: 0,
@@ -266,14 +288,19 @@ export const Header: Component<HeaderProps> = (props) => {
                   'background-color': 'var(--surface-panel)'
                 }}
               >
-                <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-weight': 600, 'font-size': '14px', color: 'var(--text-primary)' }}>
-                  <Info size={16} color="#38bdf8" />
+                <div
+                  id="about-modal-title"
+                  style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-weight': 600, 'font-size': '14px', color: 'var(--text-primary)' }}
+                >
+                  <Info size={16} color="var(--accent-text)" />
                   <span>{t('header.aboutModalTitle')}</span>
                 </div>
                 <button
+                  type="button"
                   class="btn btn-ghost btn-icon"
                   onClick={() => setShowAbout(false)}
                   title={t('common.close')}
+                  aria-label={t('common.close')}
                   style={{ padding: '4px' }}
                 >
                   <X size={18} />

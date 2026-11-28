@@ -44,7 +44,7 @@
 | ID | Elemento | Tamaño | Dependencias |
 |---|---|---|---|
 | **P1** | **Persistencia de sesión en IndexedDB** (vistas guardadas, incidencias BCF, reglas de choques y preferencias de interfaz) | M | U0 |
-| **A1** | **Auditoría de accesibilidad y atajos CAD** (navegación por teclado `F`/`H`/`I`/`M`/`Esc`/`1–6`, `:focus-visible`, `aria-live`, contraste WCAG AA) | M | U1 |
+| **A1** | **Auditoría de accesibilidad, paleta Galicia en modo oscuro y atajos CAD** (colores de la bandera de Galicia `#0099CC` / `#005BBF` en modo oscuro, pruebas automáticas obligatorias de legibilidad WCAG 2.1 AA `test/t173-a11y-contrast-test.mjs`, navegación por teclado `F`/`Shift+F`/`H`/`I`/`M`/`Esc`/`1–6`, flechas en `tablist`, `:focus-visible`, `aria-live`, `prefers-reduced-motion`) | M | U1 |
 | **C18** | **Idiomas adicionales (`es`, `gl`, `en`)** (catálogos en gallego e inglés, selector conectado a `setLocale`, eliminar textos fijos en español en `AutoRenderer`/`WasmKernelAdapter`) | M | U1 |
 
 ---

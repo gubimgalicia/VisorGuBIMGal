@@ -1,40 +1,52 @@
 /* ==========================================================================
  * Wave 2 CAD/BIM Design Tokens (docs/13_ui_redesign_solidjs.md)
- * Shared by the current CSS (via legacy aliases in index.css) and all future
- * SolidJS CSS Modules (*.module.css).
+ * Dark-mode technical palette anchored to Galicia's flag blues:
+ *   - Celeste gallego: #0099CC (--galicia-celeste)
+ *   - Azul heráldico:  #005BBF (--galicia-blue)
+ * Every foreground/background pair is verified for WCAG 2.1 AA contrast
+ * by test/t173-a11y-contrast-test.mjs (A1).
  * ========================================================================== */
 
 :root {
+  color-scheme: dark;
+
+  /* Galicia flag brand blues */
+  --galicia-celeste: #0099cc;
+  --galicia-celeste-light: #33bce8;
+  --galicia-blue: #005bbf;
+  --galicia-blue-hover: #004999;
+
   /* Surface hierarchy (dark technical CAD palette) */
   --surface-canvas: #0b1120;
   --surface-base: #0f172a;
   --surface-rail: #111c32;
-  --surface-panel: #1e293b;
-  --surface-elevated: #273549;
+  --surface-panel: #162033;
+  --surface-elevated: #1e2b42;
   --surface-popover: rgba(15, 23, 42, 0.96);
-  --surface-hover: #334155;
-  --surface-active: rgba(56, 189, 248, 0.16);
+  --surface-hover: #24344d;
+  --surface-active: rgba(0, 153, 204, 0.18);
 
   /* Borders & dividers */
-  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-subtle: rgba(148, 163, 184, 0.18);
   --border-default: #334155;
-  --border-strong: #475569;
-  --border-focus: #38bdf8;
+  --border-strong: #64748b;
+  --border-focus: var(--galicia-celeste);
 
-  /* Text (WCAG AA on --surface-base / --surface-panel) */
+  /* Text (WCAG 2.1 AA >= 4.5:1 on dark surfaces) */
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
-  --text-inverse: #0f172a;
+  --text-inverse: #0b1120;
 
   /* Brand & semantic accents */
-  --accent: #38bdf8;
-  --accent-strong: #0284c7;
-  --accent-hover: #0369a1;
-  --accent-subtle: rgba(56, 189, 248, 0.14);
-  --status-ok: #10b981;
-  --status-warn: #f59e0b;
-  --status-danger: #ef4444;
+  --accent: var(--galicia-celeste);
+  --accent-text: var(--galicia-celeste-light);
+  --accent-strong: var(--galicia-blue);
+  --accent-hover: var(--galicia-blue-hover);
+  --accent-subtle: rgba(0, 153, 204, 0.16);
+  --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-danger: #f87171;
 
   /* Typography (tabular numerals for coordinates, PKs & measurements) */
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -92,4 +104,16 @@
 
 .tabular-nums {
   font-variant-numeric: var(--font-numeric);
+}
+
+/* Respect user motion preferences (A1) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

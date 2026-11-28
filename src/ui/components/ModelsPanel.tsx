@@ -55,8 +55,8 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
                       onClick={() => props.onToggleVisibility(model.id)}
                       title={model.visible ? t('models.hideModelTitle') : t('models.showModelTitle')}
                     >
-                      <Show when={model.visible} fallback={<EyeOff size={14} color="#64748b" />}>
-                        <Eye size={14} color="#38bdf8" />
+                      <Show when={model.visible} fallback={<EyeOff size={14} color="var(--text-muted)" />}>
+                        <Eye size={14} color="var(--accent-text)" />
                       </Show>
                     </button>
                     <button

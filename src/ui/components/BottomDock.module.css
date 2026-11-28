@@ -102,8 +102,8 @@
 
 .dockBtnActive {
   background: var(--surface-active);
-  color: var(--accent);
-  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--accent-text);
+  border-color: rgba(0, 153, 204, 0.55);
 }
 
 .dockSeparator {

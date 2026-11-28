@@ -110,7 +110,7 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
         }}
       >
         <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-          <MapPin size={14} color="#38bdf8" />
+          <MapPin size={14} color="var(--accent-text)" />
           <span style={{ 'font-weight': 600 }}>{t('gis.headerTitle')}</span>
           <Show when={conn().status === 'offline'}>
             <span class="gis-offline-badge">

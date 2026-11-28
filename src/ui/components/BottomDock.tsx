@@ -116,6 +116,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
               style={{ width: '22px', height: '22px', padding: 0 }}
               onClick={() => props.onCloseTool()}
               title={t('common.close')}
+              aria-label={t('common.close')}
             >
               <X size={13} />
             </button>

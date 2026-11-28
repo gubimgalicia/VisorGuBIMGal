@@ -43,8 +43,8 @@ flowchart TB
 - **Dock único flotante inferior:** sustituye las 5 barras apiladas de `.viewport-tools`. Al pulsar una herramienta se abre un único popover compacto sobre el dock.
 - **Paneles laterales plegables y redimensionables:** el raíl de 44 px abre/cierra el panel izquierdo; el inspector derecho se pliega libremente y puede abrirse al seleccionar un elemento.
 - **Sin `display: none`:** el estado de búsqueda, comparación, choques, IDS y BCF pasa a almacenes `.ts`, de modo que desmontar una pestaña no pierde resultados.
-- **Sistema de diseño modular:** `src/ui/styles/tokens.css` (jerarquía de superficies, tipografía tabular para cotas y coordenadas, contraste WCAG AA) + CSS Modules (`*.module.css`) nativos de Vite.
-- **Atajos de teclado CAD y A11y:** `F` (encuadrar), `H` (ocultar), `I` (aislar), `M` (medir), `Esc` (salir/limpiar), `1–6` (vistas), `:focus-visible` y anuncios `aria-live`.
+- **Sistema de diseño modular (modo oscuro + bandera de Galicia):** `src/ui/styles/tokens.css` en **modo oscuro** técnico anclado a los azules de la bandera de Galicia (`--galicia-celeste: #0099CC` y `--galicia-blue: #005BBF`, más `--galicia-celeste-light: #33BCE8` para etiquetas pequeñas sobre superficies elevadas), tipografía tabular para cotas y coordenadas, soporte `prefers-reduced-motion` y **pruebas automáticas obligatorias de legibilidad WCAG 2.1 AA** (`test/t173-a11y-contrast-test.mjs`: `>= 4,5:1` en texto normal y `>= 3,0:1` en foco/controles).
+- **Atajos de teclado CAD y A11y (A1):** `F` (encuadrar), `Shift+F` (encuadrar selección), `H` (ocultar), `I` (aislar), `M` (medir), `Esc` (salir/limpiar), `1–6` (vistas), navegación por flechas en `role="tablist"` (`ArrowUp`/`ArrowDown` en el raíl izquierdo, `ArrowLeft`/`ArrowRight` en el inspector derecho), `:focus-visible` y anuncios `aria-live="polite"`.
 
 ---
 

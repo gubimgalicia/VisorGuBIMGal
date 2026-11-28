@@ -44,7 +44,7 @@
 
 .railBtnActive {
   background: var(--surface-active);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .railBtnActive::before {

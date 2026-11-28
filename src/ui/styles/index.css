@@ -5,10 +5,9 @@
   --bg-secondary: var(--surface-panel);
   --bg-tertiary: var(--surface-hover);
   --border-color: var(--border-default);
-  --accent-color: var(--accent);
-  --accent-hover: var(--accent-strong);
+  --accent-color: var(--accent-text);
+  --accent-hover-legacy: var(--accent-strong);
   --text-main: var(--text-primary);
-  --text-muted: #94a3b8;
   --success: var(--status-ok);
   --warning: var(--status-warn);
   --danger: var(--status-danger);
@@ -61,14 +60,14 @@ body {
 .brand-icon {
   width: 24px;
   height: 24px;
-  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  background: linear-gradient(135deg, var(--galicia-blue), var(--galicia-celeste));
   border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
+  color: var(--text-primary);
   font-weight: 700;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+  box-shadow: 0 0 10px rgba(0, 153, 204, 0.3);
 }
 
 .brand-title {
@@ -119,13 +118,13 @@ body {
 }
 
 .btn-primary {
-  background-color: #0284c7;
-  color: white;
+  background-color: var(--accent-strong);
+  color: var(--text-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background-color: #0369a1;
+  background-color: var(--accent-hover);
 }
 
 .btn-secondary {
@@ -168,12 +167,13 @@ body {
   border-radius: 6px;
   font-size: 13px;
   font-family: inherit;
-  outline: none;
   cursor: pointer;
 }
 
-.select:focus {
-  border-color: var(--accent-color);
+.select:focus-visible {
+  border-color: var(--border-focus);
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
 }
 
 /* Text field */
@@ -185,12 +185,13 @@ body {
   border-radius: 6px;
   font-size: 13px;
   font-family: inherit;
-  outline: none;
   min-width: 0;
 }
 
-.input:focus {
-  border-color: var(--accent-color);
+.input:focus-visible {
+  border-color: var(--border-focus);
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
 }
 
 /* Search panel */
@@ -259,8 +260,8 @@ body {
 }
 
 .search-result.selected {
-  background-color: #0284c7;
-  color: white;
+  background-color: var(--accent-strong);
+  color: var(--text-primary);
 }
 
 .search-result-type {
@@ -278,7 +279,7 @@ body {
 }
 
 .search-more {
-  color: #64748b;
+  color: var(--text-muted);
   font-size: 11px;
   padding: 2px 6px;
 }
@@ -467,8 +468,8 @@ body {
 }
 
 .compare-entry.selected {
-  background-color: rgba(2, 132, 199, 0.28);
-  border-color: rgba(56, 189, 248, 0.6);
+  background-color: rgba(0, 91, 191, 0.3);
+  border-color: var(--accent);
 }
 
 .compare-entry-top {
@@ -661,7 +662,15 @@ canvas.bim-viewport {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+canvas.bim-viewport:focus:not(:focus-visible) {
   outline: none;
+}
+
+canvas.bim-viewport:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--border-focus);
 }
 
 /* Floating overlay toolbar on viewport (single sleek row; ViewCube sits on the right) */
@@ -729,8 +738,8 @@ canvas.bim-viewport {
 }
 
 .section-bar .btn.active {
-  color: var(--accent-color);
-  background-color: rgba(56, 189, 248, 0.15);
+  color: var(--accent-text);
+  background-color: var(--surface-active);
 }
 
 .display-bar-row {
@@ -760,8 +769,8 @@ canvas.bim-viewport {
 }
 
 .display-bar .btn.active {
-  color: var(--accent-color);
-  background-color: rgba(56, 189, 248, 0.15);
+  color: var(--accent-text);
+  background-color: var(--surface-active);
 }
 
 .display-bar-status {
@@ -828,8 +837,8 @@ canvas.bim-viewport {
 }
 
 .saved-view-apply:hover {
-  background-color: rgba(56, 189, 248, 0.15);
-  color: var(--accent-color);
+  background-color: var(--surface-active);
+  color: var(--accent-text);
 }
 
 /* Over the canvas, under the tool bars, and never in the way of the pointer. */
@@ -983,13 +992,13 @@ canvas.bim-viewport {
 }
 
 .minimap-cone {
-  fill: rgba(2, 132, 199, 0.2);
-  stroke: #0284c7;
+  fill: rgba(0, 153, 204, 0.22);
+  stroke: var(--galicia-celeste);
   stroke-width: 1.5px;
 }
 
 .minimap-eye {
-  fill: #0284c7;
+  fill: var(--galicia-blue);
   stroke: #0f172a;
   stroke-width: 1px;
 }
@@ -997,7 +1006,7 @@ canvas.bim-viewport {
 /* The camera is off the map: the eye sits on the edge, hollow */
 .minimap-eye-outside {
   fill: #ffffff;
-  stroke: #0284c7;
+  stroke: var(--galicia-blue);
   stroke-width: 2px;
 }
 
@@ -1008,7 +1017,7 @@ canvas.bim-viewport {
   align-items: center;
   justify-content: center;
   font-size: 11px;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .minimap-storey {
@@ -1239,7 +1248,7 @@ canvas.bim-viewport {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #38bdf8;
+  color: var(--accent-text);
   margin-bottom: 4px;
 }
 
@@ -1315,7 +1324,7 @@ canvas.bim-viewport {
 
 .clash-progress {
   font-size: 11px;
-  color: #38bdf8;
+  color: var(--accent-text);
 }
 
 .clash-error {
@@ -1397,9 +1406,9 @@ canvas.bim-viewport {
 }
 
 .clash-pill.active {
-  background: rgba(56, 189, 248, 0.22);
-  border-color: #38bdf8;
-  color: #f8fafc;
+  background: var(--surface-active);
+  border-color: var(--accent);
+  color: var(--text-primary);
 }
 
 .clash-pill.hard.active {
@@ -1438,8 +1447,8 @@ canvas.bim-viewport {
 }
 
 .clash-card.active {
-  border-color: #38bdf8;
-  background-color: rgba(14, 165, 233, 0.12);
+  border-color: var(--accent);
+  background-color: var(--accent-subtle);
 }
 
 .clash-card-top {

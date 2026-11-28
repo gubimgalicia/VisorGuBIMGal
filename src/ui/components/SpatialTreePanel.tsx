@@ -115,7 +115,7 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
               {(elem) => <ElementRow modelId={branchProps.modelId} elem={elem} />}
             </For>
             <Show when={branchProps.node.elements.length > 50}>
-              <div style={{ color: '#64748b', 'font-size': '11px', padding: '2px 6px' }}>
+              <div style={{ color: 'var(--text-muted)', 'font-size': '11px', padding: '2px 6px' }}>
                 {t('common.ellipsisAndMore', { count: branchProps.node.elements.length - 50 })}
               </div>
             </Show>

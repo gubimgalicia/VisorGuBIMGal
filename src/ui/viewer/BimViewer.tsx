@@ -274,7 +274,7 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
           }}
         >
           <Show when={props.isWorking}>
-            <RefreshCw size={12} class="spin" color="#38bdf8" />
+            <RefreshCw size={12} class="spin" color="var(--accent-text)" />
           </Show>
           <span>{props.statusText}</span>
         </div>
@@ -283,7 +283,7 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
       {/* Drag & Drop Overlay */}
       <Show when={isDragOver()}>
         <div class="dropzone-overlay">
-          <UploadCloud size={48} color="#38bdf8" style={{ 'margin-bottom': '12px' }} />
+          <UploadCloud size={48} color="var(--accent-text)" style={{ 'margin-bottom': '12px' }} />
           <h3 style={{ 'font-size': '18px', 'font-weight': 600, color: 'white' }}>
             {t('viewer.dropTitle')}
           </h3>

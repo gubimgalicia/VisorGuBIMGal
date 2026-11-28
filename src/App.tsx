@@ -70,8 +70,10 @@ import {
   useStoreSelector,
   viewsStore,
   workspaceStore,
-  type LeftTabId
+  type LeftTabId,
+  type RightTabId
 } from './ui/stores';
+import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import type {
   ElementRef,
   ModelBounds,
@@ -98,14 +100,8 @@ import {
 import { formatLength, formatNumber, t } from './ui/i18n';
 import shellStyles from './ui/styles/WorkspaceShell.module.css';
 
-const PRESET_KEYS: Record<string, ViewPreset> = {
-  '1': 'iso',
-  '2': 'top',
-  '3': 'front',
-  '4': 'back',
-  '5': 'left',
-  '6': 'right'
-};
+const LEFT_TABS: readonly LeftTabId[] = ['models', 'tree', 'search', 'compare', 'clash'];
+const RIGHT_TABS: readonly RightTabId[] = ['props', 'dxf', 'ids', 'bcf'];
 
 export default function App() {
   const modelsState = useStore(modelsStore);
@@ -217,60 +213,65 @@ export default function App() {
       workspaceStore.setStatusText(error.message);
     });
 
-    // A1: Global CAD keyboard shortcuts (F/H/I/M/Esc/1-6)
+    // A1: Global CAD keyboard shortcuts (F/Shift+F/H/I/M/Esc/1-6)
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const action = resolveCadShortcut(
+        {
+          key: event.key,
+          shiftKey: event.shiftKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+          targetTagName: target?.tagName ?? null,
+          targetContentEditable: target?.isContentEditable ?? false
+        },
+        {
+          hasModels: modelsStore.getState().models.length > 0,
+          hasSelection: selectionStore.getState().selectedRef !== null,
+          hasActiveDockTool: workspaceStore.getState().activeDockTool !== null,
+          isPickingFace: sectionStore.getState().isPickingFace,
+          hasHeightPick: sectionStore.getState().heightPick !== null,
+          hasActiveMeasure: measure.getState().kind !== null
+        }
+      );
+      if (!action) return;
 
-      const key = event.key;
-      if (key === 'Escape') {
-        if (workspaceStore.getState().activeDockTool !== null) {
+      switch (action.type) {
+        case 'close-dock':
           workspaceStore.closeDockTool();
-          return;
-        }
-        if (sectionStore.getState().isPickingFace) {
+          break;
+        case 'cancel-pick-face':
           handleTogglePickFace(false);
-          return;
-        }
-        if (sectionStore.getState().heightPick) {
+          break;
+        case 'cancel-height-pick':
           handlePickHeight(null);
-          return;
-        }
-        if (selectionStore.getState().selectedRef !== null && !measure.getState().kind) {
+          break;
+        case 'clear-selection':
           void handleSelectElement(null);
-        }
-        return;
-      }
-
-      if (PRESET_KEYS[key]) {
-        renderer.setViewPreset(PRESET_KEYS[key]);
-        return;
-      }
-
-      const lower = key.toLowerCase();
-      if (lower === 'f') {
-        if (event.shiftKey && selectionStore.getState().selectedRef) {
+          break;
+        case 'view-preset':
+          renderer.setViewPreset(action.preset);
+          break;
+        case 'zoom-selection':
           void handleZoomToSelection();
-        } else {
+          break;
+        case 'fit-view':
           renderer.fitToView();
+          break;
+        case 'hide-selection': {
+          const ref = selectionStore.getState().selectedRef;
+          if (ref) displayStore.hide({ by: 'element', ref });
+          break;
         }
-      } else if (lower === 'h') {
-        const ref = selectionStore.getState().selectedRef;
-        if (ref) displayStore.hide({ by: 'element', ref });
-      } else if (lower === 'i') {
-        const ref = selectionStore.getState().selectedRef;
-        if (ref) displayStore.isolate({ by: 'element', ref });
-      } else if (lower === 'm' && modelsStore.getState().models.length > 0) {
-        workspaceStore.toggleDockTool('measure');
+        case 'isolate-selection': {
+          const ref = selectionStore.getState().selectedRef;
+          if (ref) displayStore.isolate({ by: 'element', ref });
+          break;
+        }
+        case 'toggle-measure':
+          workspaceStore.toggleDockTool('measure');
+          break;
       }
     };
     window.addEventListener('keydown', onGlobalKeyDown);
@@ -1268,6 +1269,40 @@ export default function App() {
     workspaceStore.toggleLeftRailTab(tab);
   };
 
+  const handleLeftRailKeyDown = (event: KeyboardEvent) => {
+    const idx = LEFT_TABS.indexOf(workspaceState().leftTab);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (event.key === 'ArrowDown') nextIdx = (idx + 1) % LEFT_TABS.length;
+    else if (event.key === 'ArrowUp') nextIdx = (idx - 1 + LEFT_TABS.length) % LEFT_TABS.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = LEFT_TABS.length - 1;
+    if (nextIdx >= 0) {
+      event.preventDefault();
+      const nextTab = LEFT_TABS[nextIdx];
+      workspaceStore.setLeftTab(nextTab);
+      const btn = document.querySelector<HTMLButtonElement>(`[data-testid="tab-${nextTab}"]`);
+      btn?.focus();
+    }
+  };
+
+  const handleRightTabsKeyDown = (event: KeyboardEvent) => {
+    const idx = RIGHT_TABS.indexOf(workspaceState().rightTab);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % RIGHT_TABS.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + RIGHT_TABS.length) % RIGHT_TABS.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = RIGHT_TABS.length - 1;
+    if (nextIdx >= 0) {
+      event.preventDefault();
+      const nextTab = RIGHT_TABS[nextIdx];
+      workspaceStore.setRightTab(nextTab);
+      const btn = document.querySelector<HTMLButtonElement>(`[data-testid="tab-${nextTab}"]`);
+      btn?.focus();
+    }
+  };
+
   return (
     <div class="app-container" data-testid="app-shell">
       <Header
@@ -1289,9 +1324,18 @@ export default function App() {
 
       <div class={`workspace ${shellStyles.workspace}`} data-testid="workspace">
         {/* 44px Left Icon Rail */}
-        <nav class={shellStyles.leftRail} data-testid="left-rail" aria-label={t('app.tabs.models')}>
+        <nav
+          class={shellStyles.leftRail}
+          data-testid="left-rail"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={t('app.tabs.models')}
+          onKeyDown={handleLeftRailKeyDown}
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={workspaceState().leftTab === 'models' && workspaceState().leftDrawerOpen}
             class={`tab-btn ${shellStyles.railBtn} ${workspaceState().leftTab === 'models' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
             data-testid="tab-models"
             onClick={() => leftTabClick('models')}
@@ -1302,6 +1346,8 @@ export default function App() {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={workspaceState().leftTab === 'tree' && workspaceState().leftDrawerOpen}
             class={`tab-btn ${shellStyles.railBtn} ${workspaceState().leftTab === 'tree' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
             data-testid="tab-tree"
             onClick={() => leftTabClick('tree')}
@@ -1312,6 +1358,8 @@ export default function App() {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={workspaceState().leftTab === 'search' && workspaceState().leftDrawerOpen}
             class={`tab-btn tab-search ${shellStyles.railBtn} ${workspaceState().leftTab === 'search' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
             data-testid="tab-search"
             onClick={() => leftTabClick('search')}
@@ -1322,6 +1370,8 @@ export default function App() {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={workspaceState().leftTab === 'compare' && workspaceState().leftDrawerOpen}
             class={`tab-btn tab-compare ${shellStyles.railBtn} ${workspaceState().leftTab === 'compare' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
             data-testid="tab-compare"
             onClick={() => leftTabClick('compare')}
@@ -1332,6 +1382,8 @@ export default function App() {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={workspaceState().leftTab === 'clash' && workspaceState().leftDrawerOpen}
             class={`tab-btn tab-clash ${shellStyles.railBtn} ${workspaceState().leftTab === 'clash' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
             data-testid="tab-clash"
             onClick={() => leftTabClick('clash')}
@@ -1346,6 +1398,7 @@ export default function App() {
             class={shellStyles.railBtn}
             data-testid="toggle-left-drawer"
             aria-pressed={workspaceState().leftDrawerOpen}
+            aria-label={leftTabTitle()}
             onClick={() => workspaceStore.setLeftDrawerOpen(!workspaceState().leftDrawerOpen)}
             title={leftTabTitle()}
           >
@@ -1529,8 +1582,16 @@ export default function App() {
           data-testid="sidebar-right"
           style={{ width: `${workspaceState().rightDrawerWidth}px` }}
         >
-          <div class="panel-tabs">
+          <div
+            class="panel-tabs"
+            role="tablist"
+            aria-label={t('app.tabs.properties')}
+            onKeyDown={handleRightTabsKeyDown}
+          >
             <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceState().rightTab === 'props'}
               class={`tab-btn ${workspaceState().rightTab === 'props' ? 'active' : ''}`}
               data-testid="tab-props"
               onClick={() => workspaceStore.setRightTab('props')}
@@ -1539,6 +1600,9 @@ export default function App() {
               <span>{t('app.tabs.properties')}</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceState().rightTab === 'dxf'}
               class={`tab-btn ${workspaceState().rightTab === 'dxf' ? 'active' : ''}`}
               data-testid="tab-dxf"
               onClick={() => workspaceStore.setRightTab('dxf')}
@@ -1547,6 +1611,9 @@ export default function App() {
               <span>{t('app.tabs.dxf')}</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceState().rightTab === 'ids'}
               class={`tab-btn tab-ids ${workspaceState().rightTab === 'ids' ? 'active' : ''}`}
               data-testid="tab-ids"
               onClick={() => workspaceStore.setRightTab('ids')}
@@ -1555,6 +1622,9 @@ export default function App() {
               <span>{t('app.tabs.ids')}</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceState().rightTab === 'bcf'}
               class={`tab-btn tab-bcf ${workspaceState().rightTab === 'bcf' ? 'active' : ''}`}
               data-testid="tab-bcf"
               onClick={() => workspaceStore.setRightTab('bcf')}
