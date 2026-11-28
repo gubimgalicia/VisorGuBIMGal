@@ -15,18 +15,16 @@
     "test": "npm run test:unit && npm run test:drawings && npm run test:e2e",
     "bench": "node scripts/bench/bench.mjs",
     "build:desktop": "node scripts/build-desktop.mjs",
-    "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:dev": "node scripts/desktop.mjs dev",
+    "desktop:build": "node scripts/desktop.mjs build"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.5",
     "leaflet": "^1.9.4",
     "lucide-solid": "^1.83.0",
     "proj4": "^2.15.0",
     "solid-js": "^1.9.20"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.6",
     "@types/leaflet": "^1.9.16",
     "@types/proj4": "^2.0.35",
     "typescript": "^5.3.0",

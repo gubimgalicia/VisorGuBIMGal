@@ -139,6 +139,7 @@ export default function App() {
   const isPickingFace = useStoreSelector(sectionStore, (s) => s.isPickingFace);
   const heightPick = useStoreSelector(sectionStore, (s) => s.heightPick);
   const pickedHeight = useStoreSelector(sectionStore, (s) => s.pickedHeight);
+  const activeBackend = useStoreSelector(workspaceStore, (s) => s.activeBackend);
 
   // Every model follows the display rule, including one loaded after the rule was set
   createEffect(() => {
@@ -657,7 +658,7 @@ export default function App() {
 
   // Load public model from ?model= or ?ifc= URL parameter once renderer is ready
   createEffect(() => {
-    if (!workspaceState().activeBackend || urlModelLoaded || typeof window === 'undefined') return;
+    if (!activeBackend() || urlModelLoaded || typeof window === 'undefined') return;
     const target = parseModelUrlParam(window.location.search, window.location.href);
     if (!target) return;
     urlModelLoaded = true;
@@ -685,7 +686,7 @@ export default function App() {
 
   // Subscribe to OS external file opens via FilePort
   createEffect(() => {
-    if (!workspaceState().activeBackend) return;
+    if (!activeBackend()) return;
     const stop = filePort.onExternalOpen((source) => {
       void loadIfcFile(source);
     });
