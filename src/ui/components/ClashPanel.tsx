@@ -32,6 +32,7 @@ import {
 import { formatNumber, t, type I18nKey } from '../i18n';
 import { skippedReasons } from '../viewer/clashRoundTrip';
 import { parseIgnoreBelowMm, splitByPenetrationThreshold } from '../viewer/clashThreshold';
+import { clashStore, useStore } from '../stores';
 
 interface ClashPanelProps {
   models: ModelRecord[];
@@ -123,18 +124,30 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
   const readyModels = createMemo(() => props.models.filter((m) => m.status === 'ready'));
   const catalog = createMemo(() => collectClashCatalog(readyModels(), props.spatialTrees));
 
-  const [preset, setPreset] = createSignal<ClashPresetId>('all-vs-all');
+  const clashPrefs = useStore(clashStore);
+  const preset = () => clashPrefs().preset;
+  const setPreset = (v: ClashPresetId) => clashStore.setRulePrefs({ preset: v });
   const [modelA, setModelA] = createSignal<ModelId | '*'>('*');
   const [modelB, setModelB] = createSignal<ModelId | '*'>('*');
-  const [classA, setClassA] = createSignal<string>('');
-  const [classB, setClassB] = createSignal<string>('');
-  const [storeyA, setStoreyA] = createSignal<string>('');
-  const [storeyB, setStoreyB] = createSignal<string>('');
-  const [clearanceText, setClearanceText] = createSignal<string>('0');
+  const classA = () => clashPrefs().classA;
+  const setClassA = (v: string) => clashStore.setRulePrefs({ classA: v });
+  const classB = () => clashPrefs().classB;
+  const setClassB = (v: string) => clashStore.setRulePrefs({ classB: v });
+  const storeyA = () => clashPrefs().storeyA;
+  const setStoreyA = (v: string) => clashStore.setRulePrefs({ storeyA: v });
+  const storeyB = () => clashPrefs().storeyB;
+  const setStoreyB = (v: string) => clashStore.setRulePrefs({ storeyB: v });
+  const clearanceText = () => clashPrefs().clearanceText;
+  const setClearanceText = (v: string) => clashStore.setRulePrefs({ clearanceText: v });
   // K1: hard clashes below this penetration are left out of the list, the counts, the DXF/CSV
   // export and BCF. It filters the current result; it does not run the detection again.
-  const [ignoreBelowText, setIgnoreBelowText] = createSignal<string>('0');
-  const [showIgnored, setShowIgnored] = createSignal(false);
+  const ignoreBelowText = () => clashPrefs().ignoreBelowText;
+  const setIgnoreBelowText = (v: string) => clashStore.setRulePrefs({ ignoreBelowText: v });
+  const showIgnored = () => clashPrefs().showIgnored;
+  const setShowIgnored = (v: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof v === 'function' ? v(clashStore.getState().showIgnored) : v;
+    clashStore.setRulePrefs({ showIgnored: next });
+  };
   const ignoreBelowMm = createMemo(() => parseIgnoreBelowMm(ignoreBelowText()));
 
   const [report, setReport] = createSignal<ClashReport | null>(null);
@@ -155,7 +168,8 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
   const [landXmlFileName, setLandXmlFileName] = createSignal<string | null>(null);
   const [alignments, setAlignments] = createSignal<HorizontalAlignment[]>([]);
   const [selectedAlignmentIdx, setSelectedAlignmentIdx] = createSignal<number>(0);
-  const [mergeToleranceText, setMergeToleranceText] = createSignal<string>('20');
+  const mergeToleranceText = () => clashPrefs().mergeToleranceText;
+  const setMergeToleranceText = (v: string) => clashStore.setRulePrefs({ mergeToleranceText: v });
   const [exportBusy, setExportBusy] = createSignal(false);
   const [roundTripBusy, setRoundTripBusy] = createSignal(false);
   const [exportProgressText, setExportProgressText] = createSignal<string>('');

@@ -17,6 +17,7 @@ import type { FilePort, OpenedFileSource } from '../../domain/files/FilePort';
 import type { ViewPreset } from '../../domain/kernel/RendererPort';
 import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
+import { SessionStorageControl } from './SessionStorageControl';
 import { t } from '../i18n';
 
 interface HeaderProps {
@@ -337,7 +338,10 @@ export const Header: Component<HeaderProps> = (props) => {
                   'background-color': 'var(--surface-base)'
                 }}
               >
-                <GeometryCacheControl />
+                <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                  <GeometryCacheControl />
+                  <SessionStorageControl />
+                </div>
                 <button class="btn btn-secondary" onClick={() => setShowAbout(false)}>
                   {t('common.close')}
                 </button>

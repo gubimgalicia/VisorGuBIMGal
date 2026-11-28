@@ -74,6 +74,7 @@ import {
   type RightTabId
 } from './ui/stores';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
+import { startSessionSync } from './ui/stores/sessionSync';
 import type {
   ElementRef,
   ModelBounds,
@@ -275,8 +276,10 @@ export default function App() {
       }
     };
     window.addEventListener('keydown', onGlobalKeyDown);
+    const stopSessionSync = startSessionSync();
 
     onCleanup(() => {
+      stopSessionSync();
       stopMeasure();
       stopBackend();
       stopCrash?.();
@@ -383,13 +386,12 @@ export default function App() {
     workspaceStore.setStatusText(t('app.statusFaceCutFixed'));
   };
 
-  // With no model left there is nothing to measure on
+  // With no model left there is nothing to measure on (persisted views survive reloads via P1)
   createEffect(() => {
     if (models().length === 0) {
       sectionStore.clearPickModes();
       measure.setKind(null);
       measure.clear();
-      viewsStore.clearAll();
       displayStore.resetForEmptyScene();
       workspaceStore.closeDockTool();
       glbAbortController?.abort();

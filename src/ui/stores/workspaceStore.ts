@@ -148,6 +148,38 @@ export function createWorkspaceStore() {
     setLocale(locale: LocaleId): void {
       applyI18nLocale(locale);
       store.setState({ locale: getLocale() });
+    },
+
+    hydratePrefs(prefs: {
+      leftDrawerOpen: boolean;
+      leftDrawerWidth: number;
+      rightDrawerOpen: boolean;
+      rightDrawerWidth: number;
+      leftTab: LeftTabId;
+      rightTab: RightTabId;
+      locale: LocaleId;
+    }): void {
+      applyI18nLocale(prefs.locale);
+      store.setState({
+        leftDrawerOpen: prefs.leftDrawerOpen,
+        leftDrawerWidth: clampDrawerWidth(prefs.leftDrawerWidth),
+        rightDrawerOpen: prefs.rightDrawerOpen,
+        rightDrawerWidth: clampDrawerWidth(prefs.rightDrawerWidth),
+        leftTab: prefs.leftTab,
+        rightTab: prefs.rightTab,
+        locale: getLocale()
+      });
+    },
+
+    resetLayoutPrefs(): void {
+      store.setState({
+        leftDrawerOpen: true,
+        leftDrawerWidth: DEFAULT_DRAWER_WIDTH,
+        rightDrawerOpen: true,
+        rightDrawerWidth: DEFAULT_DRAWER_WIDTH,
+        leftTab: 'models',
+        rightTab: 'props'
+      });
     }
   };
 }

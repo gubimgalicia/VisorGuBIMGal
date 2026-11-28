@@ -1,0 +1,512 @@
+import type { BcfProject, BcfTopic, BcfViewpoint } from '../../ui/viewer/bcf';
+import type { ClashPresetId } from '../../ui/viewer/clashDetector';
+import type { SavedView } from '../../ui/viewer/savedViews';
+import type { LeftTabId, RightTabId } from '../../ui/stores/workspaceStore';
+import type { LocaleId } from '../../ui/i18n';
+
+/**
+ * Local-only browser session persistence backed by IndexedDB (P1).
+ * Persists saved 3D views, BCF issues/viewpoints (including binary snapshots),
+ * clash detection rules (including K1 penetration threshold), and UI layout
+ * preferences. Nothing leaves the browser; corrupt or outdated envelopes
+ * degrade safely to `null` (R8).
+ */
+
+export const SESSION_DB_NAME = 'visor-gubim-session';
+export const SESSION_DB_VERSION = 1;
+export const SESSION_STORE_NAME = 'records';
+export const SESSION_SCHEMA_VERSION = 1;
+
+export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui';
+
+export interface SessionEnvelope<T> {
+  version: number;
+  updatedAt: number;
+  data: T;
+}
+
+export interface PersistedViewsData {
+  savedViews: SavedView[];
+  nextIndex: number;
+}
+
+export interface PersistedBcfData {
+  project: BcfProject;
+  activeTopicGuid: string | null;
+}
+
+export interface PersistedClashPrefs {
+  preset: ClashPresetId;
+  classA: string;
+  classB: string;
+  storeyA: string;
+  storeyB: string;
+  clearanceText: string;
+  ignoreBelowText: string;
+  showIgnored: boolean;
+  mergeToleranceText: string;
+}
+
+export interface PersistedUiPrefs {
+  leftDrawerOpen: boolean;
+  leftDrawerWidth: number;
+  rightDrawerOpen: boolean;
+  rightDrawerWidth: number;
+  leftTab: LeftTabId;
+  rightTab: RightTabId;
+  locale: LocaleId;
+}
+
+export interface LoadedSession {
+  views: PersistedViewsData | null;
+  bcf: PersistedBcfData | null;
+  clash: PersistedClashPrefs | null;
+  ui: PersistedUiPrefs | null;
+}
+
+export interface SessionSummary {
+  available: boolean;
+  viewsCount: number;
+  bcfTopicsCount: number;
+  hasClashPrefs: boolean;
+  hasUiPrefs: boolean;
+}
+
+export interface SessionBackend {
+  readonly available: boolean;
+  get(key: SessionSectionKey): Promise<unknown>;
+  put(key: SessionSectionKey, value: unknown): Promise<void>;
+  delete(key: SessionSectionKey): Promise<void>;
+  clear(): Promise<void>;
+}
+
+const VALID_PRESETS = new Set<ClashPresetId>(['all-vs-all', 'pipes-vs-structure', 'custom']);
+const VALID_LEFT_TABS = new Set<LeftTabId>(['models', 'tree', 'search', 'compare', 'clash']);
+const VALID_RIGHT_TABS = new Set<RightTabId>(['props', 'dxf', 'ids', 'bcf']);
+const VALID_LOCALES = new Set<LocaleId>(['es']);
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const isFiniteVec3 = (v: unknown): v is [number, number, number] =>
+  Array.isArray(v) &&
+  v.length === 3 &&
+  typeof v[0] === 'number' &&
+  Number.isFinite(v[0]) &&
+  typeof v[1] === 'number' &&
+  Number.isFinite(v[1]) &&
+  typeof v[2] === 'number' &&
+  Number.isFinite(v[2]);
+
+function clampDrawerWidth(width: number): number {
+  if (!Number.isFinite(width)) return 300;
+  return Math.max(240, Math.min(440, Math.round(width)));
+}
+
+function unwrapEnvelope(raw: unknown): unknown {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== SESSION_SCHEMA_VERSION) return null;
+  return raw.data;
+}
+
+function wrapEnvelope<T>(data: T): SessionEnvelope<T> {
+  return {
+    version: SESSION_SCHEMA_VERSION,
+    updatedAt: Date.now(),
+    data
+  };
+}
+
+function isValidSavedView(v: unknown): v is SavedView {
+  if (!isRecord(v)) return false;
+  if (typeof v.id !== 'string' || v.id.length === 0) return false;
+  if (typeof v.name !== 'string') return false;
+  if (!isRecord(v.camera)) return false;
+  if (!isFiniteVec3(v.camera.target)) return false;
+  if (
+    typeof v.camera.distance !== 'number' ||
+    !Number.isFinite(v.camera.distance) ||
+    typeof v.camera.azimuth !== 'number' ||
+    !Number.isFinite(v.camera.azimuth) ||
+    typeof v.camera.elevation !== 'number' ||
+    !Number.isFinite(v.camera.elevation)
+  ) {
+    return false;
+  }
+  if (!Array.isArray(v.hiddenModelIds) || !isRecord(v.displayRule) || !isRecord(v.section)) {
+    return false;
+  }
+  return true;
+}
+
+export function sanitizeViewsPayload(raw: unknown): PersistedViewsData | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data) || !Array.isArray(data.savedViews)) return null;
+  const savedViews = data.savedViews.filter(isValidSavedView);
+  const rawNext = typeof data.nextIndex === 'number' && Number.isFinite(data.nextIndex)
+    ? Math.floor(data.nextIndex)
+    : savedViews.length + 1;
+  return {
+    savedViews,
+    nextIndex: Math.max(1, rawNext, savedViews.length + 1)
+  };
+}
+
+function normalizeBytes(raw: unknown): Uint8Array | null {
+  if (raw instanceof Uint8Array) return new Uint8Array(raw);
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (ArrayBuffer.isView(raw)) {
+    return new Uint8Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+  }
+  return null;
+}
+
+function sanitizeViewpoint(raw: unknown): BcfViewpoint | null {
+  if (!isRecord(raw) || typeof raw.guid !== 'string' || raw.guid.length === 0) return null;
+  let snapshot: BcfViewpoint['snapshot'] | undefined;
+  if (isRecord(raw.snapshot)) {
+    const bytes = normalizeBytes(raw.snapshot.bytes);
+    const fmt = raw.snapshot.format === 'jpg' ? 'jpg' : raw.snapshot.format === 'png' ? 'png' : null;
+    if (bytes && fmt) {
+      snapshot = { bytes, format: fmt };
+    }
+  }
+  return {
+    ...(raw as unknown as BcfViewpoint),
+    selection: Array.isArray(raw.selection) ? (raw.selection as BcfViewpoint['selection']) : [],
+    coloring: Array.isArray(raw.coloring) ? (raw.coloring as BcfViewpoint['coloring']) : [],
+    lines: Array.isArray(raw.lines) ? (raw.lines as BcfViewpoint['lines']) : [],
+    clippingPlanes: Array.isArray(raw.clippingPlanes)
+      ? (raw.clippingPlanes as BcfViewpoint['clippingPlanes'])
+      : [],
+    bitmaps: Array.isArray(raw.bitmaps) ? (raw.bitmaps as BcfViewpoint['bitmaps']) : [],
+    snapshot
+  };
+}
+
+function sanitizeTopic(raw: unknown): BcfTopic | null {
+  if (!isRecord(raw) || typeof raw.guid !== 'string' || typeof raw.title !== 'string') return null;
+  const viewpoints = Array.isArray(raw.viewpoints)
+    ? raw.viewpoints.map(sanitizeViewpoint).filter((v): v is BcfViewpoint => v !== null)
+    : [];
+  return {
+    ...(raw as unknown as BcfTopic),
+    topicType: typeof raw.topicType === 'string' ? raw.topicType : 'Issue',
+    topicStatus: typeof raw.topicStatus === 'string' ? raw.topicStatus : 'Open',
+    referenceLinks: Array.isArray(raw.referenceLinks) ? (raw.referenceLinks as string[]) : [],
+    labels: Array.isArray(raw.labels) ? (raw.labels as string[]) : [],
+    documentReferences: Array.isArray(raw.documentReferences)
+      ? (raw.documentReferences as BcfTopic['documentReferences'])
+      : [],
+    relatedTopics: Array.isArray(raw.relatedTopics) ? (raw.relatedTopics as string[]) : [],
+    comments: Array.isArray(raw.comments) ? (raw.comments as BcfTopic['comments']) : [],
+    files: Array.isArray(raw.files) ? (raw.files as BcfTopic['files']) : [],
+    viewpoints
+  };
+}
+
+export function sanitizeBcfPayload(raw: unknown): PersistedBcfData | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data) || !isRecord(data.project)) return null;
+  const proj = data.project;
+  if (!Array.isArray(proj.topics) || !isRecord(proj.extensions)) return null;
+
+  const otherFiles = new Map<string, Uint8Array>();
+  if (proj.otherFiles instanceof Map) {
+    for (const [k, v] of proj.otherFiles.entries()) {
+      const bytes = normalizeBytes(v);
+      if (typeof k === 'string' && bytes) otherFiles.set(k, bytes);
+    }
+  } else if (Array.isArray(proj.otherFiles)) {
+    for (const entry of proj.otherFiles) {
+      if (Array.isArray(entry) && typeof entry[0] === 'string') {
+        const bytes = normalizeBytes(entry[1]);
+        if (bytes) otherFiles.set(entry[0], bytes);
+      }
+    }
+  }
+
+  const topics = proj.topics.map(sanitizeTopic).filter((t): t is BcfTopic => t !== null);
+  const project: BcfProject = {
+    version: proj.version === '2.1' ? '2.1' : '3.0',
+    project: isRecord(proj.project) && typeof proj.project.projectId === 'string'
+      ? {
+          projectId: proj.project.projectId,
+          name: typeof proj.project.name === 'string' ? proj.project.name : undefined
+        }
+      : undefined,
+    extensions: {
+      topicTypes: Array.isArray(proj.extensions.topicTypes) ? [...(proj.extensions.topicTypes as string[])] : [],
+      topicStatuses: Array.isArray(proj.extensions.topicStatuses)
+        ? [...(proj.extensions.topicStatuses as string[])]
+        : [],
+      priorities: Array.isArray(proj.extensions.priorities) ? [...(proj.extensions.priorities as string[])] : [],
+      topicLabels: Array.isArray(proj.extensions.topicLabels)
+        ? [...(proj.extensions.topicLabels as string[])]
+        : [],
+      users: Array.isArray(proj.extensions.users) ? [...(proj.extensions.users as string[])] : [],
+      stages: Array.isArray(proj.extensions.stages) ? [...(proj.extensions.stages as string[])] : [],
+      snippetTypes: Array.isArray(proj.extensions.snippetTypes)
+        ? [...(proj.extensions.snippetTypes as string[])]
+        : []
+    },
+    topics,
+    otherFiles
+  };
+
+  const rawGuid = typeof data.activeTopicGuid === 'string' ? data.activeTopicGuid : null;
+  const activeTopicGuid = rawGuid && topics.some((t) => t.guid === rawGuid) ? rawGuid : topics[0]?.guid ?? null;
+  return { project, activeTopicGuid };
+}
+
+export function sanitizeClashPrefsPayload(raw: unknown): PersistedClashPrefs | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data)) return null;
+  const preset = VALID_PRESETS.has(data.preset as ClashPresetId)
+    ? (data.preset as ClashPresetId)
+    : 'all-vs-all';
+  return {
+    preset,
+    classA: typeof data.classA === 'string' ? data.classA : '',
+    classB: typeof data.classB === 'string' ? data.classB : '',
+    storeyA: typeof data.storeyA === 'string' ? data.storeyA : '',
+    storeyB: typeof data.storeyB === 'string' ? data.storeyB : '',
+    clearanceText: typeof data.clearanceText === 'string' ? data.clearanceText : '0',
+    ignoreBelowText: typeof data.ignoreBelowText === 'string' ? data.ignoreBelowText : '0',
+    showIgnored: typeof data.showIgnored === 'boolean' ? data.showIgnored : false,
+    mergeToleranceText: typeof data.mergeToleranceText === 'string' ? data.mergeToleranceText : '20'
+  };
+}
+
+export function sanitizeUiPrefsPayload(raw: unknown): PersistedUiPrefs | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data)) return null;
+  return {
+    leftDrawerOpen: typeof data.leftDrawerOpen === 'boolean' ? data.leftDrawerOpen : true,
+    leftDrawerWidth: clampDrawerWidth(
+      typeof data.leftDrawerWidth === 'number' ? data.leftDrawerWidth : 300
+    ),
+    rightDrawerOpen: typeof data.rightDrawerOpen === 'boolean' ? data.rightDrawerOpen : true,
+    rightDrawerWidth: clampDrawerWidth(
+      typeof data.rightDrawerWidth === 'number' ? data.rightDrawerWidth : 300
+    ),
+    leftTab: VALID_LEFT_TABS.has(data.leftTab as LeftTabId) ? (data.leftTab as LeftTabId) : 'models',
+    rightTab: VALID_RIGHT_TABS.has(data.rightTab as RightTabId) ? (data.rightTab as RightTabId) : 'props',
+    locale: VALID_LOCALES.has(data.locale as LocaleId) ? (data.locale as LocaleId) : 'es'
+  };
+}
+
+/** In-memory backend used by unit tests and environments without IndexedDB. */
+export function createMemorySessionBackend(available = true): SessionBackend {
+  const map = new Map<SessionSectionKey, unknown>();
+  return {
+    available,
+    async get(key) {
+      return map.get(key);
+    },
+    async put(key, value) {
+      map.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      map.delete(key);
+    },
+    async clear() {
+      map.clear();
+    }
+  };
+}
+
+/** Browser IndexedDB backend; degrades cleanly if blocked or unavailable. */
+export function createIndexedDbBackend(dbName = SESSION_DB_NAME): SessionBackend {
+  const hasIdb = typeof indexedDB !== 'undefined' && indexedDB !== null;
+  let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+  const openDb = (): Promise<IDBDatabase | null> => {
+    if (!hasIdb) return Promise.resolve(null);
+    if (!dbPromise) {
+      dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+        try {
+          const req = indexedDB.open(dbName, SESSION_DB_VERSION);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(SESSION_STORE_NAME)) {
+              db.createObjectStore(SESSION_STORE_NAME);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+          req.onblocked = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+    return dbPromise;
+  };
+
+  return {
+    available: hasIdb,
+    async get(key) {
+      const db = await openDb();
+      if (!db) return undefined;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(SESSION_STORE_NAME, 'readonly');
+          const req = tx.objectStore(SESSION_STORE_NAME).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(undefined);
+        } catch {
+          resolve(undefined);
+        }
+      });
+    },
+    async put(key, value) {
+      const db = await openDb();
+      if (!db) return;
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(SESSION_STORE_NAME, 'readwrite');
+          tx.objectStore(SESSION_STORE_NAME).put(value, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    },
+    async delete(key) {
+      const db = await openDb();
+      if (!db) return;
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(SESSION_STORE_NAME, 'readwrite');
+          tx.objectStore(SESSION_STORE_NAME).delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    },
+    async clear() {
+      const db = await openDb();
+      if (!db) return;
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(SESSION_STORE_NAME, 'readwrite');
+          tx.objectStore(SESSION_STORE_NAME).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+  };
+}
+
+export function createSessionPersistence(backend: SessionBackend) {
+  return {
+    get available(): boolean {
+      return backend.available;
+    },
+
+    async loadAll(): Promise<LoadedSession> {
+      try {
+        const [rawViews, rawBcf, rawClash, rawUi] = await Promise.all([
+          backend.get('views'),
+          backend.get('bcf'),
+          backend.get('clash'),
+          backend.get('ui')
+        ]);
+        return {
+          views: sanitizeViewsPayload(rawViews),
+          bcf: sanitizeBcfPayload(rawBcf),
+          clash: sanitizeClashPrefsPayload(rawClash),
+          ui: sanitizeUiPrefsPayload(rawUi)
+        };
+      } catch {
+        return { views: null, bcf: null, clash: null, ui: null };
+      }
+    },
+
+    async saveViews(data: PersistedViewsData): Promise<void> {
+      try {
+        await backend.put('views', wrapEnvelope(data));
+      } catch {
+        // Ignore quota / private-mode storage errors
+      }
+    },
+
+    async saveBcf(data: PersistedBcfData): Promise<void> {
+      try {
+        const serializableProject = {
+          ...data.project,
+          otherFiles: Array.from(data.project.otherFiles.entries())
+        };
+        await backend.put(
+          'bcf',
+          wrapEnvelope({
+            project: serializableProject,
+            activeTopicGuid: data.activeTopicGuid
+          })
+        );
+      } catch {
+        // Ignore quota / private-mode storage errors
+      }
+    },
+
+    async saveClashPrefs(data: PersistedClashPrefs): Promise<void> {
+      try {
+        await backend.put('clash', wrapEnvelope(data));
+      } catch {
+        // Ignore quota / private-mode storage errors
+      }
+    },
+
+    async saveUiPrefs(data: PersistedUiPrefs): Promise<void> {
+      try {
+        await backend.put('ui', wrapEnvelope(data));
+      } catch {
+        // Ignore quota / private-mode storage errors
+      }
+    },
+
+    async getSummary(): Promise<SessionSummary> {
+      if (!backend.available) {
+        return {
+          available: false,
+          viewsCount: 0,
+          bcfTopicsCount: 0,
+          hasClashPrefs: false,
+          hasUiPrefs: false
+        };
+      }
+      const loaded = await this.loadAll();
+      return {
+        available: true,
+        viewsCount: loaded.views?.savedViews.length ?? 0,
+        bcfTopicsCount: loaded.bcf?.project.topics.length ?? 0,
+        hasClashPrefs: loaded.clash !== null,
+        hasUiPrefs: loaded.ui !== null
+      };
+    },
+
+    async clearAll(): Promise<void> {
+      try {
+        await backend.clear();
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+}
+
+export type SessionPersistence = ReturnType<typeof createSessionPersistence>;
+
+export const sessionPersistence: SessionPersistence = createSessionPersistence(
+  typeof indexedDB !== 'undefined' ? createIndexedDbBackend() : createMemorySessionBackend(false)
+);

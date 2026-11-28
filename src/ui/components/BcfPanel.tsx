@@ -9,7 +9,6 @@ import {
   Upload
 } from './icons';
 import {
-  emptyExtensions,
   newGuid,
   readBcf,
   writeBcf,
@@ -18,12 +17,19 @@ import {
   type BcfTopic,
   type BcfViewpoint
 } from '../viewer/bcf';
+import {
+  BCF_DEFAULT_PRIORITIES,
+  BCF_DEFAULT_STATUSES,
+  BCF_DEFAULT_TYPES,
+  bcfStore
+} from '../stores/bcfStore';
+import { useStore } from '../stores/useStore';
 import type { FilePort } from '../../domain/files/FilePort';
 import { t } from '../i18n';
 
-const DEFAULT_TYPES = ['Issue', 'Clash', 'Request', 'Remark'];
-const DEFAULT_STATUSES = ['Open', 'InProgress', 'Resolved', 'Closed'];
-const DEFAULT_PRIORITIES = ['High', 'Normal', 'Low'];
+const DEFAULT_TYPES = [...BCF_DEFAULT_TYPES];
+const DEFAULT_STATUSES = [...BCF_DEFAULT_STATUSES];
+const DEFAULT_PRIORITIES = [...BCF_DEFAULT_PRIORITIES];
 
 const STATUS_KEYS: Record<string, 'bcf.statusOpen' | 'bcf.statusInProgress' | 'bcf.statusResolved' | 'bcf.statusClosed'> = {
   Open: 'bcf.statusOpen',
@@ -48,22 +54,6 @@ const getPriorityLabel = (priority: string): string => {
   return key ? t(key) : priority;
 };
 
-function createInitialProject(): BcfProject {
-  return {
-    version: '3.0',
-    project: { projectId: newGuid(), name: t('bcf.defaultProjectName') },
-    extensions: {
-      ...emptyExtensions(),
-      topicTypes: [...DEFAULT_TYPES],
-      topicStatuses: [...DEFAULT_STATUSES],
-      priorities: [...DEFAULT_PRIORITIES],
-      users: ['guBIM']
-    },
-    topics: [],
-    otherFiles: new Map()
-  };
-}
-
 function snapshotToDataUrl(snapshot: { bytes: Uint8Array; format: 'png' | 'jpg' }): string {
   let binary = '';
   const bytes = snapshot.bytes;
@@ -85,8 +75,17 @@ export interface BcfPanelProps {
 export const BcfPanel: Component<BcfPanelProps> = (props) => {
   let fileInputRef: HTMLInputElement | undefined;
   let lastPendingSeq = 0;
-  const [project, setProject] = createSignal<BcfProject>(createInitialProject());
-  const [activeTopicGuid, setActiveTopicGuid] = createSignal<string | null>(null);
+  const bcfState = useStore(bcfStore);
+  const project = () => bcfState().project;
+  const activeTopicGuid = () => bcfState().activeTopicGuid;
+  const setProject = (next: BcfProject | ((prev: BcfProject) => BcfProject)) => {
+    if (typeof next === 'function') {
+      bcfStore.updateProject(next);
+    } else {
+      bcfStore.setProject(next);
+    }
+  };
+  const setActiveTopicGuid = (guid: string | null) => bcfStore.setActiveTopicGuid(guid);
   const [errorText, setErrorText] = createSignal<string | null>(null);
   const [isBusy, setIsBusy] = createSignal<boolean>(false);
 

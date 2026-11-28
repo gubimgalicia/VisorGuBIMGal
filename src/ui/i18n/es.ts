@@ -146,6 +146,14 @@ export const es = {
       'Al reabrir un archivo ya cargado, su geometría se lee de aquí en vez de calcularse. Se guarda solo en este navegador.',
     emptyTitle: 'Vaciar la caché de geometría'
   },
+  session: {
+    unavailable: 'Persistencia de sesión no disponible en este navegador.',
+    summary: 'Sesión local: {views} vistas, {topics} incidencias BCF.',
+    tooltip:
+      'Guarda localmente en IndexedDB tus vistas guardadas, incidencias BCF, reglas de choques y preferencias de paneles. Nada sale del navegador.',
+    clearTitle: 'Borrar la sesión guardada (vistas, BCF, reglas de choques y paneles)',
+    clearLabel: 'Limpiar sesión'
+  },
   tree: {
     empty: 'No hay modelos para mostrar el árbol espacial.',
     projectFallback: 'Proyecto',
