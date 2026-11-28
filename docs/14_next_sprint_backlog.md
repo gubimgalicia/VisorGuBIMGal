@@ -54,8 +54,8 @@
 
 | ID | Elemento | Tamaño | Dependencias |
 |---|---|---|---|
-| **L1** | **Importador LandXML propio, fuera de los choques** (cargar uno o varios `.xml`/`.landxml` desde la barra superior o arrastrándolos, como un IFC; lista de alineaciones del proyecto con nombre, `PK` inicial/final y avisos del parser; dibujar el eje en 3D y en el mapa GIS; la alineación cargada la comparten choques, planos y GIS, así que `ClashPanel` deja de tener su propio cargador) | M | Ninguna (su interfaz definitiva, con U1/U2) |
-| **L2** | **Planos y cortes desde la alineación** (sección transversal normal al eje en un `PK` o cada N m entre dos `PK`, con corte 3D en el visor y planos DXF/SVG por lotes, reutilizando `Cut::Plane` de C21 y el DXF maestro por trozos de F4; planta del eje con rótulos de `PK`; perfil longitudinal a lo largo del eje, que exige ampliar el parser con el perfil vertical `Profile`/`ProfAlign`) | L | L1 |
+| **L1** | **Importador LandXML propio, fuera de los choques** (barra superior + drag-and-drop en `BimViewer`, almacén compartido `alignmentStore.ts`, lista en `ModelsPanel` con PK inicio/fin, rasante y avisos, proyección 3D en `AlignmentOverlay.tsx`, polilínea en mapa GIS `LeafletService`/`GisMapPanel`; `ClashPanel` comparte `alignmentStore`) | M | Ninguna (su interfaz definitiva, con U1/U2) |
+| **L2** | **Planos y cortes desde la alineación** (sección transversal normal al eje en un PK con corte 3D + DXF/SVG, lote ZIP cada N m entre PK inicio y fin, planta del eje con rótulos de PK, perfil longitudinal desde `<Profile><ProfAlign>` con curvas parabólicas `ParaCurve`/`CircCurve`, guitarra PK/rasante/pendiente y exportación SVG + DXF R12; `alignmentDrawings.ts`, `SectionDxfPanel.tsx`, `t175` + `l1-l2-check.mjs`) | L | L1 |
 
 ---
 

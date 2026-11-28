@@ -8,9 +8,18 @@ export interface MapMarkerData {
   lng: number;
 }
 
+export interface MapAlignmentPolyline {
+  id: string;
+  name: string;
+  pkRange: string;
+  points: [number, number][];
+  active: boolean;
+}
+
 export class LeafletService {
   private map: L.Map | null = null;
   private markersLayer: L.LayerGroup | null = null;
+  private alignmentsLayer: L.LayerGroup | null = null;
   private tileLayers: L.TileLayer[] = [];
 
   initialize(
@@ -64,6 +73,7 @@ export class LeafletService {
       .addTo(map);
 
     this.markersLayer = L.layerGroup().addTo(map);
+    this.alignmentsLayer = L.layerGroup().addTo(map);
 
     if (onMapClick) {
       map.on('click', (e) => {
@@ -102,6 +112,31 @@ export class LeafletService {
     }
   }
 
+  updateAlignments(polylines: MapAlignmentPolyline[], fitToAlignments = false): void {
+    if (!this.alignmentsLayer || !this.map) return;
+    this.alignmentsLayer.clearLayers();
+    if (polylines.length === 0) return;
+
+    const bounds = L.latLngBounds([]);
+    for (const poly of polylines) {
+      if (poly.points.length < 2) continue;
+      const latLngs = poly.points.map(([lat, lng]) => L.latLng(lat, lng));
+      for (const ll of latLngs) bounds.extend(ll);
+      const line = L.polyline(latLngs, {
+        color: poly.active ? '#0099cc' : '#33bce8',
+        weight: poly.active ? 4 : 2.5,
+        opacity: poly.active ? 0.95 : 0.7,
+        className: 'gis-alignment-polyline'
+      });
+      line.bindPopup(`<strong>${poly.name}</strong><br/>${poly.pkRange}`);
+      line.addTo(this.alignmentsLayer);
+    }
+
+    if (fitToAlignments && bounds.isValid()) {
+      this.map.fitBounds(bounds, { maxZoom: 16, padding: [40, 40] });
+    }
+  }
+
   setCenter(lat: number, lng: number, zoom = 14): void {
     this.map?.setView([lat, lng], zoom);
   }
@@ -120,6 +155,7 @@ export class LeafletService {
     this.map?.remove();
     this.map = null;
     this.markersLayer = null;
+    this.alignmentsLayer = null;
     this.tileLayers = [];
   }
 }

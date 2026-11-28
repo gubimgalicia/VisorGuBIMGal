@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, For, Show, type Component } fro
 import { AlertTriangle, BookmarkPlus, Download, Eye, FileUp, Play, RefreshCw, X } from './icons';
 import {
   bindAlignmentToModel,
-  parseLandXml,
   type HorizontalAlignment
 } from '../../domain/alignment/landXml';
 import type {
@@ -32,7 +31,7 @@ import {
 import { formatNumber, t, type I18nKey } from '../i18n';
 import { skippedReasons } from '../viewer/clashRoundTrip';
 import { parseIgnoreBelowMm, splitByPenetrationThreshold } from '../viewer/clashThreshold';
-import { clashStore, useStore } from '../stores';
+import { alignmentStore, clashStore, useStore } from '../stores';
 
 interface ClashPanelProps {
   models: ModelRecord[];
@@ -161,13 +160,25 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
   let latestRun = 0;
   let initializedModelsCount = 0;
 
-  // F4 & F5: LandXML alignment, batch DXF export & DXF -> STEP round-trip state
-  let landXmlInputRef: HTMLInputElement | undefined;
+  // F4 & F5: Shared LandXML alignment store (L1), batch DXF export & DXF -> STEP round-trip state
   let roundTripDxfInputRef: HTMLInputElement | undefined;
   let exportAbort: AbortController | null = null;
-  const [landXmlFileName, setLandXmlFileName] = createSignal<string | null>(null);
-  const [alignments, setAlignments] = createSignal<HorizontalAlignment[]>([]);
-  const [selectedAlignmentIdx, setSelectedAlignmentIdx] = createSignal<number>(0);
+  const alignmentState = useStore(alignmentStore);
+  const alignmentEntries = () => alignmentState().entries;
+  const alignments = createMemo<HorizontalAlignment[]>(() =>
+    alignmentEntries().map((e) => e.alignment)
+  );
+  const activeEntry = createMemo(() => {
+    const st = alignmentState();
+    return st.entries.find((e) => e.id === st.activeId) ?? st.entries[0] ?? null;
+  });
+  const selectedAlignmentIdx = createMemo(() => {
+    const cur = activeEntry();
+    if (!cur) return 0;
+    const idx = alignmentEntries().findIndex((e) => e.id === cur.id);
+    return idx >= 0 ? idx : 0;
+  });
+  const landXmlFileName = () => activeEntry()?.fileName ?? null;
   const mergeToleranceText = () => clashPrefs().mergeToleranceText;
   const setMergeToleranceText = (v: string) => clashStore.setRulePrefs({ mergeToleranceText: v });
   const [exportBusy, setExportBusy] = createSignal(false);
@@ -185,7 +196,7 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
     orientation: 'transverse' | 'longitudinal';
   } | null>(null);
 
-  const selectedAlignment = createMemo(() => alignments()[selectedAlignmentIdx()] ?? null);
+  const selectedAlignment = createMemo(() => activeEntry()?.alignment ?? null);
   const primaryModel = createMemo(
     () => readyModels().find((m) => m.id === modelA()) ?? readyModels()[0] ?? null
   );
@@ -337,26 +348,9 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
     }
   };
 
-  const handleLoadLandXml = async (event: Event & { currentTarget: HTMLInputElement }) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = '';
-    if (!file) return;
-    setExportError(null);
-    setExportStatus(null);
-    try {
-      const text = await file.text();
-      const doc = parseLandXml(text);
-      if (doc.alignments.length === 0) {
-        setExportError(t('clash.landXmlEmptyError'));
-        return;
-      }
-      setLandXmlFileName(file.name);
-      setAlignments(doc.alignments);
-      setSelectedAlignmentIdx(0);
-      setSvgPreview(null);
-    } catch (err) {
-      setExportError(err instanceof Error ? err.message : t('clash.landXmlParseError'));
-    }
+  const triggerSharedLandXmlPicker = () => {
+    const input = document.querySelector<HTMLInputElement>('[data-testid="landxml-file-input"]');
+    input?.click();
   };
 
   const thresholdSplit = createMemo(() => splitByPenetrationThreshold(entries(), ignoreBelowMm()));
@@ -946,17 +940,10 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
                     <span>{t('clash.dxfTitle')}</span>
                     <div class="clash-alignment-actions">
                       <Show when={props.kernel.exportClashAlignmentDxf}>
-                        <input
-                          ref={landXmlInputRef}
-                          type="file"
-                          accept=".xml,.landxml"
-                          style={{ display: 'none' }}
-                          onChange={(e) => void handleLoadLandXml(e)}
-                        />
                         <button
                           type="button"
                           class="btn btn-secondary btn-xs"
-                          onClick={() => landXmlInputRef?.click()}
+                          onClick={triggerSharedLandXmlPicker}
                           title={t('clash.loadLandXmlTitle')}
                         >
                           <FileUp size={12} />
@@ -995,7 +982,10 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
                           <span>{t('clash.alignmentSelectLabel')}</span>
                           <select
                             value={selectedAlignmentIdx()}
-                            onChange={(e) => setSelectedAlignmentIdx(Number(e.currentTarget.value))}
+                            onChange={(e) => {
+                              const entry = alignmentEntries()[Number(e.currentTarget.value)];
+                              if (entry) alignmentStore.setActiveId(entry.id);
+                            }}
                             title={t('clash.alignmentSelectTitle')}
                           >
                             <For each={alignments()}>

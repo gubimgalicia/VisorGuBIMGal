@@ -1,9 +1,11 @@
 import { For, Show, type Component } from 'solid-js';
-import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, RotateCcw } from './icons';
+import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, RotateCcw, Navigation } from './icons';
 import type { ElementRef, ModelRecord, ModelId } from '../../domain/models/ModelRecord';
+import { formatStationPk } from '../../domain/alignment/landXml';
+import type { LoadedAlignmentEntry } from '../stores/alignmentStore';
 import { canRetryModel } from '../viewer/modelRetry';
 import { ModelDiagnostics } from './ModelDiagnostics';
-import { formatBytes, t } from '../i18n';
+import { formatBytes, formatFixed, formatLength, t } from '../i18n';
 
 interface ModelsPanelProps {
   models: ModelRecord[];
@@ -13,12 +15,19 @@ interface ModelsPanelProps {
   onSelectElement: (ref: ElementRef) => void;
   onRetryModel?: (id: ModelId) => void;
   retryableModelIds?: ReadonlySet<ModelId>;
+  alignments?: LoadedAlignmentEntry[];
+  activeAlignmentId?: string | null;
+  onSelectAlignment?: (id: string) => void;
+  onToggleAlignmentVisibility?: (id: string) => void;
+  onRemoveAlignment?: (id: string) => void;
 }
 
 export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
+  const alignments = () => props.alignments ?? [];
+
   return (
     <Show
-      when={props.models.length > 0}
+      when={props.models.length > 0 || alignments().length > 0}
       fallback={
         <div style={{ padding: '24px 12px', 'text-align': 'center', color: 'var(--text-muted)' }}>
           <Layers size={36} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
@@ -30,11 +39,13 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
       }
     >
       <div>
-        <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '10px' }}>
-          <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'text-transform': 'uppercase', 'font-weight': 600 }}>
-            {t('models.federatedHeading', { count: props.models.length })}
-          </span>
-        </div>
+        <Show when={props.models.length > 0}>
+          <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '10px' }}>
+            <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'text-transform': 'uppercase', 'font-weight': 600 }}>
+              {t('models.federatedHeading', { count: props.models.length })}
+            </span>
+          </div>
+        </Show>
 
         <For each={props.models}>
           {(model) => {
@@ -139,6 +150,89 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
             );
           }}
         </For>
+
+        <Show when={alignments().length > 0}>
+          <div style={{ 'margin-top': props.models.length > 0 ? '14px' : '0' }}>
+            <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '8px' }}>
+              <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'text-transform': 'uppercase', 'font-weight': 600 }}>
+                {t('alignments.heading', { count: alignments().length })}
+              </span>
+            </div>
+            <For each={alignments()}>
+              {(entry) => {
+                const isActive = () => entry.id === props.activeAlignmentId;
+                return (
+                  <div
+                    class={`alignment-card ${isActive() ? 'active' : ''}`}
+                    data-testid="alignment-card"
+                    data-alignment-name={entry.alignment.name}
+                    onClick={() => props.onSelectAlignment?.(entry.id)}
+                    title={t('alignments.selectTitle')}
+                  >
+                    <div class="model-card-header">
+                      <span class="model-card-name" style={{ display: 'flex', 'align-items': 'center', gap: '5px' }} title={entry.fileName}>
+                        <Navigation size={12} color="var(--accent-text)" />
+                        <span>{entry.alignment.name}</span>
+                      </span>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            props.onToggleAlignmentVisibility?.(entry.id);
+                          }}
+                          title={entry.visible ? t('alignments.hideTitle') : t('alignments.showTitle')}
+                          aria-label={entry.visible ? t('alignments.hideTitle') : t('alignments.showTitle')}
+                        >
+                          <Show when={entry.visible} fallback={<EyeOff size={14} color="var(--text-muted)" />}>
+                            <Eye size={14} color="var(--accent-text)" />
+                          </Show>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            props.onRemoveAlignment?.(entry.id);
+                          }}
+                          title={t('alignments.removeTitle')}
+                          aria-label={t('alignments.removeTitle')}
+                        >
+                          <Trash2 size={14} color="#f87171" />
+                        </button>
+                      </div>
+                    </div>
+                    <div class="model-card-meta tabular-nums">
+                      <span class="meta-chip">
+                        {t('alignments.pkRange', {
+                          start: formatStationPk(entry.alignment.staStart, 0),
+                          end: formatStationPk(entry.alignment.staEnd, 0)
+                        })}
+                      </span>
+                      <span class="meta-chip">{formatLength(entry.alignment.length)}</span>
+                      <Show when={entry.alignment.profile}>
+                        {(prof) => (
+                          <span class="meta-chip">
+                            {t('alignments.profileBadge', {
+                              min: formatFixed(prof().minElevation, 1),
+                              max: formatFixed(prof().maxElevation, 1)
+                            })}
+                          </span>
+                        )}
+                      </Show>
+                    </div>
+                    <Show when={entry.warnings.length > 0}>
+                      <div style={{ 'margin-top': '5px', 'font-size': '11px', color: 'var(--status-warn)' }}>
+                        {entry.warnings[0].message}
+                      </div>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
       </div>
     </Show>
   );

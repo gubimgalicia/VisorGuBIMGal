@@ -43,6 +43,7 @@ import {
 } from './ui/viewer/csvExport';
 import { applySavedView, captureSavedView, type SavedView } from './ui/viewer/savedViews';
 import { MeasureOverlay } from './ui/components/MeasureOverlay';
+import { AlignmentOverlay } from './ui/components/AlignmentOverlay';
 import { Minimap } from './ui/components/Minimap';
 import { walkStart, walkStoreys } from './ui/viewer/storeyWalk';
 import { MeasureController } from './ui/viewer/MeasureController';
@@ -62,6 +63,7 @@ import {
   type DisplayTarget
 } from './ui/viewer/displayRule';
 import {
+  alignmentStore,
   displayStore,
   modelsStore,
   sectionStore,
@@ -111,6 +113,7 @@ export default function App() {
   const sectionState = useStore(sectionStore);
   const viewsState = useStore(viewsStore);
   const workspaceState = useStore(workspaceStore);
+  const alignmentState = useStore(alignmentStore);
 
   const [isExportingCsv, setIsExportingCsv] = createSignal(false);
   const [isExportingGlb, setIsExportingGlb] = createSignal(false);
@@ -593,6 +596,36 @@ export default function App() {
     }
     if (files.length > 1) {
       renderer.fitToView();
+    }
+  };
+
+  const handleOpenLandXmlFiles = async (files: readonly File[]) => {
+    for (const file of files) {
+      try {
+        const text = await file.text();
+        const res = alignmentStore.loadLandXmlText(file.name, text);
+        if (res.error) {
+          workspaceStore.setStatusText(
+            res.added.length === 0 && res.warnings.length === 0
+              ? t('alignments.emptyError', { fileName: file.name })
+              : t('alignments.loadError', { fileName: file.name, message: res.error })
+          );
+        } else {
+          workspaceStore.setStatusText(
+            t('alignments.loadedStatus', {
+              name: res.added.length === 1 ? res.added[0].alignment.name : file.name,
+              count: res.added.length
+            })
+          );
+        }
+      } catch (err) {
+        workspaceStore.setStatusText(
+          t('alignments.loadError', {
+            fileName: file.name,
+            message: err instanceof Error ? err.message : t('common.unknownError')
+          })
+        );
+      }
     }
   };
 
@@ -1311,6 +1344,7 @@ export default function App() {
         filePort={filePort}
         onOpenFile={(file) => void loadIfcFile(file)}
         onOpenFiles={(files) => void loadIfcFiles(files)}
+        onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
         onLoadSample={(url, name) => void handleLoadSample(url, name)}
         onSetPreset={(p) => renderer.setViewPreset(p)}
         onFitView={() => renderer.fitToView()}
@@ -1429,6 +1463,11 @@ export default function App() {
                 onLocateOnGis={handleLocateOnGis}
                 onSelectElement={(ref) => void handleSelectElement(ref)}
                 onRetryModel={handleRetryModel}
+                alignments={alignmentState().entries}
+                activeAlignmentId={alignmentState().activeId}
+                onSelectAlignment={alignmentStore.setActiveId}
+                onToggleAlignmentVisibility={alignmentStore.toggleVisibility}
+                onRemoveAlignment={alignmentStore.removeAlignment}
               />
             </Show>
             <Show when={workspaceState().leftTab === 'tree'}>
@@ -1492,6 +1531,7 @@ export default function App() {
             renderer={renderer}
             onOpenFile={(file) => void loadIfcFile(file)}
             onOpenFiles={(files) => void loadIfcFiles(files)}
+            onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
             onSelectElement={(ref) => void handleSelectElement(ref)}
             onHoverElement={selectionStore.setHoveredRef}
             onInitError={workspaceStore.setRendererError}
@@ -1507,6 +1547,13 @@ export default function App() {
             onWalkStorey={handleWalkStorey}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
+            <AlignmentOverlay
+              entries={alignmentState().entries}
+              activeId={alignmentState().activeId}
+              models={models()}
+              renderer={renderer}
+              subscribeFrame={minimapFrames.subscribe}
+            />
             <Show when={workspaceState().showMinimap}>
               <Minimap
                 kernel={kernel}
@@ -1565,6 +1612,8 @@ export default function App() {
           <Show when={workspaceState().isGisExpanded}>
             <GisMapPanel
               models={models()}
+              alignments={alignmentState().entries}
+              activeAlignmentId={alignmentState().activeId}
               onClose={() => workspaceStore.setGisExpanded(false)}
             />
           </Show>

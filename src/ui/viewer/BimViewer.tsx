@@ -16,6 +16,7 @@ interface BimViewerProps {
   renderer: RendererPort;
   onOpenFile: (file: File) => void;
   onOpenFiles?: (files: readonly File[]) => void;
+  onOpenLandXmlFiles?: (files: readonly File[]) => void;
   onSelectElement: (ref: ElementRef | null) => void;
   onHoverElement?: (ref: ElementRef | null) => void;
   onInitError?: (message: string | null) => void;
@@ -120,14 +121,20 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
   const handleDrop = (e: DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    const files = Array.from(e.dataTransfer?.files ?? []).filter((f) =>
-      f.name.toLowerCase().endsWith('.ifc')
-    );
-    if (files.length === 0) return;
+    const allFiles = Array.from(e.dataTransfer?.files ?? []);
+    const ifcFiles = allFiles.filter((f) => f.name.toLowerCase().endsWith('.ifc'));
+    const xmlFiles = allFiles.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return lower.endsWith('.xml') || lower.endsWith('.landxml');
+    });
+    if (xmlFiles.length > 0) {
+      props.onOpenLandXmlFiles?.(xmlFiles);
+    }
+    if (ifcFiles.length === 0) return;
     if (props.onOpenFiles) {
-      props.onOpenFiles(files);
+      props.onOpenFiles(ifcFiles);
     } else {
-      props.onOpenFile(files[0]);
+      props.onOpenFile(ifcFiles[0]);
     }
   };
 

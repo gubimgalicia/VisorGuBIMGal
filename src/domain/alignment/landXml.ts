@@ -95,6 +95,34 @@ export interface SpiralSegment {
 
 export type AlignmentSegment = LineSegment | CurveSegment | SpiralSegment;
 
+export interface VerticalProfileVertex {
+  kind: 'pvi' | 'paraCurve' | 'circCurve';
+  station: number;
+  elevation: number;
+  /** Vertical curve horizontal length in meters (`0` for sharp PVI). */
+  curveLength: number;
+  /** Optional vertical curve radius in meters (`CircCurve`). */
+  radius?: number;
+}
+
+export interface VerticalProfile {
+  name: string;
+  desc?: string;
+  staStart: number;
+  staEnd: number;
+  minElevation: number;
+  maxElevation: number;
+  vertices: VerticalProfileVertex[];
+}
+
+export interface VerticalProfileSample {
+  station: number;
+  elevation: number;
+  /** Longitudinal grade `dz/ds` (dimensionless, e.g. `0.02` = `+2%`). */
+  grade: number;
+  inCurve: boolean;
+}
+
 export interface HorizontalAlignment {
   name: string;
   desc?: string;
@@ -103,6 +131,10 @@ export interface HorizontalAlignment {
   length: number;
   segments: AlignmentSegment[];
   bounds2D: Bounds2D;
+  /** Primary vertical profile (`<Profile><ProfAlign>`), when present in LandXML. */
+  profile?: VerticalProfile;
+  /** All parsed vertical profiles attached to this horizontal alignment. */
+  profiles?: VerticalProfile[];
 }
 
 export interface LandXmlDocument {
@@ -665,6 +697,82 @@ function computeSegmentBounds(seg: AlignmentSegment, out: Bounds2D): void {
   }
 }
 
+function parseStationElevationPair(raw: string, linearToMeters: number): [number, number] | null {
+  const parts = raw
+    .trim()
+    .split(/\s+/)
+    .map((s) => Number(s));
+  if (parts.length < 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) {
+    return null;
+  }
+  return [parts[0] * linearToMeters, parts[1] * linearToMeters];
+}
+
+function parseVerticalProfiles(alignNode: XmlNode, linearToMeters: number): VerticalProfile[] {
+  const profiles: VerticalProfile[] = [];
+  for (const profileNode of children(alignNode, 'Profile')) {
+    const profileDesc = profileNode.attrs.desc?.trim() || undefined;
+    for (const profAlign of children(profileNode, 'ProfAlign')) {
+      const name =
+        profAlign.attrs.name?.trim() ||
+        profileNode.attrs.name?.trim() ||
+        `Profile_${profiles.length + 1}`;
+      const vertices: VerticalProfileVertex[] = [];
+      for (const node of profAlign.children) {
+        if (node.tag !== 'PVI' && node.tag !== 'ParaCurve' && node.tag !== 'CircCurve') {
+          continue;
+        }
+        const pair = parseStationElevationPair(node.text, linearToMeters);
+        if (!pair) continue;
+        const rawLen = parseFiniteNumber(node.attrs.length);
+        const rawRadius = parseFiniteNumber(node.attrs.radius);
+        const curveLength =
+          node.tag === 'PVI'
+            ? 0
+            : rawLen !== undefined && rawLen > 0
+              ? rawLen * linearToMeters
+              : 0;
+        const radius =
+          rawRadius !== undefined && rawRadius > 0 ? rawRadius * linearToMeters : undefined;
+        vertices.push({
+          kind: node.tag === 'ParaCurve' ? 'paraCurve' : node.tag === 'CircCurve' ? 'circCurve' : 'pvi',
+          station: pair[0],
+          elevation: pair[1],
+          curveLength,
+          ...(radius !== undefined ? { radius } : {})
+        });
+      }
+      if (vertices.length < 2) continue;
+      vertices.sort((a, b) => a.station - b.station);
+      const deduped: VerticalProfileVertex[] = [];
+      for (const v of vertices) {
+        if (deduped.length > 0 && Math.abs(v.station - deduped[deduped.length - 1].station) < 1e-9) {
+          deduped[deduped.length - 1] = v;
+        } else {
+          deduped.push(v);
+        }
+      }
+      if (deduped.length < 2) continue;
+      let minElevation = Infinity;
+      let maxElevation = -Infinity;
+      for (const v of deduped) {
+        if (v.elevation < minElevation) minElevation = v.elevation;
+        if (v.elevation > maxElevation) maxElevation = v.elevation;
+      }
+      profiles.push({
+        name,
+        desc: profAlign.attrs.desc?.trim() || profileDesc,
+        staStart: deduped[0].station,
+        staEnd: deduped[deduped.length - 1].station,
+        minElevation,
+        maxElevation,
+        vertices: deduped
+      });
+    }
+  }
+  return profiles;
+}
+
 /**
  * Parses a LandXML 1.2 document and extracts all horizontal alignments with coordinates,
  * stations and lengths normalized to meters (`f64`).
@@ -728,6 +836,7 @@ export function parseLandXml(xml: string): LandXmlDocument {
 
       const resolvedStaStart = staStartAttr !== undefined ? staStart : segments[0].staStart;
       const resolvedLength = segments.reduce((sum, s) => sum + s.length, 0);
+      const profiles = parseVerticalProfiles(alignNode, units.linearToMeters);
 
       alignments.push({
         name,
@@ -736,7 +845,8 @@ export function parseLandXml(xml: string): LandXmlDocument {
         staEnd: cursorSta,
         length: resolvedLength,
         segments,
-        bounds2D: bounds
+        bounds2D: bounds,
+        ...(profiles.length > 0 ? { profile: profiles[0], profiles } : {})
       });
     }
   }
@@ -1030,4 +1140,111 @@ export function formatStationPk(stationMeters: number, decimals = 2): string {
   const wholeMeters = Math.floor(meters);
   const fracStr = decimals > 0 ? meters.toFixed(decimals).slice(String(wholeMeters).length) : '';
   return `${sign}${km}+${String(wholeMeters).padStart(3, '0')}${fracStr}`;
+}
+
+/**
+ * Evaluates a vertical alignment (`<Profile><ProfAlign>`) at `station` (meters) in `f64`,
+ * preserving C0 elevation and C1 grade continuity across symmetric parabolic vertical curves
+ * (`<ParaCurve>` / `<CircCurve>`).
+ */
+export function evaluateVerticalProfile(
+  profile: VerticalProfile,
+  station: number
+): VerticalProfileSample {
+  const verts = profile.vertices;
+  if (verts.length === 0) {
+    return { station, elevation: 0, grade: 0, inCurve: false };
+  }
+  if (verts.length === 1) {
+    return { station: verts[0].station, elevation: verts[0].elevation, grade: 0, inCurve: false };
+  }
+
+  const clamped = Math.max(verts[0].station, Math.min(verts[verts.length - 1].station, station));
+
+  // Precompute tangent grades between consecutive PVIs and non-overlapping half-curve lengths.
+  const n = verts.length;
+  const segGrades: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const ds = verts[i + 1].station - verts[i].station;
+    segGrades.push(ds > 1e-12 ? (verts[i + 1].elevation - verts[i].elevation) / ds : 0);
+  }
+
+  const halfL: number[] = new Array(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    const rawHalf = Math.max(0, verts[i].curveLength / 2);
+    const maxLeft = (verts[i].station - verts[i - 1].station) * 0.5;
+    const maxRight = (verts[i + 1].station - verts[i].station) * 0.5;
+    halfL[i] = Math.min(rawHalf, maxLeft, maxRight);
+  }
+
+  // Check if `clamped` falls inside any interior vertical curve [BVC, EVC].
+  for (let i = 1; i < n - 1; i++) {
+    const h = halfL[i];
+    if (h <= 1e-9) continue;
+    const sBvc = verts[i].station - h;
+    const sEvc = verts[i].station + h;
+    if (clamped >= sBvc - 1e-12 && clamped <= sEvc + 1e-12) {
+      const g1 = segGrades[i - 1];
+      const g2 = segGrades[i];
+      const L = 2 * h;
+      const zBvc = verts[i].elevation - g1 * h;
+      const x = Math.max(0, Math.min(L, clamped - sBvc));
+      const elevation = zBvc + g1 * x + ((g2 - g1) / (2 * L)) * x * x;
+      const grade = g1 + ((g2 - g1) / L) * x;
+      return { station: clamped, elevation, grade, inCurve: true };
+    }
+  }
+
+  // Otherwise evaluate on the linear tangent segment containing `clamped`.
+  for (let i = 0; i < n - 1; i++) {
+    if (clamped <= verts[i + 1].station + 1e-12 || i === n - 2) {
+      const g = segGrades[i];
+      const elevation = verts[i].elevation + g * (clamped - verts[i].station);
+      return { station: clamped, elevation, grade: g, inCurve: false };
+    }
+  }
+
+  const last = verts[n - 1];
+  return { station: last.station, elevation: last.elevation, grade: segGrades[n - 2], inCurve: false };
+}
+
+/**
+ * Generates evenly spaced station PKs along `[startSta, endSta]` at `stepMeters`,
+ * always including both range endpoints and capped cleanly for safety.
+ */
+export function sampleAlignmentStations(
+  alignment: HorizontalAlignment,
+  stepMeters: number,
+  startSta?: number,
+  endSta?: number,
+  maxStations = 500
+): number[] {
+  const s0 = Math.max(alignment.staStart, startSta ?? alignment.staStart);
+  const s1 = Math.min(alignment.staEnd, endSta ?? alignment.staEnd);
+  if (s1 <= s0 + 1e-9) return [s0];
+  const rawStep = Number.isFinite(stepMeters) && stepMeters > 0 ? stepMeters : Math.max(1, (s1 - s0) / 10);
+  const minStep = (s1 - s0) / Math.max(1, maxStations - 1);
+  const step = Math.max(rawStep, minStep);
+
+  const out: number[] = [s0];
+  // Align interior ticks to clean multiples of `step` when `step >= 1`.
+  const firstTick = step >= 1 ? Math.ceil((s0 + 1e-6) / step) * step : s0 + step;
+  for (let s = firstTick; s < s1 - 1e-6 && out.length < maxStations - 1; s += step) {
+    out.push(Number(s.toFixed(6)));
+  }
+  if (Math.abs(out[out.length - 1] - s1) > 1e-6) {
+    out.push(s1);
+  }
+  return out;
+}
+
+/** Samples dense points along a horizontal alignment for 3D/2D/GIS polyline display. */
+export function sampleAlignmentPolyline(
+  alignment: HorizontalAlignment,
+  maxStepMeters = 5,
+  startSta?: number,
+  endSta?: number
+): AlignmentSample[] {
+  const stations = sampleAlignmentStations(alignment, maxStepMeters, startSta, endSta, 1000);
+  return stations.map((s) => evaluateAlignment(alignment, s));
 }

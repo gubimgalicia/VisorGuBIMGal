@@ -842,6 +842,72 @@ canvas.bim-viewport:focus-visible {
 }
 
 /* Over the canvas, under the tool bars, and never in the way of the pointer. */
+.alignment-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+
+.alignment-overlay-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.alignment-line {
+  stroke: var(--accent-text);
+  stroke-width: 1.75;
+  stroke-dasharray: 5 3;
+  opacity: 0.7;
+}
+
+.alignment-line-active {
+  stroke: var(--galicia-celeste);
+  stroke-width: 2.75;
+  stroke-linecap: round;
+  opacity: 0.95;
+}
+
+.alignment-pk-pill {
+  position: absolute;
+  transform: translate(-50%, -130%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(11, 17, 32, 0.88);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.alignment-pk-pill.active {
+  border-color: var(--galicia-celeste);
+  color: var(--text-primary);
+}
+
+.alignment-card {
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.alignment-card:hover {
+  border-color: var(--border-strong);
+}
+
+.alignment-card.active {
+  border-color: var(--galicia-celeste);
+  background-color: var(--surface-active);
+}
+
 .measure-overlay {
   position: absolute;
   inset: 0;

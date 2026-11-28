@@ -1,7 +1,10 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { MapPin, RefreshCw, WifiOff, X, Navigation } from './icons';
-import { leafletService } from '../../infrastructure/gis/LeafletService';
+import { leafletService, type MapAlignmentPolyline } from '../../infrastructure/gis/LeafletService';
 import type { ModelRecord } from '../../domain/models/ModelRecord';
+import { mapToLatLng } from '../../domain/coordinates/Coordinates';
+import { formatStationPk, sampleAlignmentPolyline } from '../../domain/alignment/landXml';
+import type { LoadedAlignmentEntry } from '../stores/alignmentStore';
 import {
   initialGisOnlineState,
   reduceGisOnlineState,
@@ -11,6 +14,8 @@ import { formatFixed, t } from '../i18n';
 
 interface GisMapPanelProps {
   models: ModelRecord[];
+  alignments?: LoadedAlignmentEntry[];
+  activeAlignmentId?: string | null;
   onClose: () => void;
   onUpdateModelLocation?: (modelId: string, lat: number, lng: number) => void;
 }
@@ -76,6 +81,43 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
       }));
 
     leafletService.updateModelMarkers(markers);
+  });
+
+  createEffect(() => {
+    const entries = (props.alignments ?? []).filter((e) => e.visible);
+    if (entries.length === 0) {
+      leafletService.updateAlignments([]);
+      return;
+    }
+    const modelCrs = props.models.find((m) => m.coordinateReference?.crsId)?.coordinateReference?.crsId;
+    const polylines: MapAlignmentPolyline[] = [];
+    for (const entry of entries) {
+      const b = entry.alignment.bounds2D;
+      const looksUtm29 = b.minX >= 100000 && b.maxX <= 900000 && b.minY >= 3900000 && b.maxY <= 5200000;
+      const crsId = modelCrs ?? (looksUtm29 ? 'EPSG:25829' : undefined);
+      if (!crsId) continue;
+      const step = Math.max(2, Math.min(15, entry.alignment.length / 60));
+      const samples = sampleAlignmentPolyline(entry.alignment, step);
+      const pts: [number, number][] = [];
+      for (const s of samples) {
+        const ll = mapToLatLng(crsId, s.point[0], s.point[1]);
+        if (ll) pts.push(ll);
+      }
+      if (pts.length >= 2) {
+        polylines.push({
+          id: entry.id,
+          name: entry.alignment.name,
+          pkRange: t('alignments.pkRange', {
+            start: formatStationPk(entry.alignment.staStart, 0),
+            end: formatStationPk(entry.alignment.staEnd, 0)
+          }),
+          points: pts,
+          active: entry.id === props.activeAlignmentId
+        });
+      }
+    }
+    const hasMarkers = props.models.some((m) => m.coordinateReference?.latLng);
+    leafletService.updateAlignments(polylines, !hasMarkers && polylines.length > 0);
   });
 
   const handleCenterModel = () => {

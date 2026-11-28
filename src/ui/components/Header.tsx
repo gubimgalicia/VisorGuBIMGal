@@ -24,6 +24,7 @@ interface HeaderProps {
   filePort: FilePort;
   onOpenFile: (file: OpenedFileSource) => void;
   onOpenFiles?: (files: readonly OpenedFileSource[]) => void;
+  onOpenLandXmlFiles?: (files: readonly File[]) => void;
   onLoadSample: (samplePath: string, name: string) => void;
   onSetPreset: (preset: ViewPreset) => void;
   onFitView: () => void;
@@ -39,6 +40,7 @@ interface HeaderProps {
 
 export const Header: Component<HeaderProps> = (props) => {
   let fileInputRef: HTMLInputElement | undefined;
+  let landXmlInputRef: HTMLInputElement | undefined;
   const [showAbout, setShowAbout] = createSignal(false);
 
   createEffect(() => {
@@ -69,6 +71,14 @@ export const Header: Component<HeaderProps> = (props) => {
         props.onOpenFile(files[0]);
       }
       e.currentTarget.value = '';
+    }
+  };
+
+  const handleLandXmlChange = (e: Event & { currentTarget: HTMLInputElement }) => {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    if (files.length > 0) {
+      props.onOpenLandXmlFiles?.(files);
     }
   };
 
@@ -116,6 +126,27 @@ export const Header: Component<HeaderProps> = (props) => {
         >
           <Upload size={14} />
           <span>{props.isWorking ? t('header.loadingEllipsis') : t('header.openIfc')}</span>
+        </button>
+
+        {/* Standalone LandXML Importer (L1, shared with ClashPanel & SectionDxfPanel) */}
+        <input
+          ref={landXmlInputRef}
+          type="file"
+          accept=".xml,.landxml"
+          multiple
+          data-testid="landxml-file-input"
+          style={{ display: 'none' }}
+          onChange={handleLandXmlChange}
+        />
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          data-testid="open-landxml-btn"
+          onClick={() => landXmlInputRef?.click()}
+          title={t('header.openLandXmlTitle')}
+        >
+          <Upload size={13} />
+          <span>{t('header.openLandXml')}</span>
         </button>
 
         {/* Sample models */}

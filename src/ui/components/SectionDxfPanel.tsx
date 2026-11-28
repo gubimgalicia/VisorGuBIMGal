@@ -31,6 +31,19 @@ import {
 } from '../viewer/svgToPdf';
 import { widenForPreview } from './drawingPreview';
 import { formatFixed, formatLength, formatNumber, t } from '../i18n';
+import {
+  bindAlignmentToModel,
+  formatStationPk
+} from '../../domain/alignment/landXml';
+import { alignmentStore, useStore } from '../stores';
+import {
+  buildAlignment3dSection,
+  buildAlignmentCrossSectionCut,
+  exportAlignmentSectionsZip,
+  generateAlignmentPlanSheet,
+  generateLongitudinalProfileSheet,
+  type AlignmentVectorSheet
+} from '../viewer/alignmentDrawings';
 
 interface SectionDxfPanelProps {
   models: ModelRecord[];
@@ -49,7 +62,8 @@ interface SectionDxfPanelProps {
 type BottomMode = 'storey' | 'height' | 'none';
 const CUT_ABOVE_FLOOR = 1.2;
 type DepthMode = 'auto' | 'none' | 'custom';
-type CutPreset = 'plan' | 'section-x' | 'section-y' | 'face';
+type CutPreset = 'plan' | 'section-x' | 'section-y' | 'face' | 'alignment';
+type AlignmentDrawingMode = 'cross-section' | 'plan-pk' | 'profile';
 
 const OMITS_MODEL = new Set([
   'drawing-model-lost',
@@ -87,6 +101,47 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   const [currentDrawing, setCurrentDrawing] = createSignal<GeneratedDrawing | null>(null);
   const [drawingModelIds, setDrawingModelIds] = createSignal<ModelId[]>([]);
   const [drawingFirstModelFileName, setDrawingFirstModelFileName] = createSignal<string | null>(null);
+  const [customVectorSheet, setCustomVectorSheet] = createSignal<AlignmentVectorSheet | null>(null);
+
+  // L2: Alignment drawing controls backed by shared alignmentStore
+  const alignmentState = useStore(alignmentStore);
+  const alignmentEntries = () => alignmentState().entries;
+  const activeAlignmentEntry = createMemo(() => {
+    const st = alignmentState();
+    return st.entries.find((e) => e.id === st.activeId) ?? st.entries[0] ?? null;
+  });
+  const primaryModel = createMemo(
+    () => props.models.find((m) => m.status === 'ready') ?? props.models[0] ?? null
+  );
+  const boundAlignment = createMemo(() => {
+    const entry = activeAlignmentEntry();
+    if (!entry) return null;
+    const pm = primaryModel();
+    return bindAlignmentToModel(entry.alignment, pm?.coordinateReference, pm?.bounds);
+  });
+  const [alignMode, setAlignMode] = createSignal<AlignmentDrawingMode>('cross-section');
+  const [alignPk, setAlignPk] = createSignal<number>(0);
+  const [alignStartPk, setAlignStartPk] = createSignal<number>(0);
+  const [alignEndPk, setAlignEndPk] = createSignal<number>(100);
+  const [alignStepM, setAlignStepM] = createSignal<number>(20);
+  const [alignVExag, setAlignVExag] = createSignal<number>(5);
+  const [batchBusy, setBatchBusy] = createSignal<boolean>(false);
+
+  createEffect(
+    on(
+      () => activeAlignmentEntry()?.id,
+      () => {
+        const entry = activeAlignmentEntry();
+        if (!entry) return;
+        const al = entry.alignment;
+        const mid = Number(((al.staStart + al.staEnd) / 2).toFixed(2));
+        setAlignPk(mid);
+        setAlignStartPk(Number(al.staStart.toFixed(2)));
+        setAlignEndPk(Number(al.staEnd.toFixed(2)));
+        setAlignStepM(Math.max(5, Math.round(al.length / 8)));
+      }
+    )
+  );
 
   let mounted = true;
   onCleanup(() => {
@@ -115,7 +170,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   // Automatically switch preset to 'face' only when section.mode or section.face actually changes
   createEffect(
     on([() => props.section.mode, () => props.section.face], ([mode, face]) => {
-      if (mode === 'face' && face) {
+      if (mode === 'face' && face && cutPreset() !== 'alignment') {
         setCutPreset('face');
       }
     })
@@ -200,7 +255,90 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
     });
   };
 
+  const handleCutAlignmentIn3d = () => {
+    const bound = boundAlignment();
+    if (!bound) return;
+    const spec = buildAlignmentCrossSectionCut(bound, alignPk(), {
+      bounds: primaryModel()?.bounds
+    });
+    props.onChangeSection(buildAlignment3dSection(props.section, spec));
+    setStatusMessage(t('alignments.cut3dAppliedStatus', { pk: spec.pkLabel }));
+  };
+
+  const handleExportAlignmentBatchZip = async () => {
+    const bound = boundAlignment();
+    const visibleIds = props.models.filter((m) => m.visible).map((m) => m.id);
+    const modelIds = visibleIds.length > 0 ? visibleIds : props.models.map((m) => m.id);
+    if (!bound || modelIds.length === 0) return;
+    setBatchBusy(true);
+    setStatusMessage(t('sectionDxf.statusComputing'));
+    try {
+      const parsedDepth = depthStr().trim() !== '' ? parseFloat(depthStr()) : undefined;
+      const typed = parsedDepth !== undefined && !Number.isNaN(parsedDepth) ? parsedDepth : undefined;
+      const res = await exportAlignmentSectionsZip(modelIds, bound, props.kernel, {
+        startStation: Math.min(alignStartPk(), alignEndPk()),
+        endStation: Math.max(alignStartPk(), alignEndPk()),
+        stepMeters: Math.max(1, alignStepM()),
+        depth: depthMode() === 'custom' ? typed : undefined,
+        bounds: primaryModel()?.bounds,
+        includeHiddenLines: includeHidden(),
+        includeHatching: includeHatching(),
+        onProgress: (phase, pct) => {
+          if (mounted) setStatusMessage(t('sectionDxf.statusStageProgress', { stage: phase, pct }));
+        }
+      });
+      downloadBytes(res.zipBytes, 'application/zip', res.fileName);
+      if (mounted) {
+        setStatusMessage(t('alignments.batchZipDone', { count: res.sections.length }));
+      }
+    } catch (err) {
+      if (mounted) {
+        setStatusMessage(
+          t('sectionDxf.statusError', {
+            message: err instanceof Error ? err.message : t('common.unknownError')
+          })
+        );
+      }
+    } finally {
+      if (mounted) setBatchBusy(false);
+    }
+  };
+
   const handleGenerate = async () => {
+    const preset = cutPreset();
+    if (preset === 'alignment' && (alignMode() === 'plan-pk' || alignMode() === 'profile')) {
+      const bound = boundAlignment();
+      if (!bound) return;
+      const startSta = Math.min(alignStartPk(), alignEndPk());
+      const endSta = Math.max(alignStartPk(), alignEndPk());
+      const step = Math.max(1, alignStepM());
+      const sheet =
+        alignMode() === 'plan-pk'
+          ? generateAlignmentPlanSheet(bound, {
+              stepMeters: step,
+              startStation: startSta,
+              endStation: endSta,
+              modelBoxes: props.models
+                .filter((m) => m.bounds)
+                .map((m) => ({ name: m.fileName, bounds: m.bounds! }))
+            })
+          : generateLongitudinalProfileSheet(bound, {
+              stepMeters: step,
+              startStation: startSta,
+              endStation: endSta,
+              verticalExaggeration: alignVExag(),
+              modelBounds: primaryModel()?.bounds ?? null
+            });
+      setCustomVectorSheet(sheet);
+      setPreviewSvg(sheet.svg);
+      setStatusMessage(
+        alignMode() === 'plan-pk'
+          ? t('alignments.planPkDone', { count: sheet.stationCount })
+          : t('alignments.profileDone', { count: sheet.stationCount })
+      );
+      return;
+    }
+
     const visibleIds = props.models.filter((m) => m.visible).map((m) => m.id);
     const modelIds = visibleIds.length > 0 ? visibleIds : props.models.map((m) => m.id);
     if (modelIds.length === 0) {
@@ -209,12 +347,12 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
     }
 
     setIsGenerating(true);
+    setCustomVectorSheet(null);
     setStatusMessage(t('sectionDxf.statusComputing'));
     const started = performance.now();
 
     let generated: GeneratedDrawing | null = null;
     try {
-      const preset = cutPreset();
       const curRange = range();
       const parsedDepth = depthStr().trim() !== '' ? parseFloat(depthStr()) : undefined;
       const typed = parsedDepth !== undefined && !Number.isNaN(parsedDepth) ? parsedDepth : undefined;
@@ -226,7 +364,18 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
       const depth = preset === 'plan' ? curRange.depth : depthMode() === 'custom' ? typed : undefined;
 
       let cut: DrawingCut;
-      if (preset === 'face') {
+      if (preset === 'alignment') {
+        const bound = boundAlignment();
+        if (!bound) {
+          setIsGenerating(false);
+          return;
+        }
+        const spec = buildAlignmentCrossSectionCut(bound, alignPk(), {
+          depth,
+          bounds: primaryModel()?.bounds
+        });
+        cut = spec.cut;
+      } else if (preset === 'face') {
         const resolvedFace = faceCutPlane(props.section);
         if (!resolvedFace) {
           setStatusMessage(t('sectionDxf.statusPickFaceFirst'));
@@ -334,6 +483,15 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   };
 
   const handleExport = async (format: 'dxf' | 'svg') => {
+    const customSheet = customVectorSheet();
+    if (customSheet) {
+      if (format === 'dxf') {
+        downloadBytes(customSheet.dxf, 'application/dxf', `${customSheet.fileBaseName}.dxf`);
+      } else {
+        downloadBytes(customSheet.svg, 'image/svg+xml;charset=utf-8', `${customSheet.fileBaseName}.svg`);
+      }
+      return;
+    }
     const drawing = currentDrawing();
     if (!drawing) {
       alert(t('sectionDxf.alertNoDrawing'));
@@ -427,9 +585,180 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
           <option value="section-x">{t('sectionDxf.presetSectionX')}</option>
           <option value="section-y">{t('sectionDxf.presetSectionY')}</option>
           <option value="face">{t('sectionDxf.presetFace')}</option>
+          <option value="alignment">{t('alignments.presetAlignment')}</option>
         </select>
       </div>
 
+      <Show when={cutPreset() === 'alignment'}>
+        <div
+          data-testid="alignment-drawing-controls"
+          style={{ 'margin-bottom': '10px', display: 'flex', 'flex-direction': 'column', gap: '8px' }}
+        >
+          <Show
+            when={activeAlignmentEntry()}
+            fallback={
+              <div
+                style={{
+                  padding: '8px',
+                  background: 'rgba(15, 23, 42, 0.5)',
+                  'border-radius': '6px',
+                  'font-size': '11px',
+                  color: 'var(--text-muted)',
+                  'line-height': 1.4
+                }}
+              >
+                {t('alignments.noAlignmentHint')}
+              </div>
+            }
+          >
+            {(entry) => (
+              <>
+                <Show when={alignmentEntries().length > 1}>
+                  <div>
+                    <label style={{ display: 'block', 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '4px', 'font-weight': 600 }}>
+                      {t('alignments.activeLabel')}
+                    </label>
+                    <select
+                      class="select"
+                      style={{ width: '100%' }}
+                      value={entry().id}
+                      onChange={(e) => alignmentStore.setActiveId(e.currentTarget.value)}
+                    >
+                      <For each={alignmentEntries()}>
+                        {(item) => <option value={item.id}>{item.alignment.name}</option>}
+                      </For>
+                    </select>
+                  </div>
+                </Show>
+
+                <div>
+                  <label style={{ display: 'block', 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '4px', 'font-weight': 600 }}>
+                    {t('alignments.modeLabel')}
+                  </label>
+                  <select
+                    class="select"
+                    data-testid="align-drawing-mode"
+                    style={{ width: '100%' }}
+                    value={alignMode()}
+                    onChange={(e) => setAlignMode(e.currentTarget.value as AlignmentDrawingMode)}
+                  >
+                    <option value="cross-section">{t('alignments.modeCrossSection')}</option>
+                    <option value="plan-pk">{t('alignments.modePlanPk')}</option>
+                    <option value="profile">{t('alignments.modeProfile')}</option>
+                  </select>
+                </div>
+
+                <Show when={alignMode() === 'cross-section'}>
+                  <div>
+                    <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '4px' }}>
+                      <label style={{ 'font-size': '11px', color: 'var(--text-muted)', 'font-weight': 600 }}>
+                        {t('alignments.pkLabel')}
+                      </label>
+                      <span class="tabular-nums" style={{ 'font-family': 'var(--font-mono)', color: 'var(--accent-text)', 'font-size': '11px' }}>
+                        {formatStationPk(alignPk())}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input
+                        type="number"
+                        step="1"
+                        class="select"
+                        data-testid="align-pk-input"
+                        style={{ flex: 1 }}
+                        value={alignPk()}
+                        onInput={(e) => setAlignPk(parseFloat(e.currentTarget.value) || 0)}
+                        onChange={(e) => setAlignPk(parseFloat(e.currentTarget.value) || 0)}
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        data-testid="align-cut-3d-btn"
+                        disabled={props.models.length === 0}
+                        onClick={handleCutAlignmentIn3d}
+                        title={t('alignments.cut3dTitle')}
+                      >
+                        <Scissors size={13} />
+                        <span>{t('alignments.cut3dBtn')}</span>
+                      </button>
+                    </div>
+                  </div>
+                </Show>
+
+                <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr 1fr', gap: '6px' }}>
+                  <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '10px', color: 'var(--text-muted)' }}>
+                    <span>{t('alignments.pkRangeStartLabel')}</span>
+                    <input
+                      type="number"
+                      step="5"
+                      class="select"
+                      style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      value={alignStartPk()}
+                      onInput={(e) => setAlignStartPk(parseFloat(e.currentTarget.value) || 0)}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '10px', color: 'var(--text-muted)' }}>
+                    <span>{t('alignments.pkRangeEndLabel')}</span>
+                    <input
+                      type="number"
+                      step="5"
+                      class="select"
+                      style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      value={alignEndPk()}
+                      onInput={(e) => setAlignEndPk(parseFloat(e.currentTarget.value) || 0)}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '10px', color: 'var(--text-muted)' }}>
+                    <span>{t('alignments.pkStepLabel')}</span>
+                    <input
+                      type="number"
+                      min="1"
+                      step="5"
+                      class="select"
+                      style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      value={alignStepM()}
+                      onInput={(e) => setAlignStepM(Math.max(1, parseFloat(e.currentTarget.value) || 10))}
+                    />
+                  </label>
+                </div>
+
+                <Show when={alignMode() === 'profile'}>
+                  <label style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '8px', 'font-size': '11px', color: 'var(--text-muted)' }}>
+                    <span>{t('alignments.vExagLabel')}</span>
+                    <select
+                      class="select"
+                      style={{ width: '90px', padding: '4px 6px', 'font-size': '11px' }}
+                      value={alignVExag()}
+                      onChange={(e) => setAlignVExag(Number(e.currentTarget.value))}
+                    >
+                      <option value={1}>{t('alignments.vExagOption', { factor: 1 })}</option>
+                      <option value={2}>{t('alignments.vExagOption', { factor: 2 })}</option>
+                      <option value={5}>{t('alignments.vExagOption', { factor: 5 })}</option>
+                      <option value={10}>{t('alignments.vExagOption', { factor: 10 })}</option>
+                    </select>
+                  </label>
+                </Show>
+
+                <Show when={alignMode() === 'cross-section'}>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    data-testid="align-batch-zip-btn"
+                    style={{ width: '100%', 'justify-content': 'center' }}
+                    disabled={batchBusy() || props.models.length === 0}
+                    onClick={() => void handleExportAlignmentBatchZip()}
+                    title={t('alignments.batchZipTitle')}
+                  >
+                    <Download size={13} />
+                    <span>{t('alignments.batchZipBtn')}</span>
+                  </button>
+                </Show>
+              </>
+            )}
+          </Show>
+        </div>
+      </Show>
+
+      <Show when={cutPreset() !== 'alignment'}>
       <Show
         when={cutPreset() !== 'face'}
         fallback={
@@ -614,6 +943,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
           </Show>
         </div>
       </Show>
+      </Show>
 
       <Show when={cutPreset() === 'plan'}>
         <div style={{ 'margin-bottom': '8px' }}>
@@ -784,7 +1114,12 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
       <button
         class="btn btn-primary dxf-generate-btn"
         style={{ width: '100%', 'justify-content': 'center', padding: '7px 8px' }}
-        disabled={isGenerating() || props.models.length === 0 || (cutPreset() === 'face' && !resolvedFace())}
+        disabled={
+          isGenerating() ||
+          (cutPreset() === 'alignment'
+            ? !activeAlignmentEntry() || (alignMode() === 'cross-section' && props.models.length === 0)
+            : props.models.length === 0 || (cutPreset() === 'face' && !resolvedFace()))
+        }
         onClick={() => void handleGenerate()}
       >
         <Show when={isGenerating()} fallback={<Scissors size={15} />}>

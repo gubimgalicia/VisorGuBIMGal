@@ -59,3 +59,10 @@ export {
   type ClashRulePrefsState,
   type ClashStore
 } from './clashStore';
+export {
+  createAlignmentStore,
+  alignmentStore,
+  type LoadedAlignmentEntry,
+  type AlignmentStoreState,
+  type AlignmentStore
+} from './alignmentStore';
