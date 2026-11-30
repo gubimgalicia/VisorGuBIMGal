@@ -484,6 +484,12 @@ impl SheetStore {
         to_json(&diagnostics)
     }
 
+    /// The generated drawing as a compact 2D grid cell (`cad_slicer::encode_grid_cell`), for a
+    /// combined master grid assembled in another Worker. `None` before `generate`.
+    pub fn grid_cell(&self) -> Option<Vec<u8>> {
+        self.drawing.as_ref().map(cad_slicer::encode_grid_cell)
+    }
+
     /// `None` before `generate`.
     pub fn export(&self, options: &ExportOptions) -> Option<Vec<u8>> {
         let drawing = self.drawing.as_ref()?;

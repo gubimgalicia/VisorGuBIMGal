@@ -8,7 +8,7 @@ import type {
 } from '../../domain/kernel/KernelPort';
 import type { StreamStep, WorkerRequest, WorkerResponse } from './protocol';
 import { batchTransfer, readBatchView } from './batchView';
-import init, { allocationFailed, ClashBatchSlicer, ClashSession, Model, Sheet } from './pkg/wasm_api';
+import init, { allocationFailed, ClashBatchSlicer, ClashSession, Model, SectionGrid, Sheet } from './pkg/wasm_api';
 import {
   CACHE_FORMAT,
   CacheCorrupt,
@@ -70,6 +70,7 @@ let open: { modelId: ModelId; model: Model | null; bytes: Uint8Array | null } | 
 let sheet: Sheet | null = null;
 let clashSession: ClashSession | null = null;
 let clashBatch: ClashBatchSlicer | null = null;
+let sectionGrid: SectionGrid | null = null;
 let sequence = 0;
 /** The cache being replayed, until its stream ends. */
 let replay: { reader: CacheReader; handle: SyncAccessHandle; folder: FileSystemDirectoryHandle; name: string } | null =
@@ -344,6 +345,11 @@ function currentSheet(): Sheet {
   return sheet;
 }
 
+function currentSectionGrid(): SectionGrid {
+  if (!sectionGrid) throw new RequestError('internal', 'El DXF combinado de secciones no existe.');
+  return sectionGrid;
+}
+
 function currentClash(): ClashSession {
   if (!clashSession) throw new RequestError('internal', 'La sesión de interferencias no existe.');
   return clashSession;
@@ -407,6 +413,30 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       return { value: JSON.parse(currentSheet().generate()), transfer: [] };
     case 'sheet-export':
       return exportSheet(request);
+    case 'sheet-grid-cell': {
+      const cell = currentSheet().gridCell();
+      if (!cell) throw new RequestError('drawing-not-found', 'El plano aún no está generado.');
+      return { value: cell, transfer: [cell.buffer as ArrayBuffer] };
+    }
+    case 'grid-new':
+      sectionGrid?.free();
+      sectionGrid = new SectionGrid();
+      return { value: undefined, transfer: [] };
+    case 'grid-add':
+      if (!currentSectionGrid().addCell(request.cell, request.pkM, request.pkLabel, request.title)) {
+        throw new RequestError('internal', 'El plano no se pudo añadir al DXF combinado.');
+      }
+      return { value: undefined, transfer: [] };
+    case 'grid-begin':
+      currentSectionGrid().begin(request.columns, request.marginM, request.includeHidden, request.includeHatch);
+      return { value: undefined, transfer: [] };
+    case 'grid-next': {
+      // `undefined` once the combined DXF is complete.
+      const chunk = currentSectionGrid().nextChunk(request.targetBytes);
+      return chunk
+        ? { value: chunk, transfer: [chunk.buffer as ArrayBuffer] }
+        : { value: undefined, transfer: [] };
+    }
     case 'open':
       return { value: await openModel(request.modelId, request.bytes), transfer: [] };
     case 'start-stream':

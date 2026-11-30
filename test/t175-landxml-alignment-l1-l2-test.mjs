@@ -312,4 +312,102 @@ await test('sub-metre PK steps down to 1 mm are honoured and labelled distinctly
   );
 });
 
+/** A mock kernel whose drawings can go into a combined grid; it records what the grid received. */
+function gridKernel({ failAt = -1 } = {}) {
+  const log = { added: [], written: null, discarded: [], drawingsAlive: new Set() };
+  let nextId = 1;
+  let calls = 0;
+  const kernel = {
+    async generateDrawing() {
+      if (calls++ === failAt) throw new Error('boom');
+      const drawingId = `d-${nextId++}`;
+      log.drawingsAlive.add(drawingId);
+      return { drawingId, diagnostics: [], bounds: { min: [0, 0], max: [1, 1] }, segmentCount: 1 };
+    },
+    async exportDrawing(_id, cfg) {
+      return { filename: `${cfg.fileName}.${cfg.format}`, mimeType: 'text/plain', content: 'x' };
+    },
+    async discardDrawing(id) {
+      log.drawingsAlive.delete(id);
+    },
+    async createDrawingGrid() {
+      return 'grid-1';
+    },
+    async addDrawingToGrid(gridId, drawingId, cell) {
+      // Added while the drawing still exists: the grid copies its 2D result before the discard.
+      assert.ok(log.drawingsAlive.has(drawingId), `${drawingId} was discarded before joining the grid`);
+      log.added.push({ gridId, drawingId, ...cell });
+    },
+    async writeDrawingGrid(gridId, options, onChunk) {
+      log.written = { gridId, options };
+      const enc = new TextEncoder();
+      for (const piece of ['0\r\nSECTION\r\n', 'cells', '0\r\nEOF\r\n']) await onChunk(enc.encode(piece));
+    },
+    async discardDrawingGrid(gridId) {
+      log.discarded.push(gridId);
+    }
+  };
+  return { kernel, log };
+}
+
+await test('the section batch ZIP also holds every section joined in one combined DXF', async () => {
+  const doc = parseLandXml(SAMPLE_LANDXML_WITH_PROFILE);
+  const bound = bindAlignmentToModel(doc.alignments[0]);
+  const { kernel, log } = gridKernel();
+  const res = await exportAlignmentSectionsZip(['m1'], bound, kernel, {
+    startStation: 100,
+    endStation: 100.3,
+    stepMeters: 0.15,
+    depth: 0,
+    includeHiddenLines: true,
+    includeHatching: false
+  });
+  assert.equal(res.combinedDxfPath, 'secciones_all.dxf');
+  assert.deepEqual(
+    log.added.map((c) => [c.pkM, c.pkLabel, c.title]),
+    [
+      [100, '0+100.00', 'PK 0+100.00 (prof. 0.000 m)'],
+      [100.15, '0+100.15', 'PK 0+100.15 (prof. 0.000 m)'],
+      [100.3, '0+100.30', 'PK 0+100.30 (prof. 0.000 m)']
+    ]
+  );
+  assert.deepEqual(log.written, { gridId: 'grid-1', options: { includeHiddenLines: true, includeHatching: false } });
+  assert.deepEqual(log.discarded, ['grid-1']);
+  assert.equal(log.drawingsAlive.size, 0);
+
+  const archive = await readZip(res.zipBytes);
+  assert.equal(new TextDecoder().decode(archive.get('secciones_all.dxf')), '0\r\nSECTION\r\ncells0\r\nEOF\r\n');
+  assert.equal(archive.size, 3 * 2 + 2); // DXF + SVG per section, the combined DXF, the CSV
+
+  // Unlimited depth reads as such in the cell titles.
+  const unlimited = gridKernel();
+  await exportAlignmentSectionsZip(['m1'], bound, unlimited.kernel, {
+    startStation: 100,
+    endStation: 100,
+    stepMeters: 1
+  });
+  assert.equal(unlimited.log.added[0].title, 'PK 0+100.00 (prof. sin límite)');
+});
+
+await test('a failed section still frees the combined grid, and a kernel without grids still exports', async () => {
+  const doc = parseLandXml(SAMPLE_LANDXML_WITH_PROFILE);
+  const bound = bindAlignmentToModel(doc.alignments[0]);
+  const { kernel, log } = gridKernel({ failAt: 1 });
+  await assert.rejects(
+    exportAlignmentSectionsZip(['m1'], bound, kernel, { startStation: 100, endStation: 300, stepMeters: 100 }),
+    /boom/
+  );
+  assert.deepEqual(log.discarded, ['grid-1']);
+  assert.equal(log.written, null);
+
+  const { createDrawingGrid, addDrawingToGrid, writeDrawingGrid, discardDrawingGrid, ...plain } = gridKernel().kernel;
+  const res = await exportAlignmentSectionsZip(['m1'], bound, plain, {
+    startStation: 100,
+    endStation: 300,
+    stepMeters: 100
+  });
+  assert.equal(res.combinedDxfPath, null);
+  assert.equal((await readZip(res.zipBytes)).size, 3 * 2 + 1);
+});
+
 console.log(`ALL ${passed} L1 + L2 LandXML alignment & drawing tests passed.`);

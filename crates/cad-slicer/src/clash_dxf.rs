@@ -72,6 +72,8 @@ pub struct ClashSectionSheet {
     /// Normalized bounding box dimensions `(width, height)` in metres (lower-left is `(0, 0)`).
     pub width_m: f64,
     pub height_m: f64,
+    /// Cell title in the master grid; `None` writes the clash title `PK <label> (depth <m> m)`.
+    pub grid_title: Option<String>,
 }
 
 /// Builds a normalized `(0, 0)` [`ClashSectionSheet`] from culled model meshes plus explicit
@@ -256,6 +258,7 @@ pub fn build_clash_section_sheet(
         alignment_axis_x,
         width_m,
         height_m,
+        grid_title: None,
     }
 }
 
@@ -302,7 +305,7 @@ pub fn to_clash_dxf(sheet: &ClashSectionSheet) -> Vec<u8> {
     let annot_layer = (!sheet.meta.annotations.is_empty()).then(|| add_layer("ANNOTATION", 7, false));
     let meta_layer = add_layer("GUBIM_META", 8, true);
 
-    out.layer_table(&layer_defs);
+    out.layer_table(&layer_defs, &BTreeSet::new());
 
     // BLOCKS section for Element A round-trip blocks.
     if let Some(layer_a) = &clash_a_layer {
@@ -453,6 +456,14 @@ pub struct GridMergeOptions {
     pub margin_m: f64,
     /// Padding inside each `SHEET_FRAME` rectangle around the drawing (metres).
     pub frame_padding_m: f64,
+    /// Writes each sheet's hidden lines on a dashed `<layer>-HIDDEN` layer, as the single
+    /// drawing DXF does. Off for clash grids, whose sheets carry none.
+    pub include_hidden: bool,
+    /// Writes each sheet's hatch lines on the sheet's own layers, as the single drawing DXF does.
+    pub include_hatch: bool,
+    /// Defines the `CLASH_A`, `CLASH_B` and `CLASH_MARKER` layers. Off for grids of plain
+    /// section drawings, which have nothing to put on them.
+    pub clash_layers: bool,
 }
 
 impl Default for GridMergeOptions {
@@ -461,6 +472,9 @@ impl Default for GridMergeOptions {
             columns: None,
             margin_m: 1.0,
             frame_padding_m: 0.35,
+            include_hidden: false,
+            include_hatch: false,
+            clash_layers: true,
         }
     }
 }
@@ -526,6 +540,9 @@ pub struct MasterGridWriter {
     m_b: Vec<u8>,
     ax_b: Vec<u8>,
     an_b: Vec<u8>,
+    /// Sheet layer name to its dashed hidden-line layer; empty unless hidden lines are written.
+    hidden_map: std::collections::BTreeMap<String, String>,
+    include_hatch: bool,
     pad: f64,
     next_cell: usize,
     finished: bool,
@@ -542,7 +559,7 @@ impl MasterGridWriter {
         if sheets.is_empty() {
             let mut out = DxfWriter::default();
             out.header(DVec2::ZERO, DVec2::ZERO);
-            out.layer_table(&[("SHEET_FRAME".to_string(), 8, false)]);
+            out.layer_table(&[("SHEET_FRAME".to_string(), 8, false)], &BTreeSet::new());
             out.section("ENTITIES");
             return Self {
                 cells: Vec::new(),
@@ -554,6 +571,8 @@ impl MasterGridWriter {
                 m_b: Vec::new(),
                 ax_b: Vec::new(),
                 an_b: Vec::new(),
+                hidden_map: std::collections::BTreeMap::new(),
+                include_hatch: options.include_hatch,
                 pad,
                 next_cell: 0,
                 finished: false,
@@ -654,12 +673,36 @@ impl MasterGridWriter {
                 ensure_layer(&layer.name, aci);
             }
         }
+        if !options.clash_layers {
+            // Nothing is written on them: only clash sheets carry Element A, B and markers.
+            let clash_only = [&clash_a_layer, &clash_b_layer, &marker_layer];
+            layer_defs.retain(|(name, _, _)| !clash_only.contains(&name));
+        }
+
+        // Dashed hidden-line layers, named and coloured as the single drawing DXF names them.
+        let mut hidden_map: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        let mut dashed = BTreeSet::new();
+        if options.include_hidden {
+            for s in sheets {
+                for layer in crate::used_layers(&s.drawing) {
+                    if layer.hidden.is_empty() || hidden_map.contains_key(&layer.name) {
+                        continue;
+                    }
+                    let assigned =
+                        clean_r12_name(&format!("{}-HIDDEN", layer.name), &mut seen_layers);
+                    layer_defs.push((assigned.clone(), 8, false));
+                    dashed.insert(assigned.clone());
+                    hidden_map.insert(layer.name.clone(), assigned);
+                }
+            }
+        }
 
         let total_width = col_x[cols - 1] + col_widths[cols - 1];
         let mut out = DxfWriter::default();
         out.text(999, &format!("GUBIM_MASTER_GRID sections={n} units=m"));
         out.header(DVec2::ZERO, DVec2::new(total_width, total_height));
-        out.layer_table(&layer_defs);
+        out.layer_table(&layer_defs, &dashed);
         out.section("ENTITIES");
 
         Self {
@@ -672,6 +715,8 @@ impl MasterGridWriter {
             m_b: dxf_bytes(&marker_layer, MAX_VALUE),
             ax_b: dxf_bytes(&axis_layer, MAX_VALUE),
             an_b: dxf_bytes(&annot_layer, MAX_VALUE),
+            hidden_map,
+            include_hatch: options.include_hatch,
             pad,
             next_cell: 0,
             finished: false,
@@ -722,20 +767,36 @@ impl MasterGridWriter {
         out.rect(&self.frame_b, cell.frame_min, cell.frame_max);
         let hh = grid_header_height(s.width_m, s.height_m);
         let title_pos = DVec2::new(cell.frame_min.x + pad, cell.frame_max.y - hh * 0.75);
-        out.left_text(
-            &self.an_b,
-            title_pos,
-            (hh * 0.5).clamp(0.08, 0.5),
-            &format!("PK {} (depth {:.3} m)", s.meta.pk_label, (s.meta.s_max - s.meta.s_min).max(0.0)),
-        );
+        let title = match &s.grid_title {
+            Some(title) => title.clone(),
+            None => format!(
+                "PK {} (depth {:.3} m)",
+                s.meta.pk_label,
+                (s.meta.s_max - s.meta.s_min).max(0.0)
+            ),
+        };
+        out.left_text(&self.an_b, title_pos, (hh * 0.5).clamp(0.08, 0.5), &title);
 
         // Background + CLASH_B layers.
         for layer in crate::used_layers(&s.drawing) {
-            if layer.name == "CLASH_B" {
-                write_layer_geometry(out, &self.b_b, layer, off);
+            let named;
+            let lb: &[u8] = if layer.name == "CLASH_B" {
+                &self.b_b
             } else {
-                let lb = dxf_bytes(self.layer_map.get(&layer.name).unwrap_or(&layer.name), MAX_VALUE);
-                write_layer_geometry(out, &lb, layer, off);
+                named = dxf_bytes(self.layer_map.get(&layer.name).unwrap_or(&layer.name), MAX_VALUE);
+                &named
+            };
+            write_layer_geometry(out, lb, layer, off);
+            if self.include_hatch {
+                for seg in &layer.hatch {
+                    out.line_bytes(lb, seg.a + off, seg.b + off);
+                }
+            }
+            if let Some(hidden) = self.hidden_map.get(&layer.name) {
+                let hb = dxf_bytes(hidden, MAX_VALUE);
+                for seg in &layer.hidden {
+                    out.line_bytes(&hb, seg.a + off, seg.b + off);
+                }
             }
         }
 
@@ -939,11 +1000,13 @@ impl DxfWriter {
         self.end_section();
     }
 
-    fn layer_table(&mut self, layers: &[(String, u8, bool)]) {
+    /// `dashed` names the layers drawn with the `DASHED` linetype; the linetype is only defined
+    /// when some layer uses it, so files without hidden lines keep their exact bytes.
+    fn layer_table(&mut self, layers: &[(String, u8, bool)], dashed: &BTreeSet<String>) {
         self.section("TABLES");
         self.group(0, b"TABLE");
         self.text(2, "LTYPE");
-        self.integer(70, 1);
+        self.integer(70, if dashed.is_empty() { 1 } else { 2 });
         self.group(0, b"LTYPE");
         self.text(2, "CONTINUOUS");
         self.integer(70, 0);
@@ -951,6 +1014,18 @@ impl DxfWriter {
         self.integer(72, 65);
         self.integer(73, 0);
         self.number(40, 0.0);
+        if !dashed.is_empty() {
+            // The same pattern as the single drawing DXF (`dxf.rs`).
+            self.group(0, b"LTYPE");
+            self.text(2, "DASHED");
+            self.integer(70, 0);
+            self.text(3, "Dashed");
+            self.integer(72, 65);
+            self.integer(73, 2);
+            self.number(40, 0.75);
+            self.number(49, 0.5);
+            self.number(49, -0.25);
+        }
         self.group(0, b"ENDTAB");
 
         self.group(0, b"TABLE");
@@ -961,7 +1036,7 @@ impl DxfWriter {
             self.text(2, name);
             self.integer(70, if *locked { 4 } else { 0 });
             self.integer(62, *aci as i64);
-            self.text(6, "CONTINUOUS");
+            self.text(6, if dashed.contains(name) { "DASHED" } else { "CONTINUOUS" });
         }
         self.group(0, b"ENDTAB");
         self.end_section();

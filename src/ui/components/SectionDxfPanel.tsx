@@ -317,7 +317,11 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
       });
       downloadBytes(res.zipBytes, 'application/zip', res.fileName);
       if (mounted) {
-        setStatusMessage(t('alignments.batchZipDone', { count: res.sections.length }));
+        setStatusMessage(
+          res.combinedDxfPath
+            ? t('alignments.batchZipDoneCombined', { count: res.sections.length, file: res.combinedDxfPath })
+            : t('alignments.batchZipDone', { count: res.sections.length })
+        );
       }
     } catch (err) {
       if (mounted) {
@@ -724,6 +728,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                       step="5"
                       class="select"
                       style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      data-testid="align-pk-start"
                       value={alignStartPk()}
                       onInput={(e) => setAlignStartPk(parseFloat(e.currentTarget.value) || 0)}
                     />
@@ -735,6 +740,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                       step="5"
                       class="select"
                       style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      data-testid="align-pk-end"
                       value={alignEndPk()}
                       onInput={(e) => setAlignEndPk(parseFloat(e.currentTarget.value) || 0)}
                     />
@@ -747,6 +753,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                       step="any"
                       class="select"
                       style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      data-testid="align-pk-step"
                       value={alignStepM()}
                       onInput={(e) => {
                         // Ignore partial input such as "0." or "0.0" so typing 0.15 is not overwritten.

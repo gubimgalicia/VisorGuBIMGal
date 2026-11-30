@@ -8,6 +8,7 @@ mod encode;
 mod json;
 pub mod wire;
 pub mod loaded;
+pub mod section_grid;
 pub mod shape;
 
 use drawing::{DrawingRequest, ExportOptions, SheetStore};
@@ -651,6 +652,61 @@ impl Sheet {
         comment: Option<String>,
     ) -> Option<Vec<u8>> {
         self.inner.export(&ExportOptions { svg, scale, show_hidden, show_hatching, comment })
+    }
+
+    /// The generated drawing's 2D result for a combined master grid built in another Worker
+    /// (`SectionGrid.addCell`). `undefined` before `generate`.
+    #[wasm_bindgen(js_name = gridCell)]
+    pub fn grid_cell(&self) -> Option<Vec<u8>> {
+        self.inner.grid_cell()
+    }
+}
+
+/// Combined master grid DXF of plain section drawings, one cell per PK, streamed in chunks.
+#[wasm_bindgen]
+pub struct SectionGrid {
+    inner: section_grid::SectionGridStore,
+}
+
+#[wasm_bindgen]
+impl SectionGrid {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> SectionGrid {
+        SectionGrid { inner: section_grid::SectionGridStore::new() }
+    }
+
+    /// Adds one section from `Sheet.gridCell` bytes; `false` when they are not a grid cell.
+    #[wasm_bindgen(js_name = addCell)]
+    pub fn add_cell(&mut self, cell: Vec<u8>, pk_m: f64, pk_label: String, title: String) -> bool {
+        self.inner.add_cell(&cell, pk_m, pk_label, title)
+    }
+
+    /// Lays out the grid (`columns` 0 = automatic); pull its bytes with `nextChunk`.
+    pub fn begin(&mut self, columns: u32, margin_m: f64, include_hidden: bool, include_hatch: bool) {
+        let cols = (columns > 0).then_some(columns as usize);
+        self.inner.begin(cols, margin_m, include_hidden, include_hatch);
+    }
+
+    /// The next piece of the master grid DXF (about `target_bytes`, whole cells), or
+    /// `undefined` once the file is complete.
+    #[wasm_bindgen(js_name = nextChunk)]
+    pub fn next_chunk(&mut self, target_bytes: u32) -> Option<Vec<u8>> {
+        self.inner.next_chunk(target_bytes as usize)
+    }
+
+    #[wasm_bindgen(js_name = sectionCount)]
+    pub fn section_count(&self) -> u32 {
+        self.inner.section_count() as u32
+    }
+
+    pub fn clear(&mut self) {
+        self.inner.clear();
+    }
+}
+
+impl Default for SectionGrid {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

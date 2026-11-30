@@ -11,7 +11,7 @@ import {
   type BoundAlignment
 } from '../../domain/alignment/landXml';
 import type { SectionState } from './section';
-import { writeZip, type ZipEntry } from './zipArchive';
+import { StreamingZipEntry, writeZip, type DeflatedZipEntry, type ZipEntry } from './zipArchive';
 
 /**
  * Pure alignment drawing engine for L2:
@@ -45,6 +45,18 @@ export interface AlignmentBatchZipResult {
   zipBytes: Uint8Array;
   sections: AlignmentBatchSectionInfo[];
   summaryCsv: string;
+  /** Path of the combined DXF of every section inside the ZIP; null when the kernel has none. */
+  combinedDxfPath: string | null;
+}
+
+/** Name of the combined DXF holding every section of a batch, one framed cell per PK. */
+export const COMBINED_SECTIONS_DXF = 'secciones_all.dxf';
+
+/** Cell title in the combined DXF: the PK and the projection depth the section was cut with. */
+export function combinedSectionTitle(pkLabel: string, depth: number | undefined): string {
+  return depth === undefined
+    ? `PK ${pkLabel} (prof. sin límite)`
+    : `PK ${pkLabel} (prof. ${depth.toFixed(3)} m)`;
 }
 
 export interface AlignmentVectorSheet {
@@ -223,12 +235,16 @@ export function buildAlignment3dSection(
 
 /**
  * Generates transverse cross-section DXF + SVG drawings every `stepMeters` between `startSta`
- * and `endSta` via `Cut::Plane`, plus a `sections_summary.csv`, bundled into a ZIP archive.
+ * and `endSta` via `Cut::Plane`, plus a `sections_summary.csv` and, when the kernel can build
+ * one, a combined DXF with every section in a PK-ordered grid, bundled into a ZIP archive.
  */
 export async function exportAlignmentSectionsZip(
   modelIds: readonly ModelId[],
   bound: BoundAlignment,
-  kernel: Pick<KernelPort, 'generateDrawing' | 'exportDrawing' | 'discardDrawing'>,
+  kernel: Pick<KernelPort, 'generateDrawing' | 'exportDrawing' | 'discardDrawing'> &
+    Partial<
+      Pick<KernelPort, 'createDrawingGrid' | 'addDrawingToGrid' | 'writeDrawingGrid' | 'discardDrawingGrid'>
+    >,
   options: {
     startStation: number;
     endStation: number;
@@ -248,77 +264,111 @@ export async function exportAlignmentSectionsZip(
     options.endStation
   );
   const enc = new TextEncoder();
-  const entries: ZipEntry[] = [];
+  const entries: (ZipEntry | DeflatedZipEntry)[] = [];
   const sections: AlignmentBatchSectionInfo[] = [];
   const slug = sanitizeFileSlug(bound.alignment.name);
   const includeHidden = options.includeHiddenLines ?? true;
   const includeHatch = options.includeHatching ?? true;
   const pkDecimals = pkDecimalsForStep(options.stepMeters, 2);
+  // A kernel without grid support still exports every section; only the combined DXF is left out.
+  const canGrid = !!(
+    kernel.createDrawingGrid &&
+    kernel.addDrawingToGrid &&
+    kernel.writeDrawingGrid &&
+    kernel.discardDrawingGrid
+  );
+  const gridId = canGrid ? await kernel.createDrawingGrid!() : null;
+  let combinedDxfPath: string | null = null;
 
-  for (let i = 0; i < stations.length; i++) {
-    if (options.signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
+  try {
+    for (let i = 0; i < stations.length; i++) {
+      if (options.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const sta = stations[i];
+      const spec = buildAlignmentCrossSectionCut(bound, sta, {
+        depth: options.depth,
+        bounds: options.bounds,
+        pkDecimals
+      });
+      const pct = Math.round(((i + 0.5) / Math.max(1, stations.length)) * 100);
+      options.onProgress?.(`PK ${spec.pkLabel} (${i + 1}/${stations.length})`, pct);
+
+      const drawOpts: DrawingOptions = {
+        cut: spec.cut,
+        frame: { kind: 'project' },
+        includeProjection: true,
+        includeHiddenLines: includeHidden,
+        includeHatching: includeHatch
+      };
+      const generated = await kernel.generateDrawing([...modelIds], drawOpts);
+      try {
+        const safePk = spec.pkLabel.replace(/[^0-9+.-]/g, '_');
+        const seq = String(i + 1).padStart(3, '0');
+        const baseFile = `PK_${safePk}_${seq}`;
+        const dxfRes = await kernel.exportDrawing(generated.drawingId, {
+          format: 'dxf',
+          fileName: baseFile,
+          units: 'm',
+          showHiddenLines: includeHidden,
+          showHatching: includeHatch
+        });
+        const svgRes = await kernel.exportDrawing(generated.drawingId, {
+          format: 'svg',
+          fileName: baseFile,
+          units: 'm',
+          showHiddenLines: includeHidden,
+          showHatching: includeHatch
+        });
+        const dxfBytes =
+          typeof dxfRes.content === 'string' ? enc.encode(dxfRes.content) : dxfRes.content;
+        const svgBytes =
+          typeof svgRes.content === 'string' ? enc.encode(svgRes.content) : svgRes.content;
+        const dxfPath = `dxf/${baseFile}.dxf`;
+        const svgPath = `svg/${baseFile}.svg`;
+        entries.push({ name: dxfPath, data: dxfBytes });
+        entries.push({ name: svgPath, data: svgBytes });
+        if (gridId !== null) {
+          await kernel.addDrawingToGrid!(gridId, generated.drawingId, {
+            pkM: sta,
+            pkLabel: spec.pkLabel,
+            title: combinedSectionTitle(spec.pkLabel, spec.cut.depth)
+          });
+        }
+
+        const mapSample = bound.evaluateLocal(sta);
+        const elev = bound.alignment.profile
+          ? evaluateVerticalProfile(bound.alignment.profile, sta).elevation
+          : null;
+        sections.push({
+          station: sta,
+          pkLabel: spec.pkLabel,
+          easting: mapSample.point[0],
+          northing: mapSample.point[1],
+          elevation: elev,
+          dxfPath,
+          svgPath
+        });
+      } finally {
+        await kernel.discardDrawing(generated.drawingId);
+      }
     }
-    const sta = stations[i];
-    const spec = buildAlignmentCrossSectionCut(bound, sta, {
-      depth: options.depth,
-      bounds: options.bounds,
-      pkDecimals
-    });
-    const pct = Math.round(((i + 0.5) / Math.max(1, stations.length)) * 100);
-    options.onProgress?.(`PK ${spec.pkLabel} (${i + 1}/${stations.length})`, pct);
 
-    const drawOpts: DrawingOptions = {
-      cut: spec.cut,
-      frame: { kind: 'project' },
-      includeProjection: true,
-      includeHiddenLines: includeHidden,
-      includeHatching: includeHatch
-    };
-    const generated = await kernel.generateDrawing([...modelIds], drawOpts);
-    try {
-      const safePk = spec.pkLabel.replace(/[^0-9+.-]/g, '_');
-      const seq = String(i + 1).padStart(3, '0');
-      const baseFile = `PK_${safePk}_${seq}`;
-      const dxfRes = await kernel.exportDrawing(generated.drawingId, {
-        format: 'dxf',
-        fileName: baseFile,
-        units: 'm',
-        showHiddenLines: includeHidden,
-        showHatching: includeHatch
-      });
-      const svgRes = await kernel.exportDrawing(generated.drawingId, {
-        format: 'svg',
-        fileName: baseFile,
-        units: 'm',
-        showHiddenLines: includeHidden,
-        showHatching: includeHatch
-      });
-      const dxfBytes =
-        typeof dxfRes.content === 'string' ? enc.encode(dxfRes.content) : dxfRes.content;
-      const svgBytes =
-        typeof svgRes.content === 'string' ? enc.encode(svgRes.content) : svgRes.content;
-      const dxfPath = `dxf/${baseFile}.dxf`;
-      const svgPath = `svg/${baseFile}.svg`;
-      entries.push({ name: dxfPath, data: dxfBytes });
-      entries.push({ name: svgPath, data: svgBytes });
-
-      const mapSample = bound.evaluateLocal(sta);
-      const elev = bound.alignment.profile
-        ? evaluateVerticalProfile(bound.alignment.profile, sta).elevation
-        : null;
-      sections.push({
-        station: sta,
-        pkLabel: spec.pkLabel,
-        easting: mapSample.point[0],
-        northing: mapSample.point[1],
-        elevation: elev,
-        dxfPath,
-        svgPath
-      });
-    } finally {
-      await kernel.discardDrawing(generated.drawingId);
+    if (gridId !== null && sections.length > 0) {
+      options.onProgress?.(COMBINED_SECTIONS_DXF, 100);
+      // Deflated piece by piece as the kernel streams it: a long batch never sits whole in memory.
+      const combined = new StreamingZipEntry(COMBINED_SECTIONS_DXF);
+      await kernel.writeDrawingGrid!(
+        gridId,
+        { includeHiddenLines: includeHidden, includeHatching: includeHatch },
+        (chunk) => combined.write(chunk),
+        options.signal
+      );
+      entries.push(await combined.finish());
+      combinedDxfPath = COMBINED_SECTIONS_DXF;
     }
+  } finally {
+    if (gridId !== null) await kernel.discardDrawingGrid!(gridId);
   }
 
   const csvRows = [
@@ -345,7 +395,8 @@ export async function exportAlignmentSectionsZip(
     fileName: `${slug}_secciones_PK.zip`,
     zipBytes,
     sections,
-    summaryCsv
+    summaryCsv,
+    combinedDxfPath
   };
 }
 
