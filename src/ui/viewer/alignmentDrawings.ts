@@ -4,6 +4,8 @@ import type { ModelBounds, ModelId } from '../../domain/models/ModelRecord';
 import {
   evaluateVerticalProfile,
   formatStationPk,
+  MIN_STATION_STEP_M,
+  pkDecimalsForStep,
   sampleAlignmentPolyline,
   sampleAlignmentStations,
   type BoundAlignment
@@ -168,6 +170,8 @@ export function buildAlignmentCrossSectionCut(
     depth?: number;
     bounds?: ModelBounds | null;
     flip?: boolean;
+    /** Decimals in the PK label (default 2 = cm). */
+    pkDecimals?: number;
   }
 ): AlignmentCrossSectionSpec {
   const sample = bound.evaluateLocal(station);
@@ -189,11 +193,12 @@ export function buildAlignmentCrossSectionCut(
     kind: 'plane',
     origin,
     normal,
-    ...(options?.depth !== undefined && options.depth > 0 ? { depth: options.depth } : {})
+    // 0 is a real depth (the cut alone); only undefined means unlimited projection.
+    ...(options?.depth !== undefined && options.depth >= 0 ? { depth: options.depth } : {})
   };
   return {
     station: sample.station,
-    pkLabel: formatStationPk(sample.station),
+    pkLabel: formatStationPk(sample.station, options?.pkDecimals ?? 2),
     origin,
     normal,
     cut
@@ -248,6 +253,7 @@ export async function exportAlignmentSectionsZip(
   const slug = sanitizeFileSlug(bound.alignment.name);
   const includeHidden = options.includeHiddenLines ?? true;
   const includeHatch = options.includeHatching ?? true;
+  const pkDecimals = pkDecimalsForStep(options.stepMeters, 2);
 
   for (let i = 0; i < stations.length; i++) {
     if (options.signal?.aborted) {
@@ -256,7 +262,8 @@ export async function exportAlignmentSectionsZip(
     const sta = stations[i];
     const spec = buildAlignmentCrossSectionCut(bound, sta, {
       depth: options.depth,
-      bounds: options.bounds
+      bounds: options.bounds,
+      pkDecimals
     });
     const pct = Math.round(((i + 0.5) / Math.max(1, stations.length)) * 100);
     options.onProgress?.(`PK ${spec.pkLabel} (${i + 1}/${stations.length})`, pct);
@@ -357,7 +364,8 @@ export function generateAlignmentPlanSheet(
   }
 ): AlignmentVectorSheet {
   const alignment = bound.alignment;
-  const step = Math.max(1, options?.stepMeters ?? Math.max(10, Math.round(alignment.length / 10)));
+  const step = Math.max(MIN_STATION_STEP_M, options?.stepMeters ?? Math.max(10, Math.round(alignment.length / 10)));
+  const pkDecimals = pkDecimalsForStep(step, 2);
   const startSta = options?.startStation ?? alignment.staStart;
   const endSta = options?.endStation ?? alignment.staEnd;
 
@@ -455,7 +463,7 @@ export function generateAlignmentPlanSheet(
     const y2 = py + ny * tickHalf;
     const lx = px + nx * labelOffset;
     const ly = py + ny * labelOffset;
-    const pkText = formatStationPk(sample.station);
+    const pkText = formatStationPk(sample.station, pkDecimals);
     svgParts.push(
       `<line x1="${x1.toFixed(3)}" y1="${(-y1).toFixed(3)}" x2="${x2.toFixed(3)}" y2="${(-y2).toFixed(3)}" stroke="#33bce8" stroke-width="${strokeW.toFixed(4)}" />`,
       `<text x="${lx.toFixed(3)}" y="${(-ly).toFixed(3)}" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="${textH.toFixed(3)}" dominant-baseline="middle">${xmlEsc(pkText)}</text>`
@@ -493,8 +501,9 @@ export function generateLongitudinalProfileSheet(
   const profile = alignment.profile ?? null;
   const startSta = Math.max(alignment.staStart, options?.startStation ?? alignment.staStart);
   const endSta = Math.min(alignment.staEnd, options?.endStation ?? alignment.staEnd);
-  const length = Math.max(1, endSta - startSta);
-  const step = Math.max(1, options?.stepMeters ?? Math.max(10, Math.round(length / 8)));
+  const length = Math.max(MIN_STATION_STEP_M, endSta - startSta);
+  const step = Math.max(MIN_STATION_STEP_M, options?.stepMeters ?? Math.max(10, Math.round(length / 8)));
+  const pkDecimals = pkDecimalsForStep(step);
   const vExag = Math.max(1, Math.min(20, options?.verticalExaggeration ?? 5));
 
   const gridStations = sampleAlignmentStations(alignment, step, startSta, endSta);
@@ -598,7 +607,7 @@ export function generateLongitudinalProfileSheet(
   for (let i = 0; i < gridStations.length; i++) {
     const sta = gridStations[i];
     const px = xOf(sta);
-    const pkStr = formatStationPk(sta, 0);
+    const pkStr = formatStationPk(sta, pkDecimals);
     const profSample = gridProfileSamples[i] ?? null;
     svg.push(
       `<line x1="${px.toFixed(1)}" y1="${marginT}" x2="${px.toFixed(1)}" y2="${guitarTop + guitarH}" stroke="#1e2b42" stroke-width="1" />`

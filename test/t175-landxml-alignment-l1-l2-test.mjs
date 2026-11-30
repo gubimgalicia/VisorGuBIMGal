@@ -29,7 +29,9 @@ registerHooks({
 const {
   bindAlignmentToModel,
   evaluateVerticalProfile,
+  effectiveStationStep,
   parseLandXml,
+  pkDecimalsForStep,
   sampleAlignmentStations
 } = await import('../src/domain/alignment/landXml.ts');
 const { createAlignmentStore } = await import('../src/ui/stores/alignmentStore.ts');
@@ -180,6 +182,9 @@ await test('buildAlignmentCrossSectionCut builds Cut::Plane normal to axis tange
   assert.ok(Math.abs(spec.normal[0] - 1) < 1e-9);
   assert.ok(Math.abs(spec.normal[1]) < 1e-9);
   assert.equal(spec.cut.depth, 2.5);
+  // Depth 0 is the cut alone and must reach the kernel; only an omitted depth means unlimited.
+  assert.equal(buildAlignmentCrossSectionCut(bound, 150, { depth: 0 }).cut.depth, 0);
+  assert.ok(!('depth' in buildAlignmentCrossSectionCut(bound, 150).cut));
 
   const sec3d = buildAlignment3dSection(
     { mode: 'off', axis: 'z', position: 0.5, flip: false, boxMin: null, boxMax: null, face: null },
@@ -262,6 +267,49 @@ await test('exportAlignmentSectionsZip generates DXF+SVG every N m and summary C
   const names = [...archive.keys()].sort();
   assert.equal(names.length, 7); // 3 DXF + 3 SVG + sections_summary.csv
   assert.ok(names.includes('sections_summary.csv'));
+});
+
+await test('sub-metre PK steps down to 1 mm are honoured and labelled distinctly', async () => {
+  const doc = parseLandXml(SAMPLE_LANDXML_WITH_PROFILE);
+  const alignment = doc.alignments[0];
+  const bound = bindAlignmentToModel(alignment);
+
+  assert.deepEqual(sampleAlignmentStations(alignment, 0.15, 100, 100.6), [100, 100.15, 100.3, 100.45, 100.6]);
+  assert.deepEqual(sampleAlignmentStations(alignment, 0.001, 100, 100.003), [100, 100.001, 100.002, 100.003]);
+
+  assert.equal(pkDecimalsForStep(20), 0);
+  assert.equal(pkDecimalsForStep(2.5), 1);
+  assert.equal(pkDecimalsForStep(0.15, 2), 2);
+  assert.equal(pkDecimalsForStep(0.001, 2), 3);
+  assert.equal(effectiveStationStep(10, 0.1), 0.1); // 101 stations: under the cap
+  assert.ok(effectiveStationStep(100, 0.1) > 0.2); // 1001 stations: widened to fit 500
+
+  const plan = generateAlignmentPlanSheet(bound, { stepMeters: 0.001, startStation: 100, endStation: 100.003 });
+  assert.equal(plan.stationCount, 4);
+  assert.match(plan.svg, /0\+100\.002/);
+
+  const profile = generateLongitudinalProfileSheet(bound, { stepMeters: 0.1, startStation: 100, endStation: 100.5 });
+  assert.equal(profile.stationCount, 6);
+  assert.match(profile.svg, /0\+100\.4</);
+
+  const mockKernel = {
+    async generateDrawing() {
+      return { drawingId: 'd', diagnostics: [], bounds: { min: [0, 0], max: [1, 1] }, segmentCount: 1 };
+    },
+    async exportDrawing(_id, cfg) {
+      return { filename: `${cfg.fileName}.${cfg.format}`, mimeType: 'text/plain', content: '' };
+    },
+    async discardDrawing() {}
+  };
+  const res = await exportAlignmentSectionsZip(['m1'], bound, mockKernel, {
+    startStation: 100,
+    endStation: 100.002,
+    stepMeters: 0.001
+  });
+  assert.deepEqual(
+    res.sections.map((s) => s.pkLabel),
+    ['0+100.000', '0+100.001', '0+100.002']
+  );
 });
 
 console.log(`ALL ${passed} L1 + L2 LandXML alignment & drawing tests passed.`);
