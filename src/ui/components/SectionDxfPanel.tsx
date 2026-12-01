@@ -33,7 +33,10 @@ import { widenForPreview } from './drawingPreview';
 import { formatFixed, formatLength, formatNumber, t } from '../i18n';
 import {
   bindAlignmentToModel,
-  formatStationPk
+  effectiveStationStep,
+  formatStationPk,
+  MAX_DRAWING_STATIONS,
+  MIN_STATION_STEP_M
 } from '../../domain/alignment/landXml';
 import { alignmentStore, useStore } from '../stores';
 import {
@@ -85,8 +88,19 @@ function drawingStatus(diagnostics: readonly KernelDiagnostic[]): string {
 export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   const [cutPreset, setCutPreset] = createSignal<CutPreset>('plan');
   const [position, setPosition] = createSignal<number>(1.2);
-  const [depthStr, setDepthStr] = createSignal<string>('');
+  const [depthStr, setDepthStr] = createSignal<string>('0');
   const [depthMode, setDepthMode] = createSignal<DepthMode>('auto');
+  /**
+   * Projection depth to send: undefined = unlimited (only from the "Sin límite" options),
+   * a number >= 0 for "Personalizada" (0 = the cut alone), or null when the typed value is
+   * not a valid length, so a bad entry never silently becomes unlimited.
+   */
+  const selectedDepth = (): number | undefined | null => {
+    if (depthMode() !== 'custom') return undefined;
+    const raw = depthStr().trim();
+    const value = raw === '' ? NaN : Number(raw);
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  };
   const [bottomMode, setBottomMode] = createSignal<BottomMode>('storey');
   const [bottomStr, setBottomStr] = createSignal<string>('');
   const [includeHidden, setIncludeHidden] = createSignal<boolean>(true);
@@ -124,6 +138,17 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   const [alignStartPk, setAlignStartPk] = createSignal<number>(0);
   const [alignEndPk, setAlignEndPk] = createSignal<number>(100);
   const [alignStepM, setAlignStepM] = createSignal<number>(20);
+  /** Spacing actually used when the PK range needs more than MAX_DRAWING_STATIONS; null otherwise. */
+  const widenedStepM = createMemo(() => {
+    const bound = boundAlignment();
+    if (!bound) return null;
+    const a = bound.alignment;
+    const s0 = Math.max(a.staStart, Math.min(alignStartPk(), alignEndPk()));
+    const s1 = Math.min(a.staEnd, Math.max(alignStartPk(), alignEndPk()));
+    const step = Math.max(MIN_STATION_STEP_M, alignStepM());
+    const eff = effectiveStationStep(Math.max(0, s1 - s0), step);
+    return eff > step + 1e-9 ? eff : null;
+  });
   const [alignVExag, setAlignVExag] = createSignal<number>(5);
   const [batchBusy, setBatchBusy] = createSignal<boolean>(false);
 
@@ -270,16 +295,19 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
     const visibleIds = props.models.filter((m) => m.visible).map((m) => m.id);
     const modelIds = visibleIds.length > 0 ? visibleIds : props.models.map((m) => m.id);
     if (!bound || modelIds.length === 0) return;
+    const depth = selectedDepth();
+    if (depth === null) {
+      setStatusMessage(t('sectionDxf.depthInvalid'));
+      return;
+    }
     setBatchBusy(true);
     setStatusMessage(t('sectionDxf.statusComputing'));
     try {
-      const parsedDepth = depthStr().trim() !== '' ? parseFloat(depthStr()) : undefined;
-      const typed = parsedDepth !== undefined && !Number.isNaN(parsedDepth) ? parsedDepth : undefined;
       const res = await exportAlignmentSectionsZip(modelIds, bound, props.kernel, {
         startStation: Math.min(alignStartPk(), alignEndPk()),
         endStation: Math.max(alignStartPk(), alignEndPk()),
-        stepMeters: Math.max(1, alignStepM()),
-        depth: depthMode() === 'custom' ? typed : undefined,
+        stepMeters: Math.max(MIN_STATION_STEP_M, alignStepM()),
+        depth,
         bounds: primaryModel()?.bounds,
         includeHiddenLines: includeHidden(),
         includeHatching: includeHatching(),
@@ -289,7 +317,11 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
       });
       downloadBytes(res.zipBytes, 'application/zip', res.fileName);
       if (mounted) {
-        setStatusMessage(t('alignments.batchZipDone', { count: res.sections.length }));
+        setStatusMessage(
+          res.combinedDxfPath
+            ? t('alignments.batchZipDoneCombined', { count: res.sections.length, file: res.combinedDxfPath })
+            : t('alignments.batchZipDone', { count: res.sections.length })
+        );
       }
     } catch (err) {
       if (mounted) {
@@ -311,7 +343,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
       if (!bound) return;
       const startSta = Math.min(alignStartPk(), alignEndPk());
       const endSta = Math.max(alignStartPk(), alignEndPk());
-      const step = Math.max(1, alignStepM());
+      const step = Math.max(MIN_STATION_STEP_M, alignStepM());
       const sheet =
         alignMode() === 'plan-pk'
           ? generateAlignmentPlanSheet(bound, {
@@ -354,14 +386,18 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
     let generated: GeneratedDrawing | null = null;
     try {
       const curRange = range();
-      const parsedDepth = depthStr().trim() !== '' ? parseFloat(depthStr()) : undefined;
-      const typed = parsedDepth !== undefined && !Number.isNaN(parsedDepth) ? parsedDepth : undefined;
       if (preset === 'plan' && curRange.error) {
         setStatusMessage(curRange.error);
         setIsGenerating(false);
         return;
       }
-      const depth = preset === 'plan' ? curRange.depth : depthMode() === 'custom' ? typed : undefined;
+      const chosenDepth = preset === 'plan' ? curRange.depth : selectedDepth();
+      if (chosenDepth === null) {
+        setStatusMessage(t('sectionDxf.depthInvalid'));
+        setIsGenerating(false);
+        return;
+      }
+      const depth = chosenDepth;
 
       let cut: DrawingCut;
       if (preset === 'alignment') {
@@ -692,6 +728,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                       step="5"
                       class="select"
                       style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      data-testid="align-pk-start"
                       value={alignStartPk()}
                       onInput={(e) => setAlignStartPk(parseFloat(e.currentTarget.value) || 0)}
                     />
@@ -703,6 +740,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                       step="5"
                       class="select"
                       style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      data-testid="align-pk-end"
                       value={alignEndPk()}
                       onInput={(e) => setAlignEndPk(parseFloat(e.currentTarget.value) || 0)}
                     />
@@ -711,15 +749,30 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                     <span>{t('alignments.pkStepLabel')}</span>
                     <input
                       type="number"
-                      min="1"
-                      step="5"
+                      min={MIN_STATION_STEP_M}
+                      step="any"
                       class="select"
                       style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                      data-testid="align-pk-step"
                       value={alignStepM()}
-                      onInput={(e) => setAlignStepM(Math.max(1, parseFloat(e.currentTarget.value) || 10))}
+                      onInput={(e) => {
+                        // Ignore partial input such as "0." or "0.0" so typing 0.15 is not overwritten.
+                        const v = parseFloat(e.currentTarget.value);
+                        if (Number.isFinite(v) && v >= MIN_STATION_STEP_M) setAlignStepM(v);
+                      }}
                     />
                   </label>
                 </div>
+                <Show when={widenedStepM()}>
+                  {(eff) => (
+                    <div style={{ 'font-size': '10px', color: 'var(--warning, #f59e0b)' }}>
+                      {t('alignments.stepWidened', {
+                        step: formatFixed(eff(), 3),
+                        max: MAX_DRAWING_STATIONS
+                      })}
+                    </div>
+                  )}
+                </Show>
 
                 <Show when={alignMode() === 'profile'}>
                   <label style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '8px', 'font-size': '11px', color: 'var(--text-muted)' }}>

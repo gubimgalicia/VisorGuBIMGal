@@ -171,6 +171,24 @@ export interface GeneratedDrawing {
   diagnostics: KernelDiagnostic[];
 }
 
+export type DrawingGridId = string;
+
+/** How one drawing is placed in a combined grid: sorted by `pkM`, titled with `title`. */
+export interface DrawingGridCell {
+  pkM: number;
+  pkLabel: string;
+  title: string;
+}
+
+export interface DrawingGridOptions {
+  includeHiddenLines: boolean;
+  includeHatching: boolean;
+  /** Fixed number of columns; omitted for an automatic, roughly square grid. */
+  columns?: number;
+  /** Gap between cell frames, metres (default 1). */
+  marginM?: number;
+}
+
 export interface ExportedDrawing {
   /** SVG is text. DXF is encoded bytes: pass them to Blob as they are. */
   content: string | Uint8Array;
@@ -228,6 +246,29 @@ export interface KernelPort {
 
   /** Drawings outlive the models they came from until this is called. Idempotent. */
   discardDrawing(drawingId: DrawingId): Promise<void>;
+
+  /**
+   * Starts a combined DXF of several drawings: one framed, titled cell per drawing, laid out in
+   * a grid in PK order like the clash master grid. Only the drawings' 2D results are kept.
+   */
+  createDrawingGrid?(): Promise<DrawingGridId>;
+
+  /** Copies a generated drawing's 2D result into the grid. Call it before `discardDrawing`. */
+  addDrawingToGrid?(gridId: DrawingGridId, drawingId: DrawingId, cell: DrawingGridCell): Promise<void>;
+
+  /**
+   * Writes the combined DXF to `onChunk` in pieces (a long batch outgrows any single buffer),
+   * each handed over before the next is made. The grid is spent afterwards.
+   */
+  writeDrawingGrid?(
+    gridId: DrawingGridId,
+    options: DrawingGridOptions,
+    onChunk: (chunk: Uint8Array) => Promise<void>,
+    signal?: AbortSignal
+  ): Promise<void>;
+
+  /** Frees the grid. Idempotent. */
+  discardDrawingGrid?(gridId: DrawingGridId): Promise<void>;
 
   /** Frees everything held for the model. Calling it twice is harmless. */
   closeModel(modelId: ModelId): Promise<void>;

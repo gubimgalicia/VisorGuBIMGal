@@ -4,12 +4,14 @@ import type { ModelBounds, ModelId } from '../../domain/models/ModelRecord';
 import {
   evaluateVerticalProfile,
   formatStationPk,
+  MIN_STATION_STEP_M,
+  pkDecimalsForStep,
   sampleAlignmentPolyline,
   sampleAlignmentStations,
   type BoundAlignment
 } from '../../domain/alignment/landXml';
 import type { SectionState } from './section';
-import { writeZip, type ZipEntry } from './zipArchive';
+import { StreamingZipEntry, writeZip, type DeflatedZipEntry, type ZipEntry } from './zipArchive';
 
 /**
  * Pure alignment drawing engine for L2:
@@ -43,6 +45,18 @@ export interface AlignmentBatchZipResult {
   zipBytes: Uint8Array;
   sections: AlignmentBatchSectionInfo[];
   summaryCsv: string;
+  /** Path of the combined DXF of every section inside the ZIP; null when the kernel has none. */
+  combinedDxfPath: string | null;
+}
+
+/** Name of the combined DXF holding every section of a batch, one framed cell per PK. */
+export const COMBINED_SECTIONS_DXF = 'secciones_all.dxf';
+
+/** Cell title in the combined DXF: the PK and the projection depth the section was cut with. */
+export function combinedSectionTitle(pkLabel: string, depth: number | undefined): string {
+  return depth === undefined
+    ? `PK ${pkLabel} (prof. sin límite)`
+    : `PK ${pkLabel} (prof. ${depth.toFixed(3)} m)`;
 }
 
 export interface AlignmentVectorSheet {
@@ -168,6 +182,8 @@ export function buildAlignmentCrossSectionCut(
     depth?: number;
     bounds?: ModelBounds | null;
     flip?: boolean;
+    /** Decimals in the PK label (default 2 = cm). */
+    pkDecimals?: number;
   }
 ): AlignmentCrossSectionSpec {
   const sample = bound.evaluateLocal(station);
@@ -189,11 +205,12 @@ export function buildAlignmentCrossSectionCut(
     kind: 'plane',
     origin,
     normal,
-    ...(options?.depth !== undefined && options.depth > 0 ? { depth: options.depth } : {})
+    // 0 is a real depth (the cut alone); only undefined means unlimited projection.
+    ...(options?.depth !== undefined && options.depth >= 0 ? { depth: options.depth } : {})
   };
   return {
     station: sample.station,
-    pkLabel: formatStationPk(sample.station),
+    pkLabel: formatStationPk(sample.station, options?.pkDecimals ?? 2),
     origin,
     normal,
     cut
@@ -218,12 +235,16 @@ export function buildAlignment3dSection(
 
 /**
  * Generates transverse cross-section DXF + SVG drawings every `stepMeters` between `startSta`
- * and `endSta` via `Cut::Plane`, plus a `sections_summary.csv`, bundled into a ZIP archive.
+ * and `endSta` via `Cut::Plane`, plus a `sections_summary.csv` and, when the kernel can build
+ * one, a combined DXF with every section in a PK-ordered grid, bundled into a ZIP archive.
  */
 export async function exportAlignmentSectionsZip(
   modelIds: readonly ModelId[],
   bound: BoundAlignment,
-  kernel: Pick<KernelPort, 'generateDrawing' | 'exportDrawing' | 'discardDrawing'>,
+  kernel: Pick<KernelPort, 'generateDrawing' | 'exportDrawing' | 'discardDrawing'> &
+    Partial<
+      Pick<KernelPort, 'createDrawingGrid' | 'addDrawingToGrid' | 'writeDrawingGrid' | 'discardDrawingGrid'>
+    >,
   options: {
     startStation: number;
     endStation: number;
@@ -243,75 +264,111 @@ export async function exportAlignmentSectionsZip(
     options.endStation
   );
   const enc = new TextEncoder();
-  const entries: ZipEntry[] = [];
+  const entries: (ZipEntry | DeflatedZipEntry)[] = [];
   const sections: AlignmentBatchSectionInfo[] = [];
   const slug = sanitizeFileSlug(bound.alignment.name);
   const includeHidden = options.includeHiddenLines ?? true;
   const includeHatch = options.includeHatching ?? true;
+  const pkDecimals = pkDecimalsForStep(options.stepMeters, 2);
+  // A kernel without grid support still exports every section; only the combined DXF is left out.
+  const canGrid = !!(
+    kernel.createDrawingGrid &&
+    kernel.addDrawingToGrid &&
+    kernel.writeDrawingGrid &&
+    kernel.discardDrawingGrid
+  );
+  const gridId = canGrid ? await kernel.createDrawingGrid!() : null;
+  let combinedDxfPath: string | null = null;
 
-  for (let i = 0; i < stations.length; i++) {
-    if (options.signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
+  try {
+    for (let i = 0; i < stations.length; i++) {
+      if (options.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const sta = stations[i];
+      const spec = buildAlignmentCrossSectionCut(bound, sta, {
+        depth: options.depth,
+        bounds: options.bounds,
+        pkDecimals
+      });
+      const pct = Math.round(((i + 0.5) / Math.max(1, stations.length)) * 100);
+      options.onProgress?.(`PK ${spec.pkLabel} (${i + 1}/${stations.length})`, pct);
+
+      const drawOpts: DrawingOptions = {
+        cut: spec.cut,
+        frame: { kind: 'project' },
+        includeProjection: true,
+        includeHiddenLines: includeHidden,
+        includeHatching: includeHatch
+      };
+      const generated = await kernel.generateDrawing([...modelIds], drawOpts);
+      try {
+        const safePk = spec.pkLabel.replace(/[^0-9+.-]/g, '_');
+        const seq = String(i + 1).padStart(3, '0');
+        const baseFile = `PK_${safePk}_${seq}`;
+        const dxfRes = await kernel.exportDrawing(generated.drawingId, {
+          format: 'dxf',
+          fileName: baseFile,
+          units: 'm',
+          showHiddenLines: includeHidden,
+          showHatching: includeHatch
+        });
+        const svgRes = await kernel.exportDrawing(generated.drawingId, {
+          format: 'svg',
+          fileName: baseFile,
+          units: 'm',
+          showHiddenLines: includeHidden,
+          showHatching: includeHatch
+        });
+        const dxfBytes =
+          typeof dxfRes.content === 'string' ? enc.encode(dxfRes.content) : dxfRes.content;
+        const svgBytes =
+          typeof svgRes.content === 'string' ? enc.encode(svgRes.content) : svgRes.content;
+        const dxfPath = `dxf/${baseFile}.dxf`;
+        const svgPath = `svg/${baseFile}.svg`;
+        entries.push({ name: dxfPath, data: dxfBytes });
+        entries.push({ name: svgPath, data: svgBytes });
+        if (gridId !== null) {
+          await kernel.addDrawingToGrid!(gridId, generated.drawingId, {
+            pkM: sta,
+            pkLabel: spec.pkLabel,
+            title: combinedSectionTitle(spec.pkLabel, spec.cut.depth)
+          });
+        }
+
+        const mapSample = bound.evaluateLocal(sta);
+        const elev = bound.alignment.profile
+          ? evaluateVerticalProfile(bound.alignment.profile, sta).elevation
+          : null;
+        sections.push({
+          station: sta,
+          pkLabel: spec.pkLabel,
+          easting: mapSample.point[0],
+          northing: mapSample.point[1],
+          elevation: elev,
+          dxfPath,
+          svgPath
+        });
+      } finally {
+        await kernel.discardDrawing(generated.drawingId);
+      }
     }
-    const sta = stations[i];
-    const spec = buildAlignmentCrossSectionCut(bound, sta, {
-      depth: options.depth,
-      bounds: options.bounds
-    });
-    const pct = Math.round(((i + 0.5) / Math.max(1, stations.length)) * 100);
-    options.onProgress?.(`PK ${spec.pkLabel} (${i + 1}/${stations.length})`, pct);
 
-    const drawOpts: DrawingOptions = {
-      cut: spec.cut,
-      frame: { kind: 'project' },
-      includeProjection: true,
-      includeHiddenLines: includeHidden,
-      includeHatching: includeHatch
-    };
-    const generated = await kernel.generateDrawing([...modelIds], drawOpts);
-    try {
-      const safePk = spec.pkLabel.replace(/[^0-9+.-]/g, '_');
-      const seq = String(i + 1).padStart(3, '0');
-      const baseFile = `PK_${safePk}_${seq}`;
-      const dxfRes = await kernel.exportDrawing(generated.drawingId, {
-        format: 'dxf',
-        fileName: baseFile,
-        units: 'm',
-        showHiddenLines: includeHidden,
-        showHatching: includeHatch
-      });
-      const svgRes = await kernel.exportDrawing(generated.drawingId, {
-        format: 'svg',
-        fileName: baseFile,
-        units: 'm',
-        showHiddenLines: includeHidden,
-        showHatching: includeHatch
-      });
-      const dxfBytes =
-        typeof dxfRes.content === 'string' ? enc.encode(dxfRes.content) : dxfRes.content;
-      const svgBytes =
-        typeof svgRes.content === 'string' ? enc.encode(svgRes.content) : svgRes.content;
-      const dxfPath = `dxf/${baseFile}.dxf`;
-      const svgPath = `svg/${baseFile}.svg`;
-      entries.push({ name: dxfPath, data: dxfBytes });
-      entries.push({ name: svgPath, data: svgBytes });
-
-      const mapSample = bound.evaluateLocal(sta);
-      const elev = bound.alignment.profile
-        ? evaluateVerticalProfile(bound.alignment.profile, sta).elevation
-        : null;
-      sections.push({
-        station: sta,
-        pkLabel: spec.pkLabel,
-        easting: mapSample.point[0],
-        northing: mapSample.point[1],
-        elevation: elev,
-        dxfPath,
-        svgPath
-      });
-    } finally {
-      await kernel.discardDrawing(generated.drawingId);
+    if (gridId !== null && sections.length > 0) {
+      options.onProgress?.(COMBINED_SECTIONS_DXF, 100);
+      // Deflated piece by piece as the kernel streams it: a long batch never sits whole in memory.
+      const combined = new StreamingZipEntry(COMBINED_SECTIONS_DXF);
+      await kernel.writeDrawingGrid!(
+        gridId,
+        { includeHiddenLines: includeHidden, includeHatching: includeHatch },
+        (chunk) => combined.write(chunk),
+        options.signal
+      );
+      entries.push(await combined.finish());
+      combinedDxfPath = COMBINED_SECTIONS_DXF;
     }
+  } finally {
+    if (gridId !== null) await kernel.discardDrawingGrid!(gridId);
   }
 
   const csvRows = [
@@ -338,7 +395,8 @@ export async function exportAlignmentSectionsZip(
     fileName: `${slug}_secciones_PK.zip`,
     zipBytes,
     sections,
-    summaryCsv
+    summaryCsv,
+    combinedDxfPath
   };
 }
 
@@ -357,7 +415,8 @@ export function generateAlignmentPlanSheet(
   }
 ): AlignmentVectorSheet {
   const alignment = bound.alignment;
-  const step = Math.max(1, options?.stepMeters ?? Math.max(10, Math.round(alignment.length / 10)));
+  const step = Math.max(MIN_STATION_STEP_M, options?.stepMeters ?? Math.max(10, Math.round(alignment.length / 10)));
+  const pkDecimals = pkDecimalsForStep(step, 2);
   const startSta = options?.startStation ?? alignment.staStart;
   const endSta = options?.endStation ?? alignment.staEnd;
 
@@ -455,7 +514,7 @@ export function generateAlignmentPlanSheet(
     const y2 = py + ny * tickHalf;
     const lx = px + nx * labelOffset;
     const ly = py + ny * labelOffset;
-    const pkText = formatStationPk(sample.station);
+    const pkText = formatStationPk(sample.station, pkDecimals);
     svgParts.push(
       `<line x1="${x1.toFixed(3)}" y1="${(-y1).toFixed(3)}" x2="${x2.toFixed(3)}" y2="${(-y2).toFixed(3)}" stroke="#33bce8" stroke-width="${strokeW.toFixed(4)}" />`,
       `<text x="${lx.toFixed(3)}" y="${(-ly).toFixed(3)}" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="${textH.toFixed(3)}" dominant-baseline="middle">${xmlEsc(pkText)}</text>`
@@ -493,8 +552,9 @@ export function generateLongitudinalProfileSheet(
   const profile = alignment.profile ?? null;
   const startSta = Math.max(alignment.staStart, options?.startStation ?? alignment.staStart);
   const endSta = Math.min(alignment.staEnd, options?.endStation ?? alignment.staEnd);
-  const length = Math.max(1, endSta - startSta);
-  const step = Math.max(1, options?.stepMeters ?? Math.max(10, Math.round(length / 8)));
+  const length = Math.max(MIN_STATION_STEP_M, endSta - startSta);
+  const step = Math.max(MIN_STATION_STEP_M, options?.stepMeters ?? Math.max(10, Math.round(length / 8)));
+  const pkDecimals = pkDecimalsForStep(step);
   const vExag = Math.max(1, Math.min(20, options?.verticalExaggeration ?? 5));
 
   const gridStations = sampleAlignmentStations(alignment, step, startSta, endSta);
@@ -598,7 +658,7 @@ export function generateLongitudinalProfileSheet(
   for (let i = 0; i < gridStations.length; i++) {
     const sta = gridStations[i];
     const px = xOf(sta);
-    const pkStr = formatStationPk(sta, 0);
+    const pkStr = formatStationPk(sta, pkDecimals);
     const profSample = gridProfileSamples[i] ?? null;
     svg.push(
       `<line x1="${px.toFixed(1)}" y1="${marginT}" x2="${px.toFixed(1)}" y2="${guitarTop + guitarH}" stroke="#1e2b42" stroke-width="1" />`

@@ -1,10 +1,12 @@
 // Browser E2E check for L1 + L2: standalone LandXML alignment importer (topbar + shared store),
 // Models & Alignments list, 3D axis overlay, GIS polyline, ClashPanel sharing,
-// 3D cross-section cut at PK, Plan with PK labels, and Longitudinal Profile sheet.
+// 3D cross-section cut at PK, Plan with PK labels, Longitudinal Profile sheet, and the batch ZIP
+// of cross-sections with their combined DXF.
 // Usage: node l1-l2-check.mjs <gpu|gl2|none> <baseUrl> <outDir>
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 import { launch, connect, sleep, applyMode } from './cdp.mjs';
 
 const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = process.argv.slice(2);
@@ -36,6 +38,39 @@ const LANDXML = `<?xml version="1.0" encoding="UTF-8"?>
 </LandXML>`;
 const xmlPath = path.join(outDir, `l1-l2-axis-${mode}.xml`);
 writeFileSync(xmlPath, LANDXML, 'utf8');
+
+const downloads = path.resolve(outDir, `downloads-l1l2-${mode}`);
+rmSync(downloads, { recursive: true, force: true });
+mkdirSync(downloads, { recursive: true });
+
+/** The files of a ZIP, stored or deflated, read from its central directory. */
+function unzip(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  const files = new Map();
+  let at = view.getUint32(end + 16, true);
+  for (let i = 0; i < view.getUint16(end + 10, true); i++) {
+    const method = view.getUint16(at + 10, true);
+    const size = view.getUint32(at + 20, true);
+    const nameLen = view.getUint16(at + 28, true);
+    const skip = nameLen + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    const name = bytes.subarray(at + 46, at + 46 + nameLen).toString('utf8');
+    const local = view.getUint32(at + 42, true);
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const data = bytes.subarray(start, start + size);
+    files.set(name, method === 8 ? inflateRawSync(data) : data);
+    at += 46 + skip;
+  }
+  return files;
+}
+
+/** LINE entities per layer. */
+function linesByLayer(dxf) {
+  const counts = new Map();
+  for (const m of dxf.matchAll(/0\r\nLINE\r\n8\r\n([^\r]*)\r\n/g)) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+  return counts;
+}
 
 const results = [];
 const check = (id, ok, detail) => {
@@ -72,6 +107,7 @@ await cdp.send('Log.enable');
 await cdp.send('Runtime.enable');
 await cdp.send('Page.enable');
 await applyMode(cdp.send, mode);
+await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
 
 const ev = cdp.evaluate;
 async function waitFor(expr, timeout = 45000) {
@@ -183,6 +219,55 @@ try {
       hasRasante: profileSvgText.includes('Rasante'),
       hasCurve: profileSvgText.includes('<polyline')
     }
+  );
+
+  // L2e: batch ZIP of cross-sections every 0.04 m across the wall's 0.2 m thickness, depth 0,
+  // with every section also joined in one combined DXF.
+  await setSelect('[data-testid="align-drawing-mode"]', 'cross-section');
+  await waitFor(`!!document.querySelector('[data-testid="align-batch-zip-btn"]')`, 5000);
+  const setInput = (sel, val) =>
+    ev(`(() => {
+      const el = document.querySelector(${JSON.stringify(sel)});
+      if (!el) return false;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(val)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+  await setInput('[data-testid="align-pk-start"]', '109.92');
+  await setInput('[data-testid="align-pk-end"]', '110.08');
+  await setInput('[data-testid="align-pk-step"]', '0.04');
+  await setSelect('.dxf-depth-mode', 'custom');
+  await waitFor(`!!document.querySelector('.dxf-depth')`, 5000);
+  await setInput('.dxf-depth', '0');
+  await frames(2);
+  await ev(`document.querySelector('[data-testid="align-batch-zip-btn"]').click(); true`);
+  let zipName;
+  for (let i = 0; i < 300 && !zipName; i++) {
+    await sleep(100);
+    zipName = readdirSync(downloads).find((f) => /\.zip$/i.test(f));
+  }
+  const zip = zipName ? unzip(readFileSync(path.join(downloads, zipName))) : new Map();
+  const names = [...zip.keys()];
+  const combined = zip.get('secciones_all.dxf')?.toString('latin1') ?? '';
+  const singles = new Map();
+  for (const [name, data] of zip) {
+    if (!name.startsWith('dxf/')) continue;
+    for (const [layer, n] of linesByLayer(data.toString('latin1'))) singles.set(layer, (singles.get(layer) ?? 0) + n);
+  }
+  const joined = linesByLayer(combined);
+  const sameLines = singles.size > 0 && [...singles].every(([layer, n]) => joined.get(layer) === n);
+  const titles = [...combined.matchAll(/\r\n1\r\n(PK [^\r]*)\r\n/g)].map((m) => m[1]);
+  const status = await ev(`document.body.innerText.includes('secciones_all.dxf')`);
+  check(
+    'L2e batch ZIP holds every section and the combined DXF of them all',
+    names.filter((n) => n.startsWith('dxf/')).length === 5 &&
+      combined.includes('GUBIM_MASTER_GRID sections=5 units=m') &&
+      titles.join('|') ===
+        ['109.92', '109.96', '110.00', '110.04', '110.08'].map((pk) => `PK 0+${pk} (prof. 0.000 m)`).join('|') &&
+      sameLines &&
+      status,
+    { zipName, names: names.filter((n) => !n.startsWith('svg/')), titles, sameLines, status }
   );
 } catch (err) {
   check('HARNESS', false, String(err?.stack ?? err));

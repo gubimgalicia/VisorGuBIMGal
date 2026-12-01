@@ -13,6 +13,7 @@ mod geom;
 mod hatch;
 mod project;
 mod roundtrip;
+mod section_grid;
 mod space;
 mod svg;
 mod text;
@@ -29,6 +30,7 @@ pub use hatch::HatchStyle;
 pub use roundtrip::{
     DxfRoundTripDiff, DxfRoundTripEdit, ParsedClashMeta, RejectedDxfEdit, parse_clash_dxf_edits,
 };
+pub use section_grid::{decode_grid_cell, encode_grid_cell, section_grid_sheet};
 pub use space::{AreaSource, SpaceInput, SpaceLabel};
 pub use svg::{SvgOptions, to_svg, to_svg_with};
 

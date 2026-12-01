@@ -19,6 +19,9 @@ import type { ElementSnapshot } from '../../domain/compare/modelDiff';
 import type { DrawingExportConfig, DrawingOptions } from '../../domain/drawings/DrawingTypes';
 import {
   KernelError,
+  type DrawingGridCell,
+  type DrawingGridId,
+  type DrawingGridOptions,
   type DrawingId,
   type ElementDetails,
   type ElementMesh,
@@ -154,6 +157,8 @@ export class WasmKernelAdapter implements KernelPort {
   private workers = new Map<ModelId, ModelWorker>();
   private references = new Map<ModelId, CoordinateReference>();
   private sheets = new Map<DrawingId, ModelWorker>();
+  private grids = new Map<DrawingGridId, ModelWorker>();
+  private nextGrid = 0;
   private crashListeners = new Set<(modelId: ModelId, error: KernelError) => void>();
   private nextDrawing = 0;
   private drawings: Promise<unknown> = Promise.resolve();
@@ -429,6 +434,63 @@ export class WasmKernelAdapter implements KernelPort {
   async discardDrawing(drawingId: DrawingId): Promise<void> {
     this.sheets.get(drawingId)?.terminate();
     this.sheets.delete(drawingId);
+  }
+
+  /** The grid has a Worker of its own, since each drawing's Worker ends with the drawing. */
+  async createDrawingGrid(): Promise<DrawingGridId> {
+    const grid = new ModelWorker();
+    try {
+      await grid.call({ op: 'grid-new' });
+    } catch (error) {
+      grid.terminate();
+      throw error;
+    }
+    const gridId = `grid-${this.nextGrid++}`;
+    this.grids.set(gridId, grid);
+    return gridId;
+  }
+
+  async addDrawingToGrid(gridId: DrawingGridId, drawingId: DrawingId, cell: DrawingGridCell): Promise<void> {
+    const grid = this.grids.get(gridId);
+    if (!grid) throw new KernelError('internal', 'El DXF combinado ya no existe.');
+    const sheet = this.sheets.get(drawingId);
+    if (!sheet) throw new KernelError('drawing-not-found', 'El plano ya no existe.');
+    const bytes = await sheet.call<Uint8Array>({ op: 'sheet-grid-cell' });
+    await grid.call(
+      { op: 'grid-add', cell: bytes, pkM: cell.pkM, pkLabel: cell.pkLabel, title: cell.title },
+      [bytes.buffer as ArrayBuffer]
+    );
+  }
+
+  async writeDrawingGrid(
+    gridId: DrawingGridId,
+    options: DrawingGridOptions,
+    onChunk: (chunk: Uint8Array) => Promise<void>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const grid = this.grids.get(gridId);
+    if (!grid) throw new KernelError('internal', 'El DXF combinado ya no existe.');
+    await grid.call({
+      op: 'grid-begin',
+      columns: options.columns ?? 0,
+      marginM: options.marginM ?? 1.0,
+      includeHidden: options.includeHiddenLines,
+      includeHatch: options.includeHatching
+    });
+    for (;;) {
+      if (signal?.aborted) throw new DOMException('Exportación cancelada.', 'AbortError');
+      const chunk = await grid.call<Uint8Array | undefined>({
+        op: 'grid-next',
+        targetBytes: MASTER_DXF_CHUNK_BYTES
+      });
+      if (!chunk) break;
+      await onChunk(chunk);
+    }
+  }
+
+  async discardDrawingGrid(gridId: DrawingGridId): Promise<void> {
+    this.grids.get(gridId)?.terminate();
+    this.grids.delete(gridId);
   }
 
   async closeModel(modelId: ModelId): Promise<void> {

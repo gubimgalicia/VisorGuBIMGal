@@ -27,6 +27,12 @@ export type WorkerRequest =
       showHatching: boolean;
       comment?: string;
     }
+  /** The generated drawing's 2D result, for a combined master grid in another Worker. */
+  | { op: 'sheet-grid-cell' }
+  | { op: 'grid-new' }
+  | { op: 'grid-add'; cell: Uint8Array; pkM: number; pkLabel: string; title: string }
+  | { op: 'grid-begin'; columns: number; marginM: number; includeHidden: boolean; includeHatch: boolean }
+  | { op: 'grid-next'; targetBytes: number }
   | { op: 'clash-bounds'; expressIds: Uint32Array }
   | { op: 'clash-mesh'; expressId: number }
   | { op: 'clash-new'; maxCacheBytes: number }

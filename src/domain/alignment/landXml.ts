@@ -1208,6 +1208,34 @@ export function evaluateVerticalProfile(
   return { station: last.station, elevation: last.elevation, grade: segGrades[n - 2], inCurve: false };
 }
 
+/** Smallest PK spacing accepted for alignment drawings (1 mm). */
+export const MIN_STATION_STEP_M = 0.001;
+
+/** Default cap on stations per alignment drawing; past it the spacing is widened to fit. */
+export const MAX_DRAWING_STATIONS = 500;
+
+/**
+ * Spacing `sampleAlignmentStations` really uses over a `rangeMeters` span: the requested
+ * `stepMeters`, widened when it would produce more than `maxStations` stations.
+ */
+export function effectiveStationStep(
+  rangeMeters: number,
+  stepMeters: number,
+  maxStations = MAX_DRAWING_STATIONS
+): number {
+  return Math.max(stepMeters, rangeMeters / Math.max(1, maxStations - 1));
+}
+
+/**
+ * Decimals a PK label needs so that stations `stepMeters` apart stay distinguishable
+ * (never fewer than `minDecimals`, never more than 3 = millimetres).
+ */
+export function pkDecimalsForStep(stepMeters: number, minDecimals = 0): number {
+  let d = minDecimals;
+  while (d < 3 && Math.abs(stepMeters * 10 ** d - Math.round(stepMeters * 10 ** d)) > 1e-6) d++;
+  return d;
+}
+
 /**
  * Generates evenly spaced station PKs along `[startSta, endSta]` at `stepMeters`,
  * always including both range endpoints and capped cleanly for safety.
@@ -1217,14 +1245,13 @@ export function sampleAlignmentStations(
   stepMeters: number,
   startSta?: number,
   endSta?: number,
-  maxStations = 500
+  maxStations = MAX_DRAWING_STATIONS
 ): number[] {
   const s0 = Math.max(alignment.staStart, startSta ?? alignment.staStart);
   const s1 = Math.min(alignment.staEnd, endSta ?? alignment.staEnd);
   if (s1 <= s0 + 1e-9) return [s0];
   const rawStep = Number.isFinite(stepMeters) && stepMeters > 0 ? stepMeters : Math.max(1, (s1 - s0) / 10);
-  const minStep = (s1 - s0) / Math.max(1, maxStations - 1);
-  const step = Math.max(rawStep, minStep);
+  const step = effectiveStationStep(s1 - s0, rawStep, maxStations);
 
   const out: number[] = [s0];
   // Align interior ticks to clean multiples of `step` when `step >= 1`.
