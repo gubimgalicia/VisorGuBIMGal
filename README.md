@@ -98,7 +98,7 @@ La documentación técnica completa se organiza en [`docs/`](./docs/00_index.md)
 - [ ] **Próximo sprint:**
   - **Prioridad 1 — E8:** Kernel nativo en Rust (`x86-64`) dentro de la carcasa de escritorio `desktop/` (sin límite de 4 GB WASM, transferencia por `WebView2 SharedBuffer`, evaluación multihilo y caché local en disco).
   - **Prioridad 2 — G1:** Proyección real del modelo BIM sobre el mapa GIS (`GisMapPanel` / `LeafletService`): contornos vectoriales georreferenciados + vista cenital ortográfica («captura superior») con opacidad regulable sobre PNOA/OSM.
-  - **Iteraciones siguientes (aprobadas):** terreno TIN LandXML `<Surfaces>` en 3D y planos L2 (**T1**), mediciones/QTO con verificación geométrica de volúmenes (**Q1**), planificación 4D reutilizando la lógica de `godot_4d` (**S4D**), conjuntos de selección inteligentes (**F6**) y cajetín configurable en planos 2D (**P2**).
+  - **Iteraciones siguientes (aprobadas):** terreno TIN LandXML `<Surfaces>` en 3D y planos L2 (**T1**), mediciones/QTO con verificación geométrica de volúmenes (**Q1**), planificación 4D reutilizando la lógica de `godot_4d` (**S4D**), conjuntos de selección inteligentes (**F6**), cajetín configurable en planos 2D (**P2**) y alzado longitudinal desarrollado a lo largo del eje LandXML, con puentes curvos y en pendiente dibujados rectos (**L3**).
   - *(En reserva)* **C18:** Idiomas adicionales (gallego e inglés) sobre la capa i18n existente.
 
 ## Licencia y avisos
