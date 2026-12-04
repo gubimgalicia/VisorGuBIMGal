@@ -21,8 +21,7 @@ Durante el sprint 2026-12 se completaron y verificaron los **7 elementos planifi
 | 7 | **C18** | Idiomas adicionales reactivos en vivo (`es`, `gl`, `en`), selector en barra superior persistido en `P1` y localización de adaptadores | `t156` (7/7), `t174` (8/8), `t172` (11/11), `tsc --noEmit`, `vite build` | **Hecho** |
 
 ### Nota sobre el alcance del árbol de trabajo
-En el árbol de trabajo actual existen además algunos archivos previos a este sprint (no tocados ni eliminados por este sprint salvo donde se reutilizaron explícitamente):
-- Infraestructura previa de *plugins* y cantidades base (`docs/plugins.md`, `plugin/`, `src/domain/plugins/`, `src/ui/plugins/`, `src/ui/components/PluginPanelHost.tsx`, `src/domain/spreadsheet/xlsxReader.ts`, `test/t176-plugin-api-test.mjs`; `elementQuantities.ts` y `t177` se ampliaron en **Q1**).
+**Corregida en la sección 5.1:** los archivos de *plugins* (`docs/plugins.md`, `plugin/`, `src/domain/plugins/`, `src/ui/plugins/`, `src/ui/components/PluginPanelHost.tsx`, `test/t176-plugin-api-test.mjs`), `src/domain/spreadsheet/xlsxReader.ts` y las órdenes de escritorio `pickFile` / `fetchExternalFile` no eran previos a este sprint: los añade el commit `65c08fd`, fuera del *backlog*. `elementQuantities.ts` y `t177` se ampliaron en **Q1**.
 - Directorio heredado `src-tauri/` sin seguimiento en Git (dejado intacto; nota: `test/t169-desktop-test.mjs` comprueba la ausencia de `src-tauri/` cuando se valida la limpieza post-E9).
 
 ---
@@ -35,7 +34,7 @@ En el árbol de trabajo actual existen además algunos archivos previos a este s
 - **Diseño y decisiones clave:**
   - Extracción de toda la lógica pura del kernel desde `crates/wasm-api/src/` a un nuevo crate **`crates/kernel-core/`** sin dependencias de `wasm-bindgen`; `crates/wasm-api/` pasa a ser un envoltorio delgado sobre `kernel-core`.
   - Protocolo binario compacto de lotes **`crates/kernel-core/src/batch_wire.rs`** (`GUBB` v1) decodificado en el cliente mediante **`src/infrastructure/kernel/batchWire.ts`**.
-  - Paralelismo determinista (`features = ["parallel"]` en `ifc-geometry` y `kernel-core`): `EvalTemplate` comparte tablas de solo lectura mediante `Arc<SharedTables>`, evalúa fragmentos en paralelo con `rayon` y reordena las salidas por orden determinista de entidad/malla. Verificado byte a byte frente al modo secuencial en `crates/kernel-core/tests/parallel_determinism.rs`.
+  - Paralelismo determinista (`features = ["parallel"]` en `ifc-geometry` y `kernel-core`): `EvalTemplate` comparte tablas de solo lectura mediante `Arc<SharedTables>`, evalúa fragmentos en paralelo con `rayon` y reordena las salidas por orden determinista de entidad/malla. Verificado byte a byte frente al modo secuencial en `crates/kernel-core/tests/parallel_determinism.rs`, pero solo por debajo del presupuesto de triángulos instanciados y sin ejecutarse en CI; ambas cosas se corrigen en la sección 5.2.
   - Caché persistente en disco **`desktop/src/disk_cache.rs`** (`%LOCALAPPDATA%\VisorGuBIMGal\geometry-cache`, SHA-256 en Rust puro, política LRU 2 GiB, invalidación por huella del ejecutable/kernel).
   - Hilos dedicados por modelo en **`desktop/src/kernel_runtime.rs`**, puente IPC **`desktop/src/kernel_bridge.rs`** y transferencia binaria por **`WebView2 SharedBuffer`** (`ICoreWebView2Environment12` / `ICoreWebView2_17` con respaldo `/__kernel_bin/` en `desktop/src/host.rs`).
   - Adaptador **`src/infrastructure/kernel/NativeKernelAdapter.ts`** con extensión aditiva `KernelPort.openModelFromPath?` (`src/domain/kernel/KernelPort.ts`, `src/domain/files/FilePort.ts`, `src/infrastructure/files/DesktopFilePort.ts`), seleccionado automáticamente en escritorio desde `src/infrastructure/composition.ts`.
