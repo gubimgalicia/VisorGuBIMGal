@@ -209,6 +209,16 @@ export interface KernelPort {
   ): Promise<ModelSummary>;
 
   /**
+   * Opens an IFC directly from a host-registered file token/path inside the native desktop kernel
+   * without reading the file into JavaScript memory (E8, desktop only).
+   */
+  openModelFromPath?(
+    modelId: ModelId,
+    fileToken: string,
+    onProgress?: ProgressHandler
+  ): Promise<ModelSummary>;
+
+  /**
    * A stream that runs to its end emits exactly one 'complete' event. closeModel ends it early
    * with no error and no 'complete', which is how the two cases differ.
    */
@@ -329,4 +339,10 @@ export interface KernelPort {
     widthPerpM: number;
     heightPerpM: number;
   } | null>;
+
+  /** Geometry cache usage when managed by the host kernel (E8 local disk cache). */
+  getCacheUsage?(): Promise<{ models: number; bytes: number }>;
+
+  /** Clears the host-managed geometry cache (E8 local disk cache). */
+  clearCache?(): Promise<void>;
 }

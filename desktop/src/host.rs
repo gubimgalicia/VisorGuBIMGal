@@ -3,11 +3,12 @@
 //! message loop (`WM_APP_RUN_JOBS`), never inside a WebView2 event handler, and never while the
 //! shell state is borrowed: a dialog pumps messages and the window procedure needs that state.
 
-use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -31,6 +32,9 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::disk_cache::DiskCache;
+use crate::kernel_bridge::{self, BridgeHooks, UploadStore};
+use crate::kernel_runtime::KernelRuntime;
 use crate::logic::{self, FileRegistry, FileToken, PendingFiles};
 
 const CLASS_NAME: PCWSTR = w!("VisorGuBIMGalWindow");
@@ -49,12 +53,42 @@ struct Shell {
     dev_url: Option<String>,
     /// Origin allowed to read `gubim-file.localhost` (the app, or the dev server).
     allow_origin: String,
+    /// Native x86-64 BIM/CAD kernel runtime (E8).
+    kernel: Arc<KernelRuntime>,
+    /// Ephemeral binary uploads from JS (`POST https://gubim-file.localhost/__kernel_upload`).
+    uploads: UploadStore,
+    next_upload_id: u64,
+    /// Active WebView2 SharedBuffers kept alive until JS acknowledges release.
+    shared_buffers: HashMap<u64, ICoreWebView2SharedBuffer>,
+    /// Fallback binary replies when `ICoreWebView2Environment12`/`ICoreWebView2_17` is unavailable.
+    bin_fallback: HashMap<u64, Vec<u8>>,
+    next_buf_id: u64,
 }
 
 thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
-    static JOBS: RefCell<VecDeque<Box<dyn FnOnce()>>> = RefCell::new(VecDeque::new());
-    static MAIN_HWND: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static UI_JOBS: RefCell<VecDeque<Box<dyn FnOnce()>>> = RefCell::new(VecDeque::new());
+}
+
+type BgJob = Box<dyn FnOnce() + Send>;
+static BG_JOBS: OnceLock<Mutex<VecDeque<BgJob>>> = OnceLock::new();
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+fn main_hwnd() -> HWND {
+    HWND(MAIN_HWND.load(Ordering::Acquire) as *mut c_void)
+}
+
+fn bg_jobs_queue() -> &'static Mutex<VecDeque<BgJob>> {
+    BG_JOBS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn wake_ui_loop() {
+    let hwnd = main_hwnd();
+    if !hwnd.0.is_null() {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_APP_RUN_JOBS, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 /// Runs `f` on the shell state. `None` before it exists, or if it is already borrowed further
@@ -63,17 +97,40 @@ fn with_shell<R>(f: impl FnOnce(&mut Shell) -> R) -> Option<R> {
     SHELL.with(|s| s.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
-fn post_job(job: impl FnOnce() + 'static) {
-    JOBS.with(|j| j.borrow_mut().push_back(Box::new(job)));
-    let hwnd = MAIN_HWND.with(Cell::get);
-    unsafe {
-        let _ = PostMessageW(Some(hwnd), WM_APP_RUN_JOBS, WPARAM(0), LPARAM(0));
+/// Schedules a UI-thread job that may capture `!Send` COM interfaces (must be called on UI thread).
+fn post_ui_job(job: impl FnOnce() + 'static) {
+    UI_JOBS.with(|j| j.borrow_mut().push_back(Box::new(job)));
+    wake_ui_loop();
+}
+
+/// Schedules a `Send` job onto the UI thread from any thread (including background kernel threads).
+fn post_job(job: impl FnOnce() + Send + 'static) {
+    if let Ok(mut q) = bg_jobs_queue().lock() {
+        q.push_back(Box::new(job));
     }
+    wake_ui_loop();
 }
 
 fn run_jobs() {
-    while let Some(job) = JOBS.with(|j| j.borrow_mut().pop_front()) {
+    while let Some(job) = UI_JOBS.with(|j| j.borrow_mut().pop_front()) {
         job();
+    }
+    loop {
+        let next = bg_jobs_queue().lock().ok().and_then(|mut q| q.pop_front());
+        let Some(job) = next else { break };
+        job();
+    }
+}
+
+fn release_all_buffers(shell: &mut Shell) {
+    for (_, sb) in shell.shared_buffers.drain() {
+        unsafe {
+            let _ = sb.Close();
+        }
+    }
+    shell.bin_fallback.clear();
+    if let Ok(mut up) = shell.uploads.lock() {
+        up.clear();
     }
 }
 
@@ -102,7 +159,7 @@ pub fn run() -> Result<(), String> {
 
     let dev_url = logic::flag_value(&args, "dev-url");
     let hwnd = create_window()?;
-    MAIN_HWND.with(|h| h.set(hwnd));
+    MAIN_HWND.store(hwnd.0 as isize, Ordering::Release);
 
     let env = create_environment()?;
     let controller = create_controller(&env, hwnd)?;
@@ -113,6 +170,10 @@ pub fn run() -> Result<(), String> {
         Some(dev) => origin_of(dev),
         None => logic::app_origin(),
     };
+    let cache_dir = match std::env::var_os("GUBIM_DESKTOP_CACHE_DIR") {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => Some(DiskCache::default_dir()),
+    };
     let mut shell = Shell {
         env,
         controller,
@@ -121,6 +182,12 @@ pub fn run() -> Result<(), String> {
         pending: PendingFiles::default(),
         dev_url: dev_url.clone(),
         allow_origin,
+        kernel: Arc::new(KernelRuntime::new(cache_dir)),
+        uploads: Arc::new(Mutex::new(HashMap::new())),
+        next_upload_id: 1,
+        shared_buffers: HashMap::new(),
+        bin_fallback: HashMap::new(),
+        next_buf_id: 1,
     };
     for path in &files {
         if let Some(tok) = shell.registry.register(path) {
@@ -390,13 +457,15 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_DESTROY => {
             SHELL.with(|s| {
                 if let Ok(mut s) = s.try_borrow_mut() {
-                    if let Some(shell) = s.take() {
+                    if let Some(mut shell) = s.take() {
+                        release_all_buffers(&mut shell);
                         unsafe {
                             let _ = shell.controller.Close();
                         }
                     }
                 }
             });
+            MAIN_HWND.store(0, Ordering::Release);
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
@@ -496,6 +565,63 @@ fn post_to_page(json: &str) {
     }
 }
 
+/// Posts a binary payload to JS via `WebView2 SharedBuffer` (`ICoreWebView2_17`), falling back
+/// to an ephemeral `https://gubim-file.localhost/__kernel_bin/<id>` response on older runtimes.
+fn post_binary_on_ui(id: u64, meta: Value, bytes: Vec<u8>) {
+    let byte_len = bytes.len();
+    let posted_via_sb = with_shell(|s| {
+        let buf_id = s.next_buf_id;
+        s.next_buf_id += 1;
+        let sb_attempt: windows::core::Result<ICoreWebView2SharedBuffer> = (|| unsafe {
+            let env12: ICoreWebView2Environment12 = s.env.cast()?;
+            let wv17: ICoreWebView2_17 = s.webview.cast()?;
+            let sb = env12.CreateSharedBuffer((byte_len.max(1)) as u64)?;
+            if byte_len > 0 {
+                let mut ptr: *mut u8 = std::ptr::null_mut();
+                sb.Buffer(&mut ptr)?;
+                if ptr.is_null() {
+                    return Err(E_POINTER.into());
+                }
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, byte_len);
+            }
+            let payload = json!({
+                "id": id,
+                "ok": true,
+                "bufId": buf_id,
+                "byteLength": byte_len,
+                "meta": meta,
+            })
+            .to_string();
+            wv17.PostSharedBufferToScript(
+                &sb,
+                COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+                &HSTRING::from(payload),
+            )?;
+            Ok(sb)
+        })();
+        match sb_attempt {
+            Ok(sb) => {
+                s.shared_buffers.insert(buf_id, sb);
+                None
+            }
+            Err(_) => {
+                s.bin_fallback.insert(buf_id, bytes);
+                Some(logic::reply_ok(
+                    id,
+                    json!({
+                        "fallbackBinId": buf_id,
+                        "byteLength": byte_len,
+                        "meta": meta,
+                    }),
+                ))
+            }
+        }
+    });
+    if let Some(Some(fallback_json)) = posted_via_sb {
+        post_to_page(&fallback_json);
+    }
+}
+
 fn open_external(url: &str) {
     if !logic::is_external_web_url(url) {
         return;
@@ -525,7 +651,10 @@ fn add_handlers(webview: &ICoreWebView2) -> windows::core::Result<()> {
                 let uri = read_pwstr(|p| args.Uri(p)).unwrap_or_default();
                 let dev = with_shell(|s| s.dev_url.clone()).flatten();
                 if logic::is_app_url(&uri, dev.as_deref()) {
-                    with_shell(|s| s.pending.page_reloading());
+                    with_shell(|s| {
+                        s.pending.page_reloading();
+                        release_all_buffers(s);
+                    });
                 } else {
                     args.SetCancel(true)?;
                     open_external(&uri);
@@ -582,6 +711,36 @@ fn add_handlers(webview: &ICoreWebView2) -> windows::core::Result<()> {
 }
 
 fn handle_request(req: logic::HostRequest) {
+    if req.cmd.starts_with("kernel:") {
+        let Some((runtime, uploads)) = with_shell(|s| (Arc::clone(&s.kernel), Arc::clone(&s.uploads)))
+        else {
+            return;
+        };
+        let hooks = BridgeHooks {
+            resolve_token: Box::new(|tok| {
+                with_shell(|s| s.registry.resolve(tok).map(Path::to_path_buf)).flatten()
+            }),
+            release_shared_buffer: Box::new(|buf_id| {
+                with_shell(|s| {
+                    if let Some(sb) = s.shared_buffers.remove(&buf_id) {
+                        unsafe {
+                            let _ = sb.Close();
+                        }
+                    }
+                    s.bin_fallback.remove(&buf_id);
+                });
+            }),
+            post_json: Arc::new(|json: String| {
+                post_job(move || post_to_page(&json));
+            }),
+            post_binary: Arc::new(|id: u64, meta: Value, bytes: Vec<u8>| {
+                post_job(move || post_binary_on_ui(id, meta, bytes));
+            }),
+        };
+        let _ = kernel_bridge::handle_kernel_command(&req, &runtime, &uploads, hooks);
+        return;
+    }
+
     let id = req.id;
     match req.cmd.as_str() {
         "takePendingFiles" => {
@@ -596,7 +755,7 @@ fn handle_request(req: logic::HostRequest) {
             post_to_page(&logic::reply_ok(id, json!(tok)));
         }
         "pickIfcFiles" => post_job(move || {
-            let hwnd = MAIN_HWND.with(Cell::get);
+            let hwnd = main_hwnd();
             let picked = pick_ifc_files(hwnd);
             let tokens: Vec<FileToken> = with_shell(|s| {
                 picked.iter().filter_map(|p| s.registry.register(p)).collect()
@@ -604,6 +763,90 @@ fn handle_request(req: logic::HostRequest) {
             .unwrap_or_default();
             post_to_page(&logic::reply_ok(id, json!(tokens)));
         }),
+        "pickFile" => {
+            let title = req.args.get("title").and_then(Value::as_str).map(str::to_string);
+            let filter_name = req.args.get("filterName").and_then(Value::as_str).map(str::to_string);
+            let extensions: Vec<String> = req
+                .args
+                .get("extensions")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|e| e.trim().trim_start_matches('.').to_string())
+                        .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            post_job(move || {
+                let hwnd = main_hwnd();
+                let picked = pick_single_file(hwnd, title.as_deref(), filter_name.as_deref(), &extensions);
+                let reply = picked.and_then(|p| {
+                    let resolved = p.to_string_lossy().into_owned();
+                    let tok = with_shell(|s| s.registry.register(&p)).flatten()?;
+                    Some(json!({
+                        "token": tok.token,
+                        "name": tok.name,
+                        "size": tok.size,
+                        "sourceKind": "local",
+                        "resolvedPath": resolved,
+                    }))
+                });
+                post_to_page(&logic::reply_ok(id, json!(reply)));
+            });
+        }
+        "fetchExternalFile" => {
+            let source = req
+                .args
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let allowed_exts: Vec<String> = req
+                .args
+                .get("allowedExtensions")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+                        .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
+                        .collect()
+                })
+                .filter(|v: &Vec<String>| !v.is_empty())
+                .unwrap_or_else(|| vec!["xlsx".to_string()]);
+            if source.is_empty() {
+                post_to_page(&logic::reply_err(id, "Indica una ruta local o URL de documento."));
+                return;
+            }
+            std::thread::spawn(move || {
+                let outcome = resolve_external_file_worker(&source, &allowed_exts);
+                post_job(move || match outcome {
+                    Ok((path, kind, display_name)) => {
+                        let resolved = path.to_string_lossy().into_owned();
+                        let tok = with_shell(|s| s.registry.register(&path)).flatten();
+                        match tok {
+                            Some(t) => post_to_page(&logic::reply_ok(
+                                id,
+                                json!({
+                                    "token": t.token,
+                                    "name": display_name.unwrap_or(t.name),
+                                    "size": t.size,
+                                    "sourceKind": kind,
+                                    "resolvedPath": resolved,
+                                }),
+                            )),
+                            None => post_to_page(&logic::reply_err(
+                                id,
+                                "No se pudo registrar el archivo obtenido.",
+                            )),
+                        }
+                    }
+                    Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
+                });
+            });
+        }
         other => post_to_page(&logic::reply_err(id, &format!("Orden desconocida: {other}"))),
     }
 }
@@ -661,6 +904,40 @@ fn handle_resource(args: ICoreWebView2WebResourceRequestedEventArgs) {
         respond(&args, 204, "No Content", None, "");
         return;
     }
+    if logic::is_kernel_upload_url(&uri) {
+        if !method.eq_ignore_ascii_case("POST") {
+            respond(&args, 405, "Method Not Allowed", None, "");
+            return;
+        }
+        let body = unsafe { request.Content() }.ok().map(|s| read_stream(&s)).unwrap_or_default();
+        let upload_id = with_shell(|s| {
+            let id = format!("u-{}", s.next_upload_id);
+            s.next_upload_id += 1;
+            if let Ok(mut map) = s.uploads.lock() {
+                map.insert(id.clone(), body);
+            }
+            id
+        });
+        match upload_id {
+            Some(id) => respond(&args, 200, "OK", text_stream(&id), "Content-Type: text/plain; charset=utf-8"),
+            None => respond(&args, 500, "Internal Server Error", text_stream("Host unavailable"), "Content-Type: text/plain"),
+        }
+        return;
+    }
+    if let Some(buf_id) = logic::kernel_bin_id_from_url(&uri) {
+        let bytes = with_shell(|s| s.bin_fallback.remove(&buf_id)).flatten();
+        match bytes {
+            Some(data) => respond(
+                &args,
+                200,
+                "OK",
+                unsafe { SHCreateMemStream(Some(&data)) },
+                &format!("Content-Type: application/octet-stream\r\nContent-Length: {}", data.len()),
+            ),
+            None => respond(&args, 404, "Not Found", text_stream("Not found"), "Content-Type: text/plain"),
+        }
+        return;
+    }
     if let Some(query) = logic::save_query_from_url(&uri) {
         if !method.eq_ignore_ascii_case("POST") {
             respond(&args, 405, "Method Not Allowed", None, "");
@@ -670,8 +947,8 @@ fn handle_resource(args: ICoreWebView2WebResourceRequestedEventArgs) {
         let body = unsafe { request.Content() }.ok().map(|s| read_stream(&s)).unwrap_or_default();
         // The dialog is modal: answer from the message loop, holding the request open meanwhile.
         let Ok(deferral) = (unsafe { args.GetDeferral() }) else { return };
-        post_job(move || {
-            let hwnd = MAIN_HWND.with(Cell::get);
+        post_ui_job(move || {
+            let hwnd = main_hwnd();
             let (status, reason, text) = match save_file(hwnd, &save, &body) {
                 Ok(true) => (200, "OK", "1".to_string()),
                 Ok(false) => (200, "OK", "0".to_string()),
@@ -774,6 +1051,174 @@ fn pick_ifc_files(owner: HWND) -> Vec<PathBuf> {
             .filter_map(|item| shell_item_path(&item))
             .collect()
     }
+}
+
+fn pick_single_file(
+    owner: HWND,
+    title: Option<&str>,
+    filter_name: Option<&str>,
+    extensions: &[String],
+) -> Option<PathBuf> {
+    unsafe {
+        let dialog = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if !extensions.is_empty() {
+            let label = HSTRING::from(filter_name.unwrap_or("Archivos"));
+            let spec = HSTRING::from(
+                extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";"),
+            );
+            let filters = [COMDLG_FILTERSPEC { pszName: PCWSTR(label.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }];
+            let _ = dialog.SetFileTypes(&filters);
+        }
+        if let Some(t) = title {
+            let _ = dialog.SetTitle(&HSTRING::from(t));
+        }
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        shell_item_path(&item)
+    }
+}
+
+/// Resolves a local file path or an authenticated cloud Office URL (checking local Windows
+/// OneDrive SyncEngines mounts first, else fetching a read-only Excel workbook snapshot via
+/// Windows COM using the user's existing Microsoft 365 session).
+fn resolve_external_file_worker(
+    source: &str,
+    allowed_exts: &[String],
+) -> Result<(PathBuf, &'static str, Option<String>), String> {
+    let trimmed = source.trim().trim_matches('"');
+    let is_http = trimmed.starts_with("https://") || trimmed.starts_with("http://");
+
+    if !is_http {
+        let p = PathBuf::from(trimmed);
+        let ext_ok = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| allowed_exts.iter().any(|a| a.eq_ignore_ascii_case(e)));
+        if !ext_ok {
+            return Err(format!(
+                "Extensión de archivo no permitida (admitidas: {}).",
+                allowed_exts.join(", ")
+            ));
+        }
+        if !p.is_file() {
+            return Err(format!("No se encontró el archivo: {}", p.display()));
+        }
+        return Ok((p, "local", None));
+    }
+
+    let url_no_query = trimmed.split('?').next().unwrap_or(trimmed);
+    let url_name = url_no_query
+        .rsplit('/')
+        .next()
+        .map(logic::percent_decode)
+        .filter(|s| !s.is_empty());
+
+    let mut hash: u64 = 14695981039346656037;
+    for b in trimmed.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    let cache_dir = std::env::temp_dir().join("visor_gubim_ext_cache");
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let dest_path = cache_dir.join(format!("workbook_{hash:016x}.xlsx"));
+
+    let ps_script = r#"
+param([string]$SourceUrl, [string]$DestPath)
+$ErrorActionPreference = 'Stop'
+$cleanUrl = ($SourceUrl -split '\?')[0]
+$normUrl = [System.Uri]::UnescapeDataString($cleanUrl).ToLowerInvariant()
+
+# 1. Check local Windows OneDrive / SharePoint SyncEngines mounts
+$regRoot = 'HKCU:\Software\SyncEngines\Providers\OneDrive'
+if (Test-Path $regRoot) {
+    $bestNs = ''
+    $bestMount = ''
+    foreach ($sub in Get-ChildItem $regRoot -ErrorAction SilentlyContinue) {
+        $props = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue
+        if ($props.UrlNamespace -and $props.MountPoint) {
+            $ns = ([System.Uri]::UnescapeDataString($props.UrlNamespace).TrimEnd('/').ToLowerInvariant()) + '/'
+            if ($normUrl.StartsWith($ns) -and $ns.Length -gt $bestNs.Length) {
+                $bestNs = $ns
+                $bestMount = $props.MountPoint
+            }
+        }
+    }
+    if ($bestNs -ne '') {
+        $rel = [System.Uri]::UnescapeDataString($cleanUrl).Substring($bestNs.Length).TrimStart('/')
+        $localCandidate = Join-Path $bestMount ($rel -replace '/', '\')
+        if (Test-Path -LiteralPath $localCandidate -PathType Leaf) {
+            Write-Output ("ONEDRIVE|" + $localCandidate)
+            exit 0
+        }
+    }
+}
+
+# 2. Pull a read-only workbook snapshot via Windows Excel COM (uses active M365 session)
+if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
+$excel = $null
+$wb = $null
+try {
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false
+    $excel.DisplayAlerts = $false
+    $excel.AskToUpdateLinks = $false
+    $wb = $excel.Workbooks.Open($SourceUrl, 0, $true)
+    $wb.SaveCopyAs($DestPath)
+    Write-Output ("CLOUD|" + $DestPath)
+}
+finally {
+    if ($wb -ne $null) {
+        try { $wb.Close($false) } catch {}
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb)
+    }
+    if ($excel -ne $null) {
+        try { $excel.Quit() } catch {}
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
+    }
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+}
+"#;
+
+    let escaped_url = trimmed.replace('\'', "''");
+    let escaped_dest = dest_path.to_string_lossy().replace('\'', "''");
+    let command = format!("& {{ {ps_script} }} -SourceUrl '{escaped_url}' -DestPath '{escaped_dest}'");
+
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("No se pudo lanzar PowerShell para obtener el documento: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !err.is_empty() { err } else { out };
+        return Err(format!("No se pudo obtener el libro remoto: {detail}"));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let last_line = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+    if let Some(p) = last_line.strip_prefix("ONEDRIVE|") {
+        let local = PathBuf::from(p.trim());
+        if local.is_file() {
+            return Ok((local, "onedrive", url_name));
+        }
+    }
+    if let Some(p) = last_line.strip_prefix("CLOUD|") {
+        let snap = PathBuf::from(p.trim());
+        if snap.is_file() {
+            return Ok((snap, "cloud_office", url_name));
+        }
+    }
+    if dest_path.is_file() {
+        return Ok((dest_path, "cloud_office", url_name));
+    }
+    Err("No se recibió ninguna instantánea del documento remoto.".into())
 }
 
 /// Shows the save dialog and writes the file. `Ok(false)` when the user cancels.

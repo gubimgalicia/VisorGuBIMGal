@@ -186,6 +186,29 @@ pub fn reply_err(id: u64, message: &str) -> String {
     serde_json::json!({ "id": id, "ok": false, "error": message }).to_string()
 }
 
+pub fn reply_kernel_err(id: u64, code: &str, message: &str, offset: Option<usize>) -> String {
+    match offset {
+        Some(off) => serde_json::json!({
+            "id": id, "ok": false, "code": code, "error": message, "offset": off
+        })
+        .to_string(),
+        None => serde_json::json!({
+            "id": id, "ok": false, "code": code, "error": message
+        })
+        .to_string(),
+    }
+}
+
+pub fn kernel_progress_event(id: u64, phase: &str, percent: u32) -> String {
+    serde_json::json!({
+        "event": "kernel-progress",
+        "id": id,
+        "phase": phase,
+        "percent": percent
+    })
+    .to_string()
+}
+
 pub fn open_file_event(file: &FileToken) -> String {
     serde_json::json!({ "event": "open-file", "file": file }).to_string()
 }
@@ -292,6 +315,19 @@ pub fn file_token_from_url(url: &str) -> Option<String> {
 pub fn save_query_from_url(url: &str) -> Option<&str> {
     let rest = url.strip_prefix(&format!("https://{FILE_HOST}/__save"))?;
     Some(rest.strip_prefix('?').unwrap_or(rest))
+}
+
+/// True for `https://gubim-file.localhost/__kernel_upload` (binary payload upload to native kernel).
+pub fn is_kernel_upload_url(url: &str) -> bool {
+    let prefix = format!("https://{FILE_HOST}/__kernel_upload");
+    url == prefix || url.starts_with(&format!("{prefix}?"))
+}
+
+/// The numeric buffer id in `https://gubim-file.localhost/__kernel_bin/<id>` (SharedBuffer fallback).
+pub fn kernel_bin_id_from_url(url: &str) -> Option<u64> {
+    let rest = url.strip_prefix(&format!("https://{FILE_HOST}/__kernel_bin/"))?;
+    let id_str = rest.split(['?', '#']).next()?;
+    id_str.parse::<u64>().ok()
 }
 
 /// May the main frame go to this URL? Only the app itself (or the dev server in dev mode);
@@ -467,6 +503,11 @@ mod tests {
         assert_eq!(file_token_from_url("https://evil.localhost/f-3"), None);
         assert_eq!(save_query_from_url("https://gubim-file.localhost/__save?name=a"), Some("name=a"));
         assert_eq!(save_query_from_url("https://gubim-file.localhost/f-1"), None);
+        assert!(is_kernel_upload_url("https://gubim-file.localhost/__kernel_upload"));
+        assert!(is_kernel_upload_url("https://gubim-file.localhost/__kernel_upload?x=1"));
+        assert!(!is_kernel_upload_url("https://gubim-file.localhost/__kernel_upload_other"));
+        assert_eq!(kernel_bin_id_from_url("https://gubim-file.localhost/__kernel_bin/42"), Some(42));
+        assert_eq!(kernel_bin_id_from_url("https://gubim-file.localhost/__kernel_bin/abc"), None);
 
         assert!(is_app_url("https://app.gubim.localhost/index.html", None));
         assert!(is_app_url("https://app.gubim.localhost", None));

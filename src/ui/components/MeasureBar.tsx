@@ -2,18 +2,34 @@ import { createEffect, createSignal, For, onCleanup, Show, type Component } from
 import { Check, Download, Trash2, X } from './icons';
 import { getMeasureKinds, canClose, measurementText, type MeasureKind } from '../viewer/measure';
 import type { MeasureController, MeasureState } from '../viewer/MeasureController';
-import type { CsvGroupBy } from '../viewer/csvExport';
+import {
+  CSV_LABEL_FIELDS,
+  type CsvExportOptions,
+  type CsvGroupBy,
+  type CsvLabelField
+} from '../viewer/csvExport';
 import { t } from '../i18n';
 
 interface MeasureBarProps {
   controller: MeasureController;
-  onExportCsv?: (groupBy: CsvGroupBy) => void;
+  onExportCsv?: (options: CsvExportOptions) => void;
   isExportingCsv?: boolean;
+  /** Property, quantity and attribute names offered for the per-element label. */
+  availableProperties?: readonly string[];
 }
 
 export const MeasureBar: Component<MeasureBarProps> = (props) => {
   const [state, setState] = createSignal<MeasureState>(props.controller.getState());
   const [groupBy, setGroupBy] = createSignal<CsvGroupBy>('class');
+  const [labelField, setLabelField] = createSignal<CsvLabelField>('name');
+  const [labelProperty, setLabelProperty] = createSignal('');
+  const exportOptions = (): CsvExportOptions => ({
+    groupBy: groupBy(),
+    label: { field: labelField(), propertyName: labelProperty().trim() || undefined }
+  });
+  const exportDisabled = () =>
+    (props.isExportingCsv ?? false) ||
+    (groupBy() === 'element' && labelField() === 'property' && !labelProperty().trim());
 
   createEffect(() => {
     const controller = props.controller;
@@ -93,19 +109,50 @@ export const MeasureBar: Component<MeasureBarProps> = (props) => {
           >
             <option value="class">{t('measure.csvByClass')}</option>
             <option value="storey">{t('measure.csvByStorey')}</option>
+            <option value="element">{t('measure.csvByElement')}</option>
           </select>
           <button
             type="button"
             class="btn btn-secondary btn-sm csv-export-btn"
             style={{ 'white-space': 'nowrap' }}
-            disabled={props.isExportingCsv ?? false}
-            onClick={() => props.onExportCsv?.(groupBy())}
+            disabled={exportDisabled()}
+            onClick={() => props.onExportCsv?.(exportOptions())}
             title={t('measure.csvExportTitle')}
           >
             <Download size={12} />
             <span>{props.isExportingCsv ? t('measure.csvExporting') : t('measure.csvLabel')}</span>
           </button>
         </div>
+        <Show when={groupBy() === 'element'}>
+          <div class="display-bar-row">
+            <span class="display-bar-label">{t('measure.csvLabelFieldLabel')}</span>
+            <select
+              class="select csv-label-select"
+              value={labelField()}
+              onChange={(event) => setLabelField(event.currentTarget.value as CsvLabelField)}
+              title={t('measure.csvLabelTitle')}
+            >
+              <For each={CSV_LABEL_FIELDS}>
+                {(field) => <option value={field}>{t(`csv.labels.${field}`)}</option>}
+              </For>
+            </select>
+            <Show when={labelField() === 'property'}>
+              <input
+                type="text"
+                class="input csv-label-property"
+                list="csv-label-property-options"
+                value={labelProperty()}
+                onInput={(event) => setLabelProperty(event.currentTarget.value)}
+                placeholder={t('measure.csvPropertyPlaceholder')}
+                title={t('measure.csvPropertyTitle')}
+                style={{ flex: '1', 'min-width': '0' }}
+              />
+              <datalist id="csv-label-property-options">
+                <For each={props.availableProperties ?? []}>{(name) => <option value={name} />}</For>
+              </datalist>
+            </Show>
+          </div>
+        </Show>
       </Show>
 
       <Show when={hint()}>

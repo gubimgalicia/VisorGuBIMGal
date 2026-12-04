@@ -22,6 +22,28 @@ export function drawingRequest(options: DrawingOptions, localToMap?: readonly nu
     options.includeProjection && options.includeHiddenLines ? 1 : 0,
     ...(localToMap ?? [])
   ];
+  if (cut.kind === 'developed') {
+    const hasTransform = localToMap && localToMap.length === 16 ? 1 : 0;
+    const flatSamples: number[] = [];
+    for (const [s, x, y] of cut.samples) {
+      flatSamples.push(s, x, y);
+    }
+    return [
+      4,
+      cut.startPk,
+      cut.endPk,
+      cut.lateralOffset,
+      cut.look === 'left' ? -1 : 1,
+      wireDepth(cut.depth),
+      options.includeProjection ? 1 : 0,
+      flags,
+      options.includeProjection && options.includeHiddenLines ? 1 : 0,
+      hasTransform,
+      ...(hasTransform ? localToMap! : []),
+      cut.samples.length,
+      ...flatSamples
+    ];
+  }
   if (cut.kind === 'plane') {
     return [
       3,

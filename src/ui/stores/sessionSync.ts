@@ -5,6 +5,8 @@ import {
 } from '../../infrastructure/storage/sessionDb';
 import { bcfStore, type BcfStore } from './bcfStore';
 import { clashStore, type ClashStore } from './clashStore';
+import { schedule4dStore, type Schedule4dStore } from './schedule4dStore';
+import { selectionSetsStore, type SelectionSetsStore } from './selectionSetsStore';
 import { viewsStore, type ViewsStore } from './viewsStore';
 import { workspaceStore, type WorkspaceStore } from './workspaceStore';
 
@@ -13,13 +15,17 @@ export interface SessionStores {
   bcf: BcfStore;
   clash: ClashStore;
   workspace: WorkspaceStore;
+  selectionSets?: SelectionSetsStore;
+  schedule4d?: Schedule4dStore;
 }
 
 const DEFAULT_STORES: SessionStores = {
   views: viewsStore,
   bcf: bcfStore,
   clash: clashStore,
-  workspace: workspaceStore
+  workspace: workspaceStore,
+  selectionSets: selectionSetsStore,
+  schedule4d: schedule4dStore
 };
 
 let clearing = false;
@@ -68,9 +74,11 @@ export function startSessionSync(
   let hydrated = false;
   let hydrating = false;
 
-  const dirty = { views: false, bcf: false, clash: false, ui: false };
-  const pending = { views: false, bcf: false, clash: false, ui: false };
+  const dirty = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false };
+  const pending = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false };
   let lastUiPrefs = extractUiPrefs(stores.workspace);
+  let lastScheduleRef = stores.schedule4d?.getState().schedule ?? null;
+  let lastScheduleDate = stores.schedule4d?.getState().activeDate ?? '';
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancelTimer = () => {
@@ -82,6 +90,8 @@ export function startSessionSync(
     pending.bcf = false;
     pending.clash = false;
     pending.ui = false;
+    pending.selectionSets = false;
+    pending.schedule4d = false;
   };
   cancelHooks.add(cancelTimer);
 
@@ -107,6 +117,15 @@ export function startSessionSync(
       pending.ui = false;
       void persistence.saveUiPrefs(extractUiPrefs(stores.workspace));
     }
+    if (pending.selectionSets && stores.selectionSets) {
+      pending.selectionSets = false;
+      void persistence.saveSelectionSets({ sets: stores.selectionSets.getState().sets });
+    }
+    if (pending.schedule4d && stores.schedule4d) {
+      pending.schedule4d = false;
+      const st = stores.schedule4d.getState();
+      void persistence.saveSchedule4d({ schedule: st.schedule, activeDate: st.activeDate });
+    }
   };
 
   const schedule = (key: keyof typeof pending) => {
@@ -123,6 +142,14 @@ export function startSessionSync(
   const unsubViews = stores.views.subscribe(() => schedule('views'));
   const unsubBcf = stores.bcf.subscribe(() => schedule('bcf'));
   const unsubClash = stores.clash.subscribe(() => schedule('clash'));
+  const unsubSelectionSets = stores.selectionSets?.subscribe(() => schedule('selectionSets'));
+  const unsubSchedule4d = stores.schedule4d?.subscribe(() => {
+    const st = stores.schedule4d!.getState();
+    if (st.schedule === lastScheduleRef && st.activeDate === lastScheduleDate) return;
+    lastScheduleRef = st.schedule;
+    lastScheduleDate = st.activeDate;
+    schedule('schedule4d');
+  });
   const unsubWs = stores.workspace.subscribe(() => {
     const nextUi = extractUiPrefs(stores.workspace);
     if (sameUiPrefs(lastUiPrefs, nextUi)) return;
@@ -160,6 +187,14 @@ export function startSessionSync(
         stores.workspace.hydratePrefs(loaded.ui);
         lastUiPrefs = extractUiPrefs(stores.workspace);
       }
+      if (loaded.selectionSets && !dirty.selectionSets && stores.selectionSets) {
+        stores.selectionSets.hydrate(loaded.selectionSets.sets);
+      }
+      if (loaded.schedule4d && !dirty.schedule4d && stores.schedule4d) {
+        stores.schedule4d.hydrate(loaded.schedule4d.schedule, loaded.schedule4d.activeDate);
+        lastScheduleRef = stores.schedule4d.getState().schedule;
+        lastScheduleDate = stores.schedule4d.getState().activeDate;
+      }
     } finally {
       hydrating = false;
       hydrated = true;
@@ -169,6 +204,8 @@ export function startSessionSync(
     if (dirty.bcf) schedule('bcf');
     if (dirty.clash) schedule('clash');
     if (dirty.ui) schedule('ui');
+    if (dirty.selectionSets) schedule('selectionSets');
+    if (dirty.schedule4d) schedule('schedule4d');
   });
 
   return () => {
@@ -178,6 +215,8 @@ export function startSessionSync(
     unsubViews();
     unsubBcf();
     unsubClash();
+    unsubSelectionSets?.();
+    unsubSchedule4d?.();
     unsubWs();
     if (typeof window !== 'undefined') {
       window.removeEventListener('pagehide', onPageHide);
@@ -204,6 +243,8 @@ export async function clearSessionAndReset(
     stores.bcf.reset();
     stores.clash.reset();
     stores.workspace.resetLayoutPrefs();
+    stores.selectionSets?.clearAll();
+    stores.schedule4d?.clearAll();
   } finally {
     clearing = false;
   }

@@ -6,6 +6,7 @@
 
 mod clash_dxf;
 mod cut;
+mod developed;
 mod dimension;
 mod dxf;
 mod fixed;
@@ -23,6 +24,7 @@ pub use clash_dxf::{
     GridMergeResult, MasterGridWriter, build_clash_section_sheet, merge_drawings_grid, to_clash_dxf,
 };
 pub use cut::{Axis, Cut, Frame, Look};
+pub use developed::DevelopedAlignment;
 pub use dimension::OverallDimensions;
 pub use dxf::{DxfOptions, to_dxf, to_dxf_with};
 pub use geom::{Loop, Segment};

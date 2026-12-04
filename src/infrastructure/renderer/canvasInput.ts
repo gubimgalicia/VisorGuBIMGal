@@ -2,6 +2,13 @@ import type { NavigationMode } from '../../domain/kernel/RendererPort';
 import type { Vec3 } from '../../domain/measure/geometry';
 import type { Camera } from './Camera';
 
+/**
+ * Default 3D viewport picker cursor: crisp pointer arrow with a subtle Galicia-blue CAD selection
+ * box, hotspot at the arrow tip `(3, 2)`. Falls back to the OS default arrow.
+ */
+export const PICKER_CURSOR =
+  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 2L3 18.5L7.6 14.3L10.8 21L13.2 19.8L10 13.2L16.2 13.2Z' fill='%23f8fafc' stroke='%230f172a' stroke-width='1.5' stroke-linejoin='round'/%3E%3Crect x='14.5' y='14.5' width='7' height='7' rx='1' fill='none' stroke='%230099cc' stroke-width='1.5'/%3E%3Ccircle cx='18' cy='18' r='1.1' fill='%23f8fafc' stroke='%230f172a' stroke-width='0.6'/%3E%3C/svg%3E") 3 2, default`;
+
 /** Travel in CSS pixels, from where the pointer went down, under which a release still picks. */
 const CLICK_SLOP = 3;
 
@@ -12,7 +19,7 @@ export interface CanvasInputHandlers {
   onClick(cssX: number, cssY: number): void;
   /** A mouse moving with no button down, in CSS pixels; null once it leaves the canvas. */
   onHover?(at: { x: number; y: number } | null): void;
-  /** The mouse cursor while no button is down; 'grab' if not given. */
+  /** The mouse cursor while no button is down; `PICKER_CURSOR` if not given. */
   idleCursor?(): string;
   /** Returns the 3D world point under `(cssX, cssY)` to use as the orbit pivot on pointer down. */
   getOrbitPivot?(cssX: number, cssY: number): Vec3 | null | Promise<Vec3 | null>;
@@ -150,7 +157,7 @@ export function attachCanvasInput(
       } else {
         activeOrbit = null;
       }
-      if (e.pointerType === 'mouse') canvas.style.cursor = panning ? 'move' : 'grabbing';
+      if (e.pointerType === 'mouse' && panning) canvas.style.cursor = 'move';
     } else {
       settlePair(true);
       multi = true;
@@ -165,7 +172,7 @@ export function attachCanvasInput(
     }
   };
 
-  const idleCursor = () => handlers.idleCursor?.() ?? 'grab';
+  const idleCursor = () => handlers.idleCursor?.() ?? PICKER_CURSOR;
 
   const onPointerMove = (e: PointerEvent) => {
     const pointer = pointers.get(e.pointerId);
@@ -176,7 +183,10 @@ export function attachCanvasInput(
       }
       return;
     }
-    if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > CLICK_SLOP) moved = true;
+    if (!moved && Math.hypot(e.clientX - pressX, e.clientY - pressY) > CLICK_SLOP) {
+      moved = true;
+      if (e.pointerType === 'mouse' && !panning) canvas.style.cursor = 'grabbing';
+    }
 
     if (pointers.size >= 2) {
       pointer.x = e.clientX;

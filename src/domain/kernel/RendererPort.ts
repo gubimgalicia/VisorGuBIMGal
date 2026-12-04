@@ -50,6 +50,18 @@ export const MAX_SECTION_PLANES = 6;
 /** 'measure': a click reports a point instead of selecting, and the mouse is followed. */
 export type PointerMode = 'select' | 'measure';
 
+export interface OrthoCaptureOptions {
+  /** When provided, only this model is drawn; otherwise all visible models. */
+  modelId?: ModelId;
+  target: readonly [number, number, number];
+  halfWidthM: number;
+  halfHeightM: number;
+  /** Camera azimuth in radians (top-down view looking along -Z). */
+  azimuthRad: number;
+  width: number;
+  height: number;
+}
+
 /** Canvas positions are CSS pixels from the canvas's top left. */
 export interface RendererEventHandlers {
   onSelect?: (ref: ElementRef | null) => void;
@@ -145,6 +157,12 @@ export interface RendererPort {
   rayAt(x: number, y: number): Ray | null;
   /** Where an absolute point shows on the canvas; null behind the eye or before initialize. */
   project(point: Vec3): { x: number; y: number } | null;
+
+  /**
+   * Renders an offscreen transparent-background orthographic top-down PNG (`data:image/png;base64,...`)
+   * without disturbing the visible 3D viewport camera (G1 GIS zenithal overlay).
+   */
+  captureOrthoTopDown?(options: OrthoCaptureOptions): Promise<string | null>;
 
   /** Releases GPU resources and removes every listener it added. */
   destroy(): void;

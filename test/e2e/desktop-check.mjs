@@ -2,9 +2,9 @@
 // remote debugging port. Needs `npm run desktop:build` first (it reads the staged folder
 // desktop/target/release/bundle/stage) and builds the debug shell for the save check.
 //
-//   D1 an .ifc passed on the command line (path with spaces and ñ) opens, served from
-//      https://app.gubim.localhost with the desktop CSP, WebGPU active, the bytes read through
-//      https://gubim-file.localhost in ranges whose sizes add up to the file size.
+//   D1 an .ifc passed on the command line (path with spaces and ñ) opens in the native x86-64
+//      kernel (E8), served from https://app.gubim.localhost with the desktop CSP, WebGPU active,
+//      and zero bytes copied over https://gubim-file.localhost.
 //   D2 a second launch with another .ifc exits at once and the first window opens it: two models,
 //      one VisorGuBIMGal process.
 //   D3 a 300 MB file read through gubim-file.localhost in 16 MiB ranges, as the app reads it,
@@ -141,18 +141,21 @@ try {
     csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? null,
     badge: document.querySelector('.status-badge')?.textContent?.trim() ?? null,
     card: document.querySelector('.model-card')?.textContent ?? '',
+    kernelMode: window.__gubim_kernel_mode__ ?? null,
     file: performance.getEntriesByType('resource').filter((e) => e.name.startsWith('https://gubim-file.localhost/')).map((e) => ({ name: e.name, size: e.decodedBodySize }))
   }))()`);
+  const kInfo = await bridgeCall(cdp, 'kernel:info', {});
   check(
-    'D1 launch argument opens; app origin, desktop CSP, WebGPU, bytes via gubim-file.localhost',
+    'D1 launch argument opens via native x86-64 kernel (E8); app origin, desktop CSP, WebGPU, zero HTTP file copies',
     d1.origin === 'https://app.gubim.localhost' &&
       d1.csp === cspFile &&
       /WebGPU/.test(d1.badge ?? '') &&
       d1.card.includes('modelo planta ñ.ifc') &&
-      d1.file.length >= 1 &&
-      d1.file.every((f) => /\/f-1\?start=\d+&end=\d+$/.test(f.name)) &&
-      d1.file.reduce((n, f) => n + f.size, 0) === statSync(fileA).size,
-    { ...d1, card: d1.card.slice(0, 80), fileSize: statSync(fileA).size }
+      d1.kernelMode === 'native' &&
+      kInfo.ok === true &&
+      kInfo.result?.native === true &&
+      d1.file.length === 0,
+    { ...d1, card: d1.card.slice(0, 80), kernelInfo: kInfo.result }
   );
   await shot(cdp, 'D1-first-model');
 

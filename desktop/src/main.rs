@@ -16,6 +16,12 @@
 
 // Off Windows only the tests use it (CI runs them on Linux).
 #[cfg_attr(not(windows), allow(dead_code))]
+mod disk_cache;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod kernel_bridge;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod kernel_runtime;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod logic;
 
 #[cfg(windows)]

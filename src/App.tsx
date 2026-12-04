@@ -1,8 +1,10 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { Header } from './ui/components/Header';
 import { ModelsPanel } from './ui/components/ModelsPanel';
 import { SpatialTreePanel } from './ui/components/SpatialTreePanel';
 import { PropertiesPanel } from './ui/components/PropertiesPanel';
+import { QtoPanel } from './ui/components/QtoPanel';
+import { Schedule4dPanel } from './ui/components/Schedule4dPanel';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
 import { SearchPanel } from './ui/components/SearchPanel';
@@ -10,7 +12,18 @@ import { ComparePanel } from './ui/components/ComparePanel';
 import { ClashPanel } from './ui/components/ClashPanel';
 import { IdsPanel } from './ui/components/IdsPanel';
 import { BcfPanel } from './ui/components/BcfPanel';
+import { PluginPanelHost } from './ui/components/PluginPanelHost';
 import { BottomDock } from './ui/components/BottomDock';
+import { createScopedPluginStorage, pluginRegistry } from './ui/plugins/pluginRegistry';
+import { initPlugins } from './ui/plugins/pluginLoader';
+import { readZip } from './ui/viewer/zipArchive';
+import { parseXml } from './domain/xml/xmlTree';
+import {
+  excelSerialToIsoDate,
+  listWorkbookSheets,
+  readXlsxRowsByColumnLetters,
+  readXlsxTable
+} from './domain/spreadsheet/xlsxReader';
 import { newGuid, type BcfTopic, type BcfViewpoint } from './ui/viewer/bcf';
 import {
   buildClashBcfTopic,
@@ -28,6 +41,7 @@ import {
 import {
   buildColorScheme,
   collectAvailablePropertyNames,
+  hexToRgbaU32,
   type ColorByMode,
   type ColorSchemeResult,
   type ColorableElement
@@ -37,10 +51,16 @@ import type { ModelFileSource } from './ui/viewer/modelRetry';
 import {
   buildMedicionesCsv,
   extractSpatialElements,
+  resolveElementLabel,
   resolveElementQuantities,
-  type CsvGroupBy,
+  type CsvExportOptions,
   type ElementQuantityRow
 } from './ui/viewer/csvExport';
+import {
+  computeMeshQuantities,
+  extractDeclaredQuantities,
+  type SelectedQuantities
+} from './ui/viewer/elementQuantities';
 import { applySavedView, captureSavedView, type SavedView } from './ui/viewer/savedViews';
 import { MeasureOverlay } from './ui/components/MeasureOverlay';
 import { AlignmentOverlay } from './ui/components/AlignmentOverlay';
@@ -66,15 +86,19 @@ import {
   alignmentStore,
   displayStore,
   modelsStore,
+  schedule4dStore,
   sectionStore,
+  selectionSetsStore,
   selectionStore,
   useStore,
   useStoreSelector,
   viewsStore,
   workspaceStore,
+  type ColorOverrideKind,
   type LeftTabId,
   type RightTabId
 } from './ui/stores';
+import { build4dVisualSnapshot } from './domain/schedule4d/schedule';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { startSessionSync } from './ui/stores/sessionSync';
 import type {
@@ -91,20 +115,23 @@ import {
   Layers,
   FolderTree,
   Sliders,
+  FileSpreadsheet,
+  Activity,
   Scissors,
   Search,
   GitCompareArrows,
   AlertTriangle,
   ShieldCheck,
   MessageSquareWarning,
+  Box,
   PanelLeftClose,
   PanelLeftOpen
 } from './ui/components/icons';
-import { formatLength, formatNumber, t } from './ui/i18n';
+import { formatLength, formatNumber, getIntlLocale, t } from './ui/i18n';
 import shellStyles from './ui/styles/WorkspaceShell.module.css';
 
 const LEFT_TABS: readonly LeftTabId[] = ['models', 'tree', 'search', 'compare', 'clash'];
-const RIGHT_TABS: readonly RightTabId[] = ['props', 'dxf', 'ids', 'bcf'];
+const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf'];
 
 export default function App() {
   const modelsState = useStore(modelsStore);
@@ -114,6 +141,8 @@ export default function App() {
   const viewsState = useStore(viewsStore);
   const workspaceState = useStore(workspaceStore);
   const alignmentState = useStore(alignmentStore);
+  const schedule4dState = useStore(schedule4dStore);
+  const pluginState = useStore(pluginRegistry);
 
   const [isExportingCsv, setIsExportingCsv] = createSignal(false);
   const [isExportingGlb, setIsExportingGlb] = createSignal(false);
@@ -131,6 +160,59 @@ export default function App() {
   const spatialTrees = () => modelsState().spatialTrees;
   const selectedRef = () => selectionState().selectedRef;
   const selectedElement = () => selectionState().selectedElement;
+  const displaySelectedElement = createMemo(() => {
+    void pluginState().propertiesVersion;
+    void pluginState().plugins;
+    return pluginRegistry.augmentElement(selectedElement());
+  });
+  // Volume and area of the selected element, measured on its exact f64 mesh when it is selected.
+  const [selectedQuantities, setSelectedQuantities] = createSignal<SelectedQuantities | null>(null);
+  let quantitiesRequest = 0;
+  createEffect(() => {
+    const element = selectedElement();
+    const request = ++quantitiesRequest;
+    if (!element) {
+      setSelectedQuantities(null);
+      return;
+    }
+    const declared = extractDeclaredQuantities(element);
+    setSelectedQuantities({ status: 'loading', declared });
+    kernel
+      .elementMesh(element.modelId, element.expressId)
+      .then((mesh) => {
+        if (request !== quantitiesRequest) return;
+        const measured = computeMeshQuantities(mesh);
+        setSelectedQuantities({
+          status: 'ready',
+          declared: extractDeclaredQuantities(element, measured.closed ? measured : undefined),
+          mesh: measured
+        });
+      })
+      .catch((err: unknown) => {
+        if (request !== quantitiesRequest) return;
+        setSelectedQuantities({
+          status: 'error',
+          declared,
+          message: err instanceof Error ? err.message : String(err)
+        });
+      });
+  });
+  // Names offered for the per-element CSV label: those colour by property found, and the selection's.
+  const csvLabelProperties = createMemo(() => {
+    const names = new Set(displayState().availableColorProps);
+    const element = selectedElement();
+    for (const pset of element?.propertySets ?? []) {
+      for (const prop of pset.properties) if (prop.name.trim()) names.add(prop.name.trim());
+    }
+    for (const key of Object.keys(element?.attributes ?? {})) names.add(key);
+    return Array.from(names).sort((a, b) => a.localeCompare(b, getIntlLocale()));
+  });
+  const pluginTabId = (id: string): RightTabId => `plugin:${id}`;
+  const panelPlugins = createMemo(() => pluginState().plugins.filter((p) => Boolean(p.panel)));
+  const allRightTabs = createMemo<RightTabId[]>(() => [
+    ...RIGHT_TABS,
+    ...panelPlugins().map((p) => pluginTabId(p.id))
+  ]);
   const displayRule = useStoreSelector(displayStore, (s) => s.displayRule);
   const compareColorScheme = useStoreSelector(displayStore, (s) => s.compareColorScheme);
   const colorByMode = useStoreSelector(displayStore, (s) => s.colorByMode);
@@ -141,14 +223,57 @@ export default function App() {
   const pickedHeight = useStoreSelector(sectionStore, (s) => s.pickedHeight);
   const activeBackend = useStoreSelector(workspaceStore, (s) => s.activeBackend);
 
-  // Every model follows the display rule, including one loaded after the rule was set
+  const visual4dSnapshot = createMemo(() => {
+    const s4d = schedule4dState();
+    if (!s4d.enabled || !s4d.schedule) return null;
+    const readyIds = models()
+      .filter((m) => m.status === 'ready')
+      .map((m) => m.id);
+    if (readyIds.length === 0) return null;
+    return build4dVisualSnapshot(s4d.schedule, s4d.activeDate, s4d.stepMatches, readyIds, {
+      ghostPending: s4d.ghostPending,
+      colorCompletedOriginal: s4d.colorCompletedOriginal,
+      unscheduledMode: s4d.unscheduledMode,
+      labels: {
+        active: t('schedule4d.stateActive'),
+        demolishing: t('schedule4d.stateDemolishing'),
+        completed: t('schedule4d.stateCompleted'),
+        pending: t('schedule4d.statePending')
+      }
+    });
+  });
+
+  // Every model follows the display rule, or active 4D schedule visual states when 4D mode is enabled.
   createEffect(() => {
     const curModels = models();
     const trees = spatialTrees();
     const rule = displayRule();
+    const snap4d = visual4dSnapshot();
+    if (snap4d) {
+      for (const model of curModels) {
+        const disp = snap4d.displayByModel.get(model.id);
+        if (disp) {
+          renderer.setElementDisplay(model.id, disp.others, disp.entries);
+        }
+      }
+      return;
+    }
     for (const model of curModels) {
       const { others, entries } = modelDisplay(rule, model.id, trees[model.id]);
       renderer.setElementDisplay(model.id, others, entries);
+    }
+  });
+
+  // Sync 4D status color overlay with displayStore (cleanly restores previous color mode when turned off).
+  createEffect(() => {
+    const snap4d = visual4dSnapshot();
+    if (snap4d) {
+      displayStore.applyColorOverride(
+        { colorsByModel: snap4d.colorsByModel, legend: snap4d.legend },
+        'schedule-4d'
+      );
+    } else if (displayStore.getState().colorOverrideMode === 'schedule-4d') {
+      displayStore.clearColorOverride();
     }
   });
 
@@ -466,9 +591,12 @@ export default function App() {
     displayStore.changeColorByMode(nextMode);
   };
 
-  const handleApplyCompareColors = (scheme: ColorSchemeResult, kind: 'compare' | 'clash' = 'compare') => {
+  const handleApplyCompareColors = (
+    scheme: ColorSchemeResult,
+    kind: Exclude<ColorOverrideKind, null> = 'compare'
+  ) => {
     displayStore.applyColorOverride(scheme, kind);
-    // Open the Color dock popover automatically so the user sees the comparison/clash legend.
+    // Open the Color dock popover automatically so the user sees the active legend.
     workspaceStore.setState({ activeDockTool: 'color' });
   };
 
@@ -506,10 +634,13 @@ export default function App() {
         }
       }
 
-      const buffer = await fileInput.arrayBuffer();
-      const summary = await kernel.openModel(modelId, buffer, (phase, pct) => {
+      const onOpenProgress = (phase: string, pct: number) => {
         workspaceStore.setStatusText(t('app.statusPhaseProgress', { phase, pct }));
-      });
+      };
+      const summary =
+        kernel.openModelFromPath && fileInput.nativeToken
+          ? await kernel.openModelFromPath(modelId, fileInput.nativeToken, onOpenProgress)
+          : await kernel.openModel(modelId, await fileInput.arrayBuffer(), onOpenProgress);
       opened = true;
 
       workspaceStore.setStatusText(
@@ -570,6 +701,8 @@ export default function App() {
       };
 
       modelsStore.upsertModel(newModel);
+      selectionSetsStore.clearCachedMatches();
+      schedule4dStore.clearMatches();
       workspaceStore.setStatusText(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
       return { model: newModel, tree };
     } catch (err) {
@@ -684,6 +817,53 @@ export default function App() {
     })();
   });
 
+  // Initialize external / local plugin registry with viewer context
+  onMount(() => {
+    pluginRegistry.setContextFactory((pluginId) => ({
+      pluginId,
+      getModels: () => modelsStore.getState().models,
+      getSpatialTrees: () => modelsStore.getState().spatialTrees,
+      subscribeModels: (listener) =>
+        modelsStore.subscribe(() => {
+          const s = modelsStore.getState();
+          listener(s.models, s.spatialTrees);
+        }),
+      getSelectedElement: () => selectionStore.getState().selectedElement,
+      subscribeSelection: (listener) =>
+        selectionStore.subscribe(() => {
+          listener(selectionStore.getState().selectedElement);
+        }),
+      getElementDetails: (ref) => kernel.getElementDetails(ref),
+      selectElement: (ref, zoom) => handleSelectElement(ref, zoom),
+      applyColorScheme: (scheme) => handleApplyCompareColors(scheme, 'plugin'),
+      clearColorScheme: () => handleClearCompareColors(),
+      isolate: (target) => handleIsolate(target),
+      hide: (target) => handleHide(target),
+      setStatusMessage: (text) => workspaceStore.setStatusText(text),
+      notifyPropertiesChanged: () => pluginRegistry.notifyPropertiesChanged(),
+      canFetchExternalFile: () => typeof filePort.fetchExternalFile === 'function',
+      pickFile: (options) =>
+        filePort.pickFile ? filePort.pickFile(options) : Promise.resolve(null),
+      fetchExternalFile: (source, options) =>
+        filePort.fetchExternalFile
+          ? filePort.fetchExternalFile(source, options)
+          : Promise.resolve(null),
+      saveFile: (options) => filePort.saveFile(options),
+      storage: createScopedPluginStorage(pluginId),
+      utils: {
+        readZip,
+        parseXml,
+        listWorkbookSheets,
+        readXlsxRowsByColumnLetters,
+        readXlsxTable,
+        excelSerialToIsoDate,
+        hexToRgbaU32,
+        extractSpatialElements
+      }
+    }));
+    initPlugins(pluginRegistry);
+  });
+
   // Subscribe to OS external file opens via FilePort
   createEffect(() => {
     if (!activeBackend()) return;
@@ -740,6 +920,8 @@ export default function App() {
     }
     displayStore.forgetModel(id);
     viewsStore.forgetModel(id);
+    selectionSetsStore.clearCachedMatches();
+    schedule4dStore.clearMatches();
     measure.forgetModel(id);
   };
 
@@ -779,7 +961,8 @@ export default function App() {
     viewsStore.deleteView(id);
   };
 
-  const handleExportCsv = async (groupBy: CsvGroupBy) => {
+  const handleExportCsv = async (options: CsvExportOptions) => {
+    const { groupBy, label } = options;
     const curModels = models();
     const trees = spatialTrees();
     const visibleModels = curModels.filter((m) => m.visible);
@@ -800,11 +983,21 @@ export default function App() {
           kernel.elementMesh(entry.modelId, entry.expressId)
         ]);
         const q = resolveElementQuantities(details, mesh);
-        rows.push({ ...entry, ...q });
+        rows.push({
+          ...entry,
+          ...q,
+          globalId: details?.globalId,
+          label: groupBy === 'element' ? resolveElementLabel(entry, details, label) : undefined
+        });
       }
 
-      const csv = buildMedicionesCsv(rows, groupBy);
-      const filename = groupBy === 'class' ? t('app.csvFilenameClass') : t('app.csvFilenameStorey');
+      const csv = buildMedicionesCsv(rows, groupBy, label);
+      const filename =
+        groupBy === 'class'
+          ? t('app.csvFilenameClass')
+          : groupBy === 'storey'
+            ? t('app.csvFilenameStorey')
+            : t('app.csvFilenameElement');
       if (typeof window !== 'undefined') {
         (window as unknown as Record<string, unknown>).__gubim_last_csv__ = {
           filename,
@@ -1323,16 +1516,17 @@ export default function App() {
   };
 
   const handleRightTabsKeyDown = (event: KeyboardEvent) => {
-    const idx = RIGHT_TABS.indexOf(workspaceState().rightTab);
+    const tabs = allRightTabs();
+    const idx = tabs.indexOf(workspaceState().rightTab);
     if (idx < 0) return;
     let nextIdx = -1;
-    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % RIGHT_TABS.length;
-    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + RIGHT_TABS.length) % RIGHT_TABS.length;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
     else if (event.key === 'Home') nextIdx = 0;
-    else if (event.key === 'End') nextIdx = RIGHT_TABS.length - 1;
+    else if (event.key === 'End') nextIdx = tabs.length - 1;
     if (nextIdx >= 0) {
       event.preventDefault();
-      const nextTab = RIGHT_TABS[nextIdx];
+      const nextTab = tabs[nextIdx];
       workspaceStore.setRightTab(nextTab);
       const btn = document.querySelector<HTMLButtonElement>(`[data-testid="tab-${nextTab}"]`);
       btn?.focus();
@@ -1357,6 +1551,8 @@ export default function App() {
         modelCount={models().length}
         rightDrawerOpen={workspaceState().rightDrawerOpen}
         onToggleRightDrawer={() => workspaceStore.toggleRightDrawer()}
+        locale={workspaceState().locale}
+        onChangeLocale={(loc) => workspaceStore.setLocale(loc)}
       />
 
       <div class={`workspace ${shellStyles.workspace}`} data-testid="workspace">
@@ -1491,6 +1687,9 @@ export default function App() {
                 onSelectElement={(ref) => void handleSelectElement(ref)}
                 onIsolate={handleIsolate}
                 onHide={handleHide}
+                onApplyColorScheme={(scheme) => handleApplyCompareColors(scheme, 'selection-set')}
+                onClearColorScheme={handleClearCompareColors}
+                colorOverrideActive={displayState().colorOverrideMode === 'selection-set'}
               />
             </div>
             <div style={{ display: workspaceState().leftTab === 'compare' ? 'block' : 'none' }}>
@@ -1592,8 +1791,9 @@ export default function App() {
               isPickingFace={isPickingFace()}
               onTogglePickFace={handleTogglePickFace}
               measure={measure}
-              onExportCsv={(groupBy) => void handleExportCsv(groupBy)}
+              onExportCsv={(options) => void handleExportCsv(options)}
               isExportingCsv={isExportingCsv()}
+              csvLabelProperties={csvLabelProperties()}
               colorByMode={displayState().colorByMode}
               colorByPropName={displayState().colorByPropName}
               availableColorProps={displayState().availableColorProps}
@@ -1615,6 +1815,8 @@ export default function App() {
               models={models()}
               alignments={alignmentState().entries}
               activeAlignmentId={alignmentState().activeId}
+              kernel={kernel}
+              renderer={renderer}
               onClose={() => workspaceStore.setGisExpanded(false)}
             />
           </Show>
@@ -1654,6 +1856,28 @@ export default function App() {
             <button
               type="button"
               role="tab"
+              aria-selected={workspaceState().rightTab === 'qto'}
+              class={`tab-btn tab-qto ${workspaceState().rightTab === 'qto' ? 'active' : ''}`}
+              data-testid="tab-qto"
+              onClick={() => workspaceStore.setRightTab('qto')}
+            >
+              <FileSpreadsheet size={13} />
+              <span>{t('app.tabs.qto')}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceState().rightTab === 'schedule4d'}
+              class={`tab-btn tab-s4d ${workspaceState().rightTab === 'schedule4d' ? 'active' : ''}`}
+              data-testid="tab-schedule4d"
+              onClick={() => workspaceStore.setRightTab('schedule4d')}
+            >
+              <Activity size={13} />
+              <span>{t('app.tabs.schedule4d')}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={workspaceState().rightTab === 'dxf'}
               class={`tab-btn ${workspaceState().rightTab === 'dxf' ? 'active' : ''}`}
               data-testid="tab-dxf"
@@ -1684,12 +1908,55 @@ export default function App() {
               <MessageSquareWarning size={13} />
               <span>{t('app.tabs.bcf')}</span>
             </button>
+            <For each={panelPlugins()}>
+              {(plugin) => {
+                const tabId = pluginTabId(plugin.id);
+                return (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workspaceState().rightTab === tabId}
+                    class={`tab-btn ${workspaceState().rightTab === tabId ? 'active' : ''}`}
+                    data-testid={`tab-${tabId}`}
+                    onClick={() => workspaceStore.setRightTab(tabId)}
+                    title={plugin.description ?? plugin.name}
+                  >
+                    <Box size={13} />
+                    <span>{plugin.panel!.tabLabel}</span>
+                  </button>
+                );
+              }}
+            </For>
           </div>
 
           <div class="panel-body">
             <Show when={workspaceState().rightTab === 'props'}>
-              <PropertiesPanel element={selectedElement()} />
+              <PropertiesPanel element={displaySelectedElement()} quantities={selectedQuantities()} />
             </Show>
+            <div style={{ display: workspaceState().rightTab === 'qto' ? 'block' : 'none' }}>
+              <QtoPanel
+                models={models()}
+                spatialTrees={spatialTrees()}
+                kernel={kernel}
+                filePort={filePort}
+                selectedRef={selectedRef()}
+                onSelectAndFrame={(ref) => void handleSelectAndFrame(ref)}
+                onIsolate={handleIsolate}
+                onHide={handleHide}
+                onApplyColorScheme={(scheme) => handleApplyCompareColors(scheme, 'qto-qa')}
+                onClearColorScheme={handleClearCompareColors}
+                colorOverrideActive={displayState().colorOverrideMode === 'qto-qa'}
+              />
+            </div>
+            <div style={{ display: workspaceState().rightTab === 'schedule4d' ? 'block' : 'none' }}>
+              <Schedule4dPanel
+                models={models()}
+                spatialTrees={spatialTrees()}
+                kernel={kernel}
+                filePort={filePort}
+                onIsolate={handleIsolate}
+              />
+            </div>
             <Show when={workspaceState().rightTab === 'dxf'}>
               <SectionDxfPanel
                 models={models()}
@@ -1723,6 +1990,19 @@ export default function App() {
                 pendingTopic={pendingBcfTopic()}
               />
             </div>
+            <For each={panelPlugins()}>
+              {(plugin) => {
+                const tabId = pluginTabId(plugin.id);
+                const ctx = pluginRegistry.getContext(plugin.id);
+                return (
+                  <Show when={ctx}>
+                    <div style={{ display: workspaceState().rightTab === tabId ? 'block' : 'none' }}>
+                      <PluginPanelHost plugin={plugin} context={ctx!} />
+                    </div>
+                  </Show>
+                );
+              }}
+            </For>
           </div>
         </aside>
       </div>

@@ -2,7 +2,22 @@
 export interface OpenedFileSource {
   readonly name: string;
   readonly size: number;
+  /** Desktop-only registered file token for direct native kernel opening (E8). */
+  readonly nativeToken?: string;
   arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+/** Filter options for picking a generic local file (spreadsheets, JSON, CSV, etc.). */
+export interface PickFileOptions {
+  title?: string;
+  filterName?: string;
+  extensions?: readonly string[];
+}
+
+/** An external file resolved from local disk, synced OneDrive folder, or cloud Office session. */
+export interface ExternalFileSource extends OpenedFileSource {
+  readonly sourceKind: 'local' | 'onedrive' | 'cloud_office';
+  readonly resolvedPath?: string;
 }
 
 /** Parameters for saving a generated artifact (DXF, SVG, PDF, CSV, GLB, BCF). */
@@ -38,4 +53,14 @@ export interface FilePort {
   onExternalOpen(listener: (source: OpenedFileSource) => void): () => void;
   /** Drains any files passed when the application launched (e.g. `.ifc` double-click). */
   consumeInitialFiles(): Promise<OpenedFileSource[]>;
+  /** Picks a local file with custom filter via native OS dialog (desktop only; null on web). */
+  pickFile?(options?: PickFileOptions): Promise<ExternalFileSource | null>;
+  /**
+   * Resolves a local path or authenticated cloud document URL (e.g. OneDrive / Microsoft 365
+   * SharePoint workbook) into a readable file handle (desktop only; null on web).
+   */
+  fetchExternalFile?(
+    source: string,
+    options?: { allowedExtensions?: readonly string[] }
+  ): Promise<ExternalFileSource | null>;
 }

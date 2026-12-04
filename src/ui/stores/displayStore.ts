@@ -13,7 +13,14 @@ import type {
   ColorSchemeResult
 } from '../viewer/colorByProperty';
 
-export type ColorOverrideKind = 'compare' | 'clash' | null;
+export type ColorOverrideKind =
+  | 'compare'
+  | 'clash'
+  | 'plugin'
+  | 'selection-set'
+  | 'qto-qa'
+  | 'schedule-4d'
+  | null;
 
 export interface DisplayState {
   displayRule: DisplayRule;
@@ -147,7 +154,10 @@ export function createDisplayStore() {
       });
     },
 
-    applyColorOverride(scheme: ColorSchemeResult, kind: 'compare' | 'clash' = 'compare'): void {
+    applyColorOverride(
+      scheme: ColorSchemeResult,
+      kind: Exclude<ColorOverrideKind, null> = 'compare'
+    ): void {
       const current = store.getState();
       if (prevColorState === null) {
         prevColorState = {

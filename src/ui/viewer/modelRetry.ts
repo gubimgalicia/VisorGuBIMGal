@@ -5,6 +5,7 @@ import { t } from '../i18n';
 export interface ModelFileSource {
   name: string;
   size: number;
+  nativeToken?: string;
   arrayBuffer: () => Promise<ArrayBuffer>;
 }
 

@@ -46,6 +46,7 @@ import {
   transformSlabQueryToSource
 } from './drawingRequest';
 import type { SheetDiagnostic, StreamStep, WorkerRequest, WorkerResponse } from './protocol';
+import { t } from '../../ui/i18n';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -96,7 +97,7 @@ class ModelWorker {
       }
     };
     this.worker.onerror = (event) => {
-      const error = new KernelError('internal', event.message || 'El kernel se ha detenido.');
+      const error = new KernelError('internal', event.message || t('infra.kernelStopped'));
       this.rejectAll(error);
       if (!this.closed) {
         this.onFatalError?.(error);
@@ -112,7 +113,7 @@ class ModelWorker {
   call<T>(request: WorkerRequest, transfer: Transferable[] = []): Promise<T> {
     // A terminated Worker never answers: anyone still walking a stream or a relay must hear so.
     if (this.closed) {
-      return Promise.reject(new KernelError('model-not-open', 'El modelo se ha cerrado.'));
+      return Promise.reject(new KernelError('model-not-open', t('infra.modelClosed')));
     }
     const id = this.nextRequest++;
     return new Promise<T>((resolve, reject) => {
@@ -133,7 +134,7 @@ class ModelWorker {
   terminate(): void {
     this.closed = true;
     this.worker.terminate();
-    this.rejectAll(new KernelError('model-not-open', 'El modelo se ha cerrado.'));
+    this.rejectAll(new KernelError('model-not-open', t('infra.modelClosed')));
   }
 }
 
@@ -148,7 +149,7 @@ function withMapPosition(reference: CoordinateReference): CoordinateReference {
 const lostModel = (modelId: ModelId): KernelDiagnostic => ({
   severity: 'warning',
   code: 'drawing-model-lost',
-  message: 'El modelo no está disponible y se omite del plano.',
+  message: t('infra.modelOmittedFromDrawing'),
   modelId
 });
 
@@ -185,7 +186,7 @@ export class WasmKernelAdapter implements KernelPort {
   /** Terminates a model's Worker as if it crashed, for E2E verification of Worker crash recovery. */
   crashModelForTest(
     modelId: ModelId,
-    message = 'El kernel se ha detenido: fallo inesperado en Worker.'
+    message = t('infra.kernelStoppedWorker')
   ): void {
     const worker = this.workers.get(modelId);
     if (!worker) return;
@@ -194,7 +195,7 @@ export class WasmKernelAdapter implements KernelPort {
 
   private workerOf(modelId: ModelId): ModelWorker {
     const worker = this.workers.get(modelId);
-    if (!worker) throw new KernelError('model-not-open', `El modelo ${modelId} no está abierto.`);
+    if (!worker) throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
     return worker;
   }
 
@@ -204,18 +205,18 @@ export class WasmKernelAdapter implements KernelPort {
     onProgress?: ProgressHandler
   ): Promise<ModelSummary> {
     if (this.workers.has(modelId)) {
-      throw new KernelError('internal', `El modelo ${modelId} ya está abierto.`);
+      throw new KernelError('internal', t('infra.modelAlreadyOpen', { modelId }));
     }
     const worker: ModelWorker = new ModelWorker((error) => {
       this.handleWorkerCrash(modelId, worker, error);
     });
     this.workers.set(modelId, worker);
-    onProgress?.('Analizando IFC', 0);
+    onProgress?.(t('infra.phaseParsingIfc'), 0);
     try {
       const opened = await worker.call<ModelSummary>({ op: 'open', modelId, bytes }, [bytes]);
       const coordinateReference = withMapPosition(opened.coordinateReference);
       this.references.set(modelId, coordinateReference);
-      onProgress?.('Analizando IFC', 100);
+      onProgress?.(t('infra.phaseParsingIfc'), 100);
       return { ...opened, coordinateReference };
     } catch (error) {
       await this.closeModel(modelId);
@@ -361,7 +362,7 @@ export class WasmKernelAdapter implements KernelPort {
     }));
     const { included, crsId, diagnostics } = frameModels(options.frame, models);
     if (frameExcludesAll(models, included)) {
-      const reason = diagnostics[0]?.message ?? 'Ningún modelo encaja en el marco del plano.';
+      const reason = diagnostics[0]?.message ?? t('infra.noModelFitsFrame');
       throw new KernelError('drawing-frame-empty', reason);
     }
 
@@ -370,7 +371,7 @@ export class WasmKernelAdapter implements KernelPort {
       await sheet.call({ op: 'sheet-new', request: drawingRequest(options) });
       const kept = new Map<number, ModelId>();
       for (const [done, { index, modelId, localToMap }] of included.entries()) {
-        onProgress?.('Cortando modelos', Math.round((done / included.length) * 90));
+        onProgress?.(t('infra.phaseSlicingModels'), Math.round((done / included.length) * 90));
         const worker = this.workers.get(modelId);
         const request = drawingRequest(options, localToMap);
         const found = worker ? await this.relay(worker, sheet, index, request) : null;
@@ -390,16 +391,16 @@ export class WasmKernelAdapter implements KernelPort {
         }
       }
       if (kept.size === 0) {
-        throw new KernelError('model-not-open', 'Ningún modelo disponible para el plano.');
+        throw new KernelError('model-not-open', t('infra.noModelAvailableForDrawing'));
       }
 
-      onProgress?.('Generando plano', 95);
+      onProgress?.(t('infra.phaseGeneratingDrawing'), 95);
       const report = await sheet.call<SheetDiagnostic[]>({ op: 'sheet-generate' });
       for (const { modelIndex, ...diagnostic } of report) {
         const modelId = modelIndex === undefined ? undefined : kept.get(modelIndex);
         diagnostics.push(modelId ? { ...diagnostic, modelId } : diagnostic);
       }
-      onProgress?.('Generando plano', 100);
+      onProgress?.(t('infra.phaseGeneratingDrawing'), 100);
 
       const drawingId = `drawing-${this.nextDrawing++}`;
       this.sheets.set(drawingId, sheet);
@@ -412,7 +413,7 @@ export class WasmKernelAdapter implements KernelPort {
 
   async exportDrawing(drawingId: DrawingId, config: DrawingExportConfig): Promise<ExportedDrawing> {
     const sheet = this.sheets.get(drawingId);
-    if (!sheet) throw new KernelError('drawing-not-found', 'El plano ya no existe.');
+    if (!sheet) throw new KernelError('drawing-not-found', t('infra.drawingNotFound'));
     const svg = config.format === 'svg';
     const bytes = await sheet.call<Uint8Array>({
       op: 'sheet-export',
@@ -452,9 +453,9 @@ export class WasmKernelAdapter implements KernelPort {
 
   async addDrawingToGrid(gridId: DrawingGridId, drawingId: DrawingId, cell: DrawingGridCell): Promise<void> {
     const grid = this.grids.get(gridId);
-    if (!grid) throw new KernelError('internal', 'El DXF combinado ya no existe.');
+    if (!grid) throw new KernelError('internal', t('infra.gridNotFound'));
     const sheet = this.sheets.get(drawingId);
-    if (!sheet) throw new KernelError('drawing-not-found', 'El plano ya no existe.');
+    if (!sheet) throw new KernelError('drawing-not-found', t('infra.drawingNotFound'));
     const bytes = await sheet.call<Uint8Array>({ op: 'sheet-grid-cell' });
     await grid.call(
       { op: 'grid-add', cell: bytes, pkM: cell.pkM, pkLabel: cell.pkLabel, title: cell.title },
@@ -469,7 +470,7 @@ export class WasmKernelAdapter implements KernelPort {
     signal?: AbortSignal
   ): Promise<void> {
     const grid = this.grids.get(gridId);
-    if (!grid) throw new KernelError('internal', 'El DXF combinado ya no existe.');
+    if (!grid) throw new KernelError('internal', t('infra.gridNotFound'));
     await grid.call({
       op: 'grid-begin',
       columns: options.columns ?? 0,
@@ -478,7 +479,7 @@ export class WasmKernelAdapter implements KernelPort {
       includeHatch: options.includeHatching
     });
     for (;;) {
-      if (signal?.aborted) throw new DOMException('Exportación cancelada.', 'AbortError');
+      if (signal?.aborted) throw new DOMException(t('infra.exportCancelled'), 'AbortError');
       const chunk = await grid.call<Uint8Array | undefined>({
         op: 'grid-next',
         targetBytes: MASTER_DXF_CHUNK_BYTES
@@ -523,7 +524,7 @@ export class WasmKernelAdapter implements KernelPort {
           diagnostics.push({
             severity: 'warning',
             code: 'clash-model-not-open',
-            message: 'El modelo no está disponible y se omite del análisis de interferencias.',
+            message: t('infra.modelOmittedFromClash'),
             modelId
           });
         }
@@ -556,7 +557,7 @@ export class WasmKernelAdapter implements KernelPort {
     }
 
     // Phase 1: compact f64 AABBs per open model (52 B/element).
-    onProgress?.('Calculando cajas envolventes', 5);
+    onProgress?.(t('infra.phaseComputingBounds'), 5);
     const boundsByModel = new Map<ModelId, Map<number, [number, number, number, number, number, number]>>();
     for (const [idx, modelId] of modelIds.entries()) {
       const worker = this.workers.get(modelId);
@@ -585,7 +586,7 @@ export class WasmKernelAdapter implements KernelPort {
         ]);
       }
       boundsByModel.set(modelId, map);
-      onProgress?.('Calculando cajas envolventes', 5 + Math.round(((idx + 1) / modelIds.length) * 20));
+      onProgress?.(t('infra.phaseComputingBounds'), 5 + Math.round(((idx + 1) / modelIds.length) * 20));
     }
 
     interface BroadRef {
@@ -648,7 +649,7 @@ export class WasmKernelAdapter implements KernelPort {
     const MAX_CACHE_BYTES = 16 * 1024 * 1024;
     try {
       await clashWorker.call({ op: 'clash-new', maxCacheBytes: MAX_CACHE_BYTES });
-      onProgress?.('Fase ancha (BVH)', 30);
+      onProgress?.(t('infra.phaseBroadPhase'), 30);
       const rawPairs = await clashWorker.call<Uint32Array>(
         { op: 'clash-broad', aFlat: sideA.flat, bFlat: sideB.flat, clearanceM },
         [sideA.flat.buffer, sideB.flat.buffer]
@@ -832,7 +833,7 @@ export class WasmKernelAdapter implements KernelPort {
         const pct = 30 + Math.round((donePairs / broadPhasePairs) * 69);
         if (pct > lastPct) {
           lastPct = pct;
-          onProgress?.('Comprobando interferencias', pct);
+          onProgress?.(t('infra.phaseCheckingClashes'), pct);
         }
       }
 
@@ -851,7 +852,7 @@ export class WasmKernelAdapter implements KernelPort {
         );
       });
 
-      onProgress?.('Comprobando interferencias', 100);
+      onProgress?.(t('infra.phaseCheckingClashes'), 100);
       const elapsedMs = Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
       );
@@ -884,7 +885,7 @@ export class WasmKernelAdapter implements KernelPort {
 
     try {
       if (signal?.aborted) {
-        throw new DOMException('Exportación cancelada.', 'AbortError');
+        throw new DOMException(t('infra.exportCancelled'), 'AbortError');
       }
 
       await slicerWorker.call({
@@ -900,11 +901,11 @@ export class WasmKernelAdapter implements KernelPort {
 
       for (let i = 0; i < total; i++) {
         if (signal?.aborted) {
-          throw new DOMException('Exportación cancelada.', 'AbortError');
+          throw new DOMException(t('infra.exportCancelled'), 'AbortError');
         }
         const sec = request.sections[i];
         const targetRef = this.references.get(sec.modelId);
-        onProgress?.(`Cortando sección ${i + 1}/${total} (PK ${sec.pkLabel})`, Math.round((i / total) * 90));
+        onProgress?.(t('infra.phaseSlicingSection', { index: i + 1, total, pk: sec.pkLabel }), Math.round((i / total) * 90));
 
         for (let mIdx = 0; mIdx < activeModelIds.length; mIdx++) {
           const modelId = activeModelIds[mIdx];
@@ -1037,9 +1038,9 @@ export class WasmKernelAdapter implements KernelPort {
       let masterDxfBytes: Uint8Array | undefined;
       if (request.includeMasterGrid !== false && outputs.length > 0) {
         if (signal?.aborted) {
-          throw new DOMException('Exportación cancelada.', 'AbortError');
+          throw new DOMException(t('infra.exportCancelled'), 'AbortError');
         }
-        onProgress?.('Generando DXF maestro combinado', 94);
+        onProgress?.(t('infra.phaseGeneratingMasterDxf'), 94);
         // Streamed out in pieces: the master grid of a long bridge outgrows any single wasm32
         // buffer, and is better never held whole on this side either.
         await slicerWorker.call({
@@ -1050,7 +1051,7 @@ export class WasmKernelAdapter implements KernelPort {
         const collected: Uint8Array[] = [];
         for (;;) {
           if (signal?.aborted) {
-            throw new DOMException('Exportación cancelada.', 'AbortError');
+            throw new DOMException(t('infra.exportCancelled'), 'AbortError');
           }
           const chunk = await slicerWorker.call<Uint8Array | undefined>({
             op: 'clash-batch-merge-next',
@@ -1068,7 +1069,7 @@ export class WasmKernelAdapter implements KernelPort {
         }
       }
 
-      onProgress?.('Planos DXF listos', 100);
+      onProgress?.(t('infra.phaseDxfReady'), 100);
       return { sections: outputs, masterDxfBytes };
     } finally {
       signal?.removeEventListener('abort', onAbort);
@@ -1089,7 +1090,7 @@ export class WasmKernelAdapter implements KernelPort {
     // model the section names goes first, and an edit applied there is excluded elsewhere.
     const open = [...this.workers.keys()];
     if (open.length === 0) {
-      throw new KernelError('model-not-open', `El modelo ${modelId} no está abierto.`);
+      throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
     }
     const metaModelId = extractMetaModelIdFromDxf(dxfBytes);
     const first =
@@ -1140,7 +1141,7 @@ export class WasmKernelAdapter implements KernelPort {
         patchedModels.push({ modelId: target, patchedIfcBytes: res.patchedIfcBytes, applied: appliedHere });
       }
     }
-    if (!head) throw new KernelError('model-not-open', `El modelo ${modelId} no está abierto.`);
+    if (!head) throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
 
     const edits = [...best.entries()].sort((x, y) => x[0] - y[0]).map(([, v]) => v.edit);
     const applied = edits.filter((e) => e.status === 'applied').length;

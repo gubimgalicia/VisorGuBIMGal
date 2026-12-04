@@ -16,6 +16,7 @@ use ifc_schema::{EntityDef, Schema, SchemaId, schema};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use step_parser::{Entity, StepIndex, Value};
 
 /// Bounds placement chains and nested mapped items, which a hostile file could make cyclic.
@@ -93,7 +94,7 @@ pub struct InstanceOf {
     /// The leaf representation item the shape comes from: the same key `instance_uses` counts.
     pub key: u32,
     /// The shape in its own coordinates, shared by every copy.
-    pub shape: Rc<Mesh>,
+    pub shape: Arc<Mesh>,
     /// From the shape's coordinates to model coordinates.
     pub transform: DMat4,
 }
@@ -127,23 +128,59 @@ struct Profile {
     holes: Vec<Vec<DVec2>>,
 }
 
-pub struct ModelEvaluator<'a> {
-    file: &'a StepIndex<'a>,
-    schema: &'static Schema,
+/// Read-only lookup tables built once per model and shared across forked parallel evaluators.
+struct SharedTables {
     /// Schema definition of each type in `file.type_names()`, by position.
     defs: Vec<Option<EntityDef>>,
     /// Types read without building an entity.
     plain: PlainTypes,
-    units: ProjectUnits,
-    placements: HashMap<u32, DMat4>,
-    curves: HashMap<u32, Rc<Stationed>>,
-    /// Each repeated shape's mesh, and whether it is closed and winds outward, once asked.
-    instances: HashMap<u32, (Rc<Mesh>, Option<bool>)>,
-    instance_triangles: usize,
     openings: HashMap<u32, Vec<u32>>,
     item_colors: HashMap<u32, u32>,
     /// The placement of the grid each grid axis belongs to.
     grid_axes: HashMap<u32, u32>,
+}
+
+/// Immutable, thread-safe template for spawning per-thread [`ModelEvaluator`]s that share the
+/// pre-indexed model tables (`Arc<SharedTables>`) without re-scanning the STEP file (E8 Phase 2).
+#[derive(Clone)]
+pub struct EvalTemplate<'a> {
+    file: &'a StepIndex<'a>,
+    schema: &'static Schema,
+    shared: Arc<SharedTables>,
+    units: ProjectUnits,
+}
+
+impl<'a> EvalTemplate<'a> {
+    /// Builds a fresh thread-local evaluator sharing this template's immutable tables.
+    pub fn build(&self) -> ModelEvaluator<'a> {
+        ModelEvaluator {
+            file: self.file,
+            schema: self.schema,
+            shared: Arc::clone(&self.shared),
+            units: self.units,
+            placements: HashMap::new(),
+            curves: HashMap::new(),
+            instances: HashMap::new(),
+            instance_triangles: 0,
+            diagnostics: Vec::new(),
+            current: None,
+            degraded: false,
+            items_used: 0,
+            booleans_used: 0,
+        }
+    }
+}
+
+pub struct ModelEvaluator<'a> {
+    file: &'a StepIndex<'a>,
+    schema: &'static Schema,
+    shared: Arc<SharedTables>,
+    units: ProjectUnits,
+    placements: HashMap<u32, DMat4>,
+    curves: HashMap<u32, Rc<Stationed>>,
+    /// Each repeated shape's mesh, and whether it is closed and winds outward, once asked.
+    instances: HashMap<u32, (Arc<Mesh>, Option<bool>)>,
+    instance_triangles: usize,
     diagnostics: Vec<Diagnostic>,
     current: Option<u32>,
     degraded: bool,
@@ -735,19 +772,22 @@ impl<'a> ModelEvaluator<'a> {
     pub fn new(file: &'a StepIndex<'a>) -> Result<Self, UnsupportedSchema> {
         let id = SchemaId::from_identifiers(file.schema_identifiers()).ok_or(UnsupportedSchema)?;
         let tables = schema(id);
+        let shared = Arc::new(SharedTables {
+            defs: file.type_names().map(|name| tables.entity(name)).collect(),
+            plain: PlainTypes::new(file),
+            openings: HashMap::new(),
+            item_colors: HashMap::new(),
+            grid_axes: HashMap::new(),
+        });
         let mut evaluator = Self {
             file,
             schema: tables,
-            defs: file.type_names().map(|name| tables.entity(name)).collect(),
-            plain: PlainTypes::new(file),
+            shared,
             units: project_units(file, tables),
             placements: HashMap::new(),
             curves: HashMap::new(),
             instances: HashMap::new(),
             instance_triangles: 0,
-            openings: HashMap::new(),
-            item_colors: HashMap::new(),
-            grid_axes: HashMap::new(),
             diagnostics: Vec::new(),
             current: None,
             degraded: false,
@@ -760,8 +800,35 @@ impl<'a> ModelEvaluator<'a> {
         Ok(evaluator)
     }
 
+    /// Returns a `Send + Sync` template for spawning thread-local evaluators on worker threads.
+    pub fn template(&self) -> EvalTemplate<'a> {
+        EvalTemplate {
+            file: self.file,
+            schema: self.schema,
+            shared: Arc::clone(&self.shared),
+            units: self.units,
+        }
+    }
+
+    /// Creates a lightweight evaluator sharing the read-only index tables (`Arc<SharedTables>`)
+    /// with fresh per-thread caches, for parallel multi-core element evaluation (E8 Phase 2).
+    pub fn fork(&self) -> Self {
+        self.template().build()
+    }
+
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// Drains diagnostics recorded since the last call (used to merge parallel worker diagnostics
+    /// in exact original element order).
+    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        std::mem::take(&mut self.diagnostics)
+    }
+
+    /// Appends diagnostics collected by forked worker evaluators.
+    pub fn push_diagnostics(&mut self, diags: Vec<Diagnostic>) {
+        self.diagnostics.extend(diags);
     }
 
     pub fn units(&self) -> ProjectUnits {
@@ -779,25 +846,28 @@ impl<'a> ModelEvaluator<'a> {
 
     fn lookup(&self, id: u32) -> Option<(Entity, EntityDef)> {
         let found = self.file.get(id)?;
-        let def = (*self.defs.get(found.type_index as usize)?)?;
+        let def = (*self.shared.defs.get(found.type_index as usize)?)?;
         let entity = self.file.decode_ref(found).ok()?;
         Some((entity, def))
     }
 
     fn index_openings(&mut self) {
         let ids: Vec<u32> = self.file.ids_by_type("IFCRELVOIDSELEMENT").collect();
+        let mut openings: HashMap<u32, Vec<u32>> = HashMap::new();
         for id in ids {
             let Some((entity, def)) = self.lookup(id) else { continue };
             let host = attribute(&entity, &def, "RelatingBuildingElement").and_then(reference);
             let opening = attribute(&entity, &def, "RelatedOpeningElement").and_then(reference);
             if let (Some(host), Some(opening)) = (host, opening) {
-                self.openings.entry(host).or_default().push(opening);
+                openings.entry(host).or_default().push(opening);
             }
         }
+        Arc::get_mut(&mut self.shared).expect("unique during init").openings = openings;
     }
 
     fn index_colors(&mut self) {
         let ids: Vec<u32> = self.file.ids_by_type("IFCSTYLEDITEM").collect();
+        let mut item_colors: HashMap<u32, u32> = HashMap::new();
         for id in ids {
             let Some((entity, def)) = self.lookup(id) else { continue };
             let Some(item) = attribute(&entity, &def, "Item").and_then(reference) else {
@@ -808,14 +878,16 @@ impl<'a> ModelEvaluator<'a> {
                 .filter_map(reference)
                 .find_map(|style| self.style_color(style, 0, &mut HashSet::new()));
             if let Some(color) = color {
-                self.item_colors.insert(item, color);
+                item_colors.insert(item, color);
             }
         }
+        Arc::get_mut(&mut self.shared).expect("unique during init").item_colors = item_colors;
     }
 
     /// Grid placements before IFC 4.3 have no parent of their own: their grid places them.
     fn index_grids(&mut self) {
         let ids: Vec<u32> = self.file.ids_by_type("IFCGRID").collect();
+        let mut grid_axes: HashMap<u32, u32> = HashMap::new();
         for id in ids {
             let Some((entity, def)) = self.lookup(id) else { continue };
             let Some(placement) = attribute(&entity, &def, "ObjectPlacement").and_then(reference) else {
@@ -823,10 +895,11 @@ impl<'a> ModelEvaluator<'a> {
             };
             for axes in ["UAxes", "VAxes", "WAxes"] {
                 for axis in list(attribute(&entity, &def, axes)).iter().filter_map(reference) {
-                    self.grid_axes.insert(axis, placement);
+                    grid_axes.insert(axis, placement);
                 }
             }
         }
+        Arc::get_mut(&mut self.shared).expect("unique during init").grid_axes = grid_axes;
     }
 
     fn style_color(&self, id: u32, depth: usize, visited: &mut HashSet<u32>) -> Option<u32> {
@@ -886,7 +959,7 @@ impl<'a> ModelEvaluator<'a> {
         let (entity, def) = self.lookup(id)?;
         let mut meshes = self.product_meshes(&entity, &def);
 
-        if let Some(openings) = self.openings.get(&id).cloned() {
+        if let Some(openings) = self.shared.openings.get(&id).cloned() {
             let cuts: Vec<Mesh> = openings
                 .iter()
                 .flat_map(|opening| {
@@ -1029,7 +1102,7 @@ impl<'a> ModelEvaluator<'a> {
         entity: &Entity,
         def: &EntityDef,
         depth: usize,
-    ) -> Option<(Mesh, Option<bool>, Option<Rc<Mesh>>)> {
+    ) -> Option<(Mesh, Option<bool>, Option<Arc<Mesh>>)> {
         if depth == 0 {
             return Some((self.solid(id, entity, def, depth)?, None, None));
         }
@@ -1038,15 +1111,15 @@ impl<'a> ModelEvaluator<'a> {
         // when rounding merges corners a hair apart, so each placed copy is checked.
         if let Some((mesh, closed)) = self.instances.get_mut(&id) {
             let closed = *closed.get_or_insert_with(|| mesh.is_closed_outward());
-            return Some(((**mesh).clone(), closed.then_some(true), Some(Rc::clone(mesh))));
+            return Some(((**mesh).clone(), closed.then_some(true), Some(Arc::clone(mesh))));
         }
         let reported = self.diagnostics.len();
         let mesh = self.solid(id, entity, def, depth)?;
         let kept = self.instance_triangles + mesh.triangles.len();
         if self.diagnostics.len() == reported && kept <= MAX_INSTANCE_TRIANGLES {
             self.instance_triangles = kept;
-            let shared = Rc::new(mesh.clone());
-            self.instances.insert(id, (Rc::clone(&shared), None));
+            let shared = Arc::new(mesh.clone());
+            self.instances.insert(id, (Arc::clone(&shared), None));
             return Some((mesh, None, Some(shared)));
         }
         Some((mesh, None, None))
@@ -1069,7 +1142,7 @@ impl<'a> ModelEvaluator<'a> {
         let mut uses: HashMap<u32, u32> = HashMap::new();
         let mut memo: HashMap<u32, Rc<Vec<(u32, u32)>>> = HashMap::new();
         for id in self.element_ids() {
-            if self.openings.contains_key(&id) {
+            if self.shared.openings.contains_key(&id) {
                 continue;
             }
             let Some((entity, def)) = self.lookup(id) else { continue };
@@ -1161,7 +1234,7 @@ impl<'a> ModelEvaluator<'a> {
     fn item_color(&self, id: u32) -> Option<u32> {
         let mut current = id;
         for _ in 0..MAX_DEPTH {
-            if let Some(color) = self.item_colors.get(&current) {
+            if let Some(color) = self.shared.item_colors.get(&current) {
                 return Some(*color);
             }
             let (entity, def) = self.lookup(current)?;
@@ -1713,7 +1786,7 @@ impl<'a> ModelEvaluator<'a> {
         let found = self.file.get(id)?;
         // Most points are plain numbers, read without building an entity. Anything else, or
         // another type, takes the full path, which gives the same answer for those.
-        if Some(found.type_index) == self.plain.point
+        if Some(found.type_index) == self.shared.plain.point
             && let Some(([x, y, z], count)) = self.file.decode_coordinates(found)
         {
             let z = if count == 3 { z } else { 0.0 };
@@ -1813,7 +1886,7 @@ impl<'a> ModelEvaluator<'a> {
         let location = attribute(entity, def, "PlacementLocation").and_then(reference)?;
         let (crossing, crossing_def) = self.lookup(location)?;
         let first = list(attribute(&crossing, &crossing_def, "IntersectingAxes")).first().and_then(reference)?;
-        self.grid_axes.get(&first).copied()
+        self.shared.grid_axes.get(&first).copied()
     }
 
     /// An `IfcGridPlacement` in its grid's coordinates. Its x runs toward the explicit direction,
@@ -2802,7 +2875,7 @@ impl<'a> ModelEvaluator<'a> {
         // Most faces of a faceted solid are plain `IfcFace`s, read without building entities,
         // and have no surface. Anything else takes the full path, which agrees for those.
         let mut bounds = Vec::new();
-        let full = if Some(found.type_index) == self.plain.face
+        let full = if Some(found.type_index) == self.shared.plain.face
             && self.file.decode_references(found, &mut bounds)
         {
             None
@@ -2871,8 +2944,8 @@ impl<'a> ModelEvaluator<'a> {
     /// outer bound.
     fn face_bound(&self, id: u32) -> Option<(u32, bool, bool)> {
         let found = self.file.get(id)?;
-        let is_outer = Some(found.type_index) == self.plain.outer_bound;
-        if (is_outer || Some(found.type_index) == self.plain.bound)
+        let is_outer = Some(found.type_index) == self.shared.plain.outer_bound;
+        if (is_outer || Some(found.type_index) == self.shared.plain.bound)
             && let Some((poly, forward)) = self.file.decode_reference_and_boolean(found)
         {
             return Some((poly, forward, is_outer));
@@ -2887,7 +2960,7 @@ impl<'a> ModelEvaluator<'a> {
     fn face_ring(&mut self, face: u32, poly: u32, builder: &mut FaceBuilder) -> Option<Vec<DVec3>> {
         let found = self.file.get(poly)?;
         let mut corners = Vec::new();
-        let expected = if Some(found.type_index) == self.plain.poly_loop
+        let expected = if Some(found.type_index) == self.shared.plain.poly_loop
             && self.file.decode_references(found, &mut corners)
         {
             corners.len()

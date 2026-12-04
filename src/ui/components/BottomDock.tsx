@@ -9,9 +9,10 @@ import {
   X
 } from './icons';
 import type { ElementRef, ModelBounds } from '../../domain/models/ModelRecord';
+import type { ColorOverrideKind } from '../stores/displayStore';
 import type { DockToolId } from '../stores/workspaceStore';
 import type { ColorByMode, ColorLegendItem } from '../viewer/colorByProperty';
-import type { CsvGroupBy } from '../viewer/csvExport';
+import type { CsvExportOptions } from '../viewer/csvExport';
 import type { ClassCount, DisplayRule, DisplayTarget } from '../viewer/displayRule';
 import type { MeasureController } from '../viewer/MeasureController';
 import type { SavedView } from '../viewer/savedViews';
@@ -53,15 +54,16 @@ export interface BottomDockProps {
 
   // MeasureBar
   measure: MeasureController;
-  onExportCsv: (groupBy: CsvGroupBy) => void;
+  onExportCsv: (options: CsvExportOptions) => void;
   isExportingCsv: boolean;
+  csvLabelProperties: readonly string[];
 
   // ColorByBar
   colorByMode: ColorByMode;
   colorByPropName: string;
   availableColorProps: readonly string[];
   colorLegend: readonly ColorLegendItem[];
-  colorOverrideMode: 'compare' | 'clash' | null;
+  colorOverrideMode: ColorOverrideKind | null;
   onChangeColorByMode: (mode: ColorByMode) => void;
   onChangeColorPropName: (name: string) => void;
 
@@ -153,6 +155,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
                 controller={props.measure}
                 onExportCsv={props.onExportCsv}
                 isExportingCsv={props.isExportingCsv}
+                availableProperties={props.csvLabelProperties}
               />
             </Show>
             <Show when={props.activeTool === 'color'}>

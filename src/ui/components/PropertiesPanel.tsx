@@ -1,11 +1,121 @@
 import { For, Show, type Component } from 'solid-js';
-import { Info, Tag, Hash, FileSpreadsheet } from './icons';
+import { Info, Tag, Hash, FileSpreadsheet, Box } from './icons';
 import type { AttributeValue, SelectedElementDetails } from '../../domain/models/ModelRecord';
-import { t } from '../i18n';
+import type { SelectedQuantities } from '../viewer/elementQuantities';
+import { formatFixed, t } from '../i18n';
 
 interface PropertiesPanelProps {
   element: SelectedElementDetails | null;
+  /** Measured on the selected element's mesh; null when nothing is selected. */
+  quantities?: SelectedQuantities | null;
 }
+
+/** Enough decimals that a small part (a bar, a bolt) does not read as zero. */
+function formatQuantity(value: number, unit: string): string {
+  const decimals = value >= 1 ? 3 : value >= 0.001 ? 4 : 7;
+  return `${formatFixed(value, decimals, { decimalStyle: 'locale' })} ${unit}`;
+}
+
+function formatPercent(value: number): string {
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${formatFixed(value, 1, { decimalStyle: 'locale' })} %`;
+}
+
+const QuantitiesCard: Component<{ quantities: SelectedQuantities }> = (props) => {
+  const declared = () => props.quantities.declared.volume;
+  const mesh = () => (props.quantities.status === 'ready' ? props.quantities.mesh : null);
+  const difference = () => {
+    const m = mesh();
+    const d = declared();
+    if (!m || !m.closed || !d || d.value <= 0) return null;
+    return ((m.volume - d.value) / d.value) * 100;
+  };
+  return (
+    <div class="pset-card quantities-card">
+      <div class="pset-header">
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+          <Box size={13} />
+          <span>{t('properties.quantitiesHeading')}</span>
+        </div>
+        <Show when={mesh()}>
+          {(m) => (
+            <Show
+              when={m().triangles > 0}
+              fallback={<span class="quantities-badge">{t('properties.noGeometry')}</span>}
+            >
+              <span
+                class={`quantities-badge ${m().closed ? 'is-closed' : 'is-open'}`}
+                title={m().closed ? t('properties.closedMeshTitle') : t('properties.openMeshTitle')}
+              >
+                {m().closed ? t('properties.closedMesh') : t('properties.openMesh')}
+              </span>
+            </Show>
+          )}
+        </Show>
+      </div>
+      <table class="pset-table">
+        <tbody>
+          <Show when={props.quantities.status === 'loading'}>
+            <tr>
+              <td>{t('properties.meshVolume')}</td>
+              <td>{t('properties.quantitiesCalculating')}</td>
+            </tr>
+          </Show>
+          <Show when={props.quantities.status === 'error' ? props.quantities.message : null}>
+            {(message) => (
+              <tr>
+                <td>{t('properties.meshVolume')}</td>
+                <td>{t('properties.quantitiesError', { message: message() })}</td>
+              </tr>
+            )}
+          </Show>
+          <Show when={mesh()?.triangles ? mesh() : null}>
+            {(m) => (
+              <>
+                <tr class="quantities-volume">
+                  <td>{t('properties.meshVolume')}</td>
+                  <td
+                    class={m().closed ? undefined : 'quantities-unreliable'}
+                    title={m().closed ? undefined : t('properties.openMeshTitle')}
+                  >
+                    {formatQuantity(m().volume, 'm³')}
+                  </td>
+                </tr>
+                <tr>
+                  <td>{t('properties.meshArea')}</td>
+                  <td>{formatQuantity(m().area, 'm²')}</td>
+                </tr>
+              </>
+            )}
+          </Show>
+          <Show when={declared()}>
+            {(d) => (
+              <tr>
+                <td title={t('properties.declaredVolumeTitle', { name: d().name, set: d().setName })}>
+                  {t('properties.declaredVolume')}
+                </td>
+                <td>{formatQuantity(d().value, 'm³')}</td>
+              </tr>
+            )}
+          </Show>
+          <Show when={difference() !== null ? { diff: difference()! } : null} keyed>
+            {({ diff }) => (
+              <tr>
+                <td>{t('properties.volumeDifference')}</td>
+                <td
+                  class={Math.abs(diff) > 5 ? 'quantities-unreliable' : undefined}
+                  title={Math.abs(diff) > 5 ? t('properties.volumeDifferenceTitle') : undefined}
+                >
+                  {formatPercent(diff)}
+                </td>
+              </tr>
+            )}
+          </Show>
+        </tbody>
+      </table>
+    </div>
+  );
+};
 
 function formatAttributeValue(val: AttributeValue): string {
   if (val === null) return '-';
@@ -73,6 +183,8 @@ export const PropertiesPanel: Component<PropertiesPanelProps> = (props) => {
               </span>
             </div>
           </div>
+
+          <Show when={props.quantities}>{(q) => <QuantitiesCard quantities={q()} />}</Show>
 
           {/* Property Sets */}
           <div style={{ 'margin-bottom': '8px' }}>

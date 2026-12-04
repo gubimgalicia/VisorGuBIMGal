@@ -723,3 +723,370 @@ export function generateLongitudinalProfileSheet(
     stationCount: gridStations.length
   };
 }
+
+export interface DevelopedElevationOptions {
+  startStation?: number;
+  endStation?: number;
+  stepMeters?: number;
+  /** Signed lateral offset from axis in metres (+ right, - left). */
+  lateralOffset?: number;
+  /** Side of the cut surface to project behind the cut ('right' or 'left'). */
+  lookSide?: 'right' | 'left';
+  /** Projection depth behind the cut surface in metres (0 = cut only, undefined = unlimited). */
+  depth?: number;
+  includeHiddenLines?: boolean;
+  includeHatching?: boolean;
+  /** Model vertical offset `localToMap[14]` if `<ProfAlign>` elevations are in map Z while the cut is in local Z. */
+  verticalShiftZ?: number;
+  onProgress?: (phase: string, pct: number) => void;
+}
+
+export interface DevelopedElevationSheet extends AlignmentVectorSheet {
+  diagnosticsCount: number;
+  hasGeometry: boolean;
+}
+
+/**
+ * Samples the bound horizontal alignment into `[stationPk, x, y]` points in local model space
+ * over `[startPk, endPk]` (with a small buffer so elements straddling the ends project cleanly).
+ */
+export function sampleDevelopedAlignmentSamples(
+  bound: BoundAlignment,
+  startPk: number,
+  endPk: number
+): [number, number, number][] {
+  const alignment = bound.alignment;
+  const lo = Math.max(alignment.staStart, Math.min(startPk, endPk));
+  const hi = Math.min(alignment.staEnd, Math.max(startPk, endPk));
+  // Extend slightly past [lo, hi] when the alignment continues so straddling elements develop cleanly.
+  const buf = Math.min(20, Math.max(2, (hi - lo) * 0.05));
+  const s0 = Math.max(alignment.staStart, lo - buf);
+  const s1 = Math.min(alignment.staEnd, hi + buf);
+
+  const stations = new Set<number>([s0, lo, hi, s1]);
+  for (const seg of alignment.segments) {
+    const segStart = seg.staStart;
+    const segEnd = seg.staStart + seg.length;
+    if (segEnd < s0 || segStart > s1) continue;
+    const a = Math.max(s0, segStart);
+    const b = Math.min(s1, segEnd);
+    stations.add(a);
+    stations.add(b);
+    if (seg.kind === 'line') continue;
+    // Curves and clothoid spirals: sample finely so chord error stays below ~1 mm.
+    const step = Math.max(0.5, Math.min(2.0, (b - a) / 16));
+    const count = Math.min(2000, Math.max(2, Math.ceil((b - a) / step)));
+    for (let i = 1; i < count; i++) {
+      stations.add(a + ((b - a) * i) / count);
+    }
+  }
+
+  const ordered = [...stations].filter((s) => s >= s0 - 1e-9 && s <= s1 + 1e-9).sort((a, b) => a - b);
+  const out: [number, number, number][] = [];
+  for (const sta of ordered) {
+    if (out.length > 0 && Math.abs(sta - out[out.length - 1][0]) < 1e-6) continue;
+    const sample = bound.evaluateLocal(sta);
+    out.push([sta, sample.point[0], sample.point[1]]);
+  }
+  return out;
+}
+
+/** Reads `$EXTMIN` / `$EXTMAX` (in metres) from a `cad-slicer` DXF R12 buffer. */
+export function parseDxfDrawingBounds(
+  dxfBytes: Uint8Array | string
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  const text = typeof dxfBytes === 'string' ? dxfBytes : new TextDecoder('latin1').decode(dxfBytes);
+  const lines = text.split(/\r?\n/);
+  let minX = NaN;
+  let minY = NaN;
+  let maxX = NaN;
+  let maxY = NaN;
+  let section: 'none' | 'extmin' | 'extmax' = 'none';
+
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = lines[i].trim();
+    const val = lines[i + 1].trim();
+    if (code === '0' && val === 'ENDSEC') break;
+    if (code === '9') {
+      if (val === '$EXTMIN') section = 'extmin';
+      else if (val === '$EXTMAX') section = 'extmax';
+      else section = 'none';
+      continue;
+    }
+    if (section === 'extmin') {
+      if (code === '10') minX = Number(val);
+      else if (code === '20') minY = Number(val);
+    } else if (section === 'extmax') {
+      if (code === '10') maxX = Number(val);
+      else if (code === '20') maxY = Number(val);
+    }
+  }
+
+  if ([minX, minY, maxX, maxY].every(Number.isFinite) && maxX >= minX && maxY >= minY) {
+    return { minX, minY, maxX, maxY };
+  }
+  return null;
+}
+
+/**
+ * Superimposes vertical PK gridlines, `PK 0+000` labels, elevation Z ticks, and `<ProfAlign>`
+ * design grade line (`RASANTE`) onto a `cad-slicer` developed elevation SVG + DXF R12.
+ */
+export function overlayDevelopedElevationAnnotations(
+  baseSvg: string,
+  baseDxf: string,
+  bound: BoundAlignment,
+  options: {
+    startPk: number;
+    endPk: number;
+    stepMeters: number;
+    verticalShiftZ?: number;
+  }
+): { svg: string; dxf: string; stationCount: number; hasGeometry: boolean } {
+  const alignment = bound.alignment;
+  const startPk = Math.max(alignment.staStart, Math.min(options.startPk, options.endPk));
+  const endPk = Math.min(alignment.staEnd, Math.max(options.startPk, options.endPk));
+  const step = Math.max(MIN_STATION_STEP_M, options.stepMeters);
+  const pkDecimals = pkDecimalsForStep(step);
+  const vShift = Number.isFinite(options.verticalShiftZ) ? options.verticalShiftZ! : 0;
+
+  const pkStations = sampleAlignmentStations(alignment, step, startPk, endPk);
+  const profile = alignment.profile ?? null;
+  const denseStations = profile
+    ? sampleAlignmentStations(alignment, Math.min(2, Math.max(0.5, (endPk - startPk) / 80)), startPk, endPk)
+    : [];
+  const rasantePts = profile
+    ? denseStations.map((s) => {
+        const ev = evaluateVerticalProfile(profile, s);
+        return [s, ev.elevation - vShift] as const;
+      })
+    : [];
+
+  const dxfBounds = parseDxfDrawingBounds(baseDxf);
+  const hasGeometry = dxfBounds !== null && (dxfBounds.maxX > dxfBounds.minX || dxfBounds.maxY > dxfBounds.minY);
+
+  // Derive exact world -> SVG transform matching crates/cad-slicer/src/svg.rs:
+  //   sx = x - lowX + margin, sy = highY - y + margin
+  let lowX = dxfBounds?.minX ?? startPk;
+  let highX = dxfBounds?.maxX ?? endPk;
+  let lowY = dxfBounds?.minY ?? (rasantePts.length > 0 ? Math.min(...rasantePts.map((p) => p[1])) - 2 : 0);
+  let highY = dxfBounds?.maxY ?? (rasantePts.length > 0 ? Math.max(...rasantePts.map((p) => p[1])) + 2 : 10);
+  if (highX <= lowX) highX = lowX + Math.max(1, endPk - startPk);
+  if (highY <= lowY) highY = lowY + 10;
+
+  const span = Math.max(highX - lowX, highY - lowY, 1e-3);
+  const margin = Math.max(span * 0.02, 0.01);
+  const strokeThin = Math.max(0.001, Math.min(0.08, span / 900));
+  const fontH = Math.max(0.15, Math.min(2.5, span * 0.016));
+  const extraBottom = fontH * 2.2;
+
+  const toSvgX = (pk: number) => pk - lowX + margin;
+  const toSvgY = (z: number) => highY - z + margin;
+
+  // Build SVG overlay layer (inserted before closing </svg>, extending viewBox slightly at bottom for PK text).
+  const overlaySvg: string[] = [];
+  const dxfExtra: string[] = [];
+
+  const gridTopY = highY;
+  const gridBotY = lowY;
+  const labelStride = Math.max(1, Math.ceil(pkStations.length / 10));
+
+  overlaySvg.push('<g class="l3-pk-grid">');
+  for (let i = 0; i < pkStations.length; i++) {
+    const pk = pkStations[i];
+    const pkLabel = formatStationPk(pk, pkDecimals);
+    const sx = toSvgX(pk);
+    overlaySvg.push(
+      `<line x1="${sx.toFixed(4)}" y1="${toSvgY(gridTopY).toFixed(4)}" x2="${sx.toFixed(4)}" y2="${toSvgY(gridBotY).toFixed(4)}" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="${strokeThin.toFixed(4)}" stroke-dasharray="${(strokeThin * 4).toFixed(4)} ${(strokeThin * 3).toFixed(4)}"/>`
+    );
+    if (i % labelStride === 0 || i === pkStations.length - 1) {
+      const anchor = i === 0 ? 'start' : i === pkStations.length - 1 ? 'end' : 'middle';
+      const labelY = toSvgY(gridBotY) + fontH * 1.25;
+      overlaySvg.push(
+        `<text x="${sx.toFixed(4)}" y="${labelY.toFixed(4)}" fill="#0284c7" font-family="ui-monospace,monospace" font-size="${fontH.toFixed(4)}" text-anchor="${anchor}">${xmlEsc(pkLabel)}</text>`
+      );
+    }
+    dxfExtra.push(...dxfLine('L3_PK_GRID', pk, gridBotY, pk, gridTopY));
+    dxfExtra.push(...dxfText('L3_PK_TEXT', pk, gridBotY - fontH * 1.2, fontH * 0.85, pkLabel));
+  }
+  overlaySvg.push('</g>');
+
+  // Horizontal elevation Z ticks on left edge.
+  const zTicks = 4;
+  overlaySvg.push('<g class="l3-z-grid">');
+  for (let i = 0; i <= zTicks; i++) {
+    const zVal = gridBotY + ((gridTopY - gridBotY) * i) / zTicks;
+    const sy = toSvgY(zVal);
+    overlaySvg.push(
+      `<line x1="${toSvgX(lowX).toFixed(4)}" y1="${sy.toFixed(4)}" x2="${toSvgX(highX).toFixed(4)}" y2="${sy.toFixed(4)}" stroke="#94a3b8" stroke-opacity="0.22" stroke-width="${(strokeThin * 0.8).toFixed(4)}"/>`,
+      `<text x="${(toSvgX(lowX) + fontH * 0.2).toFixed(4)}" y="${(sy - fontH * 0.25).toFixed(4)}" fill="#64748b" font-family="ui-monospace,monospace" font-size="${(fontH * 0.85).toFixed(4)}">Z ${zVal.toFixed(1)} m</text>`
+    );
+  }
+  overlaySvg.push('</g>');
+
+  // Superimpose LandXML <Profile><ProfAlign> rasante grade line when present.
+  if (rasantePts.length >= 2) {
+    const ptsAttr = rasantePts
+      .map(([pk, z]) => `${toSvgX(pk).toFixed(4)},${toSvgY(z).toFixed(4)}`)
+      .join(' ');
+    overlaySvg.push(
+      `<polyline points="${ptsAttr}" fill="none" stroke="#e11d48" stroke-width="${(strokeThin * 2.4).toFixed(4)}" stroke-dasharray="${(strokeThin * 8).toFixed(4)} ${(strokeThin * 4).toFixed(4)}" stroke-linejoin="round"/>`
+    );
+    for (let i = 1; i < rasantePts.length; i++) {
+      const [pk0, z0] = rasantePts[i - 1];
+      const [pk1, z1] = rasantePts[i];
+      dxfExtra.push(...dxfLine('L3_RASANTE', pk0, z0, pk1, z1));
+    }
+  }
+
+  let finalSvg: string;
+  if (baseSvg.includes('</svg>') && hasGeometry) {
+    // Expand viewBox height slightly to leave room for the PK labels at the bottom.
+    const vbMatch = /viewBox="([^"]+)"/.exec(baseSvg);
+    let patched = baseSvg;
+    if (vbMatch) {
+      const nums = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+      if (nums.length === 4 && nums.every(Number.isFinite)) {
+        const nextH = nums[3] + extraBottom;
+        patched = patched.replace(
+          vbMatch[0],
+          `viewBox="${nums[0]} ${nums[1]} ${nums[2]} ${nextH.toFixed(4)}"`
+        );
+      }
+    }
+    finalSvg = patched.replace('</svg>', `${overlaySvg.join('\n')}\n</svg>`);
+  } else {
+    // Fallback standalone sheet when no geometry intersected the developed slice.
+    const w = highX - lowX + margin * 2;
+    const h = highY - lowY + margin * 2 + extraBottom;
+    finalSvg = [
+      `<?xml version="1.0" encoding="UTF-8"?>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w.toFixed(4)} ${h.toFixed(4)}">`,
+      ...overlaySvg,
+      '</svg>'
+    ].join('\n');
+  }
+
+  // Inject L3_PK_GRID / L3_PK_TEXT / L3_RASANTE entities cleanly before ENDSEC / EOF in DXF.
+  const endMarker = /\r?\n0\r?\nENDSEC\r?\n0\r?\nEOF\s*$/;
+  let finalDxf: string;
+  if (hasGeometry && endMarker.test(baseDxf)) {
+    finalDxf = baseDxf.replace(
+      endMarker,
+      `\r\n${dxfExtra.join('\r\n')}\r\n0\r\nENDSEC\r\n0\r\nEOF\r\n`
+    );
+  } else {
+    const fresh = dxfHeader([
+      { name: 'L3_PK_GRID', color: 4 },
+      { name: 'L3_PK_TEXT', color: 7 },
+      { name: 'L3_RASANTE', color: 1 }
+    ]);
+    fresh.push(...dxfExtra);
+    finalDxf = dxfFooter(fresh);
+  }
+
+  return {
+    svg: finalSvg,
+    dxf: finalDxf,
+    stationCount: pkStations.length,
+    hasGeometry
+  };
+}
+
+/**
+ * Generates an L3 developed longitudinal elevation along the LandXML alignment (`PK` vs `Z`):
+ * unrolls curved & sloping structures straight via Rust `cad-slicer`, then superimposes
+ * vertical PK gridlines, PK labels, Z ticks and `<ProfAlign>` rasante onto both SVG and DXF R12.
+ */
+export async function generateDevelopedElevationSheet(
+  bound: BoundAlignment,
+  modelIds: readonly ModelId[],
+  kernel: Pick<KernelPort, 'generateDrawing' | 'exportDrawing' | 'discardDrawing'>,
+  options: DevelopedElevationOptions = {}
+): Promise<DevelopedElevationSheet> {
+  const alignment = bound.alignment;
+  const startPk = Math.max(alignment.staStart, options.startStation ?? alignment.staStart);
+  const endPk = Math.min(alignment.staEnd, options.endStation ?? alignment.staEnd);
+  const loPk = Math.min(startPk, endPk);
+  const hiPk = Math.max(startPk, endPk);
+  const length = Math.max(MIN_STATION_STEP_M, hiPk - loPk);
+  const step = Math.max(MIN_STATION_STEP_M, options.stepMeters ?? Math.max(10, Math.round(length / 8)));
+  const lateralOffset = Number.isFinite(options.lateralOffset) ? options.lateralOffset! : 0;
+  const lookSide = options.lookSide === 'left' ? 'left' : 'right';
+  const includeProjection = options.depth === undefined || options.depth > 0;
+  const includeHiddenLines = includeProjection && (options.includeHiddenLines ?? true);
+  const includeHatching = options.includeHatching ?? true;
+
+  const samples = sampleDevelopedAlignmentSamples(bound, loPk, hiPk);
+  const drawingOptions: DrawingOptions = {
+    cut: {
+      kind: 'developed',
+      startPk: loPk,
+      endPk: hiPk,
+      lateralOffset,
+      look: lookSide,
+      samples,
+      depth: options.depth
+    },
+    frame: { kind: 'project' },
+    includeProjection,
+    includeHiddenLines,
+    includeHatching
+  };
+
+  let drawingId: string | null = null;
+  let diagnosticsCount = 0;
+  let baseSvg = '';
+  let baseDxf = '';
+  try {
+    const generated = await kernel.generateDrawing(modelIds, drawingOptions, options.onProgress);
+    drawingId = generated.drawingId;
+    diagnosticsCount = generated.diagnostics.filter((d) => d.severity !== 'info').length;
+
+    const [svgExp, dxfExp] = await Promise.all([
+      kernel.exportDrawing(drawingId, {
+        format: 'svg',
+        fileName: 'alzado-desarrollado',
+        units: 'm',
+        showHiddenLines: includeHiddenLines,
+        showHatching: includeHatching
+      }),
+      kernel.exportDrawing(drawingId, {
+        format: 'dxf',
+        fileName: 'alzado-desarrollado',
+        units: 'm',
+        showHiddenLines: includeHiddenLines,
+        showHatching: includeHatching
+      })
+    ]);
+
+    baseSvg =
+      typeof svgExp.content === 'string'
+        ? svgExp.content
+        : new TextDecoder('utf-8').decode(svgExp.content);
+    baseDxf =
+      typeof dxfExp.content === 'string'
+        ? dxfExp.content
+        : new TextDecoder('latin1').decode(dxfExp.content);
+  } finally {
+    if (drawingId) {
+      void kernel.discardDrawing(drawingId).catch(() => undefined);
+    }
+  }
+
+  const annotated = overlayDevelopedElevationAnnotations(baseSvg, baseDxf, bound, {
+    startPk: loPk,
+    endPk: hiPk,
+    stepMeters: step,
+    verticalShiftZ: options.verticalShiftZ
+  });
+
+  return {
+    svg: annotated.svg,
+    dxf: annotated.dxf,
+    fileBaseName: `${sanitizeFileSlug(alignment.name)}-alzado-desarrollado`,
+    stationCount: annotated.stationCount,
+    diagnosticsCount,
+    hasGeometry: annotated.hasGeometry
+  };
+}

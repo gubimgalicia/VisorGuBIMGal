@@ -11,6 +11,7 @@ export { default as Check } from 'lucide-solid/icons/check';
 export { default as CheckCircle } from 'lucide-solid/icons/circle-check-big';
 export { default as CheckCircle2 } from 'lucide-solid/icons/circle-check';
 export { default as ChevronDown } from 'lucide-solid/icons/chevron-down';
+export { default as ChevronLeft } from 'lucide-solid/icons/chevron-left';
 export { default as ChevronRight } from 'lucide-solid/icons/chevron-right';
 export { default as Compass } from 'lucide-solid/icons/compass';
 export { default as Download } from 'lucide-solid/icons/download';

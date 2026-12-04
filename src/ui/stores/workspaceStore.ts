@@ -3,7 +3,7 @@ import { getLocale, setLocale as applyI18nLocale, subscribeLocale, t, type Local
 import type { WalkStorey } from '../viewer/storeyWalk';
 
 export type LeftTabId = 'models' | 'tree' | 'search' | 'compare' | 'clash';
-export type RightTabId = 'props' | 'dxf' | 'ids' | 'bcf';
+export type RightTabId = 'props' | 'qto' | 'schedule4d' | 'dxf' | 'ids' | 'bcf' | `plugin:${string}`;
 export type DockToolId = 'display' | 'section' | 'measure' | 'color' | 'views' | null;
 export type ActiveBackend = 'webgpu' | 'webgl2' | null;
 
@@ -146,8 +146,13 @@ export function createWorkspaceStore() {
     },
 
     setLocale(locale: LocaleId): void {
+      const prevReady = t('app.statusReady');
+      const wasReady = store.getState().statusText === prevReady;
       applyI18nLocale(locale);
-      store.setState({ locale: getLocale() });
+      store.setState({
+        locale: getLocale(),
+        ...(wasReady ? { statusText: t('app.statusReady') } : {})
+      });
     },
 
     hydratePrefs(prefs: {
@@ -159,6 +164,8 @@ export function createWorkspaceStore() {
       rightTab: RightTabId;
       locale: LocaleId;
     }): void {
+      const prevReady = t('app.statusReady');
+      const wasReady = store.getState().statusText === prevReady;
       applyI18nLocale(prefs.locale);
       store.setState({
         leftDrawerOpen: prefs.leftDrawerOpen,
@@ -167,7 +174,8 @@ export function createWorkspaceStore() {
         rightDrawerWidth: clampDrawerWidth(prefs.rightDrawerWidth),
         leftTab: prefs.leftTab,
         rightTab: prefs.rightTab,
-        locale: getLocale()
+        locale: getLocale(),
+        ...(wasReady ? { statusText: t('app.statusReady') } : {})
       });
     },
 

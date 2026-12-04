@@ -29,9 +29,23 @@ import {
   type ClashPresetId
 } from '../viewer/clashDetector';
 import { formatNumber, t, type I18nKey } from '../i18n';
+import {
+  evaluateSelectionSet,
+  selectionSetToClashSpecs
+} from '../../domain/selection/selectionSets';
+import {
+  build4dVisualSnapshot,
+  resolveScheduleElementMatches
+} from '../../domain/schedule4d/schedule';
 import { skippedReasons } from '../viewer/clashRoundTrip';
 import { parseIgnoreBelowMm, splitByPenetrationThreshold } from '../viewer/clashThreshold';
-import { alignmentStore, clashStore, useStore } from '../stores';
+import {
+  alignmentStore,
+  clashStore,
+  schedule4dStore,
+  selectionSetsStore,
+  useStore
+} from '../stores';
 
 interface ClashPanelProps {
   models: ModelRecord[];
@@ -40,6 +54,7 @@ interface ClashPanelProps {
     KernelPort,
     | 'detectClashes'
     | 'elementMesh'
+    | 'findElements'
     | 'getElementDetails'
     | 'exportClashAlignmentDxf'
     | 'applyClashDxfRoundTrip'
@@ -124,6 +139,12 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
   const catalog = createMemo(() => collectClashCatalog(readyModels(), props.spatialTrees));
 
   const clashPrefs = useStore(clashStore);
+  const selectionSetsState = useStore(selectionSetsStore);
+  const s4dState = useStore(schedule4dStore);
+  const savedSelectionSets = () => selectionSetsState().sets;
+  const [selectionSetA, setSelectionSetA] = createSignal<string>('');
+  const [selectionSetB, setSelectionSetB] = createSignal<string>('');
+  const [filterBy4dDate, setFilterBy4dDate] = createSignal<boolean>(false);
   const preset = () => clashPrefs().preset;
   const setPreset = (v: ClashPresetId) => clashStore.setRulePrefs({ preset: v });
   const [modelA, setModelA] = createSignal<ModelId | '*'>('*');
@@ -231,9 +252,18 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
     if (curB !== '*' && !validIds.has(curB)) setModelB(ready[1]?.id ?? ready[0].id);
   });
 
+  // Clear selectionSetA/B if the referenced saved set was deleted.
+  createEffect(() => {
+    const validSetIds = new Set(savedSelectionSets().map((s) => s.id));
+    if (selectionSetA() && !validSetIds.has(selectionSetA())) setSelectionSetA('');
+    if (selectionSetB() && !validSetIds.has(selectionSetB())) setSelectionSetB('');
+  });
+
   const applyPreset = (nextPreset: ClashPresetId) => {
     setPreset(nextPreset);
     if (nextPreset === 'custom') return;
+    setSelectionSetA('');
+    setSelectionSetB('');
     const rule = createPresetRule(nextPreset, readyModels(), catalog().classes);
     setModelA(rule.setA.modelId);
     setModelB(rule.setB.modelId);
@@ -293,6 +323,66 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
         clearanceMm
       };
       const request = buildClashRequest(rule, activeReadyModels, activeCatalog);
+      const setObjA = selectionSetA()
+        ? savedSelectionSets().find((s) => s.id === selectionSetA()) ?? null
+        : null;
+      const setObjB = selectionSetB()
+        ? savedSelectionSets().find((s) => s.id === selectionSetB()) ?? null
+        : null;
+      if (setObjA || setObjB) {
+        const evalCtx = {
+          models: activeReadyModels,
+          spatialTrees: activeSpatialTrees,
+          kernel: props.kernel,
+          alignments: alignments(),
+          activeAlignmentName: activeEntry()?.alignment.name
+        };
+        if (setObjA) {
+          const matchesA = await evaluateSelectionSet(setObjA, evalCtx);
+          request.setA = selectionSetToClashSpecs(matchesA);
+        }
+        if (setObjB) {
+          const matchesB = await evaluateSelectionSet(setObjB, evalCtx);
+          request.setB = selectionSetToClashSpecs(matchesB);
+        }
+      }
+      // S4D: Filter clash sets to elements physically present on site at the active 4D date.
+      const s4d = s4dState();
+      if (filterBy4dDate() && s4d.schedule) {
+        let stepMatches = s4d.stepMatches;
+        if (Object.keys(stepMatches).length === 0) {
+          stepMatches = await resolveScheduleElementMatches(s4d.schedule, {
+            models: activeReadyModels,
+            spatialTrees: activeSpatialTrees,
+            kernel: props.kernel,
+            selectionSets: savedSelectionSets(),
+            alignments: alignments(),
+            activeAlignmentName: activeEntry()?.alignment.name
+          });
+          schedule4dStore.setStepMatches(stepMatches);
+        }
+        const snap4d = build4dVisualSnapshot(
+          s4d.schedule,
+          s4d.activeDate,
+          stepMatches,
+          activeReadyModels.map((m) => m.id)
+        );
+        const intersectWith4d = (specs: typeof request.setA) =>
+          specs
+            .map((spec) => {
+              const present = snap4d.presentMatches[spec.modelId] ?? [];
+              if (present.length === 0) return { modelId: spec.modelId, expressIds: [] as number[] };
+              if (spec.expressIds.length === 0) return { modelId: spec.modelId, expressIds: [...present] };
+              const presentSet = new Set(present);
+              return {
+                modelId: spec.modelId,
+                expressIds: spec.expressIds.filter((id) => presentSet.has(id))
+              };
+            })
+            .filter((spec) => spec.expressIds.length > 0);
+        request.setA = intersectWith4d(request.setA);
+        request.setB = intersectWith4d(request.setB);
+      }
       const result = await props.kernel.detectClashes(request, (phase, pct) => {
         if (ticket === latestRun) {
           setProgressText(t('app.statusPhaseProgress', { phase, pct }));
@@ -696,111 +786,181 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
 
           <div class="clash-set-box">
             <div class="clash-set-title">{t('clash.setALabel')}</div>
-            <select
-              class="select clash-model-a"
-              value={modelA()}
-              onChange={(e) => {
-                setPreset('custom');
-                setModelA(e.currentTarget.value);
-              }}
-              title={t('clash.modelSelectTitle', { set: t('clash.setALabel') })}
-            >
-              <option value="*">{t('clash.modelAll')}</option>
-              <For each={readyModels()}>
-                {(m) => <option value={m.id}>{m.fileName}</option>}
-              </For>
-            </select>
-            <select
-              class="select clash-class-a"
-              value={classA()}
-              onChange={(e) => {
-                setPreset('custom');
-                setClassA(e.currentTarget.value);
-              }}
-              title={t('clash.classSelectTitle', { set: t('clash.setALabel') })}
-            >
-              <option value="">{t('clash.classAll')}</option>
-              <option value={PRESET_PIPES_SENTINEL}>
-                {t('clash.classPresetPipes', { count: pipeMatchCount() })}
-              </option>
-              <option value={PRESET_STRUCTURE_SENTINEL}>
-                {t('clash.classPresetStructure', { count: structMatchCount() })}
-              </option>
-              <For each={catalog().classes}>
-                {(c) => <option value={c}>{c}</option>}
-              </For>
-            </select>
-            <Show when={catalog().storeys.length > 0}>
+            <Show when={savedSelectionSets().length > 0}>
               <select
-                class="select clash-storey-a"
-                value={storeyA()}
+                class="select clash-selset-a"
+                data-testid="clash-selset-a"
+                value={selectionSetA()}
                 onChange={(e) => {
-                  setPreset('custom');
-                  setStoreyA(e.currentTarget.value);
+                  const val = e.currentTarget.value;
+                  if (val) setPreset('custom');
+                  setSelectionSetA(val);
                 }}
-                title={t('clash.storeySelectTitle', { set: t('clash.setALabel') })}
+                title={t('clash.selectionSetTitle', { set: t('clash.setALabel') })}
               >
-                <option value="">{t('clash.storeyAll')}</option>
-                <For each={catalog().storeys}>
-                  {(s) => <option value={s}>{s}</option>}
+                <option value="">{t('clash.selectionSetNone')}</option>
+                <For each={savedSelectionSets()}>
+                  {(s) => <option value={s.id}>{s.name}</option>}
                 </For>
               </select>
+            </Show>
+            <Show
+              when={!selectionSetA()}
+              fallback={
+                <div class="clash-selset-hint">
+                  {t('clash.selectionSetActiveHint', {
+                    name: savedSelectionSets().find((s) => s.id === selectionSetA())?.name ?? ''
+                  })}
+                </div>
+              }
+            >
+              <select
+                class="select clash-model-a"
+                value={modelA()}
+                onChange={(e) => {
+                  setPreset('custom');
+                  setModelA(e.currentTarget.value);
+                }}
+                title={t('clash.modelSelectTitle', { set: t('clash.setALabel') })}
+              >
+                <option value="*">{t('clash.modelAll')}</option>
+                <For each={readyModels()}>
+                  {(m) => <option value={m.id}>{m.fileName}</option>}
+                </For>
+              </select>
+              <select
+                class="select clash-class-a"
+                value={classA()}
+                onChange={(e) => {
+                  setPreset('custom');
+                  setClassA(e.currentTarget.value);
+                }}
+                title={t('clash.classSelectTitle', { set: t('clash.setALabel') })}
+              >
+                <option value="">{t('clash.classAll')}</option>
+                <option value={PRESET_PIPES_SENTINEL}>
+                  {t('clash.classPresetPipes', { count: pipeMatchCount() })}
+                </option>
+                <option value={PRESET_STRUCTURE_SENTINEL}>
+                  {t('clash.classPresetStructure', { count: structMatchCount() })}
+                </option>
+                <For each={catalog().classes}>
+                  {(c) => <option value={c}>{c}</option>}
+                </For>
+              </select>
+              <Show when={catalog().storeys.length > 0}>
+                <select
+                  class="select clash-storey-a"
+                  value={storeyA()}
+                  onChange={(e) => {
+                    setPreset('custom');
+                    setStoreyA(e.currentTarget.value);
+                  }}
+                  title={t('clash.storeySelectTitle', { set: t('clash.setALabel') })}
+                >
+                  <option value="">{t('clash.storeyAll')}</option>
+                  <For each={catalog().storeys}>
+                    {(s) => <option value={s}>{s}</option>}
+                  </For>
+                </select>
+              </Show>
             </Show>
           </div>
 
           <div class="clash-set-box">
             <div class="clash-set-title">{t('clash.setBLabel')}</div>
-            <select
-              class="select clash-model-b"
-              value={modelB()}
-              onChange={(e) => {
-                setPreset('custom');
-                setModelB(e.currentTarget.value);
-              }}
-              title={t('clash.modelSelectTitle', { set: t('clash.setBLabel') })}
-            >
-              <option value="*">{t('clash.modelAll')}</option>
-              <For each={readyModels()}>
-                {(m) => <option value={m.id}>{m.fileName}</option>}
-              </For>
-            </select>
-            <select
-              class="select clash-class-b"
-              value={classB()}
-              onChange={(e) => {
-                setPreset('custom');
-                setClassB(e.currentTarget.value);
-              }}
-              title={t('clash.classSelectTitle', { set: t('clash.setBLabel') })}
-            >
-              <option value="">{t('clash.classAll')}</option>
-              <option value={PRESET_PIPES_SENTINEL}>
-                {t('clash.classPresetPipes', { count: pipeMatchCount() })}
-              </option>
-              <option value={PRESET_STRUCTURE_SENTINEL}>
-                {t('clash.classPresetStructure', { count: structMatchCount() })}
-              </option>
-              <For each={catalog().classes}>
-                {(c) => <option value={c}>{c}</option>}
-              </For>
-            </select>
-            <Show when={catalog().storeys.length > 0}>
+            <Show when={savedSelectionSets().length > 0}>
               <select
-                class="select clash-storey-b"
-                value={storeyB()}
+                class="select clash-selset-b"
+                data-testid="clash-selset-b"
+                value={selectionSetB()}
                 onChange={(e) => {
-                  setPreset('custom');
-                  setStoreyB(e.currentTarget.value);
+                  const val = e.currentTarget.value;
+                  if (val) setPreset('custom');
+                  setSelectionSetB(val);
                 }}
-                title={t('clash.storeySelectTitle', { set: t('clash.setBLabel') })}
+                title={t('clash.selectionSetTitle', { set: t('clash.setBLabel') })}
               >
-                <option value="">{t('clash.storeyAll')}</option>
-                <For each={catalog().storeys}>
-                  {(s) => <option value={s}>{s}</option>}
+                <option value="">{t('clash.selectionSetNone')}</option>
+                <For each={savedSelectionSets()}>
+                  {(s) => <option value={s.id}>{s.name}</option>}
                 </For>
               </select>
             </Show>
+            <Show
+              when={!selectionSetB()}
+              fallback={
+                <div class="clash-selset-hint">
+                  {t('clash.selectionSetActiveHint', {
+                    name: savedSelectionSets().find((s) => s.id === selectionSetB())?.name ?? ''
+                  })}
+                </div>
+              }
+            >
+              <select
+                class="select clash-model-b"
+                value={modelB()}
+                onChange={(e) => {
+                  setPreset('custom');
+                  setModelB(e.currentTarget.value);
+                }}
+                title={t('clash.modelSelectTitle', { set: t('clash.setBLabel') })}
+              >
+                <option value="*">{t('clash.modelAll')}</option>
+                <For each={readyModels()}>
+                  {(m) => <option value={m.id}>{m.fileName}</option>}
+                </For>
+              </select>
+              <select
+                class="select clash-class-b"
+                value={classB()}
+                onChange={(e) => {
+                  setPreset('custom');
+                  setClassB(e.currentTarget.value);
+                }}
+                title={t('clash.classSelectTitle', { set: t('clash.setBLabel') })}
+              >
+                <option value="">{t('clash.classAll')}</option>
+                <option value={PRESET_PIPES_SENTINEL}>
+                  {t('clash.classPresetPipes', { count: pipeMatchCount() })}
+                </option>
+                <option value={PRESET_STRUCTURE_SENTINEL}>
+                  {t('clash.classPresetStructure', { count: structMatchCount() })}
+                </option>
+                <For each={catalog().classes}>
+                  {(c) => <option value={c}>{c}</option>}
+                </For>
+              </select>
+              <Show when={catalog().storeys.length > 0}>
+                <select
+                  class="select clash-storey-b"
+                  value={storeyB()}
+                  onChange={(e) => {
+                    setPreset('custom');
+                    setStoreyB(e.currentTarget.value);
+                  }}
+                  title={t('clash.storeySelectTitle', { set: t('clash.setBLabel') })}
+                >
+                  <option value="">{t('clash.storeyAll')}</option>
+                  <For each={catalog().storeys}>
+                    {(s) => <option value={s}>{s}</option>}
+                  </For>
+                </select>
+              </Show>
+            </Show>
           </div>
+
+          <Show when={s4dState().schedule}>
+            <label class="qto-checkbox" title={t('clash.filter4dDateTitle')}>
+              <input
+                type="checkbox"
+                data-testid="clash-4d-date-filter"
+                checked={filterBy4dDate()}
+                onChange={(e) => setFilterBy4dDate(e.currentTarget.checked)}
+              />
+              <span>{t('clash.filter4dDateLabel', { date: s4dState().activeDate })}</span>
+            </label>
+          </Show>
 
           <label class="clash-field">
             <span class="clash-label">{t('clash.clearanceLabel')}</span>

@@ -1,10 +1,21 @@
-import type { FilePort, OpenedFileSource, SaveFileOptions } from '../../domain/files/FilePort';
+import type {
+  ExternalFileSource,
+  FilePort,
+  OpenedFileSource,
+  PickFileOptions,
+  SaveFileOptions
+} from '../../domain/files/FilePort';
 
 /** A local file the desktop shell lets the page read (`desktop/src/logic.rs`, `FileToken`). */
 export interface DesktopFileToken {
   token: string;
   name: string;
   size: number;
+}
+
+export interface DesktopExternalFileToken extends DesktopFileToken {
+  sourceKind: 'local' | 'onedrive' | 'cloud_office';
+  resolvedPath?: string;
 }
 
 /** The WebView2 bridge the shell (E9) listens on: `window.chrome.webview`. */
@@ -78,6 +89,7 @@ function toOpenedFileSource(meta: DesktopFileToken, fetchImpl: typeof fetch): Op
   return {
     name: meta.name,
     size: meta.size,
+    nativeToken: meta.token,
     arrayBuffer: () => readDesktopFile(meta, fetchImpl)
   };
 }
@@ -165,5 +177,35 @@ export class DesktopFilePort implements FilePort {
 
   async consumeInitialFiles(): Promise<OpenedFileSource[]> {
     return this.sources(await this.call<DesktopFileToken[]>('takePendingFiles'));
+  }
+
+  async pickFile(options?: PickFileOptions): Promise<ExternalFileSource | null> {
+    const meta = await this.call<DesktopExternalFileToken | null>('pickFile', {
+      title: options?.title ?? null,
+      filterName: options?.filterName ?? null,
+      extensions: options?.extensions ? [...options.extensions] : []
+    });
+    if (!meta) return null;
+    return {
+      ...toOpenedFileSource(meta, this.fetchImpl),
+      sourceKind: meta.sourceKind ?? 'local',
+      resolvedPath: meta.resolvedPath
+    };
+  }
+
+  async fetchExternalFile(
+    source: string,
+    options?: { allowedExtensions?: readonly string[] }
+  ): Promise<ExternalFileSource | null> {
+    const meta = await this.call<DesktopExternalFileToken | null>('fetchExternalFile', {
+      source,
+      allowedExtensions: options?.allowedExtensions ? [...options.allowedExtensions] : ['xlsx']
+    });
+    if (!meta) return null;
+    return {
+      ...toOpenedFileSource(meta, this.fetchImpl),
+      sourceKind: meta.sourceKind,
+      resolvedPath: meta.resolvedPath
+    };
   }
 }

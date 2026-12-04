@@ -65,11 +65,12 @@ await test('WebFilePort implements FilePort cleanly for web host', async () => {
   unsub();
 });
 
-await test('no desktop host branches leak outside composition.ts and DesktopFilePort.ts (E2, E9)', () => {
+await test('no desktop host branches leak outside composition.ts, DesktopFilePort.ts and NativeKernelAdapter.ts (E2, E8, E9)', () => {
   const root = path.resolve('src');
   const allowed = new Set([
     path.join(root, 'infrastructure', 'composition.ts'),
-    path.join(root, 'infrastructure', 'files', 'DesktopFilePort.ts')
+    path.join(root, 'infrastructure', 'files', 'DesktopFilePort.ts'),
+    path.join(root, 'infrastructure', 'kernel', 'NativeKernelAdapter.ts')
   ]);
   const violations = [];
   function walk(dir) {

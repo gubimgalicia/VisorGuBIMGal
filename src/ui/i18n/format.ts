@@ -1,19 +1,29 @@
-export type LocaleId = 'es';
+import { createSignal } from 'solid-js';
+
+export type LocaleId = 'es' | 'gl' | 'en';
+
+export const SUPPORTED_LOCALES: readonly LocaleId[] = ['es', 'gl', 'en'];
 
 export const DEFAULT_LOCALE: LocaleId = 'es';
 
 const INTL_LOCALES: Record<LocaleId, string> = {
-  es: 'es-ES'
+  es: 'es-ES',
+  gl: 'gl-ES',
+  en: 'en-US'
 };
 
-let activeLocale: LocaleId = DEFAULT_LOCALE;
+export function isLocaleId(value: unknown): value is LocaleId {
+  return value === 'es' || value === 'gl' || value === 'en';
+}
+
+const [activeLocaleSignal, setActiveLocaleSignal] = createSignal<LocaleId>(DEFAULT_LOCALE);
 const listeners = new Set<() => void>();
 
 export function getLocale(): LocaleId {
-  return activeLocale;
+  return activeLocaleSignal();
 }
 
-export function getIntlLocale(locale: LocaleId = activeLocale): string {
+export function getIntlLocale(locale: LocaleId = getLocale()): string {
   return INTL_LOCALES[locale] ?? locale;
 }
 
@@ -27,9 +37,10 @@ export function notifyLocaleChange(): void {
 }
 
 export function applyActiveLocale(locale: LocaleId, documentTitle?: string): void {
-  activeLocale = locale;
+  const next: LocaleId = isLocaleId(locale) ? locale : DEFAULT_LOCALE;
+  setActiveLocaleSignal(next);
   if (typeof document !== 'undefined') {
-    document.documentElement.lang = locale;
+    document.documentElement.lang = next;
     if (documentTitle) {
       document.title = documentTitle;
     }
@@ -43,7 +54,7 @@ export function applyActiveLocale(locale: LocaleId, documentTitle?: string): voi
 export function formatNumber(
   value: number,
   options?: Intl.NumberFormatOptions,
-  locale: LocaleId = activeLocale
+  locale: LocaleId = getLocale()
 ): string {
   return new Intl.NumberFormat(getIntlLocale(locale), options).format(value);
 }
@@ -54,7 +65,7 @@ export function formatNumber(
 export function formatDate(
   value: Date | string | number,
   options?: Intl.DateTimeFormatOptions,
-  locale: LocaleId = activeLocale
+  locale: LocaleId = getLocale()
 ): string {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
@@ -77,7 +88,7 @@ export function formatFixed(
     locale?: LocaleId;
   }
 ): string {
-  const locale = options?.locale ?? activeLocale;
+  const locale = options?.locale ?? getLocale();
   const decimalStyle = options?.decimalStyle ?? 'dot';
   const minFrac = options?.minimumFractionDigits ?? decimals;
   const nf = new Intl.NumberFormat(getIntlLocale(locale), {
@@ -105,7 +116,7 @@ export function formatLength(
     locale?: LocaleId;
   }
 ): string {
-  const locale = options?.locale ?? activeLocale;
+  const locale = options?.locale ?? getLocale();
   const decimalStyle = options?.decimalStyle ?? 'dot';
   const includeUnit = options?.unit ?? true;
   const signPrefix = options?.signed ? (meters >= 0 ? '+' : '-') : '';

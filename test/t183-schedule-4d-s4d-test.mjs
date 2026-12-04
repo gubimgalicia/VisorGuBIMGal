@@ -1,0 +1,530 @@
+// Unit tests for S4D: 4D construction schedule engine (FS dependencies, lag, cycle safety,
+// phase anchor groups, step lifecycle states, F6/GUID/Pset/class/storey element matching,
+// 3D visual snapshot + presentMatches for date-filtered clash detection, IFC auto-generation,
+// JSON / MS Project XML / 13-column CSV interchange, and P1 IndexedDB session persistence).
+// Run: node --experimental-strip-types test/t183-schedule-4d-s4d-test.mjs
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (err) {
+      if (specifier.startsWith('.') && context.parentURL) {
+        const base = path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier);
+        for (const candidate of [`${base}.ts`, path.join(base, 'index.ts')]) {
+          if (existsSync(candidate)) {
+            return nextResolve(pathToFileURL(candidate).href, context);
+          }
+        }
+      }
+      throw err;
+    }
+  }
+});
+
+const {
+  addDaysIso,
+  build4dVisualSnapshot,
+  diffDaysIso,
+  evaluateStepState,
+  generateScheduleFromModel,
+  resolveScheduleDates,
+  resolveScheduleElementMatches
+} = await import('../src/domain/schedule4d/schedule.ts');
+const {
+  exportMsProjectXml,
+  exportScheduleCsv,
+  parseMsProjectXml,
+  parseScheduleCsv,
+  parseScheduleJson,
+  SCHEDULE_CSV_COLUMNS,
+  serializeScheduleJson
+} = await import('../src/domain/schedule4d/exchange.ts');
+const { createSchedule4dStore } = await import('../src/ui/stores/schedule4dStore.ts');
+const {
+  createMemorySessionBackend,
+  createSessionPersistence,
+  sanitizeSchedule4dPayload
+} = await import('../src/infrastructure/storage/sessionDb.ts');
+const { clearSessionAndReset, startSessionSync } = await import('../src/ui/stores/sessionSync.ts');
+const { createBcfStore } = await import('../src/ui/stores/bcfStore.ts');
+const { createClashStore } = await import('../src/ui/stores/clashStore.ts');
+const { createViewsStore } = await import('../src/ui/stores/viewsStore.ts');
+const { createWorkspaceStore } = await import('../src/ui/stores/workspaceStore.ts');
+
+let passed = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    console.error(`FAIL ${name}`);
+    console.error(err);
+    process.exitCode = 1;
+  }
+}
+
+function makeSampleSchedule() {
+  return {
+    version: '1.0',
+    project_name: 'Obra Demo 4D',
+    start_date: '2026-03-01',
+    steps: [
+      {
+        id: 'step-01',
+        name: 'Demolición nave auxiliar',
+        phase: 'Fase 0 - Previos',
+        kind: 'demolish',
+        start_date: '2026-03-01',
+        end_date: '2026-03-06',
+        duration_days: 5,
+        depends_on: [],
+        lag_days: 0,
+        ifc_guids: ['GUID-OLD-1'],
+        notes: 'Retirada previa'
+      },
+      {
+        id: 'step-02',
+        name: 'Cimentación',
+        phase: 'Fase 1 - Estructura',
+        kind: 'construct',
+        start_date: '2026-03-01',
+        end_date: '2026-03-11',
+        duration_days: 10,
+        depends_on: ['step-01'],
+        lag_days: 2,
+        ifc_classes: ['IfcFooting'],
+        ifc_guids: [],
+        notes: 'Zapata corrida, hormigón HA-30'
+      },
+      {
+        id: 'step-03',
+        name: 'Cimbra provisional',
+        phase: 'Fase 1 - Estructura',
+        kind: 'temporary',
+        start_date: '2026-03-01',
+        end_date: '2026-03-11',
+        duration_days: 6,
+        depends_on: ['step-02'],
+        lag_days: -2,
+        ifc_guids: [],
+        pset_filter: { pset: 'Pset_Obra4D', property: 'Fase4D', value: 'Cimbra' }
+      },
+      {
+        id: 'step-04',
+        name: 'Pilares Planta 1',
+        phase: 'Fase 1 - Estructura',
+        kind: 'construct',
+        start_date: '2026-03-01',
+        end_date: '2026-03-11',
+        duration_days: 8,
+        depends_on: ['step-02'],
+        lag_days: 0,
+        ifc_guids: [],
+        storey: 'Planta 1',
+        ifc_classes: ['IfcColumn']
+      }
+    ]
+  };
+}
+
+await test('resolveScheduleDates propagates FS dependencies, positive/negative lag, and phase anchor groups', () => {
+  const res = resolveScheduleDates(makeSampleSchedule());
+  assert.equal(res.cyclicStepIds.length, 0);
+
+  const byId = new Map(res.schedule.steps.map((s) => [s.id, s]));
+  // step-01: 2026-03-01 .. 2026-03-06 (5 days)
+  assert.equal(byId.get('step-01').start_date, '2026-03-01');
+  assert.equal(byId.get('step-01').end_date, '2026-03-06');
+  // step-02: after step-01 (03-06) + 2d lag = 2026-03-08 .. 2026-03-18 (10 days)
+  assert.equal(byId.get('step-02').start_date, '2026-03-08');
+  assert.equal(byId.get('step-02').end_date, '2026-03-18');
+  // step-03: after step-02 (03-18) - 2d lead = 2026-03-16 .. 2026-03-22 (6 days)
+  assert.equal(byId.get('step-03').start_date, '2026-03-16');
+  assert.equal(byId.get('step-03').end_date, '2026-03-22');
+  // step-04: after step-02 (03-18) + 0d = 2026-03-18 .. 2026-03-26 (8 days)
+  assert.equal(byId.get('step-04').start_date, '2026-03-18');
+  assert.equal(byId.get('step-04').end_date, '2026-03-26');
+
+  assert.equal(res.minDate, '2026-03-01');
+  assert.equal(res.maxDate, '2026-03-26');
+  assert.equal(res.totalDays, diffDaysIso('2026-03-01', '2026-03-26'));
+  assert.equal(addDaysIso('2026-03-01', res.totalDays), '2026-03-26');
+
+  const phase1 = res.phaseGroups.find((g) => g.phase === 'Fase 1 - Estructura');
+  assert.ok(phase1);
+  assert.equal(phase1.anchor_id, 'step-02');
+  assert.equal(phase1.terminal_id, 'step-04');
+  assert.equal(phase1.start_date, '2026-03-08');
+  assert.equal(phase1.end_date, '2026-03-26');
+});
+
+await test('resolveScheduleDates detects dependency cycles safely without infinite loops', () => {
+  const cyclic = {
+    version: '1.0',
+    project_name: 'Ciclo Demo',
+    start_date: '2026-04-01',
+    steps: [
+      {
+        id: 'a',
+        name: 'Paso A',
+        phase: 'P1',
+        kind: 'construct',
+        start_date: '2026-04-01',
+        end_date: '2026-04-05',
+        duration_days: 4,
+        depends_on: ['b'],
+        lag_days: 0,
+        ifc_guids: []
+      },
+      {
+        id: 'b',
+        name: 'Paso B',
+        phase: 'P1',
+        kind: 'construct',
+        start_date: '2026-04-02',
+        end_date: '2026-04-06',
+        duration_days: 4,
+        depends_on: ['a'],
+        lag_days: 0,
+        ifc_guids: []
+      }
+    ]
+  };
+  const res = resolveScheduleDates(cyclic);
+  assert.deepEqual(res.cyclicStepIds.sort(), ['a', 'b']);
+  assert.equal(res.schedule.steps.length, 2);
+});
+
+await test('evaluateStepState handles construct, demolish, and temporary lifecycles', () => {
+  const c = { kind: 'construct', start_date: '2026-05-10', end_date: '2026-05-20' };
+  assert.equal(evaluateStepState(c, '2026-05-09'), 'pending');
+  assert.equal(evaluateStepState(c, '2026-05-10'), 'active');
+  assert.equal(evaluateStepState(c, '2026-05-19'), 'active');
+  assert.equal(evaluateStepState(c, '2026-05-20'), 'completed');
+
+  const d = { kind: 'demolish', start_date: '2026-05-10', end_date: '2026-05-20' };
+  assert.equal(evaluateStepState(d, '2026-05-09'), 'completed');
+  assert.equal(evaluateStepState(d, '2026-05-10'), 'active');
+  assert.equal(evaluateStepState(d, '2026-05-20'), 'removed');
+
+  const tmp = { kind: 'temporary', start_date: '2026-05-10', end_date: '2026-05-20' };
+  assert.equal(evaluateStepState(tmp, '2026-05-09'), 'pending');
+  assert.equal(evaluateStepState(tmp, '2026-05-15'), 'active');
+  assert.equal(evaluateStepState(tmp, '2026-05-20'), 'removed');
+});
+
+await test('resolveScheduleElementMatches & build4dVisualSnapshot link F6 sets, GUIDs, Psets, classes/storeys and filter on-site elements', async () => {
+  const model = { id: 'm1', name: 'ModeloDemo.ifc', status: 'ready', elementCount: 5 };
+  const spatialTree = {
+    root: {
+      expressId: 1,
+      type: 'IfcProject',
+      name: 'Proyecto',
+      elements: [],
+      children: [
+        {
+          expressId: 2,
+          type: 'IfcBuildingStorey',
+          name: 'Cimentación',
+          elements: [
+            { expressId: 10, type: 'IfcWall', name: 'Muro existente' },
+            { expressId: 20, type: 'IfcFooting', name: 'Zapata Z1' }
+          ],
+          children: []
+        },
+        {
+          expressId: 3,
+          type: 'IfcBuildingStorey',
+          name: 'Planta 1',
+          elements: [
+            { expressId: 30, type: 'IfcBuildingElementProxy', name: 'Cimbra C1' },
+            { expressId: 40, type: 'IfcColumn', name: 'Pilar P1' },
+            { expressId: 50, type: 'IfcSlab', name: 'Forjado F1' }
+          ],
+          children: []
+        }
+      ]
+    },
+    unassigned: []
+  };
+
+  const detailsById = new Map([
+    [10, { globalId: 'GUID-OLD-1', propertySets: [] }],
+    [20, { globalId: 'GUID-FTG-1', propertySets: [] }],
+    [
+      30,
+      {
+        globalId: 'GUID-TMP-1',
+        propertySets: [{ name: 'Pset_Obra4D', properties: [{ name: 'Fase4D', value: 'Cimbra' }] }]
+      }
+    ],
+    [40, { globalId: 'GUID-COL-1', propertySets: [] }],
+    [50, { globalId: 'GUID-SLAB-1', propertySets: [] }]
+  ]);
+
+  const fakeKernel = {
+    async getElementDetails(ref) {
+      return detailsById.get(ref.expressId) ?? null;
+    },
+    async findElements() {
+      return [];
+    },
+    async elementMesh() {
+      return null;
+    }
+  };
+
+  const f6Set = {
+    id: 'set-slabs',
+    name: 'Forjados P1',
+    colorHex: '#2563eb',
+    logic: 'all',
+    criteria: [{ kind: 'class', value: 'IfcSlab' }]
+  };
+
+  const resolved = resolveScheduleDates({
+    ...makeSampleSchedule(),
+    steps: [
+      ...makeSampleSchedule().steps,
+      {
+        id: 'step-05',
+        name: 'Forjado Planta 1',
+        phase: 'Fase 1 - Estructura',
+        kind: 'construct',
+        start_date: '2026-03-26',
+        end_date: '2026-04-02',
+        duration_days: 7,
+        depends_on: ['step-04'],
+        lag_days: 0,
+        ifc_guids: [],
+        selection_set_id: 'set-slabs'
+      }
+    ]
+  });
+
+  const matches = await resolveScheduleElementMatches(resolved.schedule, {
+    models: [model],
+    spatialTrees: { m1: spatialTree },
+    kernel: fakeKernel,
+    selectionSets: [f6Set]
+  });
+
+  assert.deepEqual(matches['step-01']?.m1, [10]);
+  assert.deepEqual(matches['step-02']?.m1, [20]);
+  assert.deepEqual(matches['step-03']?.m1, [30]);
+  assert.deepEqual(matches['step-04']?.m1, [40]);
+  assert.deepEqual(matches['step-05']?.m1, [50]);
+
+  // Snapshot on 2026-03-19:
+  // - step-01 (demolish 03-01..03-06) -> removed (hidden, NOT present)
+  // - step-02 (construct 03-08..03-18) -> completed (visible, present)
+  // - step-03 (temporary 03-16..03-22) -> active (visible, present)
+  // - step-04 (construct 03-18..03-26) -> active (visible, present)
+  // - step-05 (construct 03-26..04-02) -> pending (ghost, NOT present)
+  const snap = build4dVisualSnapshot(resolved.schedule, '2026-03-19', matches, ['m1'], {
+    ghostPending: true,
+    colorCompletedOriginal: false,
+    unscheduledMode: 'ghost'
+  });
+
+  const disp = snap.displayByModel.get('m1');
+  assert.ok(disp);
+  assert.equal(disp.entries.get(10), 'hidden');
+  assert.equal(disp.entries.get(20), 'visible');
+  assert.equal(disp.entries.get(30), 'visible');
+  assert.equal(disp.entries.get(40), 'visible');
+  assert.equal(disp.entries.get(50), 'ghost');
+  assert.equal(disp.others, 'ghost');
+
+  assert.deepEqual(snap.presentMatches.m1, [20, 30, 40]);
+  assert.equal(snap.counts.removed, 1);
+  assert.equal(snap.counts.completed, 1);
+  assert.equal(snap.counts.active, 2);
+  assert.equal(snap.counts.pending, 1);
+  assert.ok(snap.legend.length >= 3);
+});
+
+await test('generateScheduleFromModel creates chained schedules by storey, class, and selectionSets', () => {
+  const spatialTree = {
+    root: {
+      expressId: 1,
+      type: 'IfcProject',
+      name: 'P',
+      elements: [],
+      children: [
+        {
+          expressId: 2,
+          type: 'IfcBuildingStorey',
+          name: 'Nivel 0',
+          elements: [{ expressId: 10, type: 'IfcFooting', name: 'Z1' }],
+          children: []
+        },
+        {
+          expressId: 3,
+          type: 'IfcBuildingStorey',
+          name: 'Nivel 1',
+          elements: [
+            { expressId: 11, type: 'IfcColumn', name: 'P1' },
+            { expressId: 12, type: 'IfcWall', name: 'M1' }
+          ],
+          children: []
+        }
+      ]
+    },
+    unassigned: []
+  };
+
+  const model = { id: 'm1', fileName: 'ModeloDemo.ifc', status: 'ready' };
+
+  const byStorey = generateScheduleFromModel([model], { m1: spatialTree }, 'storey', {
+    projectName: 'Demo',
+    startDate: '2026-06-01',
+    defaultDurationDays: 10
+  });
+  assert.equal(byStorey.steps.length, 2);
+  assert.deepEqual(byStorey.steps[1].depends_on, [byStorey.steps[0].id]);
+  assert.equal(byStorey.steps[0].start_date, '2026-06-01');
+  assert.equal(byStorey.steps[1].start_date, '2026-06-11');
+
+  const byClass = generateScheduleFromModel([model], { m1: spatialTree }, 'class', {
+    projectName: 'Demo',
+    startDate: '2026-06-01',
+    defaultDurationDays: 5
+  });
+  assert.equal(byClass.steps.length, 3);
+  // IfcFooting should be scheduled before IfcColumn and IfcWall
+  assert.deepEqual(byClass.steps[0].ifc_classes, ['IfcFooting']);
+
+  const bySets = generateScheduleFromModel([model], { m1: spatialTree }, 'selectionSets', {
+    projectName: 'Demo',
+    startDate: '2026-06-01',
+    defaultDurationDays: 7,
+    selectionSets: [
+      { id: 's1', name: 'Lote A', colorHex: '#2563eb', logic: 'all', criteria: [] },
+      { id: 's2', name: 'Lote B', colorHex: '#10b981', logic: 'all', criteria: [] }
+    ]
+  });
+  assert.equal(bySets.steps.length, 2);
+  assert.equal(bySets.steps[0].selection_set_id, 's1');
+  assert.equal(bySets.steps[1].selection_set_id, 's2');
+});
+
+await test('JSON, 13-column CSV, and MS Project XML round-trips preserve dependencies, lags, phases, and metadata', () => {
+  const original = resolveScheduleDates(makeSampleSchedule()).schedule;
+
+  // 1) JSON round-trip + bare array compatibility
+  const jsonText = serializeScheduleJson(original);
+  const fromJson = parseScheduleJson(jsonText);
+  assert.equal(fromJson.project_name, original.project_name);
+  assert.equal(fromJson.steps.length, original.steps.length);
+  assert.deepEqual(fromJson.steps[1].depends_on, ['step-01']);
+  assert.equal(fromJson.steps[1].lag_days, 2);
+  assert.equal(fromJson.steps[2].pset_filter?.property, 'Fase4D');
+
+  const fromBareArray = parseScheduleJson(JSON.stringify(original.steps));
+  assert.equal(fromBareArray.steps.length, original.steps.length);
+
+  // 2) 13-column CSV round-trip (UTF-8 BOM for Excel)
+  assert.equal(SCHEDULE_CSV_COLUMNS.length, 13);
+  const csvText = exportScheduleCsv(original);
+  assert.ok(csvText.startsWith('\uFEFF'));
+  const csvHeader = csvText.replace(/^\uFEFF/, '').split(/\r?\n/)[0];
+  assert.equal(csvHeader, SCHEDULE_CSV_COLUMNS.join(','));
+  const fromCsv = parseScheduleCsv(csvText, 'Desde CSV');
+  assert.equal(fromCsv.steps.length, original.steps.length);
+  assert.equal(fromCsv.steps[0].kind, 'demolish');
+  assert.deepEqual(fromCsv.steps[0].ifc_guids, ['GUID-OLD-1']);
+  assert.equal(fromCsv.steps[1].notes, 'Zapata corrida, hormigón HA-30');
+  assert.deepEqual(fromCsv.steps[1].depends_on, ['step-01']);
+  assert.equal(fromCsv.steps[1].lag_days, 2);
+  assert.equal(fromCsv.steps[2].lag_days, -2);
+  assert.deepEqual(fromCsv.steps[2].pset_filter, {
+    pset: 'Pset_Obra4D',
+    property: 'Fase4D',
+    value: 'Cimbra'
+  });
+
+  // 3) MS Project XML round-trip (including phase summary anchor/terminal + PredecessorLink + LinkLag)
+  const xmlText = exportMsProjectXml(original);
+  assert.ok(xmlText.includes('<Summary>1</Summary>'));
+  assert.ok(xmlText.includes('anchor_id'));
+  assert.ok(xmlText.includes('terminal_id'));
+  assert.ok(xmlText.includes('<PredecessorLink>'));
+  assert.ok(xmlText.includes('<LinkLag>'));
+
+  const fromXml = parseMsProjectXml(xmlText);
+  assert.equal(fromXml.project_name, original.project_name);
+  assert.equal(fromXml.steps.length, original.steps.length);
+  const xmlById = new Map(fromXml.steps.map((s) => [s.id, s]));
+  assert.equal(xmlById.get('step-01')?.kind, 'demolish');
+  assert.deepEqual(xmlById.get('step-01')?.ifc_guids, ['GUID-OLD-1']);
+  assert.deepEqual(xmlById.get('step-02')?.depends_on, ['step-01']);
+  assert.equal(xmlById.get('step-02')?.lag_days, 2);
+  assert.equal(xmlById.get('step-03')?.kind, 'temporary');
+  assert.equal(xmlById.get('step-03')?.lag_days, -2);
+  assert.equal(xmlById.get('step-03')?.pset_filter?.property, 'Fase4D');
+  assert.equal(xmlById.get('step-04')?.storey, 'Planta 1');
+});
+
+await test('schedule4dStore & P1 IndexedDB sessionSync persist, hydrate, sanitize, and reset schedule state', async () => {
+  const backend = createMemorySessionBackend();
+  const persistence = createSessionPersistence(backend);
+
+  // Sanitizer rejects invalid shapes cleanly
+  assert.equal(sanitizeSchedule4dPayload(null), null);
+  assert.equal(sanitizeSchedule4dPayload({ schedule: 'bad', activeDate: 'not-a-date' }), null);
+
+  const s1 = createSchedule4dStore();
+  const stores1 = {
+    views: createViewsStore(),
+    bcf: createBcfStore(),
+    clash: createClashStore(),
+    workspace: createWorkspaceStore(),
+    schedule4d: s1
+  };
+  const stop1 = startSessionSync(persistence, stores1, 5);
+  await new Promise((r) => setTimeout(r, 20));
+
+  s1.setSchedule(makeSampleSchedule(), { enable: true });
+  s1.setActiveDate('2026-03-19');
+  s1.setGhostPending(false);
+  s1.setColorCompletedOriginal(true);
+  s1.setUnscheduledMode('hide');
+  assert.equal(s1.getState().enabled, true);
+  assert.equal(s1.getState().ghostPending, false);
+  assert.equal(s1.getState().colorCompletedOriginal, true);
+  assert.equal(s1.getState().unscheduledMode, 'hide');
+  stop1();
+  await new Promise((r) => setTimeout(r, 20));
+
+  // Hydrate into fresh stores
+  const s2 = createSchedule4dStore();
+  const stores2 = {
+    views: createViewsStore(),
+    bcf: createBcfStore(),
+    clash: createClashStore(),
+    workspace: createWorkspaceStore(),
+    schedule4d: s2
+  };
+  const stop2 = startSessionSync(persistence, stores2, 5);
+  await new Promise((r) => setTimeout(r, 30));
+
+  assert.ok(s2.getState().schedule !== null);
+  assert.equal(s2.getState().schedule.project_name, 'Obra Demo 4D');
+  assert.equal(s2.getState().schedule.steps.length, 4);
+  assert.equal(s2.getState().activeDate, '2026-03-19');
+
+  await clearSessionAndReset(persistence, stores2);
+  assert.equal(s2.getState().schedule, null);
+  assert.equal(s2.getState().enabled, false);
+  stop2();
+});
+
+console.log(`ALL S4D TESTS PASSED (${passed})`);

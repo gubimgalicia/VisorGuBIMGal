@@ -1,5 +1,6 @@
 import { For, Show, type Component } from 'solid-js';
 import type { ColorByMode, ColorLegendItem } from '../viewer/colorByProperty';
+import type { ColorOverrideKind } from '../stores/displayStore';
 import { t } from '../i18n';
 
 interface ColorByBarProps {
@@ -8,7 +9,7 @@ interface ColorByBarProps {
   availableProperties: readonly string[];
   legend: readonly ColorLegendItem[];
   compareActive?: boolean;
-  overrideMode?: 'compare' | 'clash' | null;
+  overrideMode?: ColorOverrideKind | null;
   onChangeMode: (mode: ColorByMode) => void;
   onChangePropertyName: (name: string) => void;
 }
@@ -34,7 +35,14 @@ export const ColorByBar: Component<ColorByBarProps> = (props) => {
           value={activeOverride() ?? props.mode}
           onChange={(e) => {
             const v = e.currentTarget.value;
-            if (v !== 'compare' && v !== 'clash') {
+            if (
+              v !== 'compare' &&
+              v !== 'clash' &&
+              v !== 'plugin' &&
+              v !== 'selection-set' &&
+              v !== 'qto-qa' &&
+              v !== 'schedule-4d'
+            ) {
               props.onChangeMode(v as ColorByMode);
             }
           }}
@@ -50,6 +58,18 @@ export const ColorByBar: Component<ColorByBarProps> = (props) => {
           </Show>
           <Show when={activeOverride() === 'clash'}>
             <option value="clash">{t('colorBy.modeClash')}</option>
+          </Show>
+          <Show when={activeOverride() === 'plugin'}>
+            <option value="plugin">{t('colorBy.modePlugin')}</option>
+          </Show>
+          <Show when={activeOverride() === 'selection-set'}>
+            <option value="selection-set">{t('colorBy.modeSelectionSet')}</option>
+          </Show>
+          <Show when={activeOverride() === 'qto-qa'}>
+            <option value="qto-qa">{t('colorBy.modeQtoQa')}</option>
+          </Show>
+          <Show when={activeOverride() === 'schedule-4d'}>
+            <option value="schedule-4d">{t('colorBy.modeSchedule4d')}</option>
           </Show>
         </select>
       </div>

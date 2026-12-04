@@ -549,9 +549,44 @@ pub(crate) fn usable_normal(corners: [DVec3; 3]) -> Option<Vec3> {
     (length > 0.0 && length.is_finite()).then(|| (cross / length).as_vec3())
 }
 
+/// An instanced part whose shape has been evaluated and closed-checked, awaiting sequential
+/// `ShapeRegistry::register` in original element order so `shape_id` assignment is deterministic.
+struct DeferredInstance {
+    part_index: usize,
+    key: u32,
+    shape: std::sync::Arc<Mesh>,
+    shape_closed: bool,
+    transform: DMat4,
+}
+
+#[cfg(feature = "parallel")]
+struct PrefetchedElement {
+    id: u32,
+    prepared: Option<Prepared>,
+    deferred_instances: Vec<DeferredInstance>,
+    dropped: usize,
+    eval_diagnostics: Vec<Diagnostic>,
+}
+
+/// Minimum remaining elements before engaging multi-core `rayon` wave evaluation.
+#[cfg(feature = "parallel")]
+const PARALLEL_MIN_ELEMENTS: usize = 64;
+/// First wave size: balances multi-core speedup with fast time-to-first-batch on screen.
+#[cfg(feature = "parallel")]
+const PARALLEL_FIRST_WAVE: usize = 512;
+/// Subsequent wave size: maximizes work-stealing efficiency and cache locality while bounding RAM.
+#[cfg(feature = "parallel")]
+const PARALLEL_WAVE_SIZE: usize = 2048;
+
 /// Vertices are shared between triangles of the same facing. Curved surfaces stay faceted.
-fn prepare(geometry: ElementGeometry, evaluator: &mut ModelEvaluator<'_>, shapes: &mut ShapeRegistry) -> (Option<Prepared>, usize) {
+/// Shared by both sequential and parallel paths; instanced shapes are returned as `PendingInstance`
+/// so `ShapeRegistry::register` always runs sequentially in exact element order.
+fn prepare_parts(
+    geometry: ElementGeometry,
+    evaluator: &mut ModelEvaluator<'_>,
+) -> (Option<Prepared>, Vec<DeferredInstance>, usize) {
     let mut parts = Vec::new();
+    let mut deferred_instances = Vec::new();
     let mut dropped = 0;
     let (mut min, mut max) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
 
@@ -606,10 +641,14 @@ fn prepare(geometry: ElementGeometry, evaluator: &mut ModelEvaluator<'_>, shapes
                     && det > 0.0
                     && f32_determinant(&transform) >= f64::from(f32::MIN_POSITIVE);
                 if usable {
-                    let closed = evaluator.shape_closed(instance.key).unwrap_or(false);
-                    if shapes.register(instance.key, &instance.shape, closed, part.indices.len() / 3) {
-                        part.instance = Some(PartInstance { key: instance.key, transform });
-                    }
+                    let shape_closed = evaluator.shape_closed(instance.key).unwrap_or(false);
+                    deferred_instances.push(DeferredInstance {
+                        part_index: parts.len(),
+                        key: instance.key,
+                        shape: std::sync::Arc::clone(&instance.shape),
+                        shape_closed,
+                        transform,
+                    });
                 }
             }
             parts.push(part);
@@ -617,7 +656,7 @@ fn prepare(geometry: ElementGeometry, evaluator: &mut ModelEvaluator<'_>, shapes
     }
 
     if parts.is_empty() {
-        return (None, dropped);
+        return (None, Vec::new(), dropped);
     }
     let mut flags = 0;
     if geometry.degraded {
@@ -627,7 +666,34 @@ fn prepare(geometry: ElementGeometry, evaluator: &mut ModelEvaluator<'_>, shapes
         flags |= FLAG_HIDDEN_BY_DEFAULT;
     }
     let prepared = Prepared { express_id: geometry.express_id, parts, flags, min, max };
-    (Some(prepared), dropped)
+    (Some(prepared), deferred_instances, dropped)
+}
+
+fn attach_instances(
+    prepared: &mut Prepared,
+    deferred_instances: Vec<DeferredInstance>,
+    shapes: &mut ShapeRegistry,
+) {
+    for deferred in deferred_instances {
+        if let Some(part) = prepared.parts.get_mut(deferred.part_index) {
+            let tris = part.indices.len() / 3;
+            if shapes.register(deferred.key, &deferred.shape, deferred.shape_closed, tris) {
+                part.instance = Some(PartInstance { key: deferred.key, transform: deferred.transform });
+            }
+        }
+    }
+}
+
+fn prepare(
+    geometry: ElementGeometry,
+    evaluator: &mut ModelEvaluator<'_>,
+    shapes: &mut ShapeRegistry,
+) -> (Option<Prepared>, usize) {
+    let (mut prepared, deferred_instances, dropped) = prepare_parts(geometry, evaluator);
+    if let Some(ref mut prep) = prepared {
+        attach_instances(prep, deferred_instances, shapes);
+    }
+    (prepared, dropped)
 }
 
 /// Pulls batches out of an evaluator, element by element, so the Worker stays responsive.
@@ -636,6 +702,12 @@ pub struct GeometryStream {
     cursor: usize,
     /// An element that did not fit the last batch, or the pieces of a split one still to go.
     pending: VecDeque<Prepared>,
+    #[cfg(feature = "parallel")]
+    prefetched: VecDeque<PrefetchedElement>,
+    #[cfg(feature = "parallel")]
+    prefetch_cursor: usize,
+    #[cfg(feature = "parallel")]
+    parallel: bool,
     mesh_count: u32,
     bounds: Option<(DVec3, DVec3)>,
     diagnostics: Vec<Diagnostic>,
@@ -648,11 +720,24 @@ impl GeometryStream {
             ids,
             cursor: 0,
             pending: VecDeque::new(),
+            #[cfg(feature = "parallel")]
+            prefetched: VecDeque::new(),
+            #[cfg(feature = "parallel")]
+            prefetch_cursor: 0,
+            #[cfg(feature = "parallel")]
+            parallel: true,
             mesh_count: 0,
             bounds: None,
             diagnostics: Vec::new(),
             shapes: ShapeRegistry::default(),
         }
+    }
+
+    /// Toggles multi-core parallel evaluation when built with the `parallel` feature (E8 Phase 2).
+    #[cfg(feature = "parallel")]
+    pub fn with_parallel(mut self, enabled: bool) -> Self {
+        self.parallel = enabled;
+        self
     }
 
     /// Draws parts by instances of shapes used at least `MIN_INSTANCE_USES` times, with the
@@ -688,8 +773,114 @@ impl GeometryStream {
         self.diagnostics.push(Diagnostic { express_id: Some(express_id), code, message });
     }
 
+    #[cfg(feature = "parallel")]
+    fn refill_prefetch(&mut self, evaluator: &ModelEvaluator<'_>) {
+        use rayon::prelude::*;
+
+        let remaining = self.ids.len().saturating_sub(self.prefetch_cursor);
+        if remaining < PARALLEL_MIN_ELEMENTS {
+            return;
+        }
+        let wave_cap = if self.prefetch_cursor == 0 {
+            PARALLEL_FIRST_WAVE
+        } else {
+            PARALLEL_WAVE_SIZE
+        };
+        let wave_end = (self.prefetch_cursor + wave_cap).min(self.ids.len());
+        let wave = &self.ids[self.prefetch_cursor..wave_end];
+        let threads = rayon::current_num_threads().max(1);
+        let chunk_size = (wave.len() / (threads * 4)).clamp(1, 64);
+        let template = evaluator.template();
+
+        let chunks: Vec<Vec<PrefetchedElement>> = wave
+            .par_chunks(chunk_size)
+            .map_init(
+                || template.build(),
+                |worker_eval, chunk| {
+                    let mut local = Vec::with_capacity(chunk.len());
+                    for &id in chunk {
+                        if id == 0 {
+                            local.push(PrefetchedElement {
+                                id,
+                                prepared: None,
+                                deferred_instances: Vec::new(),
+                                dropped: 0,
+                                eval_diagnostics: Vec::new(),
+                            });
+                            continue;
+                        }
+                        let geom = worker_eval.evaluate(id);
+                        let eval_diagnostics = worker_eval.take_diagnostics();
+                        let (prepared, deferred_instances, dropped) = match geom {
+                            Some(g) => prepare_parts(g, worker_eval),
+                            None => (None, Vec::new(), 0),
+                        };
+                        local.push(PrefetchedElement {
+                            id,
+                            prepared,
+                            deferred_instances,
+                            dropped,
+                            eval_diagnostics,
+                        });
+                    }
+                    local
+                },
+            )
+            .collect();
+
+        for group in chunks {
+            self.prefetched.extend(group);
+        }
+        self.prefetch_cursor = wave_end;
+    }
+
+    fn finalize_prepared(&mut self, id: u32, prepared: Option<Prepared>, dropped: usize) -> Option<Prepared> {
+        if dropped > 0 {
+            let message = format!("{dropped} degenerate or corrupt triangles dropped");
+            self.warn(id, "invalid-triangles", message);
+        }
+        let mut prepared = prepared?;
+        if dropped > 0 {
+            prepared.flags |= FLAG_DEGRADED;
+        }
+        if prepared.fits_alone() {
+            return Some(prepared);
+        }
+        // Too wide: its pieces go in turn. One that cannot split stays whole, and
+        // `next_batch` flags it.
+        let Some(pieces) = prepared.split() else { return Some(prepared) };
+        self.pending.extend(pieces);
+        self.pending.pop_front()
+    }
+
     fn advance(&mut self, evaluator: &mut ModelEvaluator<'_>) -> Option<Prepared> {
         while self.cursor < self.ids.len() {
+            #[cfg(feature = "parallel")]
+            if self.parallel {
+                if self.prefetched.is_empty() && self.prefetch_cursor <= self.cursor {
+                    self.prefetch_cursor = self.cursor;
+                    self.refill_prefetch(evaluator);
+                }
+                if let Some(item) = self.prefetched.pop_front() {
+                    self.cursor += 1;
+                    if item.id == 0 {
+                        self.warn(item.id, "invalid-express-id", "element #0 skipped".into());
+                        continue;
+                    }
+                    if !item.eval_diagnostics.is_empty() {
+                        evaluator.push_diagnostics(item.eval_diagnostics);
+                    }
+                    let mut prepared = item.prepared;
+                    if let Some(ref mut prep) = prepared {
+                        attach_instances(prep, item.deferred_instances, &mut self.shapes);
+                    }
+                    if let Some(ready) = self.finalize_prepared(item.id, prepared, item.dropped) {
+                        return Some(ready);
+                    }
+                    continue;
+                }
+            }
+
             let id = self.ids[self.cursor];
             self.cursor += 1;
             // Expressid 0 means "no element" on the wire.
@@ -699,24 +890,8 @@ impl GeometryStream {
             }
             let Some(geometry) = evaluator.evaluate(id) else { continue };
             let (prepared, dropped) = prepare(geometry, evaluator, &mut self.shapes);
-            if dropped > 0 {
-                let message = format!("{dropped} degenerate or corrupt triangles dropped");
-                self.warn(id, "invalid-triangles", message);
-            }
-            if let Some(mut prepared) = prepared {
-                if dropped > 0 {
-                    prepared.flags |= FLAG_DEGRADED;
-                }
-                if prepared.fits_alone() {
-                    return Some(prepared);
-                }
-                // Too wide: its pieces go in turn. One that cannot split stays whole, and
-                // `next_batch` flags it.
-                let Some(pieces) = prepared.split() else { return Some(prepared) };
-                self.pending.extend(pieces);
-                if let Some(first) = self.pending.pop_front() {
-                    return Some(first);
-                }
+            if let Some(ready) = self.finalize_prepared(id, prepared, dropped) {
+                return Some(ready);
             }
         }
         None

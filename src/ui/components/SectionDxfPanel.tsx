@@ -44,6 +44,7 @@ import {
   buildAlignmentCrossSectionCut,
   exportAlignmentSectionsZip,
   generateAlignmentPlanSheet,
+  generateDevelopedElevationSheet,
   generateLongitudinalProfileSheet,
   type AlignmentVectorSheet
 } from '../viewer/alignmentDrawings';
@@ -66,7 +67,7 @@ type BottomMode = 'storey' | 'height' | 'none';
 const CUT_ABOVE_FLOOR = 1.2;
 type DepthMode = 'auto' | 'none' | 'custom';
 type CutPreset = 'plan' | 'section-x' | 'section-y' | 'face' | 'alignment';
-type AlignmentDrawingMode = 'cross-section' | 'plan-pk' | 'profile';
+type AlignmentDrawingMode = 'cross-section' | 'developed-elevation' | 'plan-pk' | 'profile';
 
 const OMITS_MODEL = new Set([
   'drawing-model-lost',
@@ -150,6 +151,8 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
     return eff > step + 1e-9 ? eff : null;
   });
   const [alignVExag, setAlignVExag] = createSignal<number>(5);
+  const [devOffsetM, setDevOffsetM] = createSignal<number>(0);
+  const [devLookSide, setDevLookSide] = createSignal<'right' | 'left'>('right');
   const [batchBusy, setBatchBusy] = createSignal<boolean>(false);
 
   createEffect(
@@ -368,6 +371,78 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
           ? t('alignments.planPkDone', { count: sheet.stationCount })
           : t('alignments.profileDone', { count: sheet.stationCount })
       );
+      return;
+    }
+
+    if (preset === 'alignment' && alignMode() === 'developed-elevation') {
+      const bound = boundAlignment();
+      if (!bound) return;
+      const visibleIds = props.models.filter((m) => m.visible).map((m) => m.id);
+      const modelIds = visibleIds.length > 0 ? visibleIds : props.models.map((m) => m.id);
+      if (modelIds.length === 0) {
+        alert(t('sectionDxf.alertNoMeshes'));
+        return;
+      }
+      const chosenDepth = selectedDepth();
+      if (chosenDepth === null) {
+        setStatusMessage(t('sectionDxf.depthInvalid'));
+        return;
+      }
+      setIsGenerating(true);
+      setCustomVectorSheet(null);
+      setStatusMessage(t('sectionDxf.statusComputing'));
+      const started = performance.now();
+      try {
+        const startSta = Math.min(alignStartPk(), alignEndPk());
+        const endSta = Math.max(alignStartPk(), alignEndPk());
+        const step = Math.max(MIN_STATION_STEP_M, alignStepM());
+        const rawMat = primaryModel()?.coordinateReference?.localToMap;
+        const verticalShiftZ = rawMat && rawMat.length === 16 ? rawMat[14] : 0;
+        const sheet = await generateDevelopedElevationSheet(bound, modelIds, props.kernel, {
+          startStation: startSta,
+          endStation: endSta,
+          stepMeters: step,
+          lateralOffset: devOffsetM(),
+          lookSide: devLookSide(),
+          depth: chosenDepth,
+          includeHiddenLines: includeHidden(),
+          includeHatching: includeHatching(),
+          verticalShiftZ,
+          onProgress: (stage, pct) => {
+            if (mounted) {
+              setStatusMessage(t('sectionDxf.statusStageProgress', { stage, pct }));
+            }
+          }
+        });
+        if (!mounted) return;
+        const prev = currentDrawing();
+        if (prev) {
+          void props.kernel.discardDrawing(prev.drawingId);
+          setCurrentDrawing(null);
+        }
+        setCustomVectorSheet(sheet);
+        setPreviewSvg(widenForPreview(sheet.svg));
+        const elapsedSec = formatNumber((performance.now() - started) / 1000, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1
+        });
+        const baseStatus = sheet.hasGeometry
+          ? t('alignments.developedDone', { count: sheet.stationCount })
+          : t('alignments.developedEmpty');
+        setStatusMessage(
+          t('sectionDxf.statusDoneWithDuration', { status: baseStatus, seconds: elapsedSec })
+        );
+      } catch (err) {
+        if (mounted) {
+          setStatusMessage(
+            t('sectionDxf.statusError', {
+              message: err instanceof Error ? err.message : t('common.unknownError')
+            })
+          );
+        }
+      } finally {
+        if (mounted) setIsGenerating(false);
+      }
       return;
     }
 
@@ -679,10 +754,47 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                     onChange={(e) => setAlignMode(e.currentTarget.value as AlignmentDrawingMode)}
                   >
                     <option value="cross-section">{t('alignments.modeCrossSection')}</option>
+                    <option value="developed-elevation">{t('alignments.modeDevelopedElevation')}</option>
                     <option value="plan-pk">{t('alignments.modePlanPk')}</option>
                     <option value="profile">{t('alignments.modeProfile')}</option>
                   </select>
                 </div>
+
+                <Show when={alignMode() === 'developed-elevation'}>
+                  <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '6px' }}>
+                    <label
+                      style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '10px', color: 'var(--text-muted)' }}
+                      title={t('alignments.devOffsetTitle')}
+                    >
+                      <span>{t('alignments.devOffsetLabel')}</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        class="select"
+                        style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                        data-testid="align-dev-offset"
+                        value={devOffsetM()}
+                        onInput={(e) => {
+                          const v = parseFloat(e.currentTarget.value);
+                          if (Number.isFinite(v)) setDevOffsetM(v);
+                        }}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '10px', color: 'var(--text-muted)' }}>
+                      <span>{t('alignments.devLookLabel')}</span>
+                      <select
+                        class="select"
+                        style={{ width: '100%', padding: '4px 6px', 'font-size': '11px' }}
+                        data-testid="align-dev-look"
+                        value={devLookSide()}
+                        onChange={(e) => setDevLookSide(e.currentTarget.value as 'right' | 'left')}
+                      >
+                        <option value="right">{t('alignments.devLookRight')}</option>
+                        <option value="left">{t('alignments.devLookLeft')}</option>
+                      </select>
+                    </label>
+                  </div>
+                </Show>
 
                 <Show when={alignMode() === 'cross-section'}>
                   <div>

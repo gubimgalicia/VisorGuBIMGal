@@ -6,8 +6,8 @@
 use crate::encode::severity;
 use crate::json::{Object, ToJson, to_json};
 use cad_slicer::{
-    Axis, Cut, Drawing, DrawingMesh, DrawingOptions, DxfOptions, Frame, HatchStyle, Look,
-    SpaceInput, SvgOptions, draw_with_spaces, to_dxf_with, to_svg_with,
+    Axis, Cut, DevelopedAlignment, Drawing, DrawingMesh, DrawingOptions, DxfOptions, Frame,
+    HatchStyle, Look, SpaceInput, SvgOptions, draw_with_spaces, to_dxf_with, to_svg_with,
 };
 use glam::{DMat4, DVec3};
 use ifc_geometry::{ElementGeometry, Mesh, ModelEvaluator};
@@ -17,12 +17,16 @@ use spatial_tree::{Hatching, MAX_HATCH_ROWS, ModelData};
 const AXIAL_REQUEST_WORDS: usize = 7;
 /// Words of an arbitrary plane request before the optional transform.
 const PLANE_REQUEST_WORDS: usize = 11;
+/// Minimum header words of a developed alignment elevation request (L3, `kind = 4.0`).
+const DEVELOPED_HEADER_WORDS: usize = 10;
+/// Cap on alignment polyline samples accepted from untrusted input.
+const MAX_DEVELOPED_SAMPLES: usize = 100_000;
 
 /// Sentinel `part` tag distinguishing an `IfcSpace` label record from a normal element mesh record.
 const SPACE_RECORD_PART: u32 = u32::MAX;
 
 /// What a drawing asks for, as the flat numbers the Worker sends. See `drawingRequest.ts`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DrawingRequest {
     pub options: DrawingOptions,
     pub include_hidden: bool,
@@ -30,6 +34,8 @@ pub struct DrawingRequest {
     pub include_dimensions: bool,
     /// Frame coordinates from model metres, for a `map` frame.
     pub transform: Option<DMat4>,
+    /// Present for L3 developed longitudinal elevations (`kind = 4.0`).
+    pub developed: Option<DevelopedAlignment>,
 }
 
 impl DrawingRequest {
@@ -37,9 +43,15 @@ impl DrawingRequest {
     /// where `kind` is 0 for a plan and 1 or 2 for sections on X and Y, and `flags` packs
     /// hatching (bit 0 = 1) and space labels (bit 1 = 2).
     /// Plane cuts: `[3, ox, oy, oz, nx, ny, nz, depth, projection, flags, hidden, ...transform]`.
+    /// Developed elevation (L3):
+    /// `[4, start_pk, end_pk, lateral_offset, look_right, depth, projection, flags, hidden,
+    ///   has_transform, ...optional 16 mat4, sample_count, s0, x0, y0, ...]`.
     /// A NaN depth means no limit.
     pub fn decode(words: &[f64]) -> Option<Self> {
         let kind = *words.first()?;
+        if kind == 4.0 {
+            return Self::decode_developed(words);
+        }
         let (cut, rest) = match kind {
             0.0 => {
                 if words.len() != AXIAL_REQUEST_WORDS && words.len() != AXIAL_REQUEST_WORDS + 16 {
@@ -82,6 +94,66 @@ impl DrawingRequest {
             include_space_labels: (flags & 2) != 0,
             include_dimensions: (flags & 4) != 0,
             transform,
+            developed: None,
+        })
+    }
+
+    fn decode_developed(words: &[f64]) -> Option<Self> {
+        if words.len() < DEVELOPED_HEADER_WORDS + 1 {
+            return None;
+        }
+        let start_pk = words[1];
+        let end_pk = words[2];
+        let lateral_offset = words[3];
+        let look_right = words[4] >= 0.0;
+        let depth = (!words[5].is_nan()).then_some(words[5]);
+        let include_projection = words[6] != 0.0;
+        let flags = if words[7].is_finite() && words[7] >= 0.0 { words[7] as u32 } else { 0 };
+        let include_hidden = words[8] != 0.0;
+        let has_transform = words[9] != 0.0;
+
+        let mut cursor = DEVELOPED_HEADER_WORDS;
+        let transform = if has_transform {
+            if words.len() < cursor + 17 {
+                return None;
+            }
+            let matrix = <[f64; 16]>::try_from(&words[cursor..cursor + 16]).ok()?;
+            cursor += 16;
+            Some(DMat4::from_cols_array(&matrix))
+        } else {
+            None
+        };
+
+        let raw_count = *words.get(cursor)?;
+        cursor += 1;
+        if !raw_count.is_finite() || raw_count < 2.0 {
+            return None;
+        }
+        let count = raw_count as usize;
+        if count > MAX_DEVELOPED_SAMPLES || words.len() != cursor + count.checked_mul(3)? {
+            return None;
+        }
+
+        let mut samples = Vec::with_capacity(count);
+        for i in 0..count {
+            let base = cursor + i * 3;
+            samples.push([words[base], words[base + 1], words[base + 2]]);
+        }
+        let developed =
+            DevelopedAlignment::from_samples(&samples, start_pk, end_pk, lateral_offset, look_right)?;
+        let options = DrawingOptions {
+            cut: developed.section_cut(),
+            depth,
+            include_projection,
+            include_hatching: (flags & 1) != 0,
+        };
+        Some(Self {
+            options,
+            include_hidden,
+            include_space_labels: (flags & 2) != 0,
+            include_dimensions: (flags & 4) != 0,
+            transform,
+            developed: Some(developed),
         })
     }
 }
@@ -299,6 +371,16 @@ impl DrawingStream {
                     *position = transform.transform_point3(*position);
                 }
             }
+            if let Some(dev) = &self.request.developed {
+                let Some(unrolled) = dev.develop_mesh(
+                    &mesh,
+                    self.request.options.depth,
+                    self.request.options.include_projection,
+                ) else {
+                    continue;
+                };
+                mesh = unrolled;
+            }
             if reaches_sheet(&mesh, frame, &self.request.options) {
                 written += mesh.triangles.len();
                 write_element(out, geometry.express_id, part as u32, &layer, &hatching, &mesh);
@@ -454,6 +536,9 @@ impl SheetStore {
         let mut spaces = std::mem::take(&mut self.spaces);
         spaces.sort_by_key(|space| (space.model_id, space.element_id));
         let mut drawing = draw_with_spaces(&meshes, &spaces, &self.request.options);
+        if let Some(dev) = &self.request.developed {
+            dev.clip_drawing(&mut drawing);
+        }
         if self.request.include_dimensions {
             drawing.compute_overall_dimensions();
         }

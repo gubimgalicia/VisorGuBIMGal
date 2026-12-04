@@ -266,6 +266,28 @@ export class Camera {
     }
   }
 
+  /**
+   * Configures an exact top-down orthographic view looking along `-Z` covering
+   * `[-halfWidthM, +halfWidthM] × [-halfHeightM, +halfHeightM]` centered on `target`,
+   * rotated by `azimuthRad` (so `right = [-sin(az), cos(az), 0]`). Used for G1 GIS captures.
+   */
+  setOrthoTopDown(
+    target: readonly [number, number, number],
+    halfWidthM: number,
+    halfHeightM: number,
+    azimuthRad: number
+  ): void {
+    const safeW = Math.max(0.05, halfWidthM);
+    const safeH = Math.max(0.05, halfHeightM);
+    this.eyeLock = null;
+    this.projection = 'orthographic';
+    this.target = [target[0], target[1], target[2]];
+    this.aspect = safeW / safeH;
+    this.distance = Math.max(0.05, safeH / Math.tan(this.fovY * 0.5));
+    this.azimuth = azimuthRad;
+    this.elevation = Math.PI / 2;
+  }
+
   /** Returns camera eye position in IFC Z-up f64 coordinates. */
   getEye(): [number, number, number] {
     const cosPhi = Math.cos(this.elevation);

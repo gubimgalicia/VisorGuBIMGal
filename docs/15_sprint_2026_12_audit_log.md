@@ -1,0 +1,231 @@
+# 15 — Registro de Auditoría del Sprint 2026-12 (E8, F6, Q1, G1, L3, S4D, C18)
+
+**Fecha de cierre:** 2026-12-04  
+**Rama de trabajo:** `fork-main`  
+**Propósito:** Registro completo de trazabilidad (arquitectura, contratos, archivos creados/modificados/eliminados, pruebas ejecutadas, mediciones y lista de verificación) para facilitar una auditoría independiente posterior.
+
+---
+
+## 1. Resumen ejecutivo y alcance
+
+Durante el sprint 2026-12 se completaron y verificaron los **7 elementos planificados** en [`14_next_sprint_backlog.md`](./14_next_sprint_backlog.md), en orden de prioridad:
+
+| Prio. | ID | Funcionalidad | Pruebas principales | Estado |
+|---|---|---|---|---|
+| 1 | **E8** | Kernel nativo en Rust (`x86-64`) en `desktop/` (Fase 1 + Fase 2 `rayon` + caché en disco 2 GiB LRU + `WebView2 SharedBuffer`) | `cargo test --workspace`, `desktop` (13/13), `parallel_determinism`, `t178`, `desktop-check.mjs` (8/8), `cargo deny` | **Hecho** |
+| 2 | **F6** | Conjuntos de selección inteligentes (*Selection Sets*) + cursor CAD de selección (`PICKER_CURSOR`) | `t179` (6/6), `t174` (8/8), `t156` (7/7) | **Hecho** |
+| 3 | **Q1** | Panel interactivo **QTO / Mediciones**, auditoría geométrica de volúmenes `f64` y exportador Excel `.xlsx` sin dependencias | `t180` (2/2), `t177` (16/16), `t156` (7/7) | **Hecho** |
+| 4 | **G1** | Proyección real del modelo BIM sobre mapa GIS (contornos vectoriales + vista cenital ortográfica GPU transparente) | `t181` (4/4), `t156` (7/7) | **Hecho** |
+| 5 | **L3** | Alzado longitudinal desarrollado a lo largo de alineación LandXML (curvas, clotoides y pendientes) en `cad-slicer` + `kernel-core` | `cad-slicer` tests, `t182` (3/3), `test:drawings` (31/31), `desktop` (13/13), `clippy` | **Hecho** |
+| 6 | **S4D** | Planificación 4D / línea temporal de obra (`construction_steps.json` MIT, FS + lag, MS Project XML, CSV 13 cols, reproducción 3D y choques por fecha) | `t183` (7/7), `t168` (5/5), `t174` (8/8), `t156` (7/7), `t173` (6/6) | **Hecho** |
+| 7 | **C18** | Idiomas adicionales reactivos en vivo (`es`, `gl`, `en`), selector en barra superior persistido en `P1` y localización de adaptadores | `t156` (7/7), `t174` (8/8), `t172` (11/11), `tsc --noEmit`, `vite build` | **Hecho** |
+
+### Nota sobre el alcance del árbol de trabajo
+En el árbol de trabajo actual existen además algunos archivos previos a este sprint (no tocados ni eliminados por este sprint salvo donde se reutilizaron explícitamente):
+- Infraestructura previa de *plugins* y cantidades base (`docs/plugins.md`, `plugin/`, `src/domain/plugins/`, `src/ui/plugins/`, `src/ui/components/PluginPanelHost.tsx`, `src/domain/spreadsheet/xlsxReader.ts`, `test/t176-plugin-api-test.mjs`; `elementQuantities.ts` y `t177` se ampliaron en **Q1**).
+- Directorio heredado `src-tauri/` sin seguimiento en Git (dejado intacto; nota: `test/t169-desktop-test.mjs` comprueba la ausencia de `src-tauri/` cuando se valida la limpieza post-E9).
+
+---
+
+## 2. Detalle técnico por elemento del sprint
+
+### Prioridad 1 — E8: Kernel nativo `x86-64` en escritorio (`desktop/`)
+
+- **Objetivo:** Ejecutar el kernel Rust directamente en `x86-64` dentro de la carcasa Windows (`desktop/`), eliminando el límite de 4 GiB de WASM y las copias HTTP, añadiendo paralelismo determinista con `rayon` y caché local en disco de 2 GiB LRU.
+- **Diseño y decisiones clave:**
+  - Extracción de toda la lógica pura del kernel desde `crates/wasm-api/src/` a un nuevo crate **`crates/kernel-core/`** sin dependencias de `wasm-bindgen`; `crates/wasm-api/` pasa a ser un envoltorio delgado sobre `kernel-core`.
+  - Protocolo binario compacto de lotes **`crates/kernel-core/src/batch_wire.rs`** (`GUBB` v1) decodificado en el cliente mediante **`src/infrastructure/kernel/batchWire.ts`**.
+  - Paralelismo determinista (`features = ["parallel"]` en `ifc-geometry` y `kernel-core`): `EvalTemplate` comparte tablas de solo lectura mediante `Arc<SharedTables>`, evalúa fragmentos en paralelo con `rayon` y reordena las salidas por orden determinista de entidad/malla. Verificado byte a byte frente al modo secuencial en `crates/kernel-core/tests/parallel_determinism.rs`.
+  - Caché persistente en disco **`desktop/src/disk_cache.rs`** (`%LOCALAPPDATA%\VisorGuBIMGal\geometry-cache`, SHA-256 en Rust puro, política LRU 2 GiB, invalidación por huella del ejecutable/kernel).
+  - Hilos dedicados por modelo en **`desktop/src/kernel_runtime.rs`**, puente IPC **`desktop/src/kernel_bridge.rs`** y transferencia binaria por **`WebView2 SharedBuffer`** (`ICoreWebView2Environment12` / `ICoreWebView2_17` con respaldo `/__kernel_bin/` en `desktop/src/host.rs`).
+  - Adaptador **`src/infrastructure/kernel/NativeKernelAdapter.ts`** con extensión aditiva `KernelPort.openModelFromPath?` (`src/domain/kernel/KernelPort.ts`, `src/domain/files/FilePort.ts`, `src/infrastructure/files/DesktopFilePort.ts`), seleccionado automáticamente en escritorio desde `src/infrastructure/composition.ts`.
+- **Archivos creados:**
+  - `crates/kernel-core/Cargo.toml`
+  - `crates/kernel-core/src/{lib.rs,batch_wire.rs,batches.rs,clash.rs,clash_dxf.rs,drawing.rs,encode.rs,json.rs,loaded.rs,section_grid.rs,shape.rs,wire.rs}`
+  - `crates/kernel-core/tests/parallel_determinism.rs`
+  - `crates/kernel-core/examples/bench_native.rs`
+  - `desktop/src/{kernel_runtime.rs,kernel_bridge.rs,disk_cache.rs}`
+  - `src/infrastructure/kernel/{NativeKernelAdapter.ts,batchWire.ts}`
+  - `test/t178-native-kernel-e8-test.mjs`
+- **Archivos modificados / movidos:**
+  - `Cargo.toml`, `Cargo.lock`, `crates/ifc-geometry/src/{lib.rs,model.rs}`, `crates/wasm-api/Cargo.toml`, `crates/wasm-api/src/lib.rs` (eliminados de `wasm-api/src/` los 10 módulos movidos a `kernel-core/src/`).
+  - `desktop/Cargo.toml`, `desktop/Cargo.lock`, `desktop/src/{main.rs,host.rs,logic.rs}`.
+  - `src/domain/kernel/KernelPort.ts`, `src/domain/files/FilePort.ts`, `src/infrastructure/files/DesktopFilePort.ts`, `src/infrastructure/composition.ts`, `src/App.tsx`, `src/ui/components/GeometryCacheControl.tsx`, `src/ui/viewer/modelRetry.ts`.
+  - `test/e2e/desktop-check.mjs`, `test/t169-desktop-test.mjs`.
+- **Medición de rendimiento (fixture sintético de 20.000 muros, 21,88 MB, mediana de 3):**
+  - WASM: 1,39 s total (flujo 1,22 s) → Nativo monohilo: 1,43 s (flujo 1,26 s) → Nativo `rayon`: **0,43 s total** (**flujo 0,245 s**, **5,1×** más rápido en flujo y **3,2×** en carga total).
+  - `cargo deny check` limpio en raíz y en `desktop/` (sin dependencias MPL-2.0).
+
+---
+
+### Prioridad 2 — F6: Conjuntos de selección inteligentes + cursor CAD
+
+- **Objetivo:** Reglas compuestas reutilizables (`Y` / `O`) persistidas en IndexedDB (`P1`) e integradas en búsqueda, visualización/leyenda, choques, QTO y 4D, junto con un cursor CAD de selección más intuitivo en el visor 3D.
+- **Diseño y decisiones clave:**
+  - Evaluador puro **`src/domain/selection/selectionSets.ts`**: soporta 6 tipos de criterio (`class`, `name`, `storey`, `material`, `property` con operadores `contains` / `equals` / `exists` / `gt` / `lt`, y `pkRange` sobre alineación LandXML), excluye `IfcSpace` por defecto, memoiza `getElementDetails`, y proporciona `selectionSetToClashSpecs` y `buildSelectionSetColorScheme` (coloración combinada con prioridad por orden y leyenda).
+  - Almacén **`src/ui/stores/selectionSetsStore.ts`** persistido mediante `sessionDb.ts` (`selectionSets`) y `sessionSync.ts`.
+  - Pestaña *Conjuntos* en **`src/ui/components/SearchPanel.tsx`** (crear/editar/evaluar/aislar/ocultar/colorear individual y combinado con leyenda en `ColorByBar.tsx` / `displayStore.ts`), e integración como Conjunto A / Conjunto B en **`src/ui/components/ClashPanel.tsx`**.
+  - **Cursor CAD (`PICKER_CURSOR`):** cursor SVG de retícula/puntero CAD aplicado en `src/infrastructure/renderer/canvasInput.ts`, `WebGpuRenderer.ts` y `WebGl2Renderer.ts` durante el modo de selección, cambiando a `grabbing` únicamente al arrastrar para orbitar/desplazar.
+- **Archivos creados:**
+  - `src/domain/selection/selectionSets.ts`
+  - `src/ui/stores/selectionSetsStore.ts`
+  - `test/t179-selection-sets-f6-test.mjs`
+- **Archivos modificados:**
+  - `src/infrastructure/storage/sessionDb.ts`, `src/ui/stores/{sessionSync.ts,displayStore.ts,index.ts}`
+  - `src/ui/components/{SearchPanel.tsx,ClashPanel.tsx,ColorByBar.tsx}`, `src/App.tsx`
+  - `src/infrastructure/renderer/{canvasInput.ts,WebGpuRenderer.ts,WebGl2Renderer.ts}`
+  - `src/ui/i18n/es.ts`, `src/ui/styles/index.css`
+
+---
+
+### Prioridad 3 — Q1: Mediciones / QTO, auditoría volumétrica `f64` y Excel `.xlsx`
+
+- **Objetivo:** Panel interactivo de mediciones con agrupación multidimensional, control QA geométrico del volumen declarado frente a la malla cerrada `f64` y exportación nativa a Excel `.xlsx` de 3 hojas sin librerías externas.
+- **Diseño y decisiones clave:**
+  - Ampliación de **`src/ui/viewer/elementQuantities.ts`** (`resolveElementQuantitiesDetailed`, `classifyVolumeQaStatus`) reutilizando el cálculo existente sobre mallas `f64` y propiedades SI declaradas (`IfcQuantityVolume`, área, longitud, material): clasifica cada elemento en `ok`, `mesh-only`, `divergence` (umbral configurable, 5 % por defecto), `rejected` (`>10×`), `open-mesh` o `no-geometry`.
+  - Motor **`src/ui/viewer/qtoEngine.ts`**: agrupa filas por `class`, `material`, `storey`, `pkBin` (tramos de PK sobre alineación LandXML) o `selectionSet` (F6), admite filtro por ámbito F6 y genera esquemas de coloración 3D por estado QA (`ColorOverrideKind: 'qto-qa'`).
+  - Escritor Excel sin dependencias **`src/domain/spreadsheet/xlsxWriter.ts`** sobre el compresor ZIP propio (`zipArchive.ts`): produce libros OOXML `.xlsx` válidos con 3 hojas (`Resumen QTO`, `Detalle elementos`, `Avisos QA`), cadenas compartidas y escape XML estricto.
+  - Nueva pestaña **QTO** en el panel inspector derecho (**`src/ui/components/QtoPanel.tsx`**) con progreso cancelable, despliegue por grupo, selección/encuadre en 3D, aislamiento/coloreado QA y exportación `.xlsx` / `.csv`.
+- **Archivos creados:**
+  - `src/domain/spreadsheet/xlsxWriter.ts`
+  - `src/ui/viewer/qtoEngine.ts`
+  - `src/ui/components/QtoPanel.tsx`
+  - `test/t180-qto-q1-test.mjs`
+- **Archivos modificados:**
+  - `src/ui/viewer/{elementQuantities.ts,csvExport.ts}`
+  - `src/ui/components/{PropertiesPanel.tsx,MeasureBar.tsx,ColorByBar.tsx}`, `src/App.tsx`
+  - `src/ui/stores/{workspaceStore.ts,displayStore.ts}`, `src/infrastructure/storage/sessionDb.ts`
+  - `src/ui/i18n/es.ts`, `src/ui/styles/index.css`
+
+---
+
+### Prioridad 4 — G1: Proyección real del modelo BIM sobre mapa GIS
+
+- **Objetivo:** Proyectar modelos IFC georreferenciados sobre el mapa Leaflet (PNOA / OSM) con contornos vectoriales reales y/o vista cenital rasterizada desde la GPU alineada al norte geográfico.
+- **Diseño y decisiones clave:**
+  - Módulo puro **`src/domain/gis/gisProjection.ts`** + inversa **`latLngToMap`** en `src/domain/coordinates/Coordinates.ts`: calcula el marco geodésico (`computeModelGeoFrame`) compensando tanto la rotación de `IfcMapConversion` como la convergencia de meridianos UTM hacia el norte geográfico WGS84; extrae polilíneas compactas y envolvente convexa desde planta DXF en marco `map` (`parseDxfPlanLines`, `chainMapSegments`, `computeConvexHull2D`, `projectPlanToGisContours`).
+  - Captura GPU fuera de pantalla **`captureOrthoTopDown`** (`RendererPort.ts`, `AutoRenderer.ts`, `WebGpuRenderer.ts`, `WebGl2Renderer.ts`, `Camera.ts`): guarda y restaura síncronamente pose, relación de aspecto y `eyeLock` de la cámara (sin parpadeo en el lienzo visible y antes de `mapAsync` en WebGPU), renderizando sobre fondo transparente (`alpha = 0`).
+  - Integración en **`src/infrastructure/gis/LeafletService.ts`** y **`src/ui/components/GisMapPanel.tsx`**: selector de modo (`Marcador`, `Contornos`, `Vista cenital`, `Ambos`), deslizador de opacidad en vivo y botón de actualización manual de captura cenital.
+- **Archivos creados:**
+  - `src/domain/gis/gisProjection.ts`
+  - `test/t181-gis-projection-g1-test.mjs`
+- **Archivos modificados:**
+  - `src/domain/coordinates/Coordinates.ts`, `src/domain/kernel/RendererPort.ts`
+  - `src/infrastructure/renderer/{Camera.ts,AutoRenderer.ts,WebGpuRenderer.ts,WebGl2Renderer.ts}`
+  - `src/infrastructure/gis/LeafletService.ts`, `src/ui/components/GisMapPanel.tsx`, `src/App.tsx`
+  - `src/ui/i18n/es.ts`, `src/ui/styles/index.css`
+
+---
+
+### Prioridad 5 — L3: Alzado longitudinal desarrollado a lo largo del eje LandXML
+
+- **Objetivo:** Generar alzados longitudinales desarrollados en coordenadas `(PK, Z)` a lo largo de ejes horizontales LandXML con rectas, curvas y clotoides, tanto en WASM como en kernel nativo de escritorio, con líneas ocultas, rayado, rasante `<ProfAlign>` y marcas de PK.
+- **Diseño y decisiones clave:**
+  - Motor geométrico en Rust **`crates/cad-slicer/src/developed.rs`** (`DevelopedAlignment`): proyecta mallas estancas de forma continua $C^0$ en `(PK, Z, profundidad lateral)` preservando la orientación dextrógira, ejecuta `cad-slicer` sobre el volumen completo para no romper lazos de corte ni rayado en extremos de tramo, y recorta finalmente el `Drawing` 2D al rango `[start_pk, end_pk]` (`clip_drawing`).
+  - Codificación wire aditiva `kind = 4.0` en **`crates/kernel-core/src/drawing.rs`**, **`src/domain/drawings/DrawingTypes.ts`** y **`src/infrastructure/kernel/drawingRequest.ts`**; recompilado el binario WASM con `npm run kernel`.
+  - Muestreo adaptativo sobre curvas/clotoides y superposición exacta de malla/rótulos de PK, cotas Z y rasante `<ProfAlign>` sobre SVG y DXF (`$EXTMIN`/`$EXTMAX`) en **`src/ui/viewer/alignmentDrawings.ts`** (`sampleDevelopedAlignmentSamples`, `parseDxfDrawingBounds`, `overlayDevelopedElevationAnnotations`, `generateDevelopedElevationSheet`).
+  - Controles en **`src/ui/components/SectionDxfPanel.tsx`**: desplazamiento lateral (`+`/`−`), dirección de mirada (derecha/izquierda del eje), profundidad (`0 = solo corte`), rango `[PK inicio, PK fin]` y exportación DXF R12 + SVG.
+- **Archivos creados:**
+  - `crates/cad-slicer/src/developed.rs`
+  - `test/t182-developed-elevation-l3-test.mjs`
+- **Archivos modificados:**
+  - `crates/cad-slicer/src/lib.rs`, `crates/kernel-core/src/drawing.rs`
+  - `src/domain/drawings/DrawingTypes.ts`, `src/infrastructure/kernel/drawingRequest.ts`
+  - `src/ui/viewer/alignmentDrawings.ts`, `src/ui/components/SectionDxfPanel.tsx`
+  - `src/ui/i18n/es.ts`, `src/ui/styles/index.css`
+
+---
+
+### Prioridad 6 — S4D: Planificación 4D / línea temporal de obra
+
+- **Objetivo:** Integrar una planificación 4D completa compatible con el esquema `construction_steps.json` (`godot_4d` v0.7.3 — MIT), con reproducción visual 3D en vivo, persistencia `P1`, intercambio estándar y filtrado temporal de choques.
+- **Diseño y decisiones clave:**
+  - Dominio puro **`src/domain/schedule4d/`**:
+    - `types.ts`: `ConstructionSchedule`, `ScheduleStep` (`construct` / `demolish` / `temporary`), `StepState` (`pending` / `active` / `completed` / `removed`), `StepPsetFilter`, `PhaseAnchorGroup` y validadores.
+    - `schedule.ts`: ordenación topológica de Kahn para dependencias Fin-a-Inicio (`depends_on` + `lag_days` positivo/negativo) con detección segura de ciclos (`cyclicStepIds`) y grupos resumen de fase `{ anchor_id, terminal_id }`; vinculación de elementos por conjunto F6 (`selection_set_id`), `ifc_guids`, `pset_filter` y clase/planta; `build4dVisualSnapshot` (visibilidad, modo fantasma, colores, leyenda y `presentMatches` con los elementos físicamente presentes en obra en la fecha activa); y `generateScheduleFromModel` (`storey` / `class` / `selectionSets`).
+    - `exchange.ts`: importación/exportación **JSON** (objeto o matriz), **MS Project XML** (tareas resumen de fase `<Summary>1</Summary>` con metadatos `{ anchor_id, terminal_id }`, `<PredecessorLink>` + `<LinkLag>` y metadatos en `<Notes>`) y **CSV de 13 columnas** con BOM UTF-8 (`SCHEDULE_CSV_COLUMNS`).
+  - Almacén **`src/ui/stores/schedule4dStore.ts`** persistido en IndexedDB (`P1`: `sessionDb.ts`, `sessionSync.ts`).
+  - Nueva pestaña **4D** en el inspector derecho (**`src/ui/components/Schedule4dPanel.tsx`** + **`src/App.tsx`**): importación multi-formato, autogeneración desde IFC, exportación JSON/XML/CSV, alta inline de tareas, reproductor temporal (activar/salir de vista 4D, reproducir/pausar, paso diario, velocidad, deslizador, opciones visuales y recuentos por estado) y mini-Gantt por fases con cursor vivo y salto/aislamiento al hacer clic.
+  - Filtro **«Filtrar choques por fecha 4D»** en **`src/ui/components/ClashPanel.tsx`**: intersecta Conjunto A y Conjunto B con `presentMatches` en `executeClashDetection`.
+- **Archivos creados:**
+  - `src/domain/schedule4d/{types.ts,schedule.ts,exchange.ts}`
+  - `src/ui/stores/schedule4dStore.ts`
+  - `src/ui/components/Schedule4dPanel.tsx`
+  - `test/t183-schedule-4d-s4d-test.mjs`
+- **Archivos modificados:**
+  - `src/ui/stores/{index.ts,workspaceStore.ts,displayStore.ts,sessionSync.ts}`, `src/infrastructure/storage/sessionDb.ts`
+  - `src/ui/components/{ColorByBar.tsx,ClashPanel.tsx,icons.ts}`, `src/App.tsx`
+  - `src/ui/i18n/es.ts`, `src/ui/styles/index.css`
+
+---
+
+### Prioridad 7 — C18: Idiomas adicionales (`es`, `gl`, `en`)
+
+- **Objetivo:** Completar la internacionalización con catálogos en gallego (`gl-ES`) e inglés (`en-US`), cambio de idioma reactivo en vivo sin recargar la escena 3D, persistencia en `P1` y eliminación de mensajes fijos en español en los adaptadores de infraestructura.
+- **Diseño y decisiones clave:**
+  - **`src/ui/i18n/format.ts`** y **`src/ui/i18n/index.ts`**: `LocaleId = 'es' | 'gl' | 'en'` (`es-ES`, `gl-ES`, `en-US`) respaldado por una señal reactiva `createSignal<LocaleId>` de `solid-js` (totalmente compatible tanto en el navegador como bajo Node ESM), de modo que `t(...)` y los formateadores `Intl` se actualizan instantáneamente sin desmontar WebGPU/WebGL2.
+  - Catálogos completos **`src/ui/i18n/gl.ts`** y **`src/ui/i18n/en.ts`** tipados con `I18nCatalogue` (verificación en compilación + comprobación automatizada de paridad de claves, tipos de hoja y `{marcadores}` en `t156`).
+  - Selector accesible (`data-testid="locale-select"`) en **`src/ui/components/Header.tsx`** conectado a `workspaceStore.setLocale` y persistido en IndexedDB (`VALID_LOCALES` en `sessionDb.ts`), actualizando además el mensaje inicial de barra de estado cuando procede.
+  - Localización de todos los mensajes de progreso, diagnóstico, cancelación y error en **`AutoRenderer.ts`**, **`WasmKernelAdapter.ts`** y **`NativeKernelAdapter.ts`** bajo `infra.*`.
+- **Archivos creados:**
+  - `src/ui/i18n/{gl.ts,en.ts}`
+- **Archivos modificados:**
+  - `src/ui/i18n/{format.ts,index.ts,es.ts}`
+  - `src/ui/components/Header.tsx`, `src/App.tsx`, `src/ui/stores/workspaceStore.ts`, `src/infrastructure/storage/sessionDb.ts`, `src/ui/styles/index.css`
+  - `src/infrastructure/renderer/AutoRenderer.ts`, `src/infrastructure/kernel/{WasmKernelAdapter.ts,NativeKernelAdapter.ts}`
+  - `test/t156-i18n-test.mjs`, `test/t174-session-persistence-test.mjs`
+
+---
+
+## 3. Matriz de verificación y comandos reproducibles
+
+Todas las suites de verificación se ejecutaron al cierre del sprint con resultado limpio:
+
+```bash
+# 1. Verificación de tipos TypeScript (incluye paridad estructural de es/gl/en)
+npm run typecheck
+
+# 2. Pruebas unitarias en Node (registradas en package.json -> test:unit)
+node --experimental-strip-types test/t156-i18n-test.mjs                  # 7/7 pass
+node --experimental-strip-types test/t168-clash-test.mjs                 # 5/5 pass
+node --experimental-strip-types test/t172-ui-stores-test.mjs             # 11/11 pass
+node --experimental-strip-types test/t173-a11y-contrast-test.mjs         # 6/6 pass
+node --experimental-strip-types test/t174-session-persistence-test.mjs   # 8/8 pass
+node --experimental-strip-types test/t177-element-quantities-test.mjs    # 16/16 pass
+node --experimental-strip-types test/t178-native-kernel-e8-test.mjs      # pass
+node --experimental-strip-types test/t179-selection-sets-f6-test.mjs     # 6/6 pass
+node --experimental-strip-types test/t180-qto-q1-test.mjs                # 2/2 pass
+node --experimental-strip-types test/t181-gis-projection-g1-test.mjs     # 4/4 pass
+node --experimental-strip-types test/t182-developed-elevation-l3-test.mjs # 3/3 pass
+node --experimental-strip-types test/t183-schedule-4d-s4d-test.mjs       # 7/7 pass
+
+# 3. Regresión visual y geométrica de planos 2D (SVG/DXF/PDF)
+npm run test:drawings                                                    # 31/31 pass
+
+# 4. Rust workspace, escritorio nativo, clippy y licencias
+cargo test --workspace
+cargo test --manifest-path desktop/Cargo.toml                            # 13/13 pass
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+cargo deny check
+cargo deny --manifest-path desktop/Cargo.toml check
+
+# 5. Compilación de producción web y verificación escritorio
+npx vite build                                                           # limpio
+node test/e2e/desktop-check.mjs                                          # 8/8 pass (tras desktop:build)
+```
+
+---
+
+## 4. Lista de verificación sugerida para auditoría externa
+
+Para facilitar una auditoría exhaustiva por otro agente o revisor humano, se recomienda centrar la revisión en estos 8 puntos críticos:
+
+1. **Seguridad de memoria y ciclo de vida `SharedBuffer` (E8):** revisar `desktop/src/host.rs`, `desktop/src/kernel_bridge.rs`, `desktop/src/kernel_runtime.rs` y `src/infrastructure/kernel/NativeKernelAdapter.ts` (liberación `releaseBuffer` + `kernel:releaseSharedBuffer`, prevención de fugas si un modelo cierra a medias, y validación de límites en `batchWire.ts`).
+2. **Determinismo y concurrencia `rayon` (E8):** revisar `crates/ifc-geometry/src/model.rs` (`EvalTemplate`, `Arc<SharedTables>`) y `crates/kernel-core/tests/parallel_determinism.rs` para confirmar ausencia de condiciones de carrera y equivalencia exacta frente a WASM.
+3. **Geometría desarrollada y recorte 2D (L3):** revisar `crates/cad-slicer/src/developed.rs` (`DevelopedAlignment`, cambios de signo de curvatura en clotoides, triángulos que cruzan el eje o los límites `[start_pk, end_pk]` y `clip_drawing`) junto con `src/ui/viewer/alignmentDrawings.ts` (`parseDxfDrawingBounds`, `overlayDevelopedElevationAnnotations`).
+4. **Aislamiento de estado GPU en capturas fuera de pantalla (G1):** revisar `captureOrthoTopDown` en `WebGpuRenderer.ts` y `WebGl2Renderer.ts` (restauración síncrona de cámara/aspecto/`eyeLock`, liberación de texturas/búferes temporales, y gestión de rotación + convergencia de meridianos en `gisProjection.ts`).
+5. **Integridad del escritor Excel `.xlsx` (Q1):** revisar `src/domain/spreadsheet/xlsxWriter.ts` (escape de caracteres XML especiales y control, fórmulas/cadenas compartidas, nombres de hoja válidos en Excel ≤31 caracteres) y el cálculo de divergencias QA en `elementQuantities.ts` / `qtoEngine.ts`.
+6. **Robustez del motor 4D e intercambio (S4D):** revisar `src/domain/schedule4d/{schedule.ts,exchange.ts}` (ciclos en `depends_on`, desfase negativo, sanitización de fechas/campos al importar JSON/MS Project XML/CSV, y sincronización con `ClashPanel.tsx` y `App.tsx` al desactivar vista 4D).
+7. **Arquitectura hexagonal, accesibilidad e i18n (F6, C18):** comprobar que ningún panel UI importa `filePort` directamente (`t172`), que no existan textos visibles fuera de `t()` ni marcadores desalineados entre `es`/`gl`/`en` (`t156`), y que no haya colores azules heredados fuera de tokens WCAG AA (`t173`).
+8. **Persistencia `P1` ante datos corruptos (R8):** revisar `sanitizeSelectionSetsPayload`, `sanitizeSchedule4dPayload` y `sanitizeUiPrefsPayload` en `src/infrastructure/storage/sessionDb.ts` y el manejo de hidratación/limpieza en `src/ui/stores/sessionSync.ts`.

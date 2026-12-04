@@ -1,15 +1,8 @@
 //! WebAssembly facade of the kernel. Owner: Claude (T-033). Contract: `docs/05_kernel_contract.md`.
 
-pub mod batches;
-pub mod clash;
-pub mod clash_dxf;
-pub mod drawing;
-mod encode;
-mod json;
-pub mod wire;
-pub mod loaded;
-pub mod section_grid;
-pub mod shape;
+pub use kernel_core::{
+    batch_wire, batches, clash, clash_dxf, drawing, loaded, section_grid, shape, wire,
+};
 
 use drawing::{DrawingRequest, ExportOptions, SheetStore};
 use loaded::{LoadedModel, OpenError};

@@ -55,3 +55,14 @@ scratch/
 
 # Downloaded IFC models for tests and the benchmark: never committed (scripts/fetch-models.mjs)
 test/models/
+
+# Local/private external plugins (keep plugin/ folder tracked, ignore everything inside)
+plugin/*
+!plugin/.gitkeep
+src/plugins/local/
+public/plugins/
+
+# Private add-ons and their data: never committed (plugins install into plugin/ above)
+*[Ss][Dd][Oo]*
+![Pp][Ss][Ee][Uu][Dd][Oo]*
+*.gubim-link.json

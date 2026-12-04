@@ -16,10 +16,27 @@ export interface MapAlignmentPolyline {
   active: boolean;
 }
 
+export interface MapModelContourData {
+  id: string;
+  title: string;
+  footprintPolygon: [number, number][];
+  polylines: [number, number][][];
+}
+
+export interface MapModelZenithalData {
+  id: string;
+  title: string;
+  imageUrl: string;
+  bounds: [[number, number], [number, number]];
+}
+
 export class LeafletService {
   private map: L.Map | null = null;
-  private markersLayer: L.LayerGroup | null = null;
+  private zenithalLayer: L.LayerGroup | null = null;
+  private contoursLayer: L.LayerGroup | null = null;
   private alignmentsLayer: L.LayerGroup | null = null;
+  private markersLayer: L.LayerGroup | null = null;
+  private zenithalOverlays: L.ImageOverlay[] = [];
   private tileLayers: L.TileLayer[] = [];
 
   initialize(
@@ -40,7 +57,8 @@ export class LeafletService {
     // OpenStreetMap standard
     const osmTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19
+      maxZoom: 20,
+      maxNativeZoom: 19
     });
 
     // PNOA Ortofoto (IGN España WMS)
@@ -48,6 +66,7 @@ export class LeafletService {
       layers: 'OI.OrthoimageCoverage',
       format: 'image/png',
       transparent: true,
+      maxZoom: 21,
       attribution: '&copy; Instituto Geográfico Nacional de España'
     });
 
@@ -72,8 +91,12 @@ export class LeafletService {
       )
       .addTo(map);
 
-    this.markersLayer = L.layerGroup().addTo(map);
+    // Z-order bottom -> top: zenithal raster -> vector contours -> alignments -> markers
+    this.zenithalLayer = L.layerGroup().addTo(map);
+    this.contoursLayer = L.layerGroup().addTo(map);
     this.alignmentsLayer = L.layerGroup().addTo(map);
+    this.markersLayer = L.layerGroup().addTo(map);
+    this.zenithalOverlays = [];
 
     if (onMapClick) {
       map.on('click', (e) => {
@@ -85,7 +108,7 @@ export class LeafletService {
     return map;
   }
 
-  updateModelMarkers(markers: MapMarkerData[]): void {
+  updateModelMarkers(markers: MapMarkerData[], fitBounds = true): void {
     if (!this.markersLayer || !this.map) return;
     this.markersLayer.clearLayers();
 
@@ -97,7 +120,7 @@ export class LeafletService {
 
       const customIcon = L.divIcon({
         className: 'custom-map-pin',
-        html: `<div style="background:#2563eb; color:white; border-radius:50%; width:28px; height:28px; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.4); font-size:12px; font-weight:bold; border:2px solid white;">BIM</div>`,
+        html: `<div style="background:#005bbf; color:white; border-radius:50%; width:28px; height:28px; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.4); font-size:12px; font-weight:bold; border:2px solid white;">BIM</div>`,
         iconSize: [28, 28],
         iconAnchor: [14, 14]
       });
@@ -107,8 +130,114 @@ export class LeafletService {
       m.addTo(this.markersLayer);
     }
 
-    if (markers.length > 0) {
-      this.map.fitBounds(bounds, { maxZoom: 15, padding: [40, 40] });
+    if (fitBounds && markers.length > 0 && bounds.isValid()) {
+      this.map.fitBounds(bounds, { maxZoom: 16, padding: [40, 40] });
+    }
+  }
+
+  /** Renders georeferenced BIM vector plan contours and footprint polygons (G1 mode a). */
+  updateModelContours(contours: MapModelContourData[], fitBounds = false): void {
+    if (!this.contoursLayer || !this.map) return;
+    this.contoursLayer.clearLayers();
+    if (contours.length === 0) return;
+
+    const bounds = L.latLngBounds([]);
+
+    for (const item of contours) {
+      if (item.footprintPolygon.length >= 3) {
+        const ring = item.footprintPolygon.map(([lat, lng]) => L.latLng(lat, lng));
+        for (const ll of ring) bounds.extend(ll);
+        const poly = L.polygon(ring, {
+          color: '#0099cc',
+          weight: 1.5,
+          opacity: 0.9,
+          fillColor: '#0099cc',
+          fillOpacity: 0.14,
+          className: 'gis-model-footprint'
+        });
+        poly.bindPopup(`<strong>${item.title}</strong>`);
+        poly.addTo(this.contoursLayer);
+      }
+
+      if (item.polylines.length > 0) {
+        const multiLatLngs = item.polylines.map((pts) =>
+          pts.map(([lat, lng]) => {
+            const ll = L.latLng(lat, lng);
+            bounds.extend(ll);
+            return ll;
+          })
+        );
+        // Subtle light halo under dark/blue CAD edges for contrast on both PNOA orthophoto and OSM.
+        L.polyline(multiLatLngs, {
+          color: '#ffffff',
+          weight: 2.6,
+          opacity: 0.55,
+          interactive: false,
+          className: 'gis-model-contour-halo'
+        }).addTo(this.contoursLayer);
+
+        L.polyline(multiLatLngs, {
+          color: '#005bbf',
+          weight: 1.3,
+          opacity: 0.95,
+          interactive: false,
+          className: 'gis-model-contour-line'
+        }).addTo(this.contoursLayer);
+      }
+    }
+
+    if (fitBounds && bounds.isValid()) {
+      this.map.fitBounds(bounds, { maxZoom: 19, padding: [36, 36] });
+    }
+  }
+
+  /** Renders georeferenced transparent zenithal orthographic captures (G1 mode b). */
+  updateModelZenithals(
+    zenithals: MapModelZenithalData[],
+    opacity: number,
+    fitBounds = false
+  ): void {
+    if (!this.zenithalLayer || !this.map) return;
+    this.zenithalLayer.clearLayers();
+    this.zenithalOverlays = [];
+    if (zenithals.length === 0) return;
+
+    const clamped = Math.max(0, Math.min(1, opacity));
+    const bounds = L.latLngBounds([]);
+
+    for (const item of zenithals) {
+      const imgBounds = L.latLngBounds(
+        L.latLng(item.bounds[0][0], item.bounds[0][1]),
+        L.latLng(item.bounds[1][0], item.bounds[1][1])
+      );
+      bounds.extend(imgBounds);
+      const overlay = L.imageOverlay(item.imageUrl, imgBounds, {
+        opacity: clamped,
+        interactive: false,
+        className: 'gis-model-zenithal'
+      });
+      overlay.addTo(this.zenithalLayer);
+      this.zenithalOverlays.push(overlay);
+    }
+
+    if (fitBounds && bounds.isValid()) {
+      this.map.fitBounds(bounds, { maxZoom: 19, padding: [36, 36] });
+    }
+  }
+
+  /** Adjusts zenithal raster overlay opacity in real time without re-rendering. */
+  setZenithalOpacity(opacity: number): void {
+    const clamped = Math.max(0, Math.min(1, opacity));
+    for (const overlay of this.zenithalOverlays) {
+      overlay.setOpacity(clamped);
+    }
+  }
+
+  fitToPoints(points: readonly [number, number][], maxZoom = 18): void {
+    if (!this.map || points.length === 0) return;
+    const bounds = L.latLngBounds(points.map(([lat, lng]) => L.latLng(lat, lng)));
+    if (bounds.isValid()) {
+      this.map.fitBounds(bounds, { maxZoom, padding: [36, 36] });
     }
   }
 
@@ -154,8 +283,11 @@ export class LeafletService {
   destroy(): void {
     this.map?.remove();
     this.map = null;
-    this.markersLayer = null;
+    this.zenithalLayer = null;
+    this.contoursLayer = null;
     this.alignmentsLayer = null;
+    this.markersLayer = null;
+    this.zenithalOverlays = [];
     this.tileLayers = [];
   }
 }

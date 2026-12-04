@@ -8,6 +8,7 @@ import {
   Eye,
   RefreshCw,
   Compass,
+  Globe,
   Info,
   X,
   PanelRightOpen,
@@ -18,7 +19,7 @@ import type { ViewPreset } from '../../domain/kernel/RendererPort';
 import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
 import { SessionStorageControl } from './SessionStorageControl';
-import { t } from '../i18n';
+import { getLocale, isLocaleId, setLocale, t, type LocaleId } from '../i18n';
 
 interface HeaderProps {
   filePort: FilePort;
@@ -36,6 +37,8 @@ interface HeaderProps {
   modelCount?: number;
   rightDrawerOpen?: boolean;
   onToggleRightDrawer?: () => void;
+  locale?: LocaleId;
+  onChangeLocale?: (locale: LocaleId) => void;
 }
 
 export const Header: Component<HeaderProps> = (props) => {
@@ -246,6 +249,30 @@ export const Header: Component<HeaderProps> = (props) => {
               ? t('header.backendBadgeWebGl2')
               : t('header.backendBadgeNone')}
         </span>
+
+        {/* Language selector (C18) */}
+        <label class="header-locale-wrap" title={t('header.languageTitle')}>
+          <Globe size={13} />
+          <select
+            class="header-locale-select"
+            data-testid="locale-select"
+            aria-label={t('header.languageAriaLabel')}
+            value={props.locale ?? getLocale()}
+            onChange={(e) => {
+              const next = e.currentTarget.value;
+              if (!isLocaleId(next)) return;
+              if (props.onChangeLocale) {
+                props.onChangeLocale(next);
+              } else {
+                setLocale(next);
+              }
+            }}
+          >
+            <option value="es">{t('header.localeEs')}</option>
+            <option value="gl">{t('header.localeGl')}</option>
+            <option value="en">{t('header.localeEn')}</option>
+          </select>
+        </label>
 
         {/* Acerca de Button */}
         <button

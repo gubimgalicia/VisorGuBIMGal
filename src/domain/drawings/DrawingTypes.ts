@@ -15,6 +15,16 @@ export type DrawingCut =
       origin: readonly [number, number, number];
       normal: readonly [number, number, number];
       depth?: number;
+    }
+  | {
+      kind: 'developed';
+      startPk: number;
+      endPk: number;
+      lateralOffset: number;
+      look: 'right' | 'left';
+      /** Polyline samples `[stationPk, x, y]` in the drawing frame (`project` or `map`). */
+      samples: readonly (readonly [number, number, number])[];
+      depth?: number;
     };
 
 // 'project': absolute model coordinates, taken as shared by every model, as the 3D view does.

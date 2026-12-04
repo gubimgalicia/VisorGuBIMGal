@@ -1,5 +1,6 @@
 import { createSignal, onMount, Show, type Component } from 'solid-js';
 import { Trash2 } from './icons';
+import { kernel } from '../../infrastructure/composition';
 import { cacheUsage, clearCache } from '../../infrastructure/kernel/geometryCache';
 import { formatNumber, t } from '../i18n';
 
@@ -17,7 +18,8 @@ export const GeometryCacheControl: Component = () => {
   const [busy, setBusy] = createSignal(false);
 
   const refresh = () => {
-    cacheUsage()
+    const readUsage = kernel.getCacheUsage ? () => kernel.getCacheUsage!() : cacheUsage;
+    readUsage()
       .then((res) => setUsage(res))
       .catch(() => setUsage(null));
   };
@@ -27,7 +29,8 @@ export const GeometryCacheControl: Component = () => {
   const empty = async () => {
     setBusy(true);
     try {
-      await clearCache();
+      if (kernel.clearCache) await kernel.clearCache();
+      else await clearCache();
     } finally {
       setBusy(false);
       refresh();

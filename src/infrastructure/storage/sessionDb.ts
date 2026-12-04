@@ -1,3 +1,9 @@
+import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/selectionSets';
+import {
+  isValidConstructionSchedule,
+  isValidIsoDate,
+  type ConstructionSchedule
+} from '../../domain/schedule4d/types';
 import type { BcfProject, BcfTopic, BcfViewpoint } from '../../ui/viewer/bcf';
 import type { ClashPresetId } from '../../ui/viewer/clashDetector';
 import type { SavedView } from '../../ui/viewer/savedViews';
@@ -17,7 +23,7 @@ export const SESSION_DB_VERSION = 1;
 export const SESSION_STORE_NAME = 'records';
 export const SESSION_SCHEMA_VERSION = 1;
 
-export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui';
+export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui' | 'selectionSets' | 'schedule4d';
 
 export interface SessionEnvelope<T> {
   version: number;
@@ -57,17 +63,29 @@ export interface PersistedUiPrefs {
   locale: LocaleId;
 }
 
+export interface PersistedSelectionSetsData {
+  sets: SelectionSet[];
+}
+
+export interface PersistedSchedule4dData {
+  schedule: ConstructionSchedule | null;
+  activeDate?: string;
+}
+
 export interface LoadedSession {
   views: PersistedViewsData | null;
   bcf: PersistedBcfData | null;
   clash: PersistedClashPrefs | null;
   ui: PersistedUiPrefs | null;
+  selectionSets: PersistedSelectionSetsData | null;
+  schedule4d: PersistedSchedule4dData | null;
 }
 
 export interface SessionSummary {
   available: boolean;
   viewsCount: number;
   bcfTopicsCount: number;
+  selectionSetsCount: number;
   hasClashPrefs: boolean;
   hasUiPrefs: boolean;
 }
@@ -82,8 +100,8 @@ export interface SessionBackend {
 
 const VALID_PRESETS = new Set<ClashPresetId>(['all-vs-all', 'pipes-vs-structure', 'custom']);
 const VALID_LEFT_TABS = new Set<LeftTabId>(['models', 'tree', 'search', 'compare', 'clash']);
-const VALID_RIGHT_TABS = new Set<RightTabId>(['props', 'dxf', 'ids', 'bcf']);
-const VALID_LOCALES = new Set<LocaleId>(['es']);
+const VALID_RIGHT_TABS = new Set<RightTabId>(['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf']);
+const VALID_LOCALES = new Set<LocaleId>(['es', 'gl', 'en']);
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -278,6 +296,39 @@ export function sanitizeClashPrefsPayload(raw: unknown): PersistedClashPrefs | n
   };
 }
 
+export function sanitizeSelectionSetsPayload(raw: unknown): PersistedSelectionSetsData | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data) || !Array.isArray(data.sets)) return null;
+  const sets = data.sets.filter(isValidSelectionSet).map((s) => ({
+    ...s,
+    criteria: s.criteria.map((c) => ({ ...c })),
+    createdAt: typeof s.createdAt === 'number' && Number.isFinite(s.createdAt) ? s.createdAt : Date.now(),
+    updatedAt: typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt) ? s.updatedAt : Date.now()
+  }));
+  return { sets };
+}
+
+export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data)) return null;
+  if (data.schedule === null) {
+    return { schedule: null };
+  }
+  if (!isValidConstructionSchedule(data.schedule)) return null;
+  const activeDate = isValidIsoDate(data.activeDate) ? data.activeDate : undefined;
+  return {
+    schedule: {
+      ...data.schedule,
+      steps: data.schedule.steps.map((s) => ({
+        ...s,
+        depends_on: [...s.depends_on],
+        ifc_guids: [...s.ifc_guids]
+      }))
+    },
+    activeDate
+  };
+}
+
 export function sanitizeUiPrefsPayload(raw: unknown): PersistedUiPrefs | null {
   const data = unwrapEnvelope(raw);
   if (!isRecord(data)) return null;
@@ -416,20 +467,24 @@ export function createSessionPersistence(backend: SessionBackend) {
 
     async loadAll(): Promise<LoadedSession> {
       try {
-        const [rawViews, rawBcf, rawClash, rawUi] = await Promise.all([
+        const [rawViews, rawBcf, rawClash, rawUi, rawSelectionSets, rawSchedule4d] = await Promise.all([
           backend.get('views'),
           backend.get('bcf'),
           backend.get('clash'),
-          backend.get('ui')
+          backend.get('ui'),
+          backend.get('selectionSets'),
+          backend.get('schedule4d')
         ]);
         return {
           views: sanitizeViewsPayload(rawViews),
           bcf: sanitizeBcfPayload(rawBcf),
           clash: sanitizeClashPrefsPayload(rawClash),
-          ui: sanitizeUiPrefsPayload(rawUi)
+          ui: sanitizeUiPrefsPayload(rawUi),
+          selectionSets: sanitizeSelectionSetsPayload(rawSelectionSets),
+          schedule4d: sanitizeSchedule4dPayload(rawSchedule4d)
         };
       } catch {
-        return { views: null, bcf: null, clash: null, ui: null };
+        return { views: null, bcf: null, clash: null, ui: null, selectionSets: null, schedule4d: null };
       }
     },
 
@@ -475,12 +530,29 @@ export function createSessionPersistence(backend: SessionBackend) {
       }
     },
 
+    async saveSelectionSets(data: PersistedSelectionSetsData): Promise<void> {
+      try {
+        await backend.put('selectionSets', wrapEnvelope(data));
+      } catch {
+        // Ignore quota / private-mode storage errors
+      }
+    },
+
+    async saveSchedule4d(data: PersistedSchedule4dData): Promise<void> {
+      try {
+        await backend.put('schedule4d', wrapEnvelope(data));
+      } catch {
+        // Ignore quota / private-mode storage errors
+      }
+    },
+
     async getSummary(): Promise<SessionSummary> {
       if (!backend.available) {
         return {
           available: false,
           viewsCount: 0,
           bcfTopicsCount: 0,
+          selectionSetsCount: 0,
           hasClashPrefs: false,
           hasUiPrefs: false
         };
@@ -490,6 +562,7 @@ export function createSessionPersistence(backend: SessionBackend) {
         available: true,
         viewsCount: loaded.views?.savedViews.length ?? 0,
         bcfTopicsCount: loaded.bcf?.project.topics.length ?? 0,
+        selectionSetsCount: loaded.selectionSets?.sets.length ?? 0,
         hasClashPrefs: loaded.clash !== null,
         hasUiPrefs: loaded.ui !== null
       };

@@ -198,6 +198,7 @@ await test('workspaceStore persists and hydrates drawer state, widths, tabs, and
   ws1.setLeftTab('clash');
   ws1.setRightTab('bcf');
   ws1.toggleRightDrawer(false);
+  ws1.setLocale('gl');
 
   const s = ws1.getState();
   await persistence.saveUiPrefs({
@@ -219,6 +220,8 @@ await test('workspaceStore persists and hydrates drawer state, widths, tabs, and
   assert.equal(ws2.getState().leftTab, 'clash');
   assert.equal(ws2.getState().rightTab, 'bcf');
   assert.equal(ws2.getState().rightDrawerOpen, false);
+  assert.equal(ws2.getState().locale, 'gl');
+  ws2.setLocale('es');
 });
 
 await test('corrupt, outdated-version, and out-of-range persisted envelopes degrade safely (R8)', () => {

@@ -1,4 +1,6 @@
 import { es } from './es';
+import { gl } from './gl';
+import { en } from './en';
 import {
   applyActiveLocale,
   DEFAULT_LOCALE,
@@ -9,7 +11,9 @@ import {
   formatNumber,
   getIntlLocale,
   getLocale,
+  isLocaleId,
   subscribeLocale,
+  SUPPORTED_LOCALES,
   type LocaleId
 } from './format';
 
@@ -55,7 +59,9 @@ type ParamsFor<K extends I18nKey> =
     : [params?: Record<string, string | number>];
 
 const CATALOGUES: Record<LocaleId, I18nCatalogue> = {
-  es
+  es,
+  gl,
+  en
 };
 
 const pluralRulesCache = new Map<string, Intl.PluralRules>();
@@ -127,6 +133,7 @@ if (typeof document !== 'undefined') {
 
 export {
   DEFAULT_LOCALE,
+  en,
   es,
   formatBytes,
   formatDate,
@@ -135,6 +142,9 @@ export {
   formatNumber,
   getIntlLocale,
   getLocale,
+  gl,
+  isLocaleId,
   subscribeLocale,
+  SUPPORTED_LOCALES,
   type LocaleId
 };
