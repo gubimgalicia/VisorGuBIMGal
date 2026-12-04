@@ -33,6 +33,7 @@ interface GisMapPanelProps {
   activeAlignmentId?: string | null;
   kernel?: Pick<KernelPort, 'generateDrawing' | 'exportDrawing' | 'discardDrawing'>;
   renderer?: Pick<RendererPort, 'captureOrthoTopDown'>;
+  height?: number;
   onClose: () => void;
   onUpdateModelLocation?: (modelId: string, lat: number, lng: number) => void;
 }
@@ -103,6 +104,19 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
       }
     );
 
+    let resizeRaf = 0;
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            if (resizeRaf) cancelAnimationFrame(resizeRaf);
+            resizeRaf = requestAnimationFrame(() => {
+              resizeRaf = 0;
+              leafletService.invalidateSize();
+            });
+          })
+        : null;
+    resizeObserver?.observe(mapContainerRef);
+
     const raf = requestAnimationFrame(() => leafletService.invalidateSize());
     const timer = window.setTimeout(() => {
       leafletService.invalidateSize();
@@ -110,6 +124,8 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
 
     onCleanup(() => {
       projectionTicket++;
+      resizeObserver?.disconnect();
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
       leafletService.destroy();
@@ -353,7 +369,10 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
     geoFrames().length > 0 && (overlayMode() === 'zenithal' || overlayMode() === 'both');
 
   return (
-    <div class="gis-drawer">
+    <div
+      class="gis-drawer"
+      style={props.height !== undefined ? { height: `${props.height}px` } : undefined}
+    >
       <div class="gis-header-bar">
         <div class="gis-header-left">
           <MapPin size={14} color="var(--accent-text)" />

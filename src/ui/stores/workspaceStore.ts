@@ -16,6 +16,7 @@ export interface WorkspaceState {
   rightDrawerWidth: number;
   activeDockTool: DockToolId;
   isGisExpanded: boolean;
+  gisHeight: number;
   showMinimap: boolean;
   walkStorey: WalkStorey | null;
   statusText: string;
@@ -28,10 +29,18 @@ export interface WorkspaceState {
 const DEFAULT_DRAWER_WIDTH = 300;
 const MIN_DRAWER_WIDTH = 240;
 const MAX_DRAWER_WIDTH = 440;
+const DEFAULT_GIS_HEIGHT = 260;
+const MIN_GIS_HEIGHT = 140;
+const MAX_GIS_HEIGHT = 1200;
 
 function clampDrawerWidth(width: number): number {
   if (!Number.isFinite(width)) return DEFAULT_DRAWER_WIDTH;
   return Math.max(MIN_DRAWER_WIDTH, Math.min(MAX_DRAWER_WIDTH, Math.round(width)));
+}
+
+function clampGisHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_GIS_HEIGHT;
+  return Math.max(MIN_GIS_HEIGHT, Math.min(MAX_GIS_HEIGHT, Math.round(height)));
 }
 
 function initialWorkspaceState(): WorkspaceState {
@@ -44,6 +53,7 @@ function initialWorkspaceState(): WorkspaceState {
     rightDrawerWidth: DEFAULT_DRAWER_WIDTH,
     activeDockTool: null,
     isGisExpanded: false,
+    gisHeight: DEFAULT_GIS_HEIGHT,
     showMinimap: false,
     walkStorey: null,
     statusText: t('app.statusReady'),
@@ -111,6 +121,10 @@ export function createWorkspaceStore() {
 
     toggleGis(): void {
       store.setState((prev) => ({ ...prev, isGisExpanded: !prev.isGisExpanded }));
+    },
+
+    setGisHeight(height: number): void {
+      store.setState({ gisHeight: clampGisHeight(height) });
     },
 
     setShowMinimap(show: boolean): void {
@@ -186,7 +200,8 @@ export function createWorkspaceStore() {
         rightDrawerOpen: true,
         rightDrawerWidth: DEFAULT_DRAWER_WIDTH,
         leftTab: 'models',
-        rightTab: 'props'
+        rightTab: 'props',
+        gisHeight: DEFAULT_GIS_HEIGHT
       });
     }
   };

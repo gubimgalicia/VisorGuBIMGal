@@ -595,7 +595,8 @@ export const gl: I18nCatalogue = {
     opacityTitle: 'Opacidade da vista cenital sobre o mapa base',
     opacityLabel: 'Opacidade {pct}%',
     refreshZenithalTitle: 'Actualizar captura cenital desde a escena 3D actual',
-    projectingBadge: 'Proxectando…'
+    projectingBadge: 'Proxectando…',
+    resizeHandleTitle: 'Arrastra para cambiar a altura do mapa GIS (dobre clic para alternar)'
   },
   ids: {
     evalError: 'Erro ao avaliar o ficheiro IDS.',

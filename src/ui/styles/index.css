@@ -996,7 +996,7 @@ canvas.bim-viewport:focus-visible {
 .gis-drawer {
   flex: none;
   height: 260px;
-  border-top: 1px solid var(--border-color);
+  min-height: 140px;
   background-color: var(--bg-secondary);
   display: flex;
   flex-direction: column;

@@ -595,7 +595,8 @@ export const en: I18nCatalogue = {
     opacityTitle: 'Top-down overlay opacity on base map',
     opacityLabel: 'Opacity {pct}%',
     refreshZenithalTitle: 'Refresh top-down capture from current 3D scene',
-    projectingBadge: 'Projecting…'
+    projectingBadge: 'Projecting…',
+    resizeHandleTitle: 'Drag to resize GIS map height (double-click to toggle)'
   },
   ids: {
     evalError: 'Error evaluating IDS file.',

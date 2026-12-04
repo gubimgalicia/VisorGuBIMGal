@@ -595,7 +595,8 @@ export const es = {
     opacityTitle: 'Opacidad de la vista cenital sobre el mapa base',
     opacityLabel: 'Opacidad {pct}%',
     refreshZenithalTitle: 'Actualizar captura cenital desde la escena 3D actual',
-    projectingBadge: 'Proyectando…'
+    projectingBadge: 'Proyectando…',
+    resizeHandleTitle: 'Arrastra para cambiar la altura del mapa GIS (doble clic para alternar)'
   },
   ids: {
     evalError: 'Error al evaluar el archivo IDS.',

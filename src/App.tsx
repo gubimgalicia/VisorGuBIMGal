@@ -148,7 +148,8 @@ export default function App() {
   const [isExportingGlb, setIsExportingGlb] = createSignal(false);
   const [glbProgress, setGlbProgress] = createSignal<{ completed: number; total: number } | null>(null);
   const [pendingBcfTopic, setPendingBcfTopic] = createSignal<{ seq: number; topic: BcfTopic } | null>(null);
-  const [resizingSide, setResizingSide] = createSignal<'left' | 'right' | null>(null);
+  const [resizingSide, setResizingSide] = createSignal<'left' | 'right' | 'gis' | null>(null);
+  let viewportCenterRef: HTMLElement | undefined;
 
   let glbAbortController: AbortController | null = null;
   let bcfSeq = 0;
@@ -1478,6 +1479,38 @@ export default function App() {
     window.addEventListener('mouseup', onUp);
   };
 
+  const clampGisHeightToViewport = (height: number) => {
+    const mainHeight = viewportCenterRef?.clientHeight ?? 0;
+    const maxAllowed = mainHeight > 240 ? mainHeight - 100 : 800;
+    return Math.max(140, Math.min(maxAllowed, Math.round(height)));
+  };
+
+  const startGisResize = (startEvent: MouseEvent) => {
+    startEvent.preventDefault();
+    const startY = startEvent.clientY;
+    const initialHeight = workspaceStore.getState().gisHeight;
+    setResizingSide('gis');
+
+    const onMove = (moveEvent: MouseEvent) => {
+      const dy = startY - moveEvent.clientY;
+      workspaceStore.setGisHeight(clampGisHeightToViewport(initialHeight + dy));
+    };
+    const onUp = () => {
+      setResizingSide(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const toggleGisSplitPreset = () => {
+    const cur = workspaceStore.getState().gisHeight;
+    const mainHeight = viewportCenterRef?.clientHeight ?? 700;
+    const expanded = clampGisHeightToViewport(mainHeight * 0.62);
+    workspaceStore.setGisHeight(cur > 320 ? 260 : expanded);
+  };
+
   const leftTabTitle = () => {
     const tab = workspaceState().leftTab;
     switch (tab) {
@@ -1726,7 +1759,7 @@ export default function App() {
         </Show>
 
         {/* Center 3D Viewport */}
-        <main class="viewport-center" data-testid="viewport-center">
+        <main ref={viewportCenterRef} class="viewport-center" data-testid="viewport-center">
           <BimViewer
             renderer={renderer}
             onOpenFile={(file) => void loadIfcFile(file)}
@@ -1764,59 +1797,83 @@ export default function App() {
                 storey={workspaceState().walkStorey}
               />
             </Show>
+            {/* Single Floating Bottom Dock (stays inside 3D viewport above GIS split) */}
+            <Show when={models().length > 0}>
+              <BottomDock
+                activeTool={workspaceState().activeDockTool}
+                onToggleTool={workspaceStore.toggleDockTool}
+                onCloseTool={workspaceStore.closeDockTool}
+                classes={ifcClasses()}
+                displayRule={displayRule()}
+                selectedRef={selectedRef()}
+                onIsolate={handleIsolate}
+                onHide={handleHide}
+                onToggleGhost={displayStore.toggleGhost}
+                onShowAll={displayStore.showAll}
+                onExportGlb={() => void handleExportGlb()}
+                onCancelGlb={handleCancelGlb}
+                isExportingGlb={isExportingGlb()}
+                glbProgress={glbProgress()}
+                showMinimap={workspaceState().showMinimap}
+                onToggleMinimap={workspaceStore.toggleMinimap}
+                section={section()}
+                bounds={bounds()}
+                onChangeSection={sectionStore.setSection}
+                isPickingFace={isPickingFace()}
+                onTogglePickFace={handleTogglePickFace}
+                measure={measure}
+                onExportCsv={(options) => void handleExportCsv(options)}
+                isExportingCsv={isExportingCsv()}
+                csvLabelProperties={csvLabelProperties()}
+                colorByMode={displayState().colorByMode}
+                colorByPropName={displayState().colorByPropName}
+                availableColorProps={displayState().availableColorProps}
+                colorLegend={displayState().colorLegend}
+                colorOverrideMode={displayState().colorOverrideMode}
+                onChangeColorByMode={handleChangeColorByMode}
+                onChangeColorPropName={displayStore.setColorByPropName}
+                savedViews={viewsState().savedViews}
+                nextSavedViewIndex={viewsState().nextIndex}
+                onSaveView={handleSaveView}
+                onApplyView={handleApplySavedView}
+                onDeleteView={handleDeleteSavedView}
+              />
+            </Show>
           </BimViewer>
 
-          {/* Single Floating Bottom Dock (replaces 5 stacked toolbars) */}
-          <Show when={models().length > 0}>
-            <BottomDock
-              activeTool={workspaceState().activeDockTool}
-              onToggleTool={workspaceStore.toggleDockTool}
-              onCloseTool={workspaceStore.closeDockTool}
-              classes={ifcClasses()}
-              displayRule={displayRule()}
-              selectedRef={selectedRef()}
-              onIsolate={handleIsolate}
-              onHide={handleHide}
-              onToggleGhost={displayStore.toggleGhost}
-              onShowAll={displayStore.showAll}
-              onExportGlb={() => void handleExportGlb()}
-              onCancelGlb={handleCancelGlb}
-              isExportingGlb={isExportingGlb()}
-              glbProgress={glbProgress()}
-              showMinimap={workspaceState().showMinimap}
-              onToggleMinimap={workspaceStore.toggleMinimap}
-              section={section()}
-              bounds={bounds()}
-              onChangeSection={sectionStore.setSection}
-              isPickingFace={isPickingFace()}
-              onTogglePickFace={handleTogglePickFace}
-              measure={measure}
-              onExportCsv={(options) => void handleExportCsv(options)}
-              isExportingCsv={isExportingCsv()}
-              csvLabelProperties={csvLabelProperties()}
-              colorByMode={displayState().colorByMode}
-              colorByPropName={displayState().colorByPropName}
-              availableColorProps={displayState().availableColorProps}
-              colorLegend={displayState().colorLegend}
-              colorOverrideMode={displayState().colorOverrideMode}
-              onChangeColorByMode={handleChangeColorByMode}
-              onChangeColorPropName={displayStore.setColorByPropName}
-              savedViews={viewsState().savedViews}
-              nextSavedViewIndex={viewsState().nextIndex}
-              onSaveView={handleSaveView}
-              onApplyView={handleApplySavedView}
-              onDeleteView={handleDeleteSavedView}
-            />
-          </Show>
-
-          {/* GIS Split Panel (Bottom, mounted only when opened) */}
+          {/* GIS Split Panel (Bottom, mounted only when opened, vertically resizable) */}
           <Show when={workspaceState().isGisExpanded}>
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={t('gis.resizeHandleTitle')}
+              tabIndex={0}
+              title={t('gis.resizeHandleTitle')}
+              class={`${shellStyles.resizeHandleHorizontal} ${resizingSide() === 'gis' ? shellStyles.resizeHandleHorizontalActive : ''}`}
+              data-testid="resize-gis-drawer"
+              onMouseDown={startGisResize}
+              onDblClick={toggleGisSplitPreset}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  workspaceStore.setGisHeight(
+                    clampGisHeightToViewport(workspaceStore.getState().gisHeight + 24)
+                  );
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  workspaceStore.setGisHeight(
+                    clampGisHeightToViewport(workspaceStore.getState().gisHeight - 24)
+                  );
+                }
+              }}
+            />
             <GisMapPanel
               models={models()}
               alignments={alignmentState().entries}
               activeAlignmentId={alignmentState().activeId}
               kernel={kernel}
               renderer={renderer}
+              height={workspaceState().gisHeight}
               onClose={() => workspaceStore.setGisExpanded(false)}
             />
           </Show>

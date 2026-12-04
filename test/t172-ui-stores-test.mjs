@@ -91,11 +91,17 @@ test('workspaceStore manages rail toggle, drawer width clamping, dock popover, a
   assert.equal(ws.getState().leftTab, 'tree');
   assert.equal(ws.getState().leftDrawerOpen, true);
 
-  // Drawer width clamping
+  // Drawer width & GIS height clamping
   ws.setLeftDrawerWidth(100);
   assert.equal(ws.getState().leftDrawerWidth, 240);
   ws.setRightDrawerWidth(999);
   assert.equal(ws.getState().rightDrawerWidth, 440);
+  ws.setGisHeight(50);
+  assert.equal(ws.getState().gisHeight, 140);
+  ws.setGisHeight(520);
+  assert.equal(ws.getState().gisHeight, 520);
+  ws.setGisHeight(5000);
+  assert.equal(ws.getState().gisHeight, 1200);
 
   // Single active dock tool toggles cleanly
   ws.toggleDockTool('section');
