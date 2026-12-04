@@ -40,6 +40,7 @@ const {
   exportMsProjectXml,
   exportScheduleCsv,
   parseMsProjectXml,
+  parseMsProjectXmlDetailed,
   parseScheduleCsv,
   parseScheduleJson,
   SCHEDULE_CSV_COLUMNS,
@@ -471,6 +472,64 @@ await test('JSON, 13-column CSV, and MS Project XML round-trips preserve depende
   assert.equal(xmlById.get('step-03')?.lag_days, -2);
   assert.equal(xmlById.get('step-03')?.pset_filter?.property, 'Fase4D');
   assert.equal(xmlById.get('step-04')?.storey, 'Planta 1');
+
+  // Calendar days go out as elapsed days (24 h), so MS Project does not stretch them over weekends.
+  assert.ok(xmlText.includes('<DurationFormat>8</DurationFormat>'));
+  assert.ok(!xmlText.includes('<LagFormat>7</LagFormat>'));
+  assert.match(xmlText, /<LinkLag>28800<\/LinkLag>\s*<LagFormat>8<\/LagFormat>/); // +2 elapsed days
+  assert.match(xmlText, /<LinkLag>-28800<\/LinkLag>/);
+});
+
+await test('MS Project import reads working vs elapsed time, MinutesPerDay, and warns on non-FS links and % lags', () => {
+  const task = (uid, name, inner = '') =>
+    `<Task><UID>${uid}</UID><ID>${uid}</ID><Name>${name}</Name><OutlineLevel>1</OutlineLevel>` +
+    `<Summary>0</Summary><Start>2026-03-02T08:00:00</Start>${inner}</Task>`;
+  const xml = (minutesPerDay, tasks) =>
+    `<?xml version="1.0"?><Project xmlns="http://schemas.microsoft.com/project"><Name>Obra</Name>` +
+    `<StartDate>2026-03-02T08:00:00</StartDate>${minutesPerDay}<Tasks>${tasks}</Tasks></Project>`;
+
+  const { schedule, warnings } = parseMsProjectXmlDetailed(
+    xml(
+      '',
+      task(1, 'Work 2d', '<Duration>PT16H0M0S</Duration><DurationFormat>7</DurationFormat>') +
+        task(2, 'Elapsed 2d', '<Duration>PT48H0M0S</Duration><DurationFormat>8</DurationFormat>' +
+          '<PredecessorLink><PredecessorUID>1</PredecessorUID><Type>1</Type>' +
+          '<LinkLag>9600</LinkLag><LagFormat>7</LagFormat></PredecessorLink>') +
+        task(3, 'SS link', '<Duration>PT8H0M0S</Duration>' +
+          '<PredecessorLink><PredecessorUID>2</PredecessorUID><Type>3</Type>' +
+          '<LinkLag>28800</LinkLag><LagFormat>8</LagFormat></PredecessorLink>') +
+        task(4, 'Percent lag', '<Duration>PT8H0M0S</Duration>' +
+          '<PredecessorLink><PredecessorUID>3</PredecessorUID>' +
+          '<LinkLag>500</LinkLag><LagFormat>19</LagFormat></PredecessorLink>')
+    )
+  );
+  const byName = new Map(schedule.steps.map((s) => [s.name, s]));
+  assert.equal(byName.get('Work 2d').duration_days, 2); // 16 working hours, 8 h a day
+  assert.equal(byName.get('Elapsed 2d').duration_days, 2); // 48 elapsed hours
+  assert.equal(byName.get('Elapsed 2d').lag_days, 2); // 9600 tenths of a minute at 480 min/day
+  assert.equal(byName.get('SS link').lag_days, 2); // 28800 tenths, elapsed
+  assert.equal(byName.get('Percent lag').lag_days, 0);
+  assert.deepEqual(warnings, { nonFinishToStartLinks: 1, percentLags: 1 });
+
+  // A project with 10-hour working days.
+  const tenHours = parseMsProjectXmlDetailed(
+    xml('<MinutesPerDay>600</MinutesPerDay>', task(1, 'Work 2d', '<Duration>PT20H0M0S</Duration>'))
+  );
+  assert.equal(tenHours.schedule.steps[0].duration_days, 2);
+  assert.deepEqual(tenHours.warnings, { nonFinishToStartLinks: 0, percentLags: 0 });
+
+  // Files written before elapsed days (8 h days, LagFormat 7) still read the same.
+  const legacy = parseMsProjectXml(
+    xml(
+      '<MinutesPerDay>480</MinutesPerDay>',
+      task(1, 'A', '<Duration>PT24H0M0S</Duration>') +
+        task(2, 'B', '<Duration>PT16H0M0S</Duration><PredecessorLink><PredecessorUID>1</PredecessorUID>' +
+          '<Type>1</Type><LagFormat>7</LagFormat><LinkLag>-9600</LinkLag></PredecessorLink>')
+    )
+  );
+  assert.equal(legacy.steps[0].duration_days, 3);
+  assert.equal(legacy.steps[1].duration_days, 2);
+  assert.equal(legacy.steps[1].lag_days, -2);
 });
 
 await test('schedule4dStore & P1 IndexedDB sessionSync persist, hydrate, sanitize, and reset schedule state', async () => {

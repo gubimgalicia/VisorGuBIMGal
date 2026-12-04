@@ -1106,6 +1106,9 @@ export const en: I18nCatalogue = {
       'Import a construction_steps.json, MS Project XML, or CSV file, or click “Generate” to build an automatic 4D schedule from the IFC model.',
     resolvingMatches: 'Linking 4D tasks with IFC elements…',
     importError: 'Error importing 4D schedule: {message}',
+    importNonFsLinks:
+      'SS, FF or SF links: {count}. The 4D engine supports Finish-to-Start (FS) only and imported them as FS: check their dates.',
+    importPercentLags: 'Lags given as a percentage: {count}. Imported with no lag.',
     exportedStatus: '4D schedule exported to {filename}.',
     cycleWarning: 'Circular dependency detected in {count} task(s); cycles were ignored.',
     jsonFilename: 'construction_steps.json',

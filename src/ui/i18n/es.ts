@@ -1106,6 +1106,9 @@ export const es = {
       'Importa un archivo construction_steps.json, MS Project XML o CSV, o pulsa «Generar» para crear una planificación 4D automática desde el modelo IFC.',
     resolvingMatches: 'Vinculando tareas 4D con elementos IFC…',
     importError: 'Error al importar planificación 4D: {message}',
+    importNonFsLinks:
+      'Vínculos de tipo CC, FF o CF: {count}. El motor 4D solo admite Fin a comienzo (FC) y se han importado como FC: revisa sus fechas.',
+    importPercentLags: 'Posposiciones en porcentaje: {count}. Se han importado sin posposición.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarea(s); se han ignorado los ciclos.',
     jsonFilename: 'construction_steps.json',

@@ -1106,6 +1106,9 @@ export const gl: I18nCatalogue = {
       'Importa un ficheiro construction_steps.json, MS Project XML ou CSV, ou preme «Xerar» para crear unha planificación 4D automática desde o modelo IFC.',
     resolvingMatches: 'Vinculando tarefas 4D con elementos IFC…',
     importError: 'Erro ao importar planificación 4D: {message}',
+    importNonFsLinks:
+      'Vínculos de tipo CC, FF ou CF: {count}. O motor 4D só admite Fin a comezo (FC) e importáronse como FC: revisa as súas datas.',
+    importPercentLags: 'Demoras en porcentaxe: {count}. Importáronse sen demora.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarefa(s); ignoráronse os ciclos.',
     jsonFilename: 'construction_steps.json',

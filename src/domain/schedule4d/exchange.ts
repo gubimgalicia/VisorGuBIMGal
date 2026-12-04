@@ -341,15 +341,47 @@ function decodeMsProjectNotes(rawNotes: string | undefined): {
   return { notes: cleanNotes || undefined, meta };
 }
 
-function parseMsProjectDurationDays(raw: string | undefined): number | null {
+/**
+ * MS Project duration and lag formats (`DurationFormat`, `LagFormat`) counted in elapsed time,
+ * 24 hours a day: em, eh, ed, ew, emo and their estimated forms. The others count working time.
+ */
+const MSP_ELAPSED_FORMATS = new Set([4, 6, 8, 10, 12, 36, 38, 40, 42, 44]);
+/** Lag given as a percentage of the predecessor's duration (%, e%): not convertible to days. */
+const MSP_PERCENT_FORMATS = new Set([19, 20]);
+/** `ed`, elapsed days: the engine counts calendar days, with no working calendar. */
+const MSP_FORMAT_ELAPSED_DAYS = 8;
+/** `PredecessorLink/Type`: 0 FF, 1 FS, 2 SF, 3 SS. Absent means FS. */
+const MSP_LINK_FINISH_TO_START = 1;
+/** `LinkLag` is in tenths of a minute: one elapsed day. */
+const MSP_LAG_TENTHS_PER_ELAPSED_DAY = 24 * 60 * 10;
+
+function parseMsProjectDurationDays(raw: string | undefined, hoursPerDay: number): number | null {
   if (!raw) return null;
   const m = /P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?)?/i.exec(raw.trim());
   if (!m) return null;
   const days = m[1] ? Number(m[1]) : 0;
   const hours = m[2] ? Number(m[2]) : 0;
   const mins = m[3] ? Number(m[3]) : 0;
-  const totalDays = days + (hours + mins / 60) / 8;
+  const totalDays = days + (hours + mins / 60) / hoursPerDay;
   return Number.isFinite(totalDays) && totalDays > 0 ? Math.max(1, Math.round(totalDays)) : null;
+}
+
+function numberOr(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return raw !== undefined && raw.trim() !== '' && Number.isFinite(n) ? n : fallback;
+}
+
+/** What an MS Project import could not carry over exactly; the panel shows it. */
+export interface MsProjectImportWarnings {
+  /** Links other than Finish-to-Start (SS, FF, SF), imported as Finish-to-Start. */
+  nonFinishToStartLinks: number;
+  /** Lags given as a percentage of the predecessor, imported as no lag. */
+  percentLags: number;
+}
+
+export interface MsProjectImport {
+  schedule: ConstructionSchedule;
+  warnings: MsProjectImportWarnings;
 }
 
 /**
@@ -418,7 +450,9 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         leaf('Summary', 1),
         leaf('Start', `${group.start_date}T08:00:00`),
         leaf('Finish', `${group.end_date}T17:00:00`),
-        leaf('Duration', `PT${summaryDurDays * 8}H0M0S`),
+        // Elapsed days: the engine counts calendar days, so MS Project must not skip weekends.
+        leaf('Duration', `PT${summaryDurDays * 24}H0M0S`),
+        leaf('DurationFormat', MSP_FORMAT_ELAPSED_DAYS),
         leaf(
           'Notes',
           `[gubim4d-phase:${JSON.stringify({ anchor_id: group.anchor_id, terminal_id: group.terminal_id })}]`
@@ -431,14 +465,15 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
       for (const depId of step.depends_on) {
         const predUid = uidByStepId.get(depId);
         if (predUid === undefined) continue;
-        // MS Project LinkLag is in tenths of a minute (8h/day = 480 min = 4800 tenths of a min per day).
+        // LinkLag is in tenths of a minute; elapsed days (LagFormat 8) are 24 h, like the
+        // engine's calendar days. Children in the MSPDI schema's order.
         predLinks.push({
           tag: 'PredecessorLink',
           children: [
             leaf('PredecessorUID', predUid),
-            leaf('Type', 1), // 1 = Finish-to-Start (FS)
-            leaf('LagFormat', 7), // 7 = days
-            leaf('LinkLag', step.lag_days * 4800)
+            leaf('Type', MSP_LINK_FINISH_TO_START),
+            leaf('LinkLag', step.lag_days * MSP_LAG_TENTHS_PER_ELAPSED_DAY),
+            leaf('LagFormat', MSP_FORMAT_ELAPSED_DAYS)
           ]
         });
       }
@@ -454,7 +489,8 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
           leaf('Summary', 0),
           leaf('Start', `${step.start_date}T08:00:00`),
           leaf('Finish', `${step.end_date}T17:00:00`),
-          leaf('Duration', `PT${step.duration_days * 8}H0M0S`),
+          leaf('Duration', `PT${step.duration_days * 24}H0M0S`),
+          leaf('DurationFormat', MSP_FORMAT_ELAPSED_DAYS),
           leaf('Notes', encodeMsProjectNotes(step)),
           ...predLinks
         ]
@@ -477,12 +513,23 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
 
 /** Parses Microsoft Project XML (`<Project><Tasks><Task>...</Task></Tasks></Project>`). */
 export function parseMsProjectXml(xml: string): ConstructionSchedule {
+  return parseMsProjectXmlDetailed(xml).schedule;
+}
+
+/**
+ * Parses Microsoft Project XML and reports what could not be carried over exactly: the engine
+ * models Finish-to-Start links with a lag in days only.
+ */
+export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const root = parseXml(xml);
   if (root.tag !== 'Project') {
     throw new Error('El XML no es un archivo MS Project (<Project>).');
   }
   const projectName = childText(root, 'Name') ?? 'Planificación 4D';
   const baseDate = normalizeDateString(childText(root, 'StartDate'), todayIsoUtc());
+  // Working time per day, for durations and lags not given in elapsed time.
+  const minutesPerDay = Math.max(1, numberOr(childText(root, 'MinutesPerDay'), 480));
+  const warnings: MsProjectImportWarnings = { nonFinishToStartLinks: 0, percentLags: 0 };
   const tasksNode = child(root, 'Tasks');
   const taskNodes = children(tasksNode, 'Task');
 
@@ -511,7 +558,9 @@ export function parseMsProjectXml(xml: string): ConstructionSchedule {
     const stepId = wbs?.trim() || `T${uid || rawEntries.length + 1}`;
     const startDate = normalizeDateString(childText(tNode, 'Start'), baseDate);
     const finishRaw = childText(tNode, 'Finish');
-    const parsedDur = parseMsProjectDurationDays(childText(tNode, 'Duration'));
+    const durationFormat = numberOr(childText(tNode, 'DurationFormat'), 7);
+    const hoursPerDay = MSP_ELAPSED_FORMATS.has(durationFormat) ? 24 : minutesPerDay / 60;
+    const parsedDur = parseMsProjectDurationDays(childText(tNode, 'Duration'), hoursPerDay);
     const finishDate = finishRaw ? normalizeDateString(finishRaw, '') : '';
     const durationDays =
       parsedDur ??
@@ -522,8 +571,20 @@ export function parseMsProjectXml(xml: string): ConstructionSchedule {
     for (const pl of children(tNode, 'PredecessorLink')) {
       const pUid = childText(pl, 'PredecessorUID');
       if (!pUid) continue;
-      const rawLag = Number(childText(pl, 'LinkLag') ?? '0');
-      const lagDays = Number.isFinite(rawLag) ? Math.round(rawLag / 4800) : 0;
+      if (numberOr(childText(pl, 'Type'), MSP_LINK_FINISH_TO_START) !== MSP_LINK_FINISH_TO_START) {
+        warnings.nonFinishToStartLinks++;
+      }
+      const lagFormat = numberOr(childText(pl, 'LagFormat'), 7);
+      const rawLag = numberOr(childText(pl, 'LinkLag'), 0);
+      let lagDays = 0;
+      if (MSP_PERCENT_FORMATS.has(lagFormat)) {
+        if (rawLag !== 0) warnings.percentLags++;
+      } else {
+        const tenthsPerDay = MSP_ELAPSED_FORMATS.has(lagFormat)
+          ? MSP_LAG_TENTHS_PER_ELAPSED_DAY
+          : minutesPerDay * 10;
+        lagDays = Math.round(rawLag / tenthsPerDay);
+      }
       predUids.push({ uid: pUid, lagDays });
     }
 
@@ -554,10 +615,11 @@ export function parseMsProjectXml(xml: string): ConstructionSchedule {
     return { ...step, depends_on: deps };
   });
 
-  return resolveScheduleDates({
+  const schedule = resolveScheduleDates({
     version: SCHEDULE_4D_VERSION,
     project_name: projectName,
     start_date: steps[0]?.start_date ?? baseDate,
     steps
   }).schedule;
+  return { schedule, warnings };
 }
