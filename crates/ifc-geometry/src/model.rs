@@ -152,6 +152,12 @@ pub struct EvalTemplate<'a> {
 
 impl<'a> EvalTemplate<'a> {
     /// Builds a fresh thread-local evaluator sharing this template's immutable tables.
+    ///
+    /// A fork sees only part of the model, so it cannot apply the model-wide budget of instanced
+    /// triangles: it keeps every clean repeated shape and logs each one it hands out
+    /// (`take_instance_touches`). The caller replays those logs in element order against the
+    /// budget, exactly as a single evaluator would decide (kernel-core `GeometryStream`). Its
+    /// cache lives as long as the fork: one wave of elements.
     pub fn build(&self) -> ModelEvaluator<'a> {
         ModelEvaluator {
             file: self.file,
@@ -162,6 +168,8 @@ impl<'a> EvalTemplate<'a> {
             curves: HashMap::new(),
             instances: HashMap::new(),
             instance_triangles: 0,
+            instance_budget: usize::MAX,
+            instance_touches: Some(Vec::new()),
             diagnostics: Vec::new(),
             current: None,
             degraded: false,
@@ -181,6 +189,12 @@ pub struct ModelEvaluator<'a> {
     /// Each repeated shape's mesh, and whether it is closed and winds outward, once asked.
     instances: HashMap<u32, (Arc<Mesh>, Option<bool>)>,
     instance_triangles: usize,
+    /// Most triangles kept in `instances`: `MAX_INSTANCE_TRIANGLES` unless changed, unbounded
+    /// in a fork (see `EvalTemplate::build`).
+    instance_budget: usize,
+    /// Forked evaluators only: each kept shape `instance_of` hands out, with its triangles, in
+    /// call order, so the caller can apply the model-wide budget in element order.
+    instance_touches: Option<Vec<(u32, usize)>>,
     diagnostics: Vec<Diagnostic>,
     current: Option<u32>,
     degraded: bool,
@@ -788,6 +802,8 @@ impl<'a> ModelEvaluator<'a> {
             curves: HashMap::new(),
             instances: HashMap::new(),
             instance_triangles: 0,
+            instance_budget: MAX_INSTANCE_TRIANGLES,
+            instance_touches: None,
             diagnostics: Vec::new(),
             current: None,
             degraded: false,
@@ -814,6 +830,23 @@ impl<'a> ModelEvaluator<'a> {
     /// with fresh per-thread caches, for parallel multi-core element evaluation (E8 Phase 2).
     pub fn fork(&self) -> Self {
         self.template().build()
+    }
+
+    /// Changes the most triangles of repeated shapes kept for instancing (tests use small ones).
+    pub fn with_instance_budget(mut self, triangles: usize) -> Self {
+        self.instance_budget = triangles;
+        self
+    }
+
+    /// Most triangles of repeated shapes this evaluator keeps for instancing.
+    pub fn instance_budget(&self) -> usize {
+        self.instance_budget
+    }
+
+    /// Forked evaluators: the kept shapes handed out since the last call, `(key, triangles)` in
+    /// call order. Empty on an evaluator made by `new`.
+    pub fn take_instance_touches(&mut self) -> Vec<(u32, usize)> {
+        self.instance_touches.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     pub fn diagnostics(&self) -> &[Diagnostic] {
@@ -1111,15 +1144,23 @@ impl<'a> ModelEvaluator<'a> {
         // when rounding merges corners a hair apart, so each placed copy is checked.
         if let Some((mesh, closed)) = self.instances.get_mut(&id) {
             let closed = *closed.get_or_insert_with(|| mesh.is_closed_outward());
-            return Some(((**mesh).clone(), closed.then_some(true), Some(Arc::clone(mesh))));
+            let triangles = mesh.triangles.len();
+            let shared = Arc::clone(mesh);
+            if let Some(touches) = &mut self.instance_touches {
+                touches.push((id, triangles));
+            }
+            return Some(((*shared).clone(), closed.then_some(true), Some(shared)));
         }
         let reported = self.diagnostics.len();
         let mesh = self.solid(id, entity, def, depth)?;
-        let kept = self.instance_triangles + mesh.triangles.len();
-        if self.diagnostics.len() == reported && kept <= MAX_INSTANCE_TRIANGLES {
+        let kept = self.instance_triangles.saturating_add(mesh.triangles.len());
+        if self.diagnostics.len() == reported && kept <= self.instance_budget {
             self.instance_triangles = kept;
             let shared = Arc::new(mesh.clone());
             self.instances.insert(id, (Arc::clone(&shared), None));
+            if let Some(touches) = &mut self.instance_touches {
+                touches.push((id, mesh.triangles.len()));
+            }
             return Some((mesh, None, Some(shared)));
         }
         Some((mesh, None, None))
