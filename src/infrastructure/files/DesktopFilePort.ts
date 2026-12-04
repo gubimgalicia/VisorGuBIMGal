@@ -15,7 +15,8 @@ export interface DesktopFileToken {
 
 export interface DesktopExternalFileToken extends DesktopFileToken {
   sourceKind: 'local' | 'onedrive' | 'cloud_office';
-  resolvedPath?: string;
+  /** Local files the user picked: opaque id `fetchExternalFile` accepts later (no path). */
+  grantId?: string;
 }
 
 /** The WebView2 bridge the shell (E9) listens on: `window.chrome.webview`. */
@@ -189,7 +190,7 @@ export class DesktopFilePort implements FilePort {
     return {
       ...toOpenedFileSource(meta, this.fetchImpl),
       sourceKind: meta.sourceKind ?? 'local',
-      resolvedPath: meta.resolvedPath
+      grantId: meta.grantId
     };
   }
 
@@ -205,7 +206,7 @@ export class DesktopFilePort implements FilePort {
     return {
       ...toOpenedFileSource(meta, this.fetchImpl),
       sourceKind: meta.sourceKind,
-      resolvedPath: meta.resolvedPath
+      grantId: meta.grantId
     };
   }
 }

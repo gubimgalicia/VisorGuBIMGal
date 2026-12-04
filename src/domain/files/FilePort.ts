@@ -17,7 +17,11 @@ export interface PickFileOptions {
 /** An external file resolved from local disk, synced OneDrive folder, or cloud Office session. */
 export interface ExternalFileSource extends OpenedFileSource {
   readonly sourceKind: 'local' | 'onedrive' | 'cloud_office';
-  readonly resolvedPath?: string;
+  /**
+   * Local files the user picked: an opaque id, kept across sessions, that `fetchExternalFile`
+   * accepts to open the same file again. The page never learns the file's path.
+   */
+  readonly grantId?: string;
 }
 
 /** Parameters for saving a generated artifact (DXF, SVG, PDF, CSV, GLB, BCF). */
@@ -56,8 +60,9 @@ export interface FilePort {
   /** Picks a local file with custom filter via native OS dialog (desktop only; null on web). */
   pickFile?(options?: PickFileOptions): Promise<ExternalFileSource | null>;
   /**
-   * Resolves a local path or authenticated cloud document URL (e.g. OneDrive / Microsoft 365
-   * SharePoint workbook) into a readable file handle (desktop only; null on web).
+   * Opens a file the user already picked with `pickFile` (by its `grantId`, or its exact path),
+   * or an `https` OneDrive / SharePoint (Microsoft 365) workbook URL after the user allows it
+   * (desktop only; null on web). Any other local path or URL is refused.
    */
   fetchExternalFile?(
     source: string,

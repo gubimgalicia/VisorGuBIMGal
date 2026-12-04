@@ -4,7 +4,7 @@
 //! shell state is borrowed: a dialog pumps messages and the window procedure needs that state.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -63,6 +63,11 @@ struct Shell {
     /// Fallback binary replies when `ICoreWebView2Environment12`/`ICoreWebView2_17` is unavailable.
     bin_fallback: HashMap<u64, Vec<u8>>,
     next_buf_id: u64,
+    /// Files the user picked for plugins, kept across sessions in `grants_file`.
+    grants: logic::FileGrants,
+    grants_file: PathBuf,
+    /// Microsoft 365 document URLs the user allowed plugins to fetch this session.
+    approved_cloud_urls: HashSet<String>,
 }
 
 thread_local! {
@@ -174,6 +179,11 @@ pub fn run() -> Result<(), String> {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
         _ => Some(DiskCache::default_dir()),
     };
+    let grants_file = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("VisorGuBIMGal")
+        .join("file-grants.json");
     let mut shell = Shell {
         env,
         controller,
@@ -188,6 +198,9 @@ pub fn run() -> Result<(), String> {
         shared_buffers: HashMap::new(),
         bin_fallback: HashMap::new(),
         next_buf_id: 1,
+        grants: logic::FileGrants::load(&grants_file),
+        grants_file,
+        approved_cloud_urls: HashSet::new(),
     };
     for path in &files {
         if let Some(tok) = shell.registry.register(path) {
@@ -781,16 +794,22 @@ fn handle_request(req: logic::HostRequest) {
             post_job(move || {
                 let hwnd = main_hwnd();
                 let picked = pick_single_file(hwnd, title.as_deref(), filter_name.as_deref(), &extensions);
+                // The user chose this file: grant it, so a plugin may open it again later by its
+                // grant id. The page never learns the path.
                 let reply = picked.and_then(|p| {
-                    let resolved = p.to_string_lossy().into_owned();
-                    let tok = with_shell(|s| s.registry.register(&p)).flatten()?;
-                    Some(json!({
-                        "token": tok.token,
-                        "name": tok.name,
-                        "size": tok.size,
-                        "sourceKind": "local",
-                        "resolvedPath": resolved,
-                    }))
+                    with_shell(|s| {
+                        let grant_id = s.grants.grant(&p)?;
+                        let _ = s.grants.save(&s.grants_file);
+                        let tok = s.registry.register(&p)?;
+                        Some(json!({
+                            "token": tok.token,
+                            "name": tok.name,
+                            "size": tok.size,
+                            "sourceKind": "local",
+                            "grantId": grant_id,
+                        }))
+                    })
+                    .flatten()
                 });
                 post_to_page(&logic::reply_ok(id, json!(reply)));
             });
@@ -802,6 +821,7 @@ fn handle_request(req: logic::HostRequest) {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim()
+                .trim_matches('"')
                 .to_string();
             let allowed_exts: Vec<String> = req
                 .args
@@ -817,35 +837,14 @@ fn handle_request(req: logic::HostRequest) {
                 .filter(|v: &Vec<String>| !v.is_empty())
                 .unwrap_or_else(|| vec!["xlsx".to_string()]);
             if source.is_empty() {
-                post_to_page(&logic::reply_err(id, "Indica una ruta local o URL de documento."));
+                post_to_page(&logic::reply_err(id, "Indica un archivo elegido antes o la URL de un documento."));
                 return;
             }
-            std::thread::spawn(move || {
-                let outcome = resolve_external_file_worker(&source, &allowed_exts);
-                post_job(move || match outcome {
-                    Ok((path, kind, display_name)) => {
-                        let resolved = path.to_string_lossy().into_owned();
-                        let tok = with_shell(|s| s.registry.register(&path)).flatten();
-                        match tok {
-                            Some(t) => post_to_page(&logic::reply_ok(
-                                id,
-                                json!({
-                                    "token": t.token,
-                                    "name": display_name.unwrap_or(t.name),
-                                    "size": t.size,
-                                    "sourceKind": kind,
-                                    "resolvedPath": resolved,
-                                }),
-                            )),
-                            None => post_to_page(&logic::reply_err(
-                                id,
-                                "No se pudo registrar el archivo obtenido.",
-                            )),
-                        }
-                    }
-                    Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
-                });
-            });
+            if logic::looks_like_url(&source) {
+                fetch_cloud_document(id, source);
+            } else {
+                open_granted_file(id, &source, &allowed_exts);
+            }
         }
         other => post_to_page(&logic::reply_err(id, &format!("Orden desconocida: {other}"))),
     }
@@ -1080,19 +1079,17 @@ fn pick_single_file(
     }
 }
 
-/// Resolves a local file path or an authenticated cloud Office URL (checking local Windows
-/// OneDrive SyncEngines mounts first, else fetching a read-only Excel workbook snapshot via
-/// Windows COM using the user's existing Microsoft 365 session).
-fn resolve_external_file_worker(
-    source: &str,
-    allowed_exts: &[String],
-) -> Result<(PathBuf, &'static str, Option<String>), String> {
-    let trimmed = source.trim().trim_matches('"');
-    let is_http = trimmed.starts_with("https://") || trimmed.starts_with("http://");
-
-    if !is_http {
-        let p = PathBuf::from(trimmed);
-        let ext_ok = p
+/// Opens a file the user granted earlier through `pickFile`, named by grant id or exact path.
+/// Anything else is refused without touching the disk (no probing, no UNC connection).
+fn open_granted_file(id: u64, source: &str, allowed_exts: &[String]) {
+    let reply = with_shell(|s| {
+        let Some((grant_id, path)) = s.grants.resolve(source) else {
+            return Err(
+                "Archivo no autorizado: elígelo primero con el selector de archivos del complemento."
+                    .to_string(),
+            );
+        };
+        let ext_ok = path
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| allowed_exts.iter().any(|a| a.eq_ignore_ascii_case(e)));
@@ -1102,13 +1099,93 @@ fn resolve_external_file_worker(
                 allowed_exts.join(", ")
             ));
         }
-        if !p.is_file() {
-            return Err(format!("No se encontró el archivo: {}", p.display()));
-        }
-        return Ok((p, "local", None));
+        let tok = s
+            .registry
+            .register(&path)
+            .ok_or_else(|| "El archivo elegido ya no existe.".to_string())?;
+        Ok(json!({
+            "token": tok.token,
+            "name": tok.name,
+            "size": tok.size,
+            "sourceKind": "local",
+            "grantId": grant_id,
+        }))
+    })
+    .unwrap_or_else(|| Err("Host no disponible.".to_string()));
+    match reply {
+        Ok(v) => post_to_page(&logic::reply_ok(id, v)),
+        Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
     }
+}
 
-    let url_no_query = trimmed.split('?').next().unwrap_or(trimmed);
+/// Fetches a Microsoft 365 / OneDrive workbook for a plugin: `https` Microsoft hosts only, and only
+/// after the user allows that URL (once per session) in a native dialog.
+fn fetch_cloud_document(id: u64, url: String) {
+    if !logic::is_allowed_cloud_url(&url) {
+        post_to_page(&logic::reply_err(
+            id,
+            "Solo se admiten documentos https de OneDrive o SharePoint (Microsoft 365).",
+        ));
+        return;
+    }
+    // The dialog is modal: ask from the message loop, like the other dialogs.
+    post_job(move || {
+        let approved = with_shell(|s| s.approved_cloud_urls.contains(&url)).unwrap_or(false);
+        if !approved {
+            if !confirm_cloud_fetch(main_hwnd(), &url) {
+                post_to_page(&logic::reply_err(id, "Descarga cancelada por el usuario."));
+                return;
+            }
+            with_shell(|s| s.approved_cloud_urls.insert(url.clone()));
+        }
+        std::thread::spawn(move || {
+            let outcome = run_cloud_fetch(&url);
+            post_job(move || match outcome {
+                Ok((path, kind, display_name)) => {
+                    match with_shell(|s| s.registry.register(&path)).flatten() {
+                        Some(t) => post_to_page(&logic::reply_ok(
+                            id,
+                            json!({
+                                "token": t.token,
+                                "name": display_name.unwrap_or(t.name),
+                                "size": t.size,
+                                "sourceKind": kind,
+                            }),
+                        )),
+                        None => post_to_page(&logic::reply_err(
+                            id,
+                            "No se pudo registrar el archivo obtenido.",
+                        )),
+                    }
+                }
+                Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
+            });
+        });
+    });
+}
+
+/// Asks the user whether a plugin may open this Microsoft 365 document with their session.
+fn confirm_cloud_fetch(owner: HWND, url: &str) -> bool {
+    let text = format!(
+        "Un complemento quiere abrir este documento de Microsoft 365 con tu sesión de Excel \
+         (solo lectura, sin macros):\n\n{url}\n\n¿Permitirlo?"
+    );
+    let answer = unsafe {
+        MessageBoxW(
+            Some(owner),
+            &HSTRING::from(text),
+            w!("VisorGuBIMGal"),
+            MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
+        )
+    };
+    answer == IDYES
+}
+
+/// Resolves an allowed Microsoft 365 URL to a local file: a synced OneDrive / SharePoint folder,
+/// else a read-only snapshot saved by Excel. The URL travels in an environment variable and the
+/// script is fixed (`logic::CLOUD_FETCH_SCRIPT`), so no URL can run as PowerShell code.
+fn run_cloud_fetch(url: &str) -> Result<(PathBuf, &'static str, Option<String>), String> {
+    let url_no_query = url.split('?').next().unwrap_or(url);
     let url_name = url_no_query
         .rsplit('/')
         .next()
@@ -1116,7 +1193,7 @@ fn resolve_external_file_worker(
         .filter(|s| !s.is_empty());
 
     let mut hash: u64 = 14695981039346656037;
-    for b in trimmed.as_bytes() {
+    for b in url.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(1099511628211);
     }
@@ -1124,72 +1201,12 @@ fn resolve_external_file_worker(
     let _ = std::fs::create_dir_all(&cache_dir);
     let dest_path = cache_dir.join(format!("workbook_{hash:016x}.xlsx"));
 
-    let ps_script = r#"
-param([string]$SourceUrl, [string]$DestPath)
-$ErrorActionPreference = 'Stop'
-$cleanUrl = ($SourceUrl -split '\?')[0]
-$normUrl = [System.Uri]::UnescapeDataString($cleanUrl).ToLowerInvariant()
-
-# 1. Check local Windows OneDrive / SharePoint SyncEngines mounts
-$regRoot = 'HKCU:\Software\SyncEngines\Providers\OneDrive'
-if (Test-Path $regRoot) {
-    $bestNs = ''
-    $bestMount = ''
-    foreach ($sub in Get-ChildItem $regRoot -ErrorAction SilentlyContinue) {
-        $props = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue
-        if ($props.UrlNamespace -and $props.MountPoint) {
-            $ns = ([System.Uri]::UnescapeDataString($props.UrlNamespace).TrimEnd('/').ToLowerInvariant()) + '/'
-            if ($normUrl.StartsWith($ns) -and $ns.Length -gt $bestNs.Length) {
-                $bestNs = $ns
-                $bestMount = $props.MountPoint
-            }
-        }
-    }
-    if ($bestNs -ne '') {
-        $rel = [System.Uri]::UnescapeDataString($cleanUrl).Substring($bestNs.Length).TrimStart('/')
-        $localCandidate = Join-Path $bestMount ($rel -replace '/', '\')
-        if (Test-Path -LiteralPath $localCandidate -PathType Leaf) {
-            Write-Output ("ONEDRIVE|" + $localCandidate)
-            exit 0
-        }
-    }
-}
-
-# 2. Pull a read-only workbook snapshot via Windows Excel COM (uses active M365 session)
-if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
-$excel = $null
-$wb = $null
-try {
-    $excel = New-Object -ComObject Excel.Application
-    $excel.Visible = $false
-    $excel.DisplayAlerts = $false
-    $excel.AskToUpdateLinks = $false
-    $wb = $excel.Workbooks.Open($SourceUrl, 0, $true)
-    $wb.SaveCopyAs($DestPath)
-    Write-Output ("CLOUD|" + $DestPath)
-}
-finally {
-    if ($wb -ne $null) {
-        try { $wb.Close($false) } catch {}
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb)
-    }
-    if ($excel -ne $null) {
-        try { $excel.Quit() } catch {}
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
-    }
-    [GC]::Collect()
-    [GC]::WaitForPendingFinalizers()
-}
-"#;
-
-    let escaped_url = trimmed.replace('\'', "''");
-    let escaped_dest = dest_path.to_string_lossy().replace('\'', "''");
-    let command = format!("& {{ {ps_script} }} -SourceUrl '{escaped_url}' -DestPath '{escaped_dest}'");
-
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command])
+        .args(logic::powershell_args(logic::CLOUD_FETCH_SCRIPT))
+        .env(logic::CLOUD_SRC_ENV, url)
+        .env(logic::CLOUD_DEST_ENV, &dest_path)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("No se pudo lanzar PowerShell para obtener el documento: {e}"))?;
@@ -1207,12 +1224,6 @@ finally {
         let local = PathBuf::from(p.trim());
         if local.is_file() {
             return Ok((local, "onedrive", url_name));
-        }
-    }
-    if let Some(p) = last_line.strip_prefix("CLOUD|") {
-        let snap = PathBuf::from(p.trim());
-        if snap.is_file() {
-            return Ok((snap, "cloud_office", url_name));
         }
     }
     if dest_path.is_file() {
