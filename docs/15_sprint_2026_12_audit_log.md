@@ -229,3 +229,29 @@ Para facilitar una auditoría exhaustiva por otro agente o revisor humano, se re
 6. **Robustez del motor 4D e intercambio (S4D):** revisar `src/domain/schedule4d/{schedule.ts,exchange.ts}` (ciclos en `depends_on`, desfase negativo, sanitización de fechas/campos al importar JSON/MS Project XML/CSV, y sincronización con `ClashPanel.tsx` y `App.tsx` al desactivar vista 4D).
 7. **Arquitectura hexagonal, accesibilidad e i18n (F6, C18):** comprobar que ningún panel UI importa `filePort` directamente (`t172`), que no existan textos visibles fuera de `t()` ni marcadores desalineados entre `es`/`gl`/`en` (`t156`), y que no haya colores azules heredados fuera de tokens WCAG AA (`t173`).
 8. **Persistencia `P1` ante datos corruptos (R8):** revisar `sanitizeSelectionSetsPayload`, `sanitizeSchedule4dPayload` y `sanitizeUiPrefsPayload` en `src/infrastructure/storage/sessionDb.ts` y el manejo de hidratación/limpieza en `src/ui/stores/sessionSync.ts`.
+
+---
+
+## 5. Corrección tras la auditoría independiente (Claude, 2026-12-04)
+
+### 5.1 Alcance no declarado
+
+La nota de la sección 1 describe como «previos a este sprint» archivos que añade el propio commit `65c08fd` (según `git log`, ninguno existía antes). No figuraban en `14_next_sprint_backlog.md` ni en el mensaje del commit:
+
+- **Sistema de complementos:** `docs/plugins.md`, `plugin/.gitkeep`, `src/domain/plugins/PluginApi.ts`, `src/ui/plugins/{pluginLoader.ts,pluginRegistry.ts}`, `src/ui/components/PluginPanelHost.tsx`, `test/t176-plugin-api-test.mjs`.
+- **Archivos externos en escritorio:** órdenes `pickFile` y `fetchExternalFile` en `desktop/src/host.rs` (archivo local, carpeta sincronizada de OneDrive o libro de Microsoft 365 abierto con Excel mediante COM) y `src/domain/spreadsheet/xlsxReader.ts`.
+
+Nick decidió el 2026-12-04 mantener el sistema de complementos y endurecerlo.
+
+### 5.2 Hallazgos y correcciones (rama `fix/audit-65c08fd`)
+
+| # | Hallazgo en `65c08fd` | Corrección |
+|---|---|---|
+| 1 | **Inyección de órdenes:** `fetchExternalFile` componía la orden de PowerShell con la URL de la página y solo duplicaba la comilla ASCII; PowerShell también cierra cadenas con `‘` `’`. Reproducido con un `Write-Output` inofensivo. | La URL y el destino llegan por variables de entorno a un guion fijo (`-EncodedCommand`, sin `ExecutionPolicy Bypass`). Solo `https` en `*.sharepoint.com`, `onedrive.live.com` y `d.docs.live.net`, con confirmación nativa del usuario por URL y sesión. Excel abre el libro con `AutomationSecurity = 3` y sin eventos (sin macros). |
+| 2 | **Lectura de cualquier archivo local:** la página podía nombrar cualquier ruta (rompía la regla de E9 de `logic.rs`: solo archivos elegidos por el usuario) y el anfitrión la tocaba en disco (una ruta UNC conecta con ese servidor). | `pickFile` concede el archivo elegido y devuelve un `grantId` opaco, persistente entre sesiones (`%LOCALAPPDATA%\VisorGuBIMGal\file-grants.json`). `fetchExternalFile` solo acepta un `grantId` o la ruta exacta de un archivo concedido, comparada como texto. Las respuestas ya no incluyen `resolvedPath`. |
+| 3 | Exportación Excel QTO: `RangeError` a partir de ~100 000 filas (`Math.max(...filas)`), sin capturar en el panel. | Bucle; el panel muestra el error (`qto.exportFailedStatus`). `t180` con 200 000 filas. |
+| 4 | `parallel_determinism` no se ejecutaba en CI (función `parallel` desactivada: «running 0 tests»). | Pasos de CI con `--features parallel` (Clippy y prueba). |
+| 5 | En paralelo, cada evaluador de hilo tenía su propio presupuesto de 1 M de triángulos instanciados: por encima, el escritorio instanciaba formas que WASM no. | Los hilos registran las formas usadas y `GeometryStream` aplica el presupuesto una vez, en orden de elementos. Prueba con modelo generado (400 productos, 40 formas repetidas) que fallaba antes. |
+| 6 | MS Project: vínculos CC/FF/CF importados como FC sin aviso; exportación en días laborables de 8 h (MS Project los extiende sobre fines de semana). | Exportación en días transcurridos (`DurationFormat`/`LagFormat` 8); la importación respeta el formato y `MinutesPerDay` y avisa de vínculos no FC y posposiciones en porcentaje. Pendiente de comprobar en MS Project o ProjectLibre. |
+
+Vueltas a ejecutar en la rama y en verde: `cargo test --workspace`, `cargo clippy` (espacio de trabajo, `kernel-core --features parallel` y `desktop/`, con `-D warnings`), pruebas de `desktop/`, `npm run typecheck`, `test:unit`, `test:drawings` (31/31) y `vite build`. No se volvieron a ejecutar `cargo deny` ni `test/e2e/desktop-check.mjs`.
