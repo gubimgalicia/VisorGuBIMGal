@@ -43,6 +43,22 @@ function clampGisHeight(height: number): number {
   return Math.max(MIN_GIS_HEIGHT, Math.min(MAX_GIS_HEIGHT, Math.round(height)));
 }
 
+/** Height the 3D view keeps above the GIS map, in px. */
+export const MIN_3D_VIEW_HEIGHT = 100;
+
+/**
+ * GIS map height that fits a centre area `viewportHeight` px tall (the 3D view plus the map),
+ * leaving the 3D view at least `MIN_3D_VIEW_HEIGHT`. A short area gets a smaller limit, never a
+ * larger one; the map never goes below its minimum. `viewportHeight` 0 (not laid out yet):
+ * the store's own limits only.
+ */
+export function clampGisHeightToViewport(height: number, viewportHeight: number): number {
+  const limited = clampGisHeight(height);
+  if (!(viewportHeight > 0)) return limited;
+  const maxAllowed = Math.max(MIN_GIS_HEIGHT, Math.round(viewportHeight) - MIN_3D_VIEW_HEIGHT);
+  return Math.min(limited, maxAllowed);
+}
+
 function initialWorkspaceState(): WorkspaceState {
   return {
     leftTab: 'models',

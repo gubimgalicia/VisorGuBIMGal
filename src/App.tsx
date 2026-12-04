@@ -94,6 +94,7 @@ import {
   useStoreSelector,
   viewsStore,
   workspaceStore,
+  clampGisHeightToViewport,
   type ColorOverrideKind,
   type LeftTabId,
   type RightTabId
@@ -1479,11 +1480,31 @@ export default function App() {
     window.addEventListener('mouseup', onUp);
   };
 
-  const clampGisHeightToViewport = (height: number) => {
-    const mainHeight = viewportCenterRef?.clientHeight ?? 0;
-    const maxAllowed = mainHeight > 240 ? mainHeight - 100 : 800;
-    return Math.max(140, Math.min(maxAllowed, Math.round(height)));
+  const fitGisHeight = (height: number) =>
+    clampGisHeightToViewport(height, viewportCenterRef?.clientHeight ?? 0);
+
+  // The map height is limited while dragging, but the window can shrink afterwards, and a height
+  // saved in a tall window can be too much when the map opens: limit it again then.
+  const refitGisHeight = () => {
+    const { isGisExpanded, gisHeight } = workspaceStore.getState();
+    if (!isGisExpanded) return;
+    const fitted = fitGisHeight(gisHeight);
+    if (fitted !== gisHeight) workspaceStore.setGisHeight(fitted);
   };
+  onMount(() => {
+    if (!viewportCenterRef || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => refitGisHeight());
+    observer.observe(viewportCenterRef);
+    onCleanup(() => observer.disconnect());
+  });
+  createEffect(
+    on(
+      () => workspaceState().isGisExpanded,
+      (open) => {
+        if (open) refitGisHeight();
+      }
+    )
+  );
 
   const startGisResize = (startEvent: MouseEvent) => {
     startEvent.preventDefault();
@@ -1493,7 +1514,7 @@ export default function App() {
 
     const onMove = (moveEvent: MouseEvent) => {
       const dy = startY - moveEvent.clientY;
-      workspaceStore.setGisHeight(clampGisHeightToViewport(initialHeight + dy));
+      workspaceStore.setGisHeight(fitGisHeight(initialHeight + dy));
     };
     const onUp = () => {
       setResizingSide(null);
@@ -1507,7 +1528,7 @@ export default function App() {
   const toggleGisSplitPreset = () => {
     const cur = workspaceStore.getState().gisHeight;
     const mainHeight = viewportCenterRef?.clientHeight ?? 700;
-    const expanded = clampGisHeightToViewport(mainHeight * 0.62);
+    const expanded = fitGisHeight(mainHeight * 0.62);
     workspaceStore.setGisHeight(cur > 320 ? 260 : expanded);
   };
 
@@ -1857,12 +1878,12 @@ export default function App() {
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
                   workspaceStore.setGisHeight(
-                    clampGisHeightToViewport(workspaceStore.getState().gisHeight + 24)
+                    fitGisHeight(workspaceStore.getState().gisHeight + 24)
                   );
                 } else if (e.key === 'ArrowDown') {
                   e.preventDefault();
                   workspaceStore.setGisHeight(
-                    clampGisHeightToViewport(workspaceStore.getState().gisHeight - 24)
+                    fitGisHeight(workspaceStore.getState().gisHeight - 24)
                   );
                 }
               }}

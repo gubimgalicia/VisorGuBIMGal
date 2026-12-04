@@ -1,6 +1,7 @@
 export { createStore, type Store, type StoreListener, type StateUpdater } from './createStore';
 export { useStore, useStoreSelector } from './useStore';
 export {
+  clampGisHeightToViewport,
   createWorkspaceStore,
   workspaceStore,
   type WorkspaceState,

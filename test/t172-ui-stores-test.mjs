@@ -28,7 +28,9 @@ registerHooks({
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const { createStore } = await import('../src/ui/stores/createStore.ts');
-const { createWorkspaceStore } = await import('../src/ui/stores/workspaceStore.ts');
+const { createWorkspaceStore, clampGisHeightToViewport } = await import(
+  '../src/ui/stores/workspaceStore.ts'
+);
 const { createModelsStore } = await import('../src/ui/stores/modelsStore.ts');
 const { createSelectionStore } = await import('../src/ui/stores/selectionStore.ts');
 const { createDisplayStore } = await import('../src/ui/stores/displayStore.ts');
@@ -102,6 +104,17 @@ test('workspaceStore manages rail toggle, drawer width clamping, dock popover, a
   assert.equal(ws.getState().gisHeight, 520);
   ws.setGisHeight(5000);
   assert.equal(ws.getState().gisHeight, 1200);
+
+  // GIS height against the centre area: the 3D view keeps 100 px, a short area gets a smaller
+  // limit (53f04a5 allowed 800 px there), the map keeps its 140 px minimum.
+  assert.equal(clampGisHeightToViewport(500, 700), 500);
+  assert.equal(clampGisHeightToViewport(900, 700), 600);
+  assert.equal(clampGisHeightToViewport(800, 200), 140);
+  assert.equal(clampGisHeightToViewport(800, 240), 140);
+  assert.equal(clampGisHeightToViewport(50, 700), 140);
+  assert.equal(clampGisHeightToViewport(900, 0), 900); // not laid out yet: store limits only
+  assert.equal(clampGisHeightToViewport(5000, 0), 1200);
+  assert.equal(clampGisHeightToViewport(Number.NaN, 700), 260);
 
   // Single active dock tool toggles cleanly
   ws.toggleDockTool('section');
