@@ -74,11 +74,11 @@ function renderCellXml(ref: string, value: XlsxCellValue, styleIdx?: number): st
 }
 
 function buildWorksheetXml(sheet: XlsxWriteSheet): string {
-  const colCount = Math.max(
-    sheet.headers.length,
-    ...sheet.rows.map((r) => r.length),
-    1
-  );
+  // A loop, not `Math.max(...rows)`: one argument per row overflows the stack past ~100k rows.
+  let colCount = Math.max(sheet.headers.length, 1);
+  for (const row of sheet.rows) {
+    if (row.length > colCount) colCount = row.length;
+  }
   const colWidths = new Array<number>(colCount).fill(10);
   const bumpWidth = (col: number, val: XlsxCellValue) => {
     if (val === null || val === undefined) return;

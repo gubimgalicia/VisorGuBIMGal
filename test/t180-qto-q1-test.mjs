@@ -348,4 +348,18 @@ await test('collectQtoRows and aggregateQto group by class, material, storey, La
   assert.equal(qaTable.rows[0][sheets[2].headers[2]], 'GUID-102');
 });
 
+await test('writeXlsxWorkbook handles a detail sheet of 200 000 elements (rebar-heavy bridge)', async () => {
+  // 65c08fd spread one argument per row into Math.max and threw RangeError past ~100k rows.
+  const rows = Array.from({ length: 200_000 }, (_, i) => [i + 1, 'IfcReinforcingBar', 0.0123, `GUID-${i}`]);
+  rows[199_999] = [...rows[199_999], 'extra column'];
+  const bytes = await writeXlsxWorkbook([
+    { name: 'Detalle elementos', headers: ['id', 'class', 'volume', 'guid'], rows }
+  ]);
+  const meta = await listWorkbookSheets(bytes);
+  assert.deepEqual(meta.sheetNames, ['Detalle elementos']);
+  const table = await readXlsxTable(bytes, { sheetName: 'Detalle elementos' });
+  assert.equal(table.rows.length, 200_000);
+  assert.equal(table.rows[199_999].guid, 'GUID-199999');
+});
+
 console.log(`\n${passed} tests passed.`);

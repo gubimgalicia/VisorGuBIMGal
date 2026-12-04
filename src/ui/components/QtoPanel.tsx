@@ -283,35 +283,50 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
     props.onApplyColorScheme(scheme);
   };
 
+  // An export that fails says so in the panel instead of leaving an unhandled rejection.
+  const reportExportFailure = (err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[QTO] export failed:', err);
+    setStatusMessage(t('qto.exportFailedStatus', { message }));
+  };
+
   const handleExportCsv = async () => {
     const agg = aggregation();
     if (!agg) return;
-    const csv = buildQtoSummaryCsv(agg.groups, agg.totals, groupBy());
-    const filename = t('qto.csvFilename');
-    await saveOutputWithFallback(props.filePort, {
-      defaultName: filename,
-      content: csv,
-      mimeType: 'text/csv;charset=utf-8',
-      filterName: 'CSV',
-      extensions: ['csv']
-    });
-    setStatusMessage(t('qto.exportedStatus', { filename }));
+    try {
+      const csv = buildQtoSummaryCsv(agg.groups, agg.totals, groupBy());
+      const filename = t('qto.csvFilename');
+      await saveOutputWithFallback(props.filePort, {
+        defaultName: filename,
+        content: csv,
+        mimeType: 'text/csv;charset=utf-8',
+        filterName: 'CSV',
+        extensions: ['csv']
+      });
+      setStatusMessage(t('qto.exportedStatus', { filename }));
+    } catch (err) {
+      reportExportFailure(err);
+    }
   };
 
   const handleExportXlsx = async () => {
     const agg = aggregation();
     if (!agg) return;
-    const sheets = buildQtoWorkbookSheets(agg.groups, agg.totals, agg.visibleRows, groupBy());
-    const bytes = await writeXlsxWorkbook(sheets);
-    const filename = t('qto.xlsxFilename');
-    await saveOutputWithFallback(props.filePort, {
-      defaultName: filename,
-      content: bytes,
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      filterName: 'Excel',
-      extensions: ['xlsx']
-    });
-    setStatusMessage(t('qto.exportedStatus', { filename }));
+    try {
+      const sheets = buildQtoWorkbookSheets(agg.groups, agg.totals, agg.visibleRows, groupBy());
+      const bytes = await writeXlsxWorkbook(sheets);
+      const filename = t('qto.xlsxFilename');
+      await saveOutputWithFallback(props.filePort, {
+        defaultName: filename,
+        content: bytes,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        filterName: 'Excel',
+        extensions: ['xlsx']
+      });
+      setStatusMessage(t('qto.exportedStatus', { filename }));
+    } catch (err) {
+      reportExportFailure(err);
+    }
   };
 
   return (

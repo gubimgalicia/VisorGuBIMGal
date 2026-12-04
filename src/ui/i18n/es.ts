@@ -1033,6 +1033,7 @@ export const es = {
     emptyResult: 'No hay elementos que mostrar con los filtros actuales.',
     promptCalculate: 'Pulsa «Calcular QTO» para medir volúmenes exactos f64, áreas y auditar IfcQuantityVolume.',
     exportedStatus: 'Mediciones exportadas a {filename}.',
+    exportFailedStatus: 'No se pudieron exportar las mediciones: {message}',
     errorFallback: 'Error al calcular las mediciones QTO.'
   },
   schedule4d: {

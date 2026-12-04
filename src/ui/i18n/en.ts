@@ -1033,6 +1033,7 @@ export const en: I18nCatalogue = {
     emptyResult: 'No elements to display with the current filters.',
     promptCalculate: 'Click “Calculate QTO” to measure exact f64 volumes, areas, and audit IfcQuantityVolume.',
     exportedStatus: 'Quantities exported to {filename}.',
+    exportFailedStatus: 'Could not export the quantities: {message}',
     errorFallback: 'Error calculating QTO quantities.'
   },
   schedule4d: {

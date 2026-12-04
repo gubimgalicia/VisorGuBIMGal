@@ -1033,6 +1033,7 @@ export const gl: I18nCatalogue = {
     emptyResult: 'Non hai elementos que mostrar cos filtros actuais.',
     promptCalculate: 'Preme «Calcular QTO» para medir volumes exactos f64, áreas e auditar IfcQuantityVolume.',
     exportedStatus: 'Medicións exportadas a {filename}.',
+    exportFailedStatus: 'Non se puideron exportar as medicións: {message}',
     errorFallback: 'Erro ao calcular as medicións QTO.'
   },
   schedule4d: {
