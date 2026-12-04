@@ -34,6 +34,14 @@ jobs:
       - name: Cargo test
         run: cargo test --workspace
 
+      # The workspace build leaves `parallel` off, so parallel_determinism.rs compiles to zero
+      # tests there. Build and test the multi-core path the desktop shell ships (E8).
+      - name: Clippy, parallel kernel (E8)
+        run: cargo clippy -p kernel-core --all-targets --features parallel -- -D warnings
+
+      - name: Parallel geometry is byte-identical to sequential (E8)
+        run: cargo test -p kernel-core --features parallel --test parallel_determinism
+
       - name: Cargo build wasm-api
         run: cargo build -p wasm-api --release --target wasm32-unknown-unknown
 
