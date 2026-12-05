@@ -1139,9 +1139,11 @@ impl<'a> ModelEvaluator<'a> {
         if depth == 0 {
             return Some((self.solid(id, entity, def, depth)?, None, None));
         }
-        // Checked when the shape comes back, so one used once is not checked twice. Only a
-        // closed shape's answer is passed on: one that is not may become closed once placed,
-        // when rounding merges corners a hair apart, so each placed copy is checked.
+        // Checked once, when the shape is kept, so its first use gets the same answer as every
+        // later one: otherwise the hint would depend on which element, or which parallel worker
+        // chunk (kernel-core `parallel`), used the shape first. Only a closed shape's answer is
+        // passed on: one that is not may become closed once placed, when rounding merges corners
+        // a hair apart, so each placed copy is checked.
         if let Some((mesh, closed)) = self.instances.get_mut(&id) {
             let closed = *closed.get_or_insert_with(|| mesh.is_closed_outward());
             let triangles = mesh.triangles.len();
@@ -1156,12 +1158,13 @@ impl<'a> ModelEvaluator<'a> {
         let kept = self.instance_triangles.saturating_add(mesh.triangles.len());
         if self.diagnostics.len() == reported && kept <= self.instance_budget {
             self.instance_triangles = kept;
+            let closed = mesh.is_closed_outward();
             let shared = Arc::new(mesh.clone());
-            self.instances.insert(id, (Arc::clone(&shared), None));
+            self.instances.insert(id, (Arc::clone(&shared), Some(closed)));
             if let Some(touches) = &mut self.instance_touches {
                 touches.push((id, mesh.triangles.len()));
             }
-            return Some((mesh, None, Some(shared)));
+            return Some((mesh, closed.then_some(true), Some(shared)));
         }
         Some((mesh, None, None))
     }
