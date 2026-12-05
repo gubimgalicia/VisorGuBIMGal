@@ -139,6 +139,27 @@ export const SearchPanel: Component<SearchPanelProps> = (props) => {
   const readyModels = createMemo(() => props.models.filter((m) => m.status === 'ready'));
   const modelIds = createMemo(() => props.models.map((model) => model.id));
   const modelKey = createMemo(() => modelIds().join('|'));
+  // Selection sets also depend on the LandXML alignments (PK ranges) and on each model's tree,
+  // which an in-place F5 round trip replaces: any change there makes cached matches stale.
+  const treeIds = new WeakMap<object, number>();
+  let nextTreeId = 1;
+  const treeIdentity = (tree: object | undefined): number => {
+    if (!tree) return 0;
+    let id = treeIds.get(tree);
+    if (id === undefined) {
+      id = nextTreeId++;
+      treeIds.set(tree, id);
+    }
+    return id;
+  };
+  const matchInputsKey = createMemo(() => {
+    const st = alignmentState();
+    const trees = modelIds()
+      .map((id) => `${id}:${treeIdentity(props.spatialTrees[id])}`)
+      .join('|');
+    const aligns = st.entries.map((e) => e.id).join('|');
+    return `${trees}#${aligns}#${st.activeId ?? ''}`;
+  });
   const suggestions = createMemo(() => collectSuggestions(props.spatialTrees));
   const alignmentEntries = () => alignmentState().entries;
   const activeAlignmentName = createMemo(() => {
@@ -181,6 +202,17 @@ export const SearchPanel: Component<SearchPanelProps> = (props) => {
     )
   );
 
+  createEffect(
+    on(
+      matchInputsKey,
+      () => {
+        selectionSetsStore.clearCachedMatches();
+        setCacheRev((n) => n + 1);
+      },
+      { defer: true }
+    )
+  );
+
   const labels = createMemo(() => {
     const byModel = new Map<ModelId, ReturnType<typeof elementLabels>>();
     for (const modelId of modelIds()) byModel.set(modelId, elementLabels(props.spatialTrees[modelId]));
@@ -210,7 +242,8 @@ export const SearchPanel: Component<SearchPanelProps> = (props) => {
     return r && total() > 0 ? { by: 'search', label: describeQuery(r.query), matches: r.matches } : null;
   };
 
-  const searchFields = getSearchFields();
+  // A memo, so the field names follow a language switch.
+  const searchFields = createMemo(() => getSearchFields());
   const fileName = (modelId: ModelId) => props.models.find((model) => model.id === modelId)?.fileName ?? modelId;
 
   // --- F6 helpers ---
@@ -424,7 +457,7 @@ export const SearchPanel: Component<SearchPanelProps> = (props) => {
               onChange={(event) => setField(event.currentTarget.value as ElementQuery['field'])}
               title={t('search.fieldTitle')}
             >
-              <For each={searchFields}>
+              <For each={searchFields()}>
                 {(item) => <option value={item.field}>{item.label}</option>}
               </For>
             </select>

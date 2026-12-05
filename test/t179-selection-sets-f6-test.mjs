@@ -29,6 +29,8 @@ const {
   buildSelectionSetColorScheme,
   evaluateSelectionSet,
   formatCriterionChip,
+  isActiveCriterion,
+  isStationInRange,
   isValidSelectionSet,
   SELECTION_SET_COLORS,
   selectionSetToClashSpecs
@@ -361,6 +363,45 @@ await test('evaluateSelectionSet filters by LandXML PK station range via alignme
   assert.deepEqual(res.matches, { m1: [102, 201] });
   assert.equal(res.totalCount, 2);
   assert.ok(formatCriterionChip(pkSet.criteria[0]).includes('PK'));
+});
+
+await test('PK ranges do not reach past the alignment ends, and a missing named alignment matches nothing', async () => {
+  const fx = makeFixture();
+  // Shorten the axis to PK 0-100: 201 (PK 150) and 202 (PK 240) lie past its end.
+  const short = structuredClone(fx.alignments[0]);
+  short.length = 100;
+  short.bounds2D.maxX = 500100;
+  short.segments[0].length = 100;
+  short.segments[0].end = [500100, 4700000];
+  fx.alignments = [short];
+  const pkSet = (minPkM, maxPkM, alignmentName = 'Eje Principal') => ({
+    id: 's-pk2',
+    name: 'Tramo',
+    colorHex: '#22c55e',
+    logic: 'all',
+    criteria: [{ kind: 'pkRange', minPkM, maxPkM, alignmentName }],
+    createdAt: 1,
+    updatedAt: 1
+  });
+  assert.deepEqual((await evaluateSelectionSet(pkSet(50, 100), fx)).matches, { m1: [102] });
+  assert.deepEqual((await evaluateSelectionSet(pkSet(0, 20), fx)).matches, { m1: [101] });
+  assert.equal((await evaluateSelectionSet(pkSet(0, 300, 'Eje Inexistente'), fx)).totalCount, 0);
+
+  // Clamped projection: carried on along the end tangent.
+  const atEnd = { station: 100, point: [100, 0], tangent: [1, 0], clamped: true };
+  assert.equal(isStationInRange(atEnd, [100, 5], 50, 100), true, 'beside the end');
+  assert.equal(isStationInRange(atEnd, [2100, 0], 50, 100), false, '2 km past the end');
+  const atStart = { station: 0, point: [0, 0], tangent: [1, 0], clamped: true };
+  assert.equal(isStationInRange(atStart, [-500, 0], 0, 50), false, 'before the start');
+});
+
+await test('a property criterion without a value is not active (except "exists")', () => {
+  const prop = (operator, propertyName, value) => ({ kind: 'property', operator, propertyName, value });
+  assert.equal(isActiveCriterion(prop('contains', 'FireRating', '')), false);
+  assert.equal(isActiveCriterion(prop('equals', 'FireRating', '  ')), false);
+  assert.equal(isActiveCriterion(prop('contains', 'FireRating', 'EI')), true);
+  assert.equal(isActiveCriterion(prop('contains', '', 'EI')), true);
+  assert.equal(isActiveCriterion(prop('exists', 'FireRating', '')), true);
 });
 
 await test('selectionSetToClashSpecs and buildSelectionSetColorScheme respect overlap priority and legend counts', () => {

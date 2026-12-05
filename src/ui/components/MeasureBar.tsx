@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
 import { Check, Download, Trash2, X } from './icons';
 import { getMeasureKinds, canClose, measurementText, type MeasureKind } from '../viewer/measure';
 import type { MeasureController, MeasureState } from '../viewer/MeasureController';
@@ -38,12 +38,16 @@ export const MeasureBar: Component<MeasureBarProps> = (props) => {
     onCleanup(stop);
   });
 
-  const measureKinds = getMeasureKinds();
-  const labels = Object.fromEntries(measureKinds.map(({ kind: k, label }) => [k, label])) as Record<
-    MeasureKind,
-    string
-  >;
-  const hint = () => measureKinds.find((item) => item.kind === state().kind)?.hint;
+  // Read inside a memo so the labels follow a language switch (es / gl / en).
+  const measureKinds = createMemo(() => getMeasureKinds());
+  const labels = createMemo(
+    () =>
+      Object.fromEntries(measureKinds().map(({ kind: k, label }) => [k, label])) as Record<
+        MeasureKind,
+        string
+      >
+  );
+  const hint = () => measureKinds().find((item) => item.kind === state().kind)?.hint;
 
   // Escape starts the measurement in hand again; Enter closes an area.
   createEffect(() => {
@@ -72,7 +76,7 @@ export const MeasureBar: Component<MeasureBarProps> = (props) => {
           title={t('measure.label')}
         >
           <option value="">{t('measure.noneOption')}</option>
-          <For each={measureKinds}>
+          <For each={measureKinds()}>
             {(item) => <option value={item.kind}>{item.label}</option>}
           </For>
         </select>
@@ -176,7 +180,7 @@ export const MeasureBar: Component<MeasureBarProps> = (props) => {
                   data-id={measurement.id}
                   title={info().detail}
                 >
-                  <span class="measure-kind">{labels[measurement.kind]}</span>
+                  <span class="measure-kind">{labels()[measurement.kind]}</span>
                   <span class="measure-value tabular-nums">{info().value}</span>
                   <button
                     type="button"
