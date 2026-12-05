@@ -28,7 +28,7 @@ pub struct BridgeHooks {
 }
 
 fn post_err(post_json: &Arc<dyn Fn(String) + Send + Sync>, id: u64, err: &KernelErr) {
-    post_json(logic::reply_kernel_err(id, err.code, &err.message, err.offset));
+    post_json(logic::reply_kernel_err(id, err.code, &err.message, err.offset, err.fatal));
 }
 
 fn parse_raw_json_value(raw: &str) -> Value {
@@ -133,6 +133,10 @@ pub fn handle_kernel_command(
             });
         }
         "kernel:openFromUpload" => {
+            let uploaded = args
+                .get("uploadId")
+                .and_then(Value::as_str)
+                .and_then(|uid| uploads.lock().unwrap().remove(uid));
             let model_id = match req_str(&args, "modelId") {
                 Ok(v) => v,
                 Err(e) => {
@@ -140,15 +144,11 @@ pub fn handle_kernel_command(
                     return true;
                 }
             };
-            let upload_id = match req_str(&args, "uploadId") {
-                Ok(v) => v,
-                Err(e) => {
-                    post_err(&post_json, id, &e);
-                    return true;
-                }
-            };
-            let bytes = uploads.lock().unwrap().remove(&upload_id);
-            let Some(bytes) = bytes else {
+            if let Err(e) = req_str(&args, "uploadId") {
+                post_err(&post_json, id, &e);
+                return true;
+            }
+            let Some(bytes) = uploaded else {
                 post_err(
                     &post_json,
                     id,
@@ -162,6 +162,12 @@ pub fn handle_kernel_command(
                 }
                 Err(err) => post_err(&post_json, id, &err),
             });
+        }
+        "kernel:discardUpload" => {
+            if let Ok(upload_id) = req_str(&args, "uploadId") {
+                uploads.lock().unwrap().remove(&upload_id);
+            }
+            post_json(logic::reply_ok(id, json!(true)));
         }
         "kernel:closeModel" => {
             if let Ok(model_id) = req_str(&args, "modelId") {
@@ -579,7 +585,11 @@ pub fn handle_kernel_command(
             post_json(logic::reply_ok(id, json!(true)));
         }
         "kernel:applyClashDxf" => {
-            let (Ok(model_id), Ok(upload_id), Ok(self_model_id), Ok(conflict)) = (
+            let uploaded = args
+                .get("uploadId")
+                .and_then(Value::as_str)
+                .and_then(|uid| uploads.lock().unwrap().remove(uid));
+            let (Ok(model_id), Ok(_upload_id), Ok(self_model_id), Ok(conflict)) = (
                 req_str(&args, "modelId"),
                 req_str(&args, "uploadId"),
                 req_str(&args, "selfModelId"),
@@ -604,8 +614,7 @@ pub fn handle_kernel_command(
                 })
                 .unwrap_or_default();
             let now_ms = args.get("nowMs").and_then(Value::as_f64).unwrap_or(0.0);
-            let dxf_bytes = uploads.lock().unwrap().remove(&upload_id);
-            let Some(dxf_bytes) = dxf_bytes else {
+            let Some(dxf_bytes) = uploaded else {
                 post_err(&post_json, id, &KernelErr::internal("Faltan los bytes del DXF subido."));
                 return true;
             };

@@ -128,6 +128,11 @@ interface PendingCall {
   resolve(value: unknown): void;
   reject(error: Error): void;
   onProgress?: ProgressHandler;
+  modelId?: ModelId;
+}
+
+function isModelClosedError(error: unknown): boolean {
+  return error instanceof KernelError && error.code === 'model-not-open';
 }
 
 /**
@@ -143,6 +148,7 @@ export class NativeKernelAdapter implements KernelPort {
   private nextId = 1_000_000_000;
   private readonly pending = new Map<number, PendingCall>();
   private readonly openModels = new Set<ModelId>();
+  private readonly openingModels = new Map<ModelId, { cancelled: boolean }>();
   private readonly references = new Map<ModelId, CoordinateReference>();
   private readonly crashListeners = new Set<(modelId: ModelId, error: KernelError) => void>();
   private drawings: Promise<unknown> = Promise.resolve();
@@ -170,6 +176,20 @@ export class NativeKernelAdapter implements KernelPort {
     return () => this.crashListeners.delete(listener);
   }
 
+  private handleModelCrash(modelId: ModelId, error: KernelError): void {
+    if (!this.openModels.has(modelId)) return;
+    this.openModels.delete(modelId);
+    this.references.delete(modelId);
+    void this.call('kernel:closeModel', { modelId }).catch(() => undefined);
+    for (const listener of this.crashListeners) {
+      try {
+        listener(modelId, error);
+      } catch (err) {
+        console.error('Error in model crash listener:', err);
+      }
+    }
+  }
+
   private onJsonMessage(data: unknown): void {
     if (!data || typeof data !== 'object') return;
     const msg = data as {
@@ -179,6 +199,7 @@ export class NativeKernelAdapter implements KernelPort {
       error?: string;
       code?: string;
       offset?: number;
+      fatal?: boolean;
       event?: string;
       phase?: string;
       percent?: number;
@@ -196,13 +217,16 @@ export class NativeKernelAdapter implements KernelPort {
     this.pending.delete(msg.id);
 
     if (!msg.ok) {
-      pending.reject(
-        new KernelError(
-          toKernelErrorCode(msg.code),
-          msg.error ?? t('infra.nativeKernelError'),
-          typeof msg.offset === 'number' ? msg.offset : undefined
-        )
+      const error = new KernelError(
+        toKernelErrorCode(msg.code),
+        msg.error ?? t('infra.nativeKernelError'),
+        typeof msg.offset === 'number' ? msg.offset : undefined
       );
+      pending.reject(error);
+      // `fatal` means the model's native thread died: treat it like a crashed WASM Worker.
+      if (pending.modelId && msg.fatal === true) {
+        this.handleModelCrash(pending.modelId, error);
+      }
       return;
     }
 
@@ -284,7 +308,8 @@ export class NativeKernelAdapter implements KernelPort {
   private call<T>(
     cmd: string,
     args?: Record<string, unknown>,
-    onProgress?: ProgressHandler
+    onProgress?: ProgressHandler,
+    modelId?: ModelId
   ): Promise<T> {
     if (!this.host) {
       return Promise.reject(new KernelError('internal', t('infra.noDesktopHost')));
@@ -294,10 +319,20 @@ export class NativeKernelAdapter implements KernelPort {
       this.pending.set(id, {
         resolve: resolve as (value: unknown) => void,
         reject,
-        onProgress
+        onProgress,
+        modelId
       });
       this.host!.postMessage({ id, cmd, args: args ?? null });
     });
+  }
+
+  private callModel<T>(
+    modelId: ModelId,
+    cmd: string,
+    args?: Record<string, unknown>,
+    onProgress?: ProgressHandler
+  ): Promise<T> {
+    return this.call<T>(cmd, args, onProgress, modelId);
   }
 
   private async uploadBytes(bytes: ArrayBuffer | Uint8Array): Promise<string> {
@@ -329,14 +364,29 @@ export class NativeKernelAdapter implements KernelPort {
     fileToken: string,
     onProgress?: ProgressHandler
   ): Promise<ModelSummary> {
-    if (this.openModels.has(modelId)) {
+    if (this.openModels.has(modelId) || this.openingModels.has(modelId)) {
       throw new KernelError('internal', t('infra.modelAlreadyOpen', { modelId }));
     }
+    const openState = { cancelled: false };
+    this.openingModels.set(modelId, openState);
     onProgress?.(t('infra.phaseParsingIfc'), 0);
-    const raw = await this.call<ModelSummary>('kernel:openFromToken', { modelId, token: fileToken });
-    const summary = this.finalizeOpenSummary(modelId, raw);
-    onProgress?.(t('infra.phaseParsingIfc'), 100);
-    return summary;
+    try {
+      const raw = await this.call<ModelSummary>('kernel:openFromToken', {
+        modelId,
+        token: fileToken
+      });
+      if (openState.cancelled) {
+        await this.call('kernel:closeModel', { modelId }).catch(() => undefined);
+        throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
+      }
+      const summary = this.finalizeOpenSummary(modelId, raw);
+      onProgress?.(t('infra.phaseParsingIfc'), 100);
+      return summary;
+    } finally {
+      if (this.openingModels.get(modelId) === openState) {
+        this.openingModels.delete(modelId);
+      }
+    }
   }
 
   async openModel(
@@ -344,15 +394,31 @@ export class NativeKernelAdapter implements KernelPort {
     bytes: ArrayBuffer,
     onProgress?: ProgressHandler
   ): Promise<ModelSummary> {
-    if (this.openModels.has(modelId)) {
+    if (this.openModels.has(modelId) || this.openingModels.has(modelId)) {
       throw new KernelError('internal', t('infra.modelAlreadyOpen', { modelId }));
     }
+    const openState = { cancelled: false };
+    this.openingModels.set(modelId, openState);
     onProgress?.(t('infra.phaseParsingIfc'), 0);
-    const uploadId = await this.uploadBytes(bytes);
-    const raw = await this.call<ModelSummary>('kernel:openFromUpload', { modelId, uploadId });
-    const summary = this.finalizeOpenSummary(modelId, raw);
-    onProgress?.(t('infra.phaseParsingIfc'), 100);
-    return summary;
+    try {
+      const uploadId = await this.uploadBytes(bytes);
+      if (openState.cancelled) {
+        await this.call('kernel:discardUpload', { uploadId }).catch(() => undefined);
+        throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
+      }
+      const raw = await this.call<ModelSummary>('kernel:openFromUpload', { modelId, uploadId });
+      if (openState.cancelled) {
+        await this.call('kernel:closeModel', { modelId }).catch(() => undefined);
+        throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
+      }
+      const summary = this.finalizeOpenSummary(modelId, raw);
+      onProgress?.(t('infra.phaseParsingIfc'), 100);
+      return summary;
+    } finally {
+      if (this.openingModels.get(modelId) === openState) {
+        this.openingModels.delete(modelId);
+      }
+    }
   }
 
   async *streamGeometry(modelId: ModelId): AsyncIterable<GeometryEvent> {
@@ -360,12 +426,12 @@ export class NativeKernelAdapter implements KernelPort {
       throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
     }
     try {
-      await this.call('kernel:startStream', { modelId });
+      await this.callModel(modelId, 'kernel:startStream', { modelId });
       for (;;) {
-        const reply = await this.call<
+        const reply = await this.callModel<
           | BinaryReply
           | { kind: 'complete'; complete: { meshCount: number; bounds?: ModelSummary['diagnostics'] extends never ? never : unknown; diagnostics: KernelDiagnostic[] } }
-        >('kernel:nextBatch', { modelId, maxTriangles: MAX_TRIANGLES_PER_BATCH });
+        >(modelId, 'kernel:nextBatch', { modelId, maxTriangles: MAX_TRIANGLES_PER_BATCH });
 
         if ('buffer' in reply) {
           const decoded = decodeWireBatch(reply.buffer, reply.byteLength, modelId);
@@ -393,44 +459,78 @@ export class NativeKernelAdapter implements KernelPort {
         }
       }
     } catch (error) {
-      if (!(error instanceof KernelError && error.code === 'model-not-open')) throw error;
+      if (!isModelClosedError(error)) throw error;
     }
   }
 
   async getElementDetails(ref: ElementRef): Promise<ElementDetails | null> {
     if (!this.openModels.has(ref.modelId)) return null;
-    const details = await this.call<Omit<ElementDetails, 'modelId'> | null>('kernel:elementDetails', {
-      modelId: ref.modelId,
-      expressId: ref.expressId
-    });
-    return details ? { ...details, modelId: ref.modelId } : null;
+    try {
+      const details = await this.callModel<Omit<ElementDetails, 'modelId'> | null>(
+        ref.modelId,
+        'kernel:elementDetails',
+        {
+          modelId: ref.modelId,
+          expressId: ref.expressId
+        }
+      );
+      return details ? { ...details, modelId: ref.modelId } : null;
+    } catch (error) {
+      if (isModelClosedError(error)) return null;
+      throw error;
+    }
   }
 
   async getElementSnapshots(modelId: ModelId): Promise<ElementSnapshot[]> {
     if (!this.openModels.has(modelId)) return [];
-    return await this.call<ElementSnapshot[]>('kernel:elementSnapshots', { modelId });
+    try {
+      return await this.callModel<ElementSnapshot[]>(modelId, 'kernel:elementSnapshots', {
+        modelId
+      });
+    } catch (error) {
+      if (isModelClosedError(error)) return [];
+      throw error;
+    }
   }
 
   async getSpatialTree(modelId: ModelId): Promise<SpatialTree | null> {
     if (!this.openModels.has(modelId)) return null;
-    return await this.call<SpatialTree | null>('kernel:spatialTree', { modelId });
+    try {
+      return await this.callModel<SpatialTree | null>(modelId, 'kernel:spatialTree', { modelId });
+    } catch (error) {
+      if (isModelClosedError(error)) return null;
+      throw error;
+    }
   }
 
   async findElements(modelId: ModelId, query: ElementQuery): Promise<number[]> {
     if (!this.openModels.has(modelId)) return [];
-    return await this.call<number[]>('kernel:findElements', {
-      modelId,
-      field: query.field,
-      text: query.text,
-      propertyName: query.propertyName ?? null
-    });
+    try {
+      return await this.callModel<number[]>(modelId, 'kernel:findElements', {
+        modelId,
+        field: query.field,
+        text: query.text,
+        propertyName: query.propertyName ?? null
+      });
+    } catch (error) {
+      if (isModelClosedError(error)) return [];
+      throw error;
+    }
   }
 
   async elementMesh(modelId: ModelId, expressId: number): Promise<ElementMesh | null> {
     if (!this.openModels.has(modelId)) return null;
-    const reply = await this.call<BinaryReply | null>('kernel:elementMesh', { modelId, expressId });
-    if (!reply) return null;
-    return decodeElementShape(reply.buffer, reply.byteLength);
+    try {
+      const reply = await this.callModel<BinaryReply | null>(modelId, 'kernel:elementMesh', {
+        modelId,
+        expressId
+      });
+      if (!reply) return null;
+      return decodeElementShape(reply.buffer, reply.byteLength);
+    } catch (error) {
+      if (isModelClosedError(error)) return null;
+      throw error;
+    }
   }
 
   generateDrawing(
@@ -579,6 +679,11 @@ export class NativeKernelAdapter implements KernelPort {
   }
 
   async closeModel(modelId: ModelId): Promise<void> {
+    const opening = this.openingModels.get(modelId);
+    if (opening) {
+      opening.cancelled = true;
+      this.openingModels.delete(modelId);
+    }
     this.openModels.delete(modelId);
     this.references.delete(modelId);
     await this.call('kernel:closeModel', { modelId }).catch(() => undefined);
@@ -770,7 +875,7 @@ export class NativeKernelAdapter implements KernelPort {
 
     for (const target of order) {
       const uploadId = await this.uploadBytes(dxfBytes);
-      const reply = await this.call<BinaryReply>('kernel:applyClashDxf', {
+      const reply = await this.callModel<BinaryReply>(target, 'kernel:applyClashDxf', {
         modelId: target,
         uploadId,
         selfModelId: target,
@@ -834,18 +939,24 @@ export class NativeKernelAdapter implements KernelPort {
     }
   ) {
     if (!this.openModels.has(modelId)) return null;
-    const arr = await this.call<number[] | null>('kernel:elementSlabSpan', {
-      modelId,
-      expressId,
-      tx: tangentXY[0],
-      ty: tangentXY[1],
-      px: clashPoint[0],
-      py: clashPoint[1],
-      pz: clashPoint[2],
-      longMinExtentM: config?.longitudinalMinExtentM ?? 0.15,
-      longAspectRatio: config?.longitudinalAspectRatio ?? 2.5,
-      maxTransverseSlabM: config?.maxTransverseSlabM ?? 0.25
-    });
+    let arr: number[] | null;
+    try {
+      arr = await this.callModel<number[] | null>(modelId, 'kernel:elementSlabSpan', {
+        modelId,
+        expressId,
+        tx: tangentXY[0],
+        ty: tangentXY[1],
+        px: clashPoint[0],
+        py: clashPoint[1],
+        pz: clashPoint[2],
+        longMinExtentM: config?.longitudinalMinExtentM ?? 0.15,
+        longAspectRatio: config?.longitudinalAspectRatio ?? 2.5,
+        maxTransverseSlabM: config?.maxTransverseSlabM ?? 0.25
+      });
+    } catch (error) {
+      if (isModelClosedError(error)) return null;
+      throw error;
+    }
     if (!arr || arr.length < 7) return null;
     return {
       orientation: (arr[0] === 1 ? 'longitudinal' : 'transverse') as 'transverse' | 'longitudinal',

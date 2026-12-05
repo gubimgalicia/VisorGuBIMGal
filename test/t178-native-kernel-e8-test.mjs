@@ -265,8 +265,16 @@ function buildElementShapeBuffer() {
         emitMsg({ id: msg.id, ok: true, result: { models: 2, bytes: 2048 } });
         return;
       }
-      if (msg.cmd === 'kernel:clearCache' || msg.cmd === 'kernel:closeModel') {
+      if (msg.cmd === 'kernel:clearCache' || msg.cmd === 'kernel:closeModel' || msg.cmd === 'kernel:discardUpload') {
         emitMsg({ id: msg.id, ok: true, result: true });
+        return;
+      }
+      if (msg.cmd === 'kernel:spatialTree' && msg.args.modelId === 'm-crash') {
+        emitMsg({ id: msg.id, ok: false, code: 'internal', error: 'Hilo nativo caído', fatal: true });
+        return;
+      }
+      if (msg.cmd === 'kernel:spatialTree' && msg.args.modelId === 'm-flaky') {
+        emitMsg({ id: msg.id, ok: false, code: 'internal', error: 'Fallo recuperable' });
       }
     }
   };
@@ -327,6 +335,38 @@ function buildElementShapeBuffer() {
   await adapter.clearCache();
   await adapter.closeModel('m1');
   await adapter.closeModel('m2');
+
+  // Fatal per-model error notifies onModelCrash listeners and closes native model
+  const crashes = [];
+  const offCrash = adapter.onModelCrash((mid, err) => crashes.push([mid, err.code, err.message]));
+  await adapter.openModelFromPath('m-crash', 'f-crash');
+  await assert.rejects(
+    () => adapter.getSpatialTree('m-crash'),
+    (err) => err instanceof KernelError && err.code === 'internal'
+  );
+  assert.equal(crashes.length, 1);
+  assert.deepEqual(crashes[0], ['m-crash', 'internal', 'Hilo nativo caído']);
+  assert.equal(await adapter.getSpatialTree('m-crash'), null, 'crashed model removed from openModels');
+
+  // An ordinary (non-fatal) internal error leaves the model open and fires no crash listener
+  await adapter.openModelFromPath('m-flaky', 'f-flaky');
+  await assert.rejects(
+    () => adapter.getSpatialTree('m-flaky'),
+    (err) => err instanceof KernelError && err.code === 'internal'
+  );
+  assert.equal(crashes.length, 1, 'non-fatal errors must not mark the model crashed');
+  await assert.rejects(() => adapter.getSpatialTree('m-flaky'), KernelError, 'model still open');
+  await adapter.closeModel('m-flaky');
+  offCrash();
+
+  // Close-during-open cancels registration and rejects with model-not-open
+  const openPromise = adapter.openModelFromPath('m-race', 'f-race');
+  await adapter.closeModel('m-race');
+  await assert.rejects(
+    () => openPromise,
+    (err) => err instanceof KernelError && err.code === 'model-not-open'
+  );
+  assert.equal(await adapter.getSpatialTree('m-race'), null);
 }
 
 console.log('t178-native-kernel-e8: all checks passed');

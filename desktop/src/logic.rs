@@ -186,17 +186,21 @@ pub fn reply_err(id: u64, message: &str) -> String {
     serde_json::json!({ "id": id, "ok": false, "error": message }).to_string()
 }
 
-pub fn reply_kernel_err(id: u64, code: &str, message: &str, offset: Option<usize>) -> String {
-    match offset {
-        Some(off) => serde_json::json!({
-            "id": id, "ok": false, "code": code, "error": message, "offset": off
-        })
-        .to_string(),
-        None => serde_json::json!({
-            "id": id, "ok": false, "code": code, "error": message
-        })
-        .to_string(),
+pub fn reply_kernel_err(
+    id: u64,
+    code: &str,
+    message: &str,
+    offset: Option<usize>,
+    fatal: bool,
+) -> String {
+    let mut reply = serde_json::json!({ "id": id, "ok": false, "code": code, "error": message });
+    if let Some(off) = offset {
+        reply["offset"] = serde_json::json!(off);
     }
+    if fatal {
+        reply["fatal"] = serde_json::json!(true);
+    }
+    reply.to_string()
 }
 
 pub fn kernel_progress_event(id: u64, phase: &str, percent: u32) -> String {
@@ -458,14 +462,48 @@ pub fn looks_like_url(source: &str) -> bool {
     source.contains("://")
 }
 
+/// True if `path`'s extension matches one of `allowed_exts` (case-insensitive, without `.`).
+pub fn has_allowed_extension(path: &Path, allowed_exts: &[String]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| allowed_exts.iter().any(|a| a.eq_ignore_ascii_case(e)))
+}
+
+/// True if `candidate` resolves to an existing file strictly inside `root` (after canonicalizing
+/// both paths so `..` segments or junctions outside `root` are rejected).
+pub fn is_within_dir(candidate: &Path, root: &Path) -> bool {
+    let (Ok(cand), Ok(base)) = (fs::canonicalize(candidate), fs::canonicalize(root)) else {
+        return false;
+    };
+    if !cand.is_file() || !base.is_dir() {
+        return false;
+    }
+    let cand_plain = without_verbatim_prefix(&cand)
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_lowercase();
+    let mut base_prefix = without_verbatim_prefix(&base)
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase();
+    base_prefix.push('\\');
+    cand_plain.starts_with(&base_prefix)
+}
+
 /// May `fetchExternalFile` open this cloud document? `https` on a Microsoft 365 / OneDrive host
-/// only: no other scheme, no credentials or port in the authority, no spaces or control characters.
+/// only: no other scheme, no credentials or port in the authority, no spaces, control characters,
+/// backslashes, or `.` / `..` path traversal segments (raw or percent-encoded).
 pub fn is_allowed_cloud_url(url: &str) -> bool {
-    if url.len() > 4096 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if url.len() > 4096
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
         return false;
     }
     let Some(rest) = url.strip_prefix("https://") else { return false };
-    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains(['@', ':']) {
         return false;
     }
@@ -473,10 +511,30 @@ pub fn is_allowed_cloud_url(url: &str) -> bool {
     if !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
         return false;
     }
-    CLOUD_HOSTS.contains(&host.as_str())
+    let host_ok = CLOUD_HOSTS.contains(&host.as_str())
         || CLOUD_HOST_SUFFIXES
             .iter()
-            .any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
+            .any(|suffix| host.len() > suffix.len() && host.ends_with(suffix));
+    if !host_ok {
+        return false;
+    }
+    let after_host = &rest[authority.len()..];
+    let raw_path = after_host.split(['?', '#']).next().unwrap_or("");
+    let decoded_path = percent_decode(raw_path);
+    let lower_decoded = decoded_path.to_ascii_lowercase();
+    if decoded_path.contains(['\\', '\0'])
+        || lower_decoded.contains("%2e")
+        || lower_decoded.contains("%2f")
+        || lower_decoded.contains("%5c")
+    {
+        return false;
+    }
+    for check in [raw_path, decoded_path.as_str()] {
+        if check.split('/').any(|seg| seg == "." || seg == "..") {
+            return false;
+        }
+    }
+    true
 }
 
 /// Environment variable carrying the document URL into [`CLOUD_FETCH_SCRIPT`].
@@ -494,8 +552,10 @@ $ErrorActionPreference = 'Stop'
 $SourceUrl = $env:GUBIM_SRC_URL
 $DestPath = $env:GUBIM_DEST_PATH
 if ([string]::IsNullOrEmpty($SourceUrl) -or [string]::IsNullOrEmpty($DestPath)) { throw 'missing input' }
-$cleanUrl = ($SourceUrl -split '\?')[0]
-$normUrl = [System.Uri]::UnescapeDataString($cleanUrl).ToLowerInvariant()
+$cleanUrl = ($SourceUrl -split '[?#]')[0]
+# Excel needs the query (onedrive.live.com/edit.aspx?resid=...), but never the fragment.
+$openUrl = ($SourceUrl -split '#')[0]
+$unescapedUrl = [System.Uri]::UnescapeDataString($cleanUrl)
 
 $regRoot = 'HKCU:\Software\SyncEngines\Providers\OneDrive'
 if (Test-Path $regRoot) {
@@ -504,18 +564,19 @@ if (Test-Path $regRoot) {
     foreach ($sub in Get-ChildItem $regRoot -ErrorAction SilentlyContinue) {
         $props = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue
         if ($props.UrlNamespace -and $props.MountPoint) {
-            $ns = ([System.Uri]::UnescapeDataString($props.UrlNamespace).TrimEnd('/').ToLowerInvariant()) + '/'
-            if ($normUrl.StartsWith($ns) -and $ns.Length -gt $bestNs.Length) {
+            $ns = ([System.Uri]::UnescapeDataString($props.UrlNamespace).TrimEnd('/')) + '/'
+            if ($unescapedUrl.StartsWith($ns, [System.StringComparison]::OrdinalIgnoreCase) -and $ns.Length -gt $bestNs.Length) {
                 $bestNs = $ns
                 $bestMount = $props.MountPoint
             }
         }
     }
-    if ($bestNs -ne '') {
-        $rel = [System.Uri]::UnescapeDataString($cleanUrl).Substring($bestNs.Length).TrimStart('/')
-        $localCandidate = Join-Path $bestMount ($rel -replace '/', '\')
-        if (Test-Path -LiteralPath $localCandidate -PathType Leaf) {
-            [Console]::Out.WriteLine('ONEDRIVE|' + $localCandidate)
+    if ($bestNs -ne '' -and $bestMount -ne '') {
+        $rel = $unescapedUrl.Substring($bestNs.Length).TrimStart('/')
+        $mountFull = [System.IO.Path]::GetFullPath($bestMount).TrimEnd('\') + '\'
+        $candFull = [System.IO.Path]::GetFullPath((Join-Path $mountFull ($rel -replace '/', '\')))
+        if ($candFull.StartsWith($mountFull, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $candFull -PathType Leaf)) {
+            [Console]::Out.WriteLine('ONEDRIVE|' + $mountFull + '|' + $candFull)
             exit 0
         }
     }
@@ -533,7 +594,7 @@ try {
     # msoAutomationSecurityForceDisable: no macro in the workbook may run.
     $excel.AutomationSecurity = 3
     # UpdateLinks = 0, ReadOnly = true
-    $wb = $excel.Workbooks.Open($SourceUrl, 0, $true)
+    $wb = $excel.Workbooks.Open($openUrl, 0, $true)
     $wb.SaveCopyAs($DestPath)
     [Console]::Out.WriteLine('CLOUD|' + $DestPath)
 }
@@ -800,6 +861,7 @@ mod tests {
             "https://contoso-my.sharepoint.com/personal/a_b/Documents/x.xlsx?web=1",
             "https://onedrive.live.com/edit.aspx?resid=1",
             "https://d.docs.live.net/abc/x.xlsx",
+            "https://d.docs.live.net/abc/x.xlsx#Sheet1",
             "https://contoso.sharepoint.com/x/Nick\u{2019}s.xlsx",
         ] {
             assert!(is_allowed_cloud_url(ok), "{ok}");
@@ -814,6 +876,11 @@ mod tests {
             "https://contoso.sharepoint.com/a b.xlsx",
             "https://contoso.sharepoint.com/x\n.xlsx",
             "https://evil.com\\@contoso.sharepoint.com/x.xlsx",
+            "https://d.docs.live.net/abc/../secret.xlsx",
+            "https://d.docs.live.net/abc/%2e%2e/%2e%2e/.ssh/id_rsa",
+            "https://d.docs.live.net/abc/%252e%252e/secret.xlsx",
+            "https://contoso.sharepoint.com/sites/obra/./x.xlsx",
+            "https://contoso.sharepoint.com/sites/obra%5c..%5cx.xlsx",
             "file:///C:/x.xlsx",
             "C:\\x.xlsx",
             "",
@@ -822,6 +889,19 @@ mod tests {
         }
         assert!(looks_like_url("https://x"));
         assert!(!looks_like_url(r"C:\x.xlsx"));
+
+        let dir = temp_dir("within");
+        let mount = dir.join("OneDrive");
+        let outside = dir.join("outside.txt");
+        fs::create_dir_all(&mount).unwrap();
+        let inside = mount.join("book.XLSX");
+        fs::write(&inside, b"PK").unwrap();
+        fs::write(&outside, b"secret").unwrap();
+        assert!(is_within_dir(&inside, &mount));
+        assert!(!is_within_dir(&mount.join("..").join("outside.txt"), &mount));
+        assert!(has_allowed_extension(&inside, &["xlsx".into()]));
+        assert!(!has_allowed_extension(&outside, &["xlsx".into()]));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

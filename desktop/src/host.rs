@@ -127,6 +127,10 @@ fn run_jobs() {
     }
 }
 
+fn external_cache_dir() -> PathBuf {
+    std::env::temp_dir().join("visor_gubim_ext_cache")
+}
+
 fn release_all_buffers(shell: &mut Shell) {
     for (_, sb) in shell.shared_buffers.drain() {
         unsafe {
@@ -137,6 +141,7 @@ fn release_all_buffers(shell: &mut Shell) {
     if let Ok(mut up) = shell.uploads.lock() {
         up.clear();
     }
+    let _ = std::fs::remove_dir_all(external_cache_dir());
 }
 
 pub fn fatal(message: &str) {
@@ -841,7 +846,7 @@ fn handle_request(req: logic::HostRequest) {
                 return;
             }
             if logic::looks_like_url(&source) {
-                fetch_cloud_document(id, source);
+                fetch_cloud_document(id, source, allowed_exts);
             } else {
                 open_granted_file(id, &source, &allowed_exts);
             }
@@ -1089,11 +1094,7 @@ fn open_granted_file(id: u64, source: &str, allowed_exts: &[String]) {
                     .to_string(),
             );
         };
-        let ext_ok = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| allowed_exts.iter().any(|a| a.eq_ignore_ascii_case(e)));
-        if !ext_ok {
+        if !logic::has_allowed_extension(&path, allowed_exts) {
             return Err(format!(
                 "Extensión de archivo no permitida (admitidas: {}).",
                 allowed_exts.join(", ")
@@ -1120,11 +1121,11 @@ fn open_granted_file(id: u64, source: &str, allowed_exts: &[String]) {
 
 /// Fetches a Microsoft 365 / OneDrive workbook for a plugin: `https` Microsoft hosts only, and only
 /// after the user allows that URL (once per session) in a native dialog.
-fn fetch_cloud_document(id: u64, url: String) {
+fn fetch_cloud_document(id: u64, url: String, allowed_exts: Vec<String>) {
     if !logic::is_allowed_cloud_url(&url) {
         post_to_page(&logic::reply_err(
             id,
-            "Solo se admiten documentos https de OneDrive o SharePoint (Microsoft 365).",
+            "Solo se admiten documentos https válidos de OneDrive o SharePoint (Microsoft 365).",
         ));
         return;
     }
@@ -1139,7 +1140,7 @@ fn fetch_cloud_document(id: u64, url: String) {
             with_shell(|s| s.approved_cloud_urls.insert(url.clone()));
         }
         std::thread::spawn(move || {
-            let outcome = run_cloud_fetch(&url);
+            let outcome = run_cloud_fetch(&url, &allowed_exts);
             post_job(move || match outcome {
                 Ok((path, kind, display_name)) => {
                     match with_shell(|s| s.registry.register(&path)).flatten() {
@@ -1181,11 +1182,17 @@ fn confirm_cloud_fetch(owner: HWND, url: &str) -> bool {
     answer == IDYES
 }
 
+/// Maximum time allowed for PowerShell / Excel COM to materialize a cloud workbook snapshot.
+const CLOUD_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Resolves an allowed Microsoft 365 URL to a local file: a synced OneDrive / SharePoint folder,
 /// else a read-only snapshot saved by Excel. The URL travels in an environment variable and the
 /// script is fixed (`logic::CLOUD_FETCH_SCRIPT`), so no URL can run as PowerShell code.
-fn run_cloud_fetch(url: &str) -> Result<(PathBuf, &'static str, Option<String>), String> {
-    let url_no_query = url.split('?').next().unwrap_or(url);
+fn run_cloud_fetch(
+    url: &str,
+    allowed_exts: &[String],
+) -> Result<(PathBuf, &'static str, Option<String>), String> {
+    let url_no_query = url.split(['?', '#']).next().unwrap_or(url);
     let url_name = url_no_query
         .rsplit('/')
         .next()
@@ -1193,42 +1200,111 @@ fn run_cloud_fetch(url: &str) -> Result<(PathBuf, &'static str, Option<String>),
         .filter(|s| !s.is_empty());
 
     let mut hash: u64 = 14695981039346656037;
-    for b in url.as_bytes() {
+    for b in url_no_query.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(1099511628211);
     }
-    let cache_dir = std::env::temp_dir().join("visor_gubim_ext_cache");
+    let cache_dir = external_cache_dir();
     let _ = std::fs::create_dir_all(&cache_dir);
-    let dest_path = cache_dir.join(format!("workbook_{hash:016x}.xlsx"));
+    let dest_path = cache_dir.join(format!(
+        "workbook_{hash:016x}_{}.xlsx",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
 
+    use std::io::Read as _;
     use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = std::process::Command::new("powershell")
+    let mut child = std::process::Command::new("powershell")
         .args(logic::powershell_args(logic::CLOUD_FETCH_SCRIPT))
         .env(logic::CLOUD_SRC_ENV, url)
         .env(logic::CLOUD_DEST_ENV, &dest_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .spawn()
         .map_err(|e| format!("No se pudo lanzar PowerShell para obtener el documento: {e}"))?;
 
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let mut child_out = child.stdout.take();
+    let mut child_err = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut s) = child_out {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut s) = child_err {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if started.elapsed() >= CLOUD_FETCH_TIMEOUT {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_file(&dest_path);
+                    return Err("Tiempo de espera agotado al obtener el documento remoto.".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = std::fs::remove_file(&dest_path);
+                return Err(format!("Error esperando a PowerShell: {e}"));
+            }
+        }
+    };
+
+    let stdout_bytes = out_reader.join().unwrap_or_default();
+    let stderr_bytes = err_reader.join().unwrap_or_default();
+
+    if !status.success() {
+        let _ = std::fs::remove_file(&dest_path);
+        let err = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+        let out = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
         let detail = if !err.is_empty() { err } else { out };
         return Err(format!("No se pudo obtener el libro remoto: {detail}"));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
     let last_line = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
-    if let Some(p) = last_line.strip_prefix("ONEDRIVE|") {
-        let local = PathBuf::from(p.trim());
-        if local.is_file() {
-            return Ok((local, "onedrive", url_name));
+    if let Some(rest) = last_line.strip_prefix("ONEDRIVE|") {
+        if let Some((mount_raw, file_raw)) = rest.split_once('|') {
+            let mount = PathBuf::from(mount_raw.trim());
+            let local = PathBuf::from(file_raw.trim());
+            if logic::is_within_dir(&local, &mount) {
+                if !logic::has_allowed_extension(&local, allowed_exts) {
+                    return Err(format!(
+                        "Extensión de archivo no permitida (admitidas: {}).",
+                        allowed_exts.join(", ")
+                    ));
+                }
+                return Ok((local, "onedrive", url_name));
+            }
         }
     }
-    if dest_path.is_file() {
+    if logic::is_within_dir(&dest_path, &cache_dir) {
+        if !logic::has_allowed_extension(&dest_path, allowed_exts) {
+            let _ = std::fs::remove_file(&dest_path);
+            return Err(format!(
+                "Extensión de archivo no permitida (admitidas: {}).",
+                allowed_exts.join(", ")
+            ));
+        }
         return Ok((dest_path, "cloud_office", url_name));
     }
+    let _ = std::fs::remove_file(&dest_path);
     Err("No se recibió ninguna instantánea del documento remoto.".into())
 }
 
