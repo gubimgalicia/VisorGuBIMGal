@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { t } from '../../shared/i18n';
 
 /**
  * A ZIP reader and writer for archives such as BCF files and clash DXF exports, on the

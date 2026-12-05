@@ -4,6 +4,7 @@ import type { ElementQuery, GeometryEvent, KernelErrorCode } from '../../domain/
 
 /** A Worker holds one model, opened by its first request, or one drawing's sheet. */
 export type WorkerRequest =
+  | { op: 'set-locale'; locale: string }
   | { op: 'open'; modelId: ModelId; bytes: ArrayBuffer }
   | { op: 'start-stream' }
   | { op: 'next-batch' }

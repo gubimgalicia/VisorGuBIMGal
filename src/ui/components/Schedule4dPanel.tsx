@@ -352,7 +352,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     const step: ScheduleStep = {
       id,
       name: draftName().trim(),
-      phase: draftPhase().trim() || 'General',
+      phase: draftPhase().trim() || t('schedule4d.defaultPhase'),
       kind: draftKind(),
       duration_days: dur,
       start_date: draftStart(),

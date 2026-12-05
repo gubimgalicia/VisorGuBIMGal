@@ -6,7 +6,7 @@ import type {
   ClashDxfEditItem,
   ClashDxfMoveEdit,
   ClashDxfRebendEdit
-} from '../../domain/clash/ClashTypes';
+} from './ClashTypes';
 
 export type DxfMoveEdit = ClashDxfMoveEdit;
 export type DxfRebendEdit = ClashDxfRebendEdit;

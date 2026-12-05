@@ -16,7 +16,7 @@ import { PluginPanelHost } from './ui/components/PluginPanelHost';
 import { BottomDock } from './ui/components/BottomDock';
 import { createScopedPluginStorage, pluginRegistry } from './ui/plugins/pluginRegistry';
 import { initPlugins } from './ui/plugins/pluginLoader';
-import { readZip } from './ui/viewer/zipArchive';
+import { readZip } from './domain/archive/zipArchive';
 import { parseXml } from './domain/xml/xmlTree';
 import {
   excelSerialToIsoDate,
@@ -1591,6 +1591,7 @@ export default function App() {
     <div class="app-container" data-testid="app-shell">
       <Header
         filePort={filePort}
+        kernel={kernel}
         onOpenFile={(file) => void loadIfcFile(file)}
         onOpenFiles={(files) => void loadIfcFiles(files)}
         onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}

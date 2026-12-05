@@ -1,9 +1,9 @@
 import { createStore } from './createStore';
 import { getLocale, setLocale as applyI18nLocale, subscribeLocale, t, type LocaleId } from '../i18n';
 import type { WalkStorey } from '../viewer/storeyWalk';
+export type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
 
-export type LeftTabId = 'models' | 'tree' | 'search' | 'compare' | 'clash';
-export type RightTabId = 'props' | 'qto' | 'schedule4d' | 'dxf' | 'ids' | 'bcf' | `plugin:${string}`;
 export type DockToolId = 'display' | 'section' | 'measure' | 'color' | 'views' | null;
 export type ActiveBackend = 'webgpu' | 'webgl2' | null;
 

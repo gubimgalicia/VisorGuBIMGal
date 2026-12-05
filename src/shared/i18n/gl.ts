@@ -250,6 +250,9 @@ export const gl: I18nCatalogue = {
     tabSetsCount: 'Conxuntos ({count})'
   },
   selectionSets: {
+    chipName: 'Nome: {value}',
+    chipStorey: 'Planta: {value}',
+    chipMaterial: 'Mat.: {value}',
     newBtn: 'Novo conxunto',
     newTitle: 'Crear un conxunto de selección intelixente con criterios compostos',
     emptyHint:
@@ -963,6 +966,12 @@ export const gl: I18nCatalogue = {
     downloadRoundTripCsvBtn: 'Rexistro CSV',
     downloadRoundTripCsvTitle: 'Gardar o rexistro CSV de desprazamentos e redobrados aplicados'
   },
+  xlsx: {
+    errMissingWorkbook: 'Ficheiro .xlsx non válido: falta xl/workbook.xml ou as súas relacións.',
+    errNoSheets: 'O libro de Excel non contén follas.',
+    errSheetNotFound: 'Non se atopou a folla «{name}». Dispoñibles: {available}',
+    errSheetUnreadable: 'Non se puido ler a folla «{name}».'
+  },
   qto: {
     needModel: 'Carga polo menos un modelo IFC para calcular medicións e control de volumes (QTO).',
     scopeLabel: 'Ámbito',
@@ -1037,6 +1046,12 @@ export const gl: I18nCatalogue = {
     errorFallback: 'Erro ao calcular as medicións QTO.'
   },
   schedule4d: {
+    defaultProjectName: 'Planificación 4D',
+    defaultPhase: 'Xeral',
+    defaultStepName: 'Paso {n}',
+    errInvalidJson: 'Formato JSON de planificación 4D non válido.',
+    errEmptyCsv: 'O ficheiro CSV non contén tarefas 4D.',
+    errNotMsProject: 'O XML non é un ficheiro de MS Project (<Project>).',
     needModel: 'Carga polo menos un modelo IFC para vincular e simular unha planificación 4D.',
     importBtn: 'Importar',
     importTitle: 'Importar planificación 4D (.json, MS Project .xml ou .csv de 13 columnas)',
@@ -1121,6 +1136,18 @@ export const gl: I18nCatalogue = {
     kernelStopped: 'O núcleo detívose.',
     kernelStoppedWorker: 'O núcleo detívose: fallo inesperado no Worker.',
     nativeKernelError: 'Erro do núcleo nativo.',
+    desktopHostError: 'Erro do anfitrión de escritorio.',
+    localFileChanged: 'O ficheiro local cambiou mentres se lía.',
+    crsMismatchOmitted: 'O CRS do modelo difire do común e omítese do plano.',
+    modelNotOpenPlain: 'O modelo non está aberto.',
+    outOfMemory: 'O modelo non cabe na memoria dispoñible.',
+    cacheCorrupt: 'A caché de xeometría deste modelo estaba danada e borrouse: volve abrilo.',
+    drawingMissing: 'O plano non existe.',
+    sectionGridMissing: 'O DXF combinado de seccións non existe.',
+    clashSessionMissing: 'A sesión de interferencias non existe.',
+    clashSheetMissing: 'O xerador de planos de choques non existe.',
+    drawingNotReady: 'O plano aínda non está xerado.',
+    gridAddFailed: 'Non se puido engadir o plano ao DXF combinado.',
     noDesktopHost: 'Non hai anfitrión de escritorio.',
     bufferReadError: 'Non se puido ler o búfer ({status}).',
     kernelBytesSendError: 'Erro ao enviar bytes ao núcleo ({status}).',

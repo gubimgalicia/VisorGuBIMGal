@@ -5,9 +5,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { drawingRequest, frameModels } from '../src/infrastructure/kernel/drawingRequest.ts';
 import { initSync, kernelVersion, Model, Sheet } from '../src/infrastructure/kernel/pkg/wasm_api.js';
 import { inspectPdf, paperSizePt, svgToPdf } from '../src/ui/viewer/svgToPdf.ts';
+import { registerTsResolve } from './lib/ts-resolve.mjs';
+
+registerTsResolve();
+const { drawingRequest, frameModels } = await import('../src/infrastructure/kernel/drawingRequest.ts');
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const refDir = join(root, 'test/drawings/ref');

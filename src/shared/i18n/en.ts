@@ -250,6 +250,9 @@ export const en: I18nCatalogue = {
     tabSetsCount: 'Sets ({count})'
   },
   selectionSets: {
+    chipName: 'Name: {value}',
+    chipStorey: 'Storey: {value}',
+    chipMaterial: 'Mat.: {value}',
     newBtn: 'New set',
     newTitle: 'Create a smart selection set with compound rules',
     emptyHint:
@@ -963,6 +966,12 @@ export const en: I18nCatalogue = {
     downloadRoundTripCsvBtn: 'Audit CSV',
     downloadRoundTripCsvTitle: 'Save the CSV audit log of applied displacements and reroutes'
   },
+  xlsx: {
+    errMissingWorkbook: 'Invalid .xlsx file: xl/workbook.xml or its relationships are missing.',
+    errNoSheets: 'The Excel workbook contains no sheets.',
+    errSheetNotFound: 'Sheet «{name}» not found. Available: {available}',
+    errSheetUnreadable: 'Could not read the sheet «{name}».'
+  },
   qto: {
     needModel: 'Load at least one IFC model to calculate quantities and volume QA (QTO).',
     scopeLabel: 'Scope',
@@ -1037,6 +1046,12 @@ export const en: I18nCatalogue = {
     errorFallback: 'Error calculating QTO quantities.'
   },
   schedule4d: {
+    defaultProjectName: '4D schedule',
+    defaultPhase: 'General',
+    defaultStepName: 'Step {n}',
+    errInvalidJson: 'Invalid 4D schedule JSON format.',
+    errEmptyCsv: 'The CSV file contains no 4D tasks.',
+    errNotMsProject: 'The XML is not an MS Project file (<Project>).',
     needModel: 'Load at least one IFC model to link and simulate a 4D construction schedule.',
     importBtn: 'Import',
     importTitle: 'Import 4D schedule (.json, MS Project .xml, or 13-column .csv)',
@@ -1121,6 +1136,18 @@ export const en: I18nCatalogue = {
     kernelStopped: 'The kernel has stopped.',
     kernelStoppedWorker: 'The kernel has stopped: unexpected Worker failure.',
     nativeKernelError: 'Native kernel error.',
+    desktopHostError: 'Desktop host error.',
+    localFileChanged: 'The local file changed while it was being read.',
+    crsMismatchOmitted: "The model's CRS differs from the common one, so it is left out of the drawing.",
+    modelNotOpenPlain: 'The model is not open.',
+    outOfMemory: 'The model does not fit in the available memory.',
+    cacheCorrupt: "This model's geometry cache was damaged and has been deleted: open it again.",
+    drawingMissing: 'The drawing does not exist.',
+    sectionGridMissing: 'The combined section DXF does not exist.',
+    clashSessionMissing: 'The clash session does not exist.',
+    clashSheetMissing: 'The clash drawing generator does not exist.',
+    drawingNotReady: 'The drawing has not been generated yet.',
+    gridAddFailed: 'The drawing could not be added to the combined DXF.',
     noDesktopHost: 'No desktop host available.',
     bufferReadError: 'Could not read buffer ({status}).',
     kernelBytesSendError: 'Error sending bytes to kernel ({status}).',

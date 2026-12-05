@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n';
 import type { KernelPort, SpatialNode, SpatialTree } from '../kernel/KernelPort';
 import type { ElementDisplay } from '../kernel/RendererPort';
 import type { ModelId, ModelRecord } from '../models/ModelRecord';
@@ -163,7 +164,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   const phaseOrder: string[] = [];
   const phaseMap = new Map<string, ScheduleStep[]>();
   for (const step of cloned) {
-    const p = step.phase.trim() || 'General';
+    const p = step.phase.trim() || t('schedule4d.defaultPhase');
     let list = phaseMap.get(p);
     if (!list) {
       list = [];
@@ -194,7 +195,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   return {
     schedule: {
       version: input.version || SCHEDULE_4D_VERSION,
-      project_name: input.project_name || 'Planificación 4D',
+      project_name: input.project_name || t('schedule4d.defaultProjectName'),
       start_date: baseStart,
       steps: cloned
     },
@@ -535,10 +536,10 @@ export function build4dVisualSnapshot(
   const colorCompletedOriginal = options.colorCompletedOriginal ?? false;
   const unscheduledMode = options.unscheduledMode ?? 'ghost';
   const labels = options.labels ?? {
-    active: 'En curso',
-    demolishing: 'Demolición / retirada',
-    completed: 'Completado',
-    pending: 'Pendiente'
+    active: t('schedule4d.stateActive'),
+    demolishing: t('schedule4d.stateDemolishing'),
+    completed: t('schedule4d.stateCompleted'),
+    pending: t('schedule4d.statePending')
   };
 
   const stepStates = new Map<string, StepState>();

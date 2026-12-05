@@ -13,7 +13,7 @@ import {
   buildRoundTripAuditCsv,
   extractMetaModelIdFromDxf,
   type DxfRoundTripDiffResult
-} from '../../ui/viewer/clashRoundTrip';
+} from '../../domain/clash/clashRoundTrip';
 import type { ElementSnapshot } from '../../domain/compare/modelDiff';
 import type { DrawingExportConfig, DrawingOptions } from '../../domain/drawings/DrawingTypes';
 import {
@@ -46,7 +46,7 @@ import {
   transformSlabQueryToSource
 } from './drawingRequest';
 import type { SheetDiagnostic } from './protocol';
-import { t } from '../../ui/i18n';
+import { t } from '../../shared/i18n';
 
 const MASTER_DXF_CHUNK_BYTES = 16 * 1024 * 1024;
 const MAX_TRIANGLES_PER_BATCH = 65536;

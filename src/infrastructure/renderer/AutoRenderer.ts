@@ -15,7 +15,7 @@ import type {
 } from '../../domain/kernel/RendererPort';
 import { WebGpuRenderer, type RendererDebugStats } from './WebGpuRenderer';
 import { WebGl2Renderer } from './WebGl2Renderer';
-import { t } from '../../ui/i18n';
+import { t } from '../../shared/i18n';
 
 export type BackendType = 'webgpu' | 'webgl2';
 

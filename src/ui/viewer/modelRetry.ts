@@ -1,4 +1,3 @@
-import type { KernelErrorCode } from '../../domain/kernel/KernelPort';
 import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import { t } from '../i18n';
 
@@ -87,9 +86,4 @@ export function canRetryModel(model: ModelRecord, hasSource: boolean): boolean {
   return model.status === 'error' || Boolean(model.errorMessage);
 }
 
-/**
- * Whether a `KernelErrorCode` indicates that a model's Worker trapped or ran out of WASM memory.
- */
-export function isFatalWorkerErrorCode(code: KernelErrorCode): boolean {
-  return code === 'internal' || code === 'out-of-memory';
-}
+export { isFatalWorkerErrorCode } from '../../domain/kernel/kernelErrors';

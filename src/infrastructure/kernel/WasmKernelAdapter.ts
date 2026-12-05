@@ -14,7 +14,7 @@ import {
   buildRoundTripAuditCsv,
   extractMetaModelIdFromDxf,
   type DxfRoundTripDiffResult
-} from '../../ui/viewer/clashRoundTrip';
+} from '../../domain/clash/clashRoundTrip';
 import type { ElementSnapshot } from '../../domain/compare/modelDiff';
 import type { DrawingExportConfig, DrawingOptions } from '../../domain/drawings/DrawingTypes';
 import {
@@ -37,7 +37,8 @@ import {
 } from '../../domain/kernel/KernelPort';
 import { mapToLatLng } from '../../domain/coordinates/Coordinates';
 import type { CoordinateReference } from '../../domain/models/ModelRecord';
-import { isFatalWorkerErrorCode } from '../../ui/viewer/modelRetry';
+import { isFatalWorkerErrorCode } from '../../domain/kernel/kernelErrors';
+import { cacheUsage, clearCache } from './geometryCache';
 import {
   drawingRequest,
   frameExcludesAll,
@@ -46,7 +47,7 @@ import {
   transformSlabQueryToSource
 } from './drawingRequest';
 import type { SheetDiagnostic, StreamStep, WorkerRequest, WorkerResponse } from './protocol';
-import { t } from '../../ui/i18n';
+import { getLocale, subscribeLocale, t } from '../../shared/i18n';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -79,9 +80,14 @@ class ModelWorker {
   private pending = new Map<number, Pending>();
   private closed = false;
   private readonly onFatalError?: (error: KernelError) => void;
+  private readonly stopLocaleSync: () => void;
 
   constructor(onFatalError?: (error: KernelError) => void) {
     this.onFatalError = onFatalError;
+    // The Worker has its own copy of the catalogues: it follows the page's language (C18).
+    const sendLocale = () => void this.call({ op: 'set-locale', locale: getLocale() }).catch(() => {});
+    sendLocale();
+    this.stopLocaleSync = subscribeLocale(sendLocale);
     this.worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
       const pending = this.pending.get(data.id);
       if (!pending) return;
@@ -133,6 +139,7 @@ class ModelWorker {
   /** Stops at once, even in the middle of evaluating an element. */
   terminate(): void {
     this.closed = true;
+    this.stopLocaleSync();
     this.worker.terminate();
     this.rejectAll(new KernelError('model-not-open', t('infra.modelClosed')));
   }
@@ -498,6 +505,15 @@ export class WasmKernelAdapter implements KernelPort {
     this.workers.get(modelId)?.terminate();
     this.workers.delete(modelId);
     this.references.delete(modelId);
+  }
+
+  /** The browser's geometry cache (origin private file system), shared by every model Worker. */
+  async getCacheUsage(): Promise<{ models: number; bytes: number }> {
+    return await cacheUsage();
+  }
+
+  async clearCache(): Promise<void> {
+    await clearCache();
   }
 
   async detectClashes(

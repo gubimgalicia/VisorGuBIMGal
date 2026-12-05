@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n';
 import type { DrawingOptions } from '../../domain/drawings/DrawingTypes';
 import type { CoordinateReference, ModelId } from '../../domain/models/ModelRecord';
 import type { KernelDiagnostic } from '../../domain/kernel/KernelPort';
@@ -117,7 +118,7 @@ export function frameModels(
       diagnostics.push({
         severity: 'warning',
         code: 'map-frame-crs-mismatch',
-        message: 'El CRS del modelo difiere del común y se omite del plano.',
+        message: t('infra.crsMismatchOmitted'),
         modelId
       });
       return;

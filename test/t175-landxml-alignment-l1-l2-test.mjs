@@ -42,7 +42,7 @@ const {
   generateAlignmentPlanSheet,
   generateLongitudinalProfileSheet
 } = await import('../src/ui/viewer/alignmentDrawings.ts');
-const { readZip } = await import('../src/ui/viewer/zipArchive.ts');
+const { readZip } = await import('../src/domain/archive/zipArchive.ts');
 
 const SAMPLE_LANDXML_WITH_PROFILE = `<?xml version="1.0" encoding="UTF-8"?>
 <LandXML version="1.2">

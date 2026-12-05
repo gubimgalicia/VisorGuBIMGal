@@ -24,7 +24,7 @@ registerHooks({
   }
 });
 
-const { writeZip } = await import('../src/ui/viewer/zipArchive.ts');
+const { writeZip } = await import('../src/domain/archive/zipArchive.ts');
 const {
   excelSerialToIsoDate,
   listWorkbookSheets,

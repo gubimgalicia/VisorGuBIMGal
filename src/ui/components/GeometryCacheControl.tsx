@@ -1,7 +1,6 @@
 import { createSignal, onMount, Show, type Component } from 'solid-js';
 import { Trash2 } from './icons';
-import { kernel } from '../../infrastructure/composition';
-import { cacheUsage, clearCache } from '../../infrastructure/kernel/geometryCache';
+import type { KernelPort } from '../../domain/kernel/KernelPort';
 import { formatNumber, t } from '../i18n';
 
 const megabytes = (bytes: number) =>
@@ -13,13 +12,20 @@ const megabytes = (bytes: number) =>
  * What the geometry cache holds in this browser, and a way to empty it. Reopening a cached model
  * replays its geometry instead of evaluating it; the files never leave the browser.
  */
-export const GeometryCacheControl: Component = () => {
+export const GeometryCacheControl: Component<{
+  kernel: Pick<KernelPort, 'getCacheUsage' | 'clearCache'>;
+}> = (props) => {
   const [usage, setUsage] = createSignal<{ models: number; bytes: number } | null>(null);
   const [busy, setBusy] = createSignal(false);
 
   const refresh = () => {
-    const readUsage = kernel.getCacheUsage ? () => kernel.getCacheUsage!() : cacheUsage;
-    readUsage()
+    const kernel = props.kernel;
+    if (!kernel.getCacheUsage) {
+      setUsage(null);
+      return;
+    }
+    kernel
+      .getCacheUsage()
       .then((res) => setUsage(res))
       .catch(() => setUsage(null));
   };
@@ -29,8 +35,7 @@ export const GeometryCacheControl: Component = () => {
   const empty = async () => {
     setBusy(true);
     try {
-      if (kernel.clearCache) await kernel.clearCache();
-      else await clearCache();
+      await props.kernel.clearCache?.();
     } finally {
       setBusy(false);
       refresh();

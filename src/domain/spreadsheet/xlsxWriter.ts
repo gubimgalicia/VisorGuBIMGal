@@ -1,4 +1,4 @@
-import { writeZip } from '../../ui/viewer/zipArchive';
+import { writeZip } from '../archive/zipArchive';
 
 export type XlsxCellValue = string | number | boolean | null | undefined;
 

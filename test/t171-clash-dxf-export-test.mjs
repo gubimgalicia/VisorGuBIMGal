@@ -34,12 +34,12 @@ const {
   buildRoundTripAuditCsv,
   extractMetaModelIdFromDxf,
   packMoveEditsForStepPatch
-} = await import('../src/ui/viewer/clashRoundTrip.ts');
+} = await import('../src/domain/clash/clashRoundTrip.ts');
 const { relativeModelTransform, transformSlabQueryToSource } = await import(
   '../src/infrastructure/kernel/drawingRequest.ts'
 );
 const { WasmKernelAdapter } = await import('../src/infrastructure/kernel/WasmKernelAdapter.ts');
-const { readZip, StreamingZipEntry, writeZip } = await import('../src/ui/viewer/zipArchive.ts');
+const { readZip, StreamingZipEntry, writeZip } = await import('../src/domain/archive/zipArchive.ts');
 const wasm = await import('../src/infrastructure/kernel/pkg/wasm_api.js');
 
 const wasmBytes = readFileSync(
@@ -626,6 +626,11 @@ await test('WasmKernelAdapter orchestrates elementSlabSpan, exportClashAlignment
             }
             case 'clash-batch-merge-begin': {
               this.batch.beginMasterDxf(request.columns, request.marginM);
+              value = undefined;
+              break;
+            }
+            case 'set-locale': {
+              // As kernel.worker.ts: sets the Worker's language, no reply value.
               value = undefined;
               break;
             }

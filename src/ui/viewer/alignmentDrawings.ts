@@ -12,7 +12,7 @@ import {
   type BoundAlignment
 } from '../../domain/alignment/landXml';
 import type { SectionState } from './section';
-import { StreamingZipEntry, writeZip, type DeflatedZipEntry, type ZipEntry } from './zipArchive';
+import { StreamingZipEntry, writeZip, type DeflatedZipEntry, type ZipEntry } from '../../domain/archive/zipArchive';
 
 /**
  * Pure alignment drawing engine for L2:

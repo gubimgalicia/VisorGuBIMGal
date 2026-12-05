@@ -1,4 +1,5 @@
-import { readZip } from '../../ui/viewer/zipArchive';
+import { t } from '../../shared/i18n';
+import { readZip } from '../archive/zipArchive';
 import { child, children, parseXml, type XmlNode } from '../xml/xmlTree';
 
 export interface XlsxWorkbookMeta {
@@ -116,7 +117,7 @@ function resolveWorkbookSheets(entries: Map<string, Uint8Array>): SheetEntry[] {
   const wbBytes = entries.get('xl/workbook.xml');
   const relsBytes = entries.get('xl/_rels/workbook.xml.rels');
   if (!wbBytes || !relsBytes) {
-    throw new Error('Archivo .xlsx inválido: falta xl/workbook.xml o sus relaciones.');
+    throw new Error(t('xlsx.errMissingWorkbook'));
   }
   const wbRoot = parseXml(decodeUtf8(wbBytes));
   const relsRoot = parseXml(decodeUtf8(relsBytes));
@@ -184,13 +185,15 @@ function extractExternalUrls(entries: Map<string, Uint8Array>): string[] {
 
 function pickSheet(sheets: readonly SheetEntry[], sheetName?: string): SheetEntry {
   if (sheets.length === 0) {
-    throw new Error('El libro Excel no contiene hojas.');
+    throw new Error(t('xlsx.errNoSheets'));
   }
   if (!sheetName) return sheets[0];
   const needle = sheetName.trim().toUpperCase();
   const match = sheets.find((s) => s.name.trim().toUpperCase() === needle);
   if (!match) {
-    throw new Error(`Hoja «${sheetName}» no encontrada. Disponibles: ${sheets.map((s) => s.name).join(', ')}`);
+    throw new Error(
+      t('xlsx.errSheetNotFound', { name: sheetName, available: sheets.map((s) => s.name).join(', ') })
+    );
   }
   return match;
 }
@@ -221,7 +224,7 @@ export async function readXlsxRowsByColumnLetters(
 
   const xmlBytes = entries.get(sheet.xmlPath);
   if (!xmlBytes) {
-    throw new Error(`No se pudo leer la hoja «${sheet.name}».`);
+    throw new Error(t('xlsx.errSheetUnreadable', { name: sheet.name }));
   }
 
   const root = parseXml(decodeUtf8(xmlBytes));
@@ -262,7 +265,7 @@ export async function readXlsxTable(
 
   const xmlBytes = entries.get(sheet.xmlPath);
   if (!xmlBytes) {
-    throw new Error(`No se pudo leer la hoja «${sheet.name}».`);
+    throw new Error(t('xlsx.errSheetUnreadable', { name: sheet.name }));
   }
 
   const root = parseXml(decodeUtf8(xmlBytes));

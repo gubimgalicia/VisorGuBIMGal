@@ -250,6 +250,9 @@ export const es = {
     tabSetsCount: 'Conjuntos ({count})'
   },
   selectionSets: {
+    chipName: 'Nombre: {value}',
+    chipStorey: 'Planta: {value}',
+    chipMaterial: 'Mat.: {value}',
     newBtn: 'Nuevo conjunto',
     newTitle: 'Crear un conjunto de selección inteligente con criterios compuestos',
     emptyHint:
@@ -963,6 +966,12 @@ export const es = {
     downloadRoundTripCsvBtn: 'Registro CSV',
     downloadRoundTripCsvTitle: 'Guardar el registro CSV de desplazamientos y redoblados aplicados'
   },
+  xlsx: {
+    errMissingWorkbook: 'Archivo .xlsx inválido: falta xl/workbook.xml o sus relaciones.',
+    errNoSheets: 'El libro Excel no contiene hojas.',
+    errSheetNotFound: 'Hoja «{name}» no encontrada. Disponibles: {available}',
+    errSheetUnreadable: 'No se pudo leer la hoja «{name}».'
+  },
   qto: {
     needModel: 'Carga al menos un modelo IFC para calcular mediciones y control de volúmenes (QTO).',
     scopeLabel: 'Ámbito',
@@ -1037,6 +1046,12 @@ export const es = {
     errorFallback: 'Error al calcular las mediciones QTO.'
   },
   schedule4d: {
+    defaultProjectName: 'Planificación 4D',
+    defaultPhase: 'General',
+    defaultStepName: 'Paso {n}',
+    errInvalidJson: 'Formato JSON de planificación 4D no válido.',
+    errEmptyCsv: 'El archivo CSV no contiene tareas 4D.',
+    errNotMsProject: 'El XML no es un archivo MS Project (<Project>).',
     needModel: 'Carga al menos un modelo IFC para vincular y simular una planificación 4D.',
     importBtn: 'Importar',
     importTitle: 'Importar planificación 4D (.json, MS Project .xml o .csv de 13 columnas)',
@@ -1121,6 +1136,18 @@ export const es = {
     kernelStopped: 'El kernel se ha detenido.',
     kernelStoppedWorker: 'El kernel se ha detenido: fallo inesperado en Worker.',
     nativeKernelError: 'Error del kernel nativo.',
+    desktopHostError: 'Error del anfitrión de escritorio.',
+    localFileChanged: 'El archivo local cambió mientras se leía.',
+    crsMismatchOmitted: 'El CRS del modelo difiere del común y se omite del plano.',
+    modelNotOpenPlain: 'El modelo no está abierto.',
+    outOfMemory: 'El modelo no cabe en la memoria disponible.',
+    cacheCorrupt: 'La caché de geometría de este modelo estaba dañada y se ha borrado: vuelve a abrirlo.',
+    drawingMissing: 'El plano no existe.',
+    sectionGridMissing: 'El DXF combinado de secciones no existe.',
+    clashSessionMissing: 'La sesión de interferencias no existe.',
+    clashSheetMissing: 'El generador de planos de choques no existe.',
+    drawingNotReady: 'El plano aún no está generado.',
+    gridAddFailed: 'El plano no se pudo añadir al DXF combinado.',
     noDesktopHost: 'No hay anfitrión de escritorio.',
     bufferReadError: 'No se pudo leer el búfer ({status}).',
     kernelBytesSendError: 'Error al enviar bytes al kernel ({status}).',

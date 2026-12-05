@@ -5,6 +5,7 @@ import {
   type BoundAlignment,
   type HorizontalAlignment
 } from '../alignment/landXml';
+import { t } from '../../shared/i18n';
 import type { ClashSetSpec } from '../clash/ClashTypes';
 import type { ElementDetails, KernelPort, SpatialNode, SpatialTree } from '../kernel/KernelPort';
 import type { AttributeValue, MaterialInfo, ModelId, ModelRecord, PropertySetItem } from '../models/ModelRecord';
@@ -512,11 +513,11 @@ export function formatCriterionChip(c: SelectionCriterion): string {
     case 'class':
       return `IFC: ${c.value}`;
     case 'name':
-      return `Nombre: ${c.value}`;
+      return t('selectionSets.chipName', { value: c.value });
     case 'storey':
-      return `Planta: ${c.value}`;
+      return t('selectionSets.chipStorey', { value: c.value });
     case 'material':
-      return `Mat.: ${c.value}`;
+      return t('selectionSets.chipMaterial', { value: c.value });
     case 'property':
       return c.operator === 'exists'
         ? `${c.propertyName} ≠ ∅`

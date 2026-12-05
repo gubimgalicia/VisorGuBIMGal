@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n';
 import { child, children, childText, leaf, parseXml, writeXml, type XmlOut } from '../xml/xmlTree';
 import {
   addDaysIso,
@@ -79,8 +80,8 @@ function parsePsetFilter(raw: string): StepPsetFilter | undefined {
 
 function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: string): ScheduleStep {
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `S${idx + 1}`;
-  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `Paso ${idx + 1}`;
-  const phase = typeof raw.phase === 'string' && raw.phase.trim() ? raw.phase.trim() : 'General';
+  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : t('schedule4d.defaultStepName', { n: idx + 1 });
+  const phase = typeof raw.phase === 'string' && raw.phase.trim() ? raw.phase.trim() : t('schedule4d.defaultPhase');
   const kind = normalizeStepKind(raw.kind ?? raw.type);
   const startDate = normalizeDateString(raw.start_date ?? raw.startDate, baseDate);
   const rawDurValue = raw.duration_days ?? raw.durationDays ?? raw.duration;
@@ -168,7 +169,7 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
       .map((item, idx) => coerceRawStep(item, idx, baseDate));
     return resolveScheduleDates({
       version: SCHEDULE_4D_VERSION,
-      project_name: 'Planificación 4D',
+      project_name: t('schedule4d.defaultProjectName'),
       start_date: steps[0]?.start_date ?? baseDate,
       steps
     }).schedule;
@@ -186,13 +187,13 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
       project_name:
         typeof obj.project_name === 'string' && obj.project_name.trim()
           ? obj.project_name.trim()
-          : 'Planificación 4D',
+          : t('schedule4d.defaultProjectName'),
       start_date: startDate,
       steps
     }).schedule;
   }
 
-  throw new Error('Formato JSON de planificación 4D no válido.');
+  throw new Error(t('schedule4d.errInvalidJson'));
 }
 
 export function serializeScheduleJson(schedule: ConstructionSchedule): string {
@@ -283,10 +284,13 @@ function parseCsvRows(text: string): string[][] {
 }
 
 /** Parses the 13-column 4D schedule CSV format. */
-export function parseScheduleCsv(text: string, projectName = 'Planificación 4D'): ConstructionSchedule {
+export function parseScheduleCsv(
+  text: string,
+  projectName = t('schedule4d.defaultProjectName')
+): ConstructionSchedule {
   const rows = parseCsvRows(text);
   if (rows.length < 2) {
-    throw new Error('El archivo CSV no contiene tareas 4D.');
+    throw new Error(t('schedule4d.errEmptyCsv'));
   }
   const headers = rows[0].map((h) => h.trim().toLowerCase());
   const baseDate = todayIsoUtc();
@@ -531,9 +535,9 @@ export function parseMsProjectXml(xml: string): ConstructionSchedule {
 export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const root = parseXml(xml);
   if (root.tag !== 'Project') {
-    throw new Error('El XML no es un archivo MS Project (<Project>).');
+    throw new Error(t('schedule4d.errNotMsProject'));
   }
-  const projectName = childText(root, 'Name') ?? 'Planificación 4D';
+  const projectName = childText(root, 'Name') ?? t('schedule4d.defaultProjectName');
   const baseDate = normalizeDateString(childText(root, 'StartDate'), todayIsoUtc());
   // Working time per day, for durations and lags not given in elapsed time.
   const minutesPerDay = Math.max(1, numberOr(childText(root, 'MinutesPerDay'), 480));
@@ -541,7 +545,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const tasksNode = child(root, 'Tasks');
   const taskNodes = children(tasksNode, 'Task');
 
-  let currentPhase = 'General';
+  let currentPhase = t('schedule4d.defaultPhase');
   const uidToStepId = new Map<string, string>();
   const usedStepIds = new Set<string>();
   const rawEntries: Array<{

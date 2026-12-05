@@ -39,7 +39,7 @@ import {
   resolveScheduleElementMatches,
   stepMatchesAreEmpty
 } from '../../domain/schedule4d/schedule';
-import { skippedReasons } from '../viewer/clashRoundTrip';
+import { skippedReasons } from '../../domain/clash/clashRoundTrip';
 import { parseIgnoreBelowMm, splitByPenetrationThreshold } from '../viewer/clashThreshold';
 import {
   alignmentStore,
