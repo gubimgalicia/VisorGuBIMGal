@@ -1,7 +1,8 @@
 import type { DrawingCut, DrawingOptions } from '../../domain/drawings/DrawingTypes';
 import type { KernelPort } from '../../domain/kernel/KernelPort';
-import type { ModelBounds, ModelId } from '../../domain/models/ModelRecord';
+import type { ModelBounds, ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import {
+  evaluateAlignment,
   evaluateVerticalProfile,
   formatStationPk,
   MIN_STATION_STEP_M,
@@ -736,8 +737,12 @@ export interface DevelopedElevationOptions {
   depth?: number;
   includeHiddenLines?: boolean;
   includeHatching?: boolean;
+  /** Coordinate frame for developed drawing (`'map'` unrolls federated georeferenced models in shared CRS). */
+  frame?: DrawingOptions['frame'];
   /** Model vertical offset `localToMap[14]` if `<ProfAlign>` elevations are in map Z while the cut is in local Z. */
   verticalShiftZ?: number;
+  /** Model vertical scale `localToMap[10]` when converting `<ProfAlign>` map Z to local Z (`project` frame). */
+  verticalScaleZ?: number;
   onProgress?: (phase: string, pct: number) => void;
 }
 
@@ -746,6 +751,23 @@ export interface DevelopedElevationSheet extends AlignmentVectorSheet {
   hasGeometry: boolean;
 }
 
+
+/**
+ * Frame for an L3 developed elevation over these models. The `project` frame takes every model's
+ * coordinates as shared, as the 3D view does, which misplaces federated models whose
+ * `IfcMapConversion` differ. When two or more models are drawn, each has a `localToMap` and they
+ * are not all the same, draw in the `map` frame so each model goes through its own conversion.
+ */
+export function developedElevationFrame(
+  models: readonly Pick<ModelRecord, 'coordinateReference'>[]
+): DrawingOptions['frame'] {
+  if (models.length < 2) return { kind: 'project' };
+  const mats = models.map((m) => m.coordinateReference?.localToMap);
+  if (!mats.every((mat) => Array.isArray(mat) && mat.length === 16)) return { kind: 'project' };
+  const first = mats[0]!;
+  const differ = mats.some((mat) => mat!.some((v, k) => Math.abs(v - first[k]) > 1e-9));
+  return differ ? { kind: 'map' } : { kind: 'project' };
+}
 /**
  * Samples the bound horizontal alignment into `[stationPk, x, y]` points in local model space
  * over `[startPk, endPk]` (with a small buffer so elements straddling the ends project cleanly).
@@ -753,7 +775,8 @@ export interface DevelopedElevationSheet extends AlignmentVectorSheet {
 export function sampleDevelopedAlignmentSamples(
   bound: BoundAlignment,
   startPk: number,
-  endPk: number
+  endPk: number,
+  inMapFrame = false
 ): [number, number, number][] {
   const alignment = bound.alignment;
   const lo = Math.max(alignment.staStart, Math.min(startPk, endPk));
@@ -785,7 +808,7 @@ export function sampleDevelopedAlignmentSamples(
   const out: [number, number, number][] = [];
   for (const sta of ordered) {
     if (out.length > 0 && Math.abs(sta - out[out.length - 1][0]) < 1e-6) continue;
-    const sample = bound.evaluateLocal(sta);
+    const sample = inMapFrame ? evaluateAlignment(alignment, sta) : bound.evaluateLocal(sta);
     out.push([sta, sample.point[0], sample.point[1]]);
   }
   return out;
@@ -841,6 +864,7 @@ export function overlayDevelopedElevationAnnotations(
     endPk: number;
     stepMeters: number;
     verticalShiftZ?: number;
+    verticalScaleZ?: number;
   }
 ): { svg: string; dxf: string; stationCount: number; hasGeometry: boolean } {
   const alignment = bound.alignment;
@@ -849,6 +873,10 @@ export function overlayDevelopedElevationAnnotations(
   const step = Math.max(MIN_STATION_STEP_M, options.stepMeters);
   const pkDecimals = pkDecimalsForStep(step);
   const vShift = Number.isFinite(options.verticalShiftZ) ? options.verticalShiftZ! : 0;
+  const vScale =
+    Number.isFinite(options.verticalScaleZ) && Math.abs(options.verticalScaleZ!) > 1e-9
+      ? options.verticalScaleZ!
+      : 1;
 
   const pkStations = sampleAlignmentStations(alignment, step, startPk, endPk);
   const profile = alignment.profile ?? null;
@@ -858,7 +886,7 @@ export function overlayDevelopedElevationAnnotations(
   const rasantePts = profile
     ? denseStations.map((s) => {
         const ev = evaluateVerticalProfile(profile, s);
-        return [s, ev.elevation - vShift] as const;
+        return [s, (ev.elevation - vShift) / vScale] as const;
       })
     : [];
 
@@ -1017,7 +1045,9 @@ export async function generateDevelopedElevationSheet(
   const includeHiddenLines = includeProjection && (options.includeHiddenLines ?? true);
   const includeHatching = options.includeHatching ?? true;
 
-  const samples = sampleDevelopedAlignmentSamples(bound, loPk, hiPk);
+  const frame: DrawingOptions['frame'] = options.frame ?? { kind: 'project' };
+  const inMapFrame = frame.kind === 'map';
+  const samples = sampleDevelopedAlignmentSamples(bound, loPk, hiPk, inMapFrame);
   const drawingOptions: DrawingOptions = {
     cut: {
       kind: 'developed',
@@ -1028,7 +1058,7 @@ export async function generateDevelopedElevationSheet(
       samples,
       depth: options.depth
     },
-    frame: { kind: 'project' },
+    frame,
     includeProjection,
     includeHiddenLines,
     includeHatching
@@ -1078,7 +1108,8 @@ export async function generateDevelopedElevationSheet(
     startPk: loPk,
     endPk: hiPk,
     stepMeters: step,
-    verticalShiftZ: options.verticalShiftZ
+    verticalShiftZ: inMapFrame ? 0 : options.verticalShiftZ,
+    verticalScaleZ: inMapFrame ? 1 : options.verticalScaleZ
   });
 
   return {

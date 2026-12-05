@@ -13,11 +13,17 @@ use glam::{DVec2, DVec3};
 use ifc_geometry::Mesh;
 
 /// Maximum recursive subdivision depth for triangles spanning alignment curvature.
-const MAX_SUBDIV_DEPTH: u8 = 4;
-/// Subdivide curved triangles while an XY edge exceeds this length (metres).
+const MAX_SUBDIV_DEPTH: u8 = 8;
+/// Subdivide curved triangles while an XY edge or developed PK span exceeds this length (metres).
 const CURVED_MAX_EDGE_M: f64 = 2.0;
 /// Cosine threshold (~1.8°) beyond which a triangle is considered to span alignment curvature.
 const CURVATURE_DOT_THRESHOLD: f64 = 0.9995;
+/// Minimum curvilinear metric factor `1 - kappa_right * lateral_right` before a point enters the
+/// center-of-curvature singularity zone (> 4x distortion) on the concave side of an arc/spiral.
+const MIN_CURVILINEAR_SCALE: f64 = 0.25;
+/// Minimum tangent dot product (~60°) allowed on a fully subdivided leaf triangle before treating
+/// it as jumping discontinuously across the alignment's medial axis / evolute.
+const LEAF_MIN_TANGENT_DOT: f64 = 0.5;
 /// Small margin (metres) around `[start_pk, end_pk]` when culling before exact clipping.
 const PK_CULL_PAD_M: f64 = 1.0;
 
@@ -43,6 +49,9 @@ pub struct DevelopedAlignment {
     segments: Vec<AlignSeg>,
     /// Averaged right-hand normal at each vertex `0..=segments.len()` for continuous corner signs.
     vertex_right: Vec<DVec2>,
+    /// Discrete signed curvature `kappa_right` (1/m, `+` = right/CW turn, `-` = left/CCW turn)
+    /// at each vertex `0..=segments.len()`.
+    vertex_kappa_right: Vec<f64>,
     pub start_pk: f64,
     pub end_pk: f64,
     /// Signed lateral offset from the axis (metres, positive = right of axis).
@@ -123,9 +132,24 @@ impl DevelopedAlignment {
         }
         vertex_right.push(segments[segments.len() - 1].right);
 
+        let mut vertex_kappa_right = vec![0.0; segments.len() + 1];
+        for i in 1..segments.len() {
+            let ds = 0.5 * (segments[i - 1].len + segments[i].len);
+            if ds > 1e-9 {
+                let dt = segments[i].tangent - segments[i - 1].tangent;
+                vertex_kappa_right[i] = dt.dot(vertex_right[i]) / ds;
+            }
+        }
+        if segments.len() >= 2 {
+            vertex_kappa_right[0] = vertex_kappa_right[1];
+            let n = segments.len();
+            vertex_kappa_right[n] = vertex_kappa_right[n - 1];
+        }
+
         Some(Self {
             segments,
             vertex_right,
+            vertex_kappa_right,
             start_pk: lo_pk,
             end_pk: hi_pk,
             lateral_offset,
@@ -153,7 +177,8 @@ impl DevelopedAlignment {
     }
 
     /// Projects a 2D point `(x, y)` in frame coordinates onto the alignment polyline.
-    /// Returns `(pk, signed_right_lateral, unit_tangent)`.
+    /// Returns `(pk, signed_right_lateral, unit_tangent)` when the point lies on the valid side of
+    /// the local center of curvature (`1 - kappa_right * lateral_right > MIN_CURVILINEAR_SCALE`).
     pub fn project_xy(&self, x: f64, y: f64) -> Option<(f64, f64, DVec2)> {
         if !(x.is_finite() && y.is_finite()) {
             return None;
@@ -162,6 +187,7 @@ impl DevelopedAlignment {
         let mut best_dist_sq = f64::INFINITY;
         let mut best_idx = 0usize;
         let mut best_t = 0.0f64;
+        let mut best_proj = 0.0f64;
         let mut best_foot = self.segments[0].p0;
 
         for (idx, seg) in self.segments.iter().enumerate() {
@@ -174,11 +200,35 @@ impl DevelopedAlignment {
                 best_dist_sq = dist_sq;
                 best_idx = idx;
                 best_t = t;
+                best_proj = proj;
                 best_foot = foot;
             }
         }
 
         let seg = &self.segments[best_idx];
+        let ds_dlen = (seg.s1 - seg.s0) / seg.len;
+        // Extrapolate station linearly along the start/end tangents so elements longitudinally
+        // before `start_pk` or past `end_pk` are cleanly culled/clipped instead of collapsing onto
+        // the alignment endpoints.
+        if best_idx == 0 && best_proj < 0.0 {
+            let pk = seg.s0 + best_proj * ds_dlen;
+            let lateral_right = (q - seg.p0).dot(seg.right);
+            let k0 = self.vertex_kappa_right[0];
+            if 1.0 - k0 * lateral_right <= MIN_CURVILINEAR_SCALE {
+                return None;
+            }
+            return Some((pk, lateral_right, seg.tangent));
+        }
+        if best_idx + 1 == self.segments.len() && best_proj > seg.len {
+            let pk = seg.s1 + (best_proj - seg.len) * ds_dlen;
+            let lateral_right = (q - seg.p1).dot(seg.right);
+            let kn = self.vertex_kappa_right[self.segments.len()];
+            if 1.0 - kn * lateral_right <= MIN_CURVILINEAR_SCALE {
+                return None;
+            }
+            return Some((pk, lateral_right, seg.tangent));
+        }
+
         let pk = seg.s0 + (seg.s1 - seg.s0) * best_t;
         let offset_vec = q - best_foot;
 
@@ -201,6 +251,13 @@ impl DevelopedAlignment {
         } else {
             offset_vec.dot(seg.right)
         };
+
+        let k0 = self.vertex_kappa_right[best_idx];
+        let k1 = self.vertex_kappa_right[best_idx + 1];
+        let kappa = k0 + (k1 - k0) * best_t;
+        if 1.0 - kappa * lateral_right <= MIN_CURVILINEAR_SCALE {
+            return None;
+        }
 
         Some((pk, lateral_right, seg.tangent))
     }
@@ -309,7 +366,7 @@ impl DevelopedAlignment {
 
             stack.push((pa, pb, pc, ma, mb, mc, 0));
             while let Some((p0, p1, p2, m0, m1, m2, level)) = stack.pop() {
-                if level < MAX_SUBDIV_DEPTH && needs_subdivision(p0, p1, p2, m0.1, m1.1, m2.1) {
+                if level < MAX_SUBDIV_DEPTH && needs_subdivision(p0, p1, p2, m0, m1, m2) {
                     // Split longest XY edge at its 3D midpoint so curved decks unroll smoothly.
                     let d01 = (p1.truncate() - p0.truncate()).length_squared();
                     let d12 = (p2.truncate() - p1.truncate()).length_squared();
@@ -319,23 +376,26 @@ impl DevelopedAlignment {
                         if let Some(mm) = self.map_point(mid) {
                             stack.push((p0, mid, p2, m0, mm, m2, level + 1));
                             stack.push((mid, p1, p2, mm, m1, m2, level + 1));
-                            continue;
                         }
+                        continue;
                     } else if d12 >= d20 {
                         let mid = (p1 + p2) * 0.5;
                         if let Some(mm) = self.map_point(mid) {
                             stack.push((p0, p1, mid, m0, m1, mm, level + 1));
                             stack.push((p0, mid, p2, m0, mm, m2, level + 1));
-                            continue;
                         }
+                        continue;
                     } else {
                         let mid = (p2 + p0) * 0.5;
                         if let Some(mm) = self.map_point(mid) {
                             stack.push((p0, p1, mid, m0, m1, mm, level + 1));
                             stack.push((mid, p1, p2, mm, m1, m2, level + 1));
-                            continue;
                         }
+                        continue;
                     }
+                }
+                if is_discontinuous_leaf(p0, p1, p2, m0, m1, m2) {
+                    continue;
                 }
                 emit_tri(m0.0, m1.0, m2.0);
             }
@@ -380,16 +440,16 @@ impl DevelopedAlignment {
 }
 
 /// Returns `true` when the triangle spans noticeable alignment curvature and is long enough in XY
-/// to benefit from midpoint subdivision before unrolling.
+/// or developed PK to benefit from midpoint subdivision before unrolling.
 fn needs_subdivision(
     p0: DVec3,
     p1: DVec3,
     p2: DVec3,
-    t0: DVec2,
-    t1: DVec2,
-    t2: DVec2,
+    m0: MappedPoint,
+    m1: MappedPoint,
+    m2: MappedPoint,
 ) -> bool {
-    let min_dot = t0.dot(t1).min(t1.dot(t2)).min(t2.dot(t0));
+    let min_dot = m0.1.dot(m1.1).min(m1.1.dot(m2.1)).min(m2.1.dot(m0.1));
     if min_dot >= CURVATURE_DOT_THRESHOLD {
         return false;
     }
@@ -397,7 +457,39 @@ fn needs_subdivision(
         .length_squared()
         .max((p2.truncate() - p1.truncate()).length_squared())
         .max((p0.truncate() - p2.truncate()).length_squared());
-    max_edge_sq > CURVED_MAX_EDGE_M * CURVED_MAX_EDGE_M
+    if max_edge_sq > CURVED_MAX_EDGE_M * CURVED_MAX_EDGE_M {
+        return true;
+    }
+    let max_pk_span = (m1.0.x - m0.0.x)
+        .abs()
+        .max((m2.0.x - m1.0.x).abs())
+        .max((m0.0.x - m2.0.x).abs());
+    max_pk_span > CURVED_MAX_EDGE_M
+}
+
+/// Rejects leaf sub-triangles whose vertices jump discontinuously across the alignment's medial
+/// axis / center of curvature (where closest-point projection jumps between separate branches).
+fn is_discontinuous_leaf(
+    p0: DVec3,
+    p1: DVec3,
+    p2: DVec3,
+    m0: MappedPoint,
+    m1: MappedPoint,
+    m2: MappedPoint,
+) -> bool {
+    let min_dot = m0.1.dot(m1.1).min(m1.1.dot(m2.1)).min(m2.1.dot(m0.1));
+    if min_dot < LEAF_MIN_TANGENT_DOT {
+        return true;
+    }
+    let max_stretch = 1.0 / MIN_CURVILINEAR_SCALE;
+    for (pa, pb, ma, mb) in [(p0, p1, m0, m1), (p1, p2, m1, m2), (p2, p0, m2, m0)] {
+        let d_xy = (pb.truncate() - pa.truncate()).length();
+        let d_pk = (mb.0.x - ma.0.x).abs();
+        if d_pk > d_xy * max_stretch + 0.5 {
+            return true;
+        }
+    }
+    false
 }
 
 fn clip_poly_halfplane(points: &[DVec2], bound: f64, keep_ge: bool) -> Vec<DVec2> {
@@ -625,5 +717,60 @@ mod tests {
         // Both cut deck layer and projected pier layer must appear.
         assert!(drawing.layers.iter().any(|l| l.name == "IfcBridgePart" && !l.loops.is_empty()));
         assert!(drawing.layers.iter().any(|l| l.name == "IfcColumn" && !l.visible.is_empty()));
+    }
+
+    #[test]
+    fn concave_elements_past_center_of_curvature_do_not_invert_or_smear_across_sheet() {
+        // Horseshoe arc of radius R = 20 m centred at (0, 0) from -135° to +135° (~94.25 m).
+        let r = 20.0;
+        let start_ang = -3.0 * std::f64::consts::FRAC_PI_4;
+        let sweep = 1.5 * std::f64::consts::PI;
+        let arc_len = r * sweep;
+        let mut samples = Vec::new();
+        for i in 0..=96 {
+            let frac = i as f64 / 96.0;
+            let ang = start_ang + frac * sweep;
+            samples.push([frac * arc_len, r * ang.cos(), r * ang.sin()]);
+        }
+
+        // Look left (towards the concave centre (0, 0)) with unlimited depth (None).
+        let dev = DevelopedAlignment::from_samples(&samples, 0.0, arc_len, 0.0, false).unwrap();
+
+        // Bridge pier near the crown (ang = 0 -> (20, 0), PK = arc_len / 2), 2 m inside curve (x = 18)
+        let pier = make_box(DVec3::new(17.5, -0.5, 0.0), DVec3::new(18.5, 0.5, 8.0));
+        let unrolled_pier = dev.develop_mesh(&pier, None, true).expect("valid concave pier");
+
+        // Building right at the center of curvature (0, 0) and another straddling the medial axis
+        // past the center of curvature at x = -12..-8, y = -2..2, z = 0..25: neither may smear!
+        let center_box = make_box(DVec3::new(-1.0, -1.0, 0.0), DVec3::new(1.0, 1.0, 25.0));
+        assert!(
+            dev.develop_mesh(&center_box, None, true).is_none(),
+            "geometry at the center of curvature must be culled instead of exploding"
+        );
+
+        let medial_straddle = make_box(DVec3::new(-12.0, -2.0, 0.0), DVec3::new(-8.0, 2.0, 25.0));
+        if let Some(m) = dev.develop_mesh(&medial_straddle, None, true) {
+            for tri in &m.triangles {
+                let a = m.positions[tri[0] as usize];
+                let b = m.positions[tri[1] as usize];
+                let c = m.positions[tri[2] as usize];
+                let span = a.x.max(b.x).max(c.x) - a.x.min(b.x).min(c.x);
+                assert!(span < 10.0, "medial-axis smear triangle spanned {span} m of PK");
+            }
+        }
+
+        let mut drawing = draw(
+            &[DrawingMesh::new(0, 1, "IfcColumn", unrolled_pier)],
+            &DrawingOptions {
+                cut: dev.section_cut(),
+                depth: None,
+                include_projection: true,
+                include_hatching: false,
+            },
+        );
+        dev.clip_drawing(&mut drawing);
+        let (low, high) = drawing.bounds_2d().expect("pier projected");
+        let mid_pk = arc_len * 0.5;
+        assert!((low.x - mid_pk).abs() < 2.0 && (high.x - mid_pk).abs() < 2.0);
     }
 }

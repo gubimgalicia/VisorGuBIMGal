@@ -42,6 +42,7 @@ import { alignmentStore, useStore } from '../stores';
 import {
   buildAlignment3dSection,
   buildAlignmentCrossSectionCut,
+  developedElevationFrame,
   exportAlignmentSectionsZip,
   generateAlignmentPlanSheet,
   generateDevelopedElevationSheet,
@@ -364,6 +365,12 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
               verticalExaggeration: alignVExag(),
               modelBounds: primaryModel()?.bounds ?? null
             });
+      // The kernel drawing no longer matches the sheet on screen: drop it so no export uses it.
+      const prevDrawing = currentDrawing();
+      if (prevDrawing) {
+        void props.kernel.discardDrawing(prevDrawing.drawingId);
+        setCurrentDrawing(null);
+      }
       setCustomVectorSheet(sheet);
       setPreviewSvg(sheet.svg);
       setStatusMessage(
@@ -398,7 +405,12 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
         const step = Math.max(MIN_STATION_STEP_M, alignStepM());
         const rawMat = primaryModel()?.coordinateReference?.localToMap;
         const verticalShiftZ = rawMat && rawMat.length === 16 ? rawMat[14] : 0;
+        const verticalScaleZ = rawMat && rawMat.length === 16 ? rawMat[10] : 1;
+        const frame = developedElevationFrame(
+          props.models.filter((m) => modelIds.includes(m.id))
+        );
         const sheet = await generateDevelopedElevationSheet(bound, modelIds, props.kernel, {
+          frame,
           startStation: startSta,
           endStation: endSta,
           stepMeters: step,
@@ -408,6 +420,7 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
           includeHiddenLines: includeHidden(),
           includeHatching: includeHatching(),
           verticalShiftZ,
+          verticalScaleZ,
           onProgress: (stage, pct) => {
             if (mounted) {
               setStatusMessage(t('sectionDxf.statusStageProgress', { stage, pct }));
@@ -629,6 +642,22 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   };
 
   const handleExportPdf = async () => {
+    // L2/L3 alignment sheets are built in the page: print the sheet on screen, not a kernel drawing.
+    const customSheet = customVectorSheet();
+    if (customSheet) {
+      try {
+        const pdfBytes = svgToPdf(customSheet.svg, {
+          scale: pdfScale(),
+          paper: pdfPaper(),
+          title: customSheet.fileBaseName,
+          footerLabel: t('sectionDxf.pdfFooter', { scale: pdfScale(), paper: pdfPaper() })
+        });
+        downloadBytes(pdfBytes, 'application/pdf', `${customSheet.fileBaseName}.pdf`);
+      } catch (err) {
+        alert(err instanceof Error ? err.message : t('sectionDxf.alertExportError'));
+      }
+      return;
+    }
     const drawing = currentDrawing();
     if (!drawing) {
       alert(t('sectionDxf.alertNoDrawing'));

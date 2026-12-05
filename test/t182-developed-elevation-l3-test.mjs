@@ -31,6 +31,7 @@ const { bindAlignmentToModel, parseLandXml } = await import(
 );
 const { drawingRequest } = await import('../src/infrastructure/kernel/drawingRequest.ts');
 const {
+  developedElevationFrame,
   generateDevelopedElevationSheet,
   overlayDevelopedElevationAnnotations,
   parseDxfDrawingBounds,
@@ -203,6 +204,40 @@ await test('parseDxfDrawingBounds and overlayDevelopedElevationAnnotations injec
   assert.equal(discardedId, 'd-l3');
   assert.ok(sheet.svg.includes('l3-pk-grid'));
   assert.ok(sheet.dxf.includes('L3_RASANTE'));
+
+  // Map-frame mode samples true map Easting/Northing so federated models in shared CRS align
+  let mapFrameOpts = null;
+  await generateDevelopedElevationSheet(
+    bound,
+    ['m1', 'm2'],
+    {
+      async generateDrawing(_ids, opts) {
+        mapFrameOpts = opts;
+        return { drawingId: 'd-l3-map', frame: opts.frame, diagnostics: [] };
+      },
+      async exportDrawing(_id, cfg) {
+        return cfg.format === 'svg'
+          ? { content: baseSvg, mimeType: 'image/svg+xml', filename: 'a.svg' }
+          : { content: new TextEncoder().encode(baseDxf), mimeType: 'application/dxf', filename: 'a.dxf' };
+      },
+      async discardDrawing() {}
+    },
+    { frame: { kind: 'map' }, startStation: 0, endStation: 50, verticalShiftZ: 999, verticalScaleZ: 2 }
+  );
+  assert.equal(mapFrameOpts?.frame.kind, 'map');
+  assert.ok(mapFrameOpts?.cut.samples[0][1] >= 500000, 'map frame must sample Easting in map CRS');
+  assert.ok(mapFrameOpts?.cut.samples[0][2] >= 4700000, 'map frame must sample Northing in map CRS');
+});
+
+await test('developedElevationFrame uses the map frame only for federated models with distinct conversions', () => {
+  const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const shifted = [...id];
+  shifted[12] = 537000;
+  const withMat = (m) => ({ coordinateReference: m ? { localToMap: m } : undefined });
+  assert.deepEqual(developedElevationFrame([withMat(shifted)]), { kind: 'project' });
+  assert.deepEqual(developedElevationFrame([withMat(id), withMat([...id])]), { kind: 'project' });
+  assert.deepEqual(developedElevationFrame([withMat(id), withMat(shifted)]), { kind: 'map' });
+  assert.deepEqual(developedElevationFrame([withMat(id), withMat(undefined)]), { kind: 'project' });
 });
 
 console.log(`\n${passed} tests passed.`);
