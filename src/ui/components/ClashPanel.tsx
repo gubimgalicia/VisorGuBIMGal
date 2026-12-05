@@ -35,7 +35,9 @@ import {
 } from '../../domain/selection/selectionSets';
 import {
   build4dVisualSnapshot,
-  resolveScheduleElementMatches
+  filterClashSetsBy4d,
+  resolveScheduleElementMatches,
+  stepMatchesAreEmpty
 } from '../../domain/schedule4d/schedule';
 import { skippedReasons } from '../viewer/clashRoundTrip';
 import { parseIgnoreBelowMm, splitByPenetrationThreshold } from '../viewer/clashThreshold';
@@ -350,7 +352,7 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
       const s4d = s4dState();
       if (filterBy4dDate() && s4d.schedule) {
         let stepMatches = s4d.stepMatches;
-        if (Object.keys(stepMatches).length === 0) {
+        if (stepMatchesAreEmpty(stepMatches)) {
           stepMatches = await resolveScheduleElementMatches(s4d.schedule, {
             models: activeReadyModels,
             spatialTrees: activeSpatialTrees,
@@ -365,23 +367,24 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
           s4d.schedule,
           s4d.activeDate,
           stepMatches,
-          activeReadyModels.map((m) => m.id)
+          activeReadyModels.map((m) => m.id),
+          { unscheduledMode: s4d.unscheduledMode }
         );
-        const intersectWith4d = (specs: typeof request.setA) =>
-          specs
-            .map((spec) => {
-              const present = snap4d.presentMatches[spec.modelId] ?? [];
-              if (present.length === 0) return { modelId: spec.modelId, expressIds: [] as number[] };
-              if (spec.expressIds.length === 0) return { modelId: spec.modelId, expressIds: [...present] };
-              const presentSet = new Set(present);
-              return {
-                modelId: spec.modelId,
-                expressIds: spec.expressIds.filter((id) => presentSet.has(id))
-              };
-            })
-            .filter((spec) => spec.expressIds.length > 0);
-        request.setA = intersectWith4d(request.setA);
-        request.setB = intersectWith4d(request.setB);
+        const allIdsByModel = new Map<ModelId, number[]>();
+        for (const meta of activeCatalog.elementsByKey.values()) {
+          let list = allIdsByModel.get(meta.modelId);
+          if (!list) {
+            list = [];
+            allIdsByModel.set(meta.modelId, list);
+          }
+          list.push(meta.expressId);
+        }
+        const filterOptions = {
+          keepUnscheduled: s4d.unscheduledMode === 'show',
+          allElementIds: (modelId: ModelId) => allIdsByModel.get(modelId) ?? []
+        };
+        request.setA = filterClashSetsBy4d(request.setA, snap4d, filterOptions);
+        request.setB = filterClashSetsBy4d(request.setB, snap4d, filterOptions);
       }
       const result = await props.kernel.detectClashes(request, (phase, pct) => {
         if (ticket === latestRun) {

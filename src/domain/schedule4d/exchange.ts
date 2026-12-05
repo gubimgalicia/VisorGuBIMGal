@@ -83,14 +83,18 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
   const phase = typeof raw.phase === 'string' && raw.phase.trim() ? raw.phase.trim() : 'General';
   const kind = normalizeStepKind(raw.kind ?? raw.type);
   const startDate = normalizeDateString(raw.start_date ?? raw.startDate, baseDate);
-  const rawDur = Number(raw.duration_days ?? raw.durationDays ?? raw.duration);
+  const rawDurValue = raw.duration_days ?? raw.durationDays ?? raw.duration;
+  const rawDur =
+    rawDurValue === undefined || rawDurValue === null || String(rawDurValue).trim() === ''
+      ? NaN
+      : Number(rawDurValue);
   const rawEnd = raw.end_date ?? raw.endDate;
   const parsedEnd = typeof rawEnd === 'string' ? normalizeDateString(rawEnd, '') : '';
   const durationDays =
-    Number.isFinite(rawDur) && rawDur >= 1
-      ? Math.round(rawDur)
+    Number.isFinite(rawDur) && rawDur >= 0
+      ? Math.round(rawDur) // 0 is a milestone
       : parsedEnd && isValidIsoDate(parsedEnd)
-        ? Math.max(1, diffDaysIso(startDate, parsedEnd))
+        ? Math.max(0, diffDaysIso(startDate, parsedEnd))
         : 7;
   const endDate = parsedEnd && isValidIsoDate(parsedEnd) ? parsedEnd : addDaysIso(startDate, durationDays);
 
@@ -362,8 +366,11 @@ function parseMsProjectDurationDays(raw: string | undefined, hoursPerDay: number
   const days = m[1] ? Number(m[1]) : 0;
   const hours = m[2] ? Number(m[2]) : 0;
   const mins = m[3] ? Number(m[3]) : 0;
+  if (!m[1] && !m[2] && !m[3]) return null;
   const totalDays = days + (hours + mins / 60) / hoursPerDay;
-  return Number.isFinite(totalDays) && totalDays > 0 ? Math.max(1, Math.round(totalDays)) : null;
+  if (!Number.isFinite(totalDays) || totalDays < 0) return null;
+  // `PT0H0M0S` is a milestone: keep it at zero days instead of turning it into a task.
+  return totalDays === 0 ? 0 : Math.max(1, Math.round(totalDays));
 }
 
 function numberOr(raw: string | undefined, fallback: number): number {
@@ -491,6 +498,7 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
           leaf('Finish', `${step.end_date}T17:00:00`),
           leaf('Duration', `PT${step.duration_days * 24}H0M0S`),
           leaf('DurationFormat', MSP_FORMAT_ELAPSED_DAYS),
+          leaf('Milestone', step.duration_days === 0 ? 1 : 0),
           leaf('Notes', encodeMsProjectNotes(step)),
           ...predLinks
         ]
@@ -535,6 +543,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
 
   let currentPhase = 'General';
   const uidToStepId = new Map<string, string>();
+  const usedStepIds = new Set<string>();
   const rawEntries: Array<{
     uid: string;
     step: ScheduleStep;
@@ -555,16 +564,27 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     if (!name.trim()) continue;
 
     const wbs = childText(tNode, 'WBS');
-    const stepId = wbs?.trim() || `T${uid || rawEntries.length + 1}`;
+    // WBS codes are not unique in every MS Project file: a repeated one would replace the
+    // earlier task when steps are looked up by id, so it gets the task UID appended.
+    let stepId = wbs?.trim() || `T${uid || rawEntries.length + 1}`;
+    if (usedStepIds.has(stepId)) {
+      let n = 2;
+      const base = uid ? `${stepId}-${uid}` : stepId;
+      stepId = base;
+      while (usedStepIds.has(stepId)) stepId = `${base}-${n++}`;
+    }
+    usedStepIds.add(stepId);
+    const isMilestone = childText(tNode, 'Milestone') === '1';
     const startDate = normalizeDateString(childText(tNode, 'Start'), baseDate);
     const finishRaw = childText(tNode, 'Finish');
     const durationFormat = numberOr(childText(tNode, 'DurationFormat'), 7);
     const hoursPerDay = MSP_ELAPSED_FORMATS.has(durationFormat) ? 24 : minutesPerDay / 60;
     const parsedDur = parseMsProjectDurationDays(childText(tNode, 'Duration'), hoursPerDay);
     const finishDate = finishRaw ? normalizeDateString(finishRaw, '') : '';
-    const durationDays =
-      parsedDur ??
-      (finishDate && isValidIsoDate(finishDate) ? Math.max(1, diffDaysIso(startDate, finishDate)) : 7);
+    const durationDays = isMilestone
+      ? 0
+      : (parsedDur ??
+        (finishDate && isValidIsoDate(finishDate) ? Math.max(0, diffDaysIso(startDate, finishDate)) : 7));
 
     const { notes, meta } = decodeMsProjectNotes(childText(tNode, 'Notes'));
     const predUids: Array<{ uid: string; lagDays: number }> = [];
