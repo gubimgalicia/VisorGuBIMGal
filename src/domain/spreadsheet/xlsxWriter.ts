@@ -43,9 +43,12 @@ function sanitizeSheetName(name: string, used: Set<string>, fallbackIndex: numbe
   let base = name
     .replace(/[\\/*?:[\]]/g, ' ')
     .replace(/\s+/g, ' ')
+    .trim()
+    // Excel refuses a sheet name that starts or ends with an apostrophe.
+    .replace(/^'+|'+$/g, '')
     .trim();
   if (!base) base = `Sheet ${fallbackIndex}`;
-  if (base.length > 31) base = base.slice(0, 31).trim();
+  if (base.length > 31) base = base.slice(0, 31).replace(/'+$/, '').trim();
   let candidate = base;
   let suffix = 2;
   while (used.has(candidate.toLowerCase())) {

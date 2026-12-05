@@ -131,11 +131,34 @@ function resolveWorkbookSheets(entries: Map<string, Uint8Array>): SheetEntry[] {
   for (const sh of children(sheetsNode, 'sheet')) {
     const name = sh.attrs.name ?? '';
     const rid = sh.attrs.id ?? '';
-    const target = (relMap.get(rid) ?? '').replace(/^\/+/, '');
-    if (!target) continue;
-    out.push({ name, xmlPath: target.startsWith('xl/') ? target : `xl/${target}` });
+    const xmlPath = resolveWorkbookTarget(relMap.get(rid) ?? '');
+    if (!xmlPath) continue;
+    out.push({ name, xmlPath });
   }
   return out;
+}
+
+/**
+ * A workbook relationship target as a package path. Absolute targets (`/xl/...`, or `xl/...`)
+ * start at the package root; relative ones (`worksheets/sheet1.xml`, `../xl/worksheets/sheet1.xml`) start at
+ * `xl/`, the folder of `workbook.xml`. Returns `''` for a target that leaves the package.
+ */
+export function resolveWorkbookTarget(target: string): string {
+  const raw = target.trim().replace(/\\/g, '/');
+  if (!raw) return '';
+  // Some writers give `xl/worksheets/...` without the leading slash: read it from the root too.
+  const fromRoot = raw.startsWith('/') || raw.startsWith('xl/');
+  const parts = fromRoot ? [] : ['xl'];
+  for (const seg of raw.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (parts.length === 0) return '';
+      parts.pop();
+      continue;
+    }
+    parts.push(seg);
+  }
+  return parts.join('/');
 }
 
 function extractExternalUrls(entries: Map<string, Uint8Array>): string[] {

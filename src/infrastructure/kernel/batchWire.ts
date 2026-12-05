@@ -9,7 +9,8 @@ const FLAG_HAS_QUANT_BOX = 2;
 const FLAG_INDICES_U16 = 4;
 const FLAG_CLOSED = 8;
 
-const padded4 = (len: number) => (len + 3) & ~3;
+// Arithmetic, not `& ~3`: bitwise operators wrap to signed 32 bits at 2 GiB.
+const padded4 = (len: number) => Math.ceil(len / 4) * 4;
 
 /**
  * Decodes one binary `WireBatch` produced by `kernel_core::batch_wire::encode_wire_batch` (E8).
