@@ -52,6 +52,11 @@ export const es = {
     csvFilenameClass: 'mediciones-por-clase.csv',
     csvFilenameStorey: 'mediciones-por-planta.csv',
     csvFilenameElement: 'mediciones-por-elemento.csv',
+    coordinatesCsvFilename: 'coordenadas.csv',
+    statusCoordinatesCsvExported: {
+      one: 'Exportado {count} punto a {filename}.',
+      other: 'Exportados {count} puntos a {filename}.'
+    },
     statusCsvExported: {
       one: 'Mediciones exportadas a {filename} ({count} elemento).',
       other: 'Mediciones exportadas a {filename} ({count} elementos).'
@@ -540,14 +545,41 @@ export const es = {
       areaLabel: 'Área',
       areaHint: 'Marca el contorno y ciérralo en el primer punto o con Intro.',
       angleLabel: 'Ángulo',
-      angleHint: 'Marca un punto, el vértice y otro punto.'
+      angleHint: 'Marca un punto, el vértice y otro punto.',
+      coordinateLabel: 'Coordenadas',
+      coordinateHint: 'Marca un punto (un vértice, una arista o una superficie) para ver sus X, Y y Z.',
+      chainLabel: 'Línea de arista',
+      chainHint: 'Pulsa una arista: se sigue de un extremo a otro, también por elementos contiguos del mismo tipo.'
     },
     detailDistance: 'ΔX {dx} · ΔY {dy} · ΔZ {dz} · horizontal {horizontal}',
     detailHeight: 'horizontal {horizontal} · directa {length}',
     detailArea: 'perímetro {perimeter}',
     detailAngle: 'suplementario {supplementary}°',
     squareMetresValue: '{value} m²',
-    degreesValue: '{value}°'
+    degreesValue: '{value}°',
+    coordinateValue: 'X {x} · Y {y} · Z {z}',
+    snapKinds: {
+      vertex: 'vértice',
+      edge: 'arista',
+      surface: 'superficie',
+      chain: 'línea de arista'
+    },
+    chainValue: '{length} · {count} puntos',
+    chainDetail: 'de {from} a {to}',
+    chainClosed: 'cerrada',
+    chainTruncated: 'cortada: demasiados puntos',
+    tracing: 'Siguiendo la arista…',
+    coordCsvLabel: 'Puntos',
+    coordCsvTitle: 'Exportar a CSV las coordenadas y las líneas de arista marcadas',
+    coordCsv: {
+      colMeasurement: 'Medición',
+      colKind: 'Tipo',
+      colPoint: 'Punto',
+      colSnap: 'Ajuste',
+      colModel: 'Modelo',
+      colClass: 'Clase IFC',
+      colName: 'Nombre'
+    }
   },
   colorBy: {
     regionAriaLabel: 'Color por propiedad y leyenda',

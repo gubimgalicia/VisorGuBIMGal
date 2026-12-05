@@ -52,6 +52,11 @@ export const gl: I18nCatalogue = {
     csvFilenameClass: 'medicions-por-clase.csv',
     csvFilenameStorey: 'medicions-por-planta.csv',
     csvFilenameElement: 'medicions-por-elemento.csv',
+    coordinatesCsvFilename: 'coordenadas.csv',
+    statusCoordinatesCsvExported: {
+      one: 'Exportouse {count} punto a {filename}.',
+      other: 'Exportáronse {count} puntos a {filename}.'
+    },
     statusCsvExported: {
       one: 'Medicións exportadas a {filename} ({count} elemento).',
       other: 'Medicións exportadas a {filename} ({count} elementos).'
@@ -540,14 +545,41 @@ export const gl: I18nCatalogue = {
       areaLabel: 'Área',
       areaHint: 'Marca o contorno e péchao no primeiro punto ou con Intro.',
       angleLabel: 'Ángulo',
-      angleHint: 'Marca un punto, o vértice e outro punto.'
+      angleHint: 'Marca un punto, o vértice e outro punto.',
+      coordinateLabel: 'Coordenadas',
+      coordinateHint: 'Marca un punto (un vértice, unha aresta ou unha superficie) para ver as súas X, Y e Z.',
+      chainLabel: 'Liña de aresta',
+      chainHint: 'Preme unha aresta: séguese dun extremo ao outro, tamén por elementos contiguos do mesmo tipo.'
     },
     detailDistance: 'ΔX {dx} · ΔY {dy} · ΔZ {dz} · horizontal {horizontal}',
     detailHeight: 'horizontal {horizontal} · directa {length}',
     detailArea: 'perímetro {perimeter}',
     detailAngle: 'suplementario {supplementary}°',
     squareMetresValue: '{value} m²',
-    degreesValue: '{value}°'
+    degreesValue: '{value}°',
+    coordinateValue: 'X {x} · Y {y} · Z {z}',
+    snapKinds: {
+      vertex: 'vértice',
+      edge: 'aresta',
+      surface: 'superficie',
+      chain: 'liña de aresta'
+    },
+    chainValue: '{length} · {count} puntos',
+    chainDetail: 'de {from} a {to}',
+    chainClosed: 'pechada',
+    chainTruncated: 'cortada: demasiados puntos',
+    tracing: 'Seguindo a aresta…',
+    coordCsvLabel: 'Puntos',
+    coordCsvTitle: 'Exportar a CSV as coordenadas e as liñas de aresta marcadas',
+    coordCsv: {
+      colMeasurement: 'Medición',
+      colKind: 'Tipo',
+      colPoint: 'Punto',
+      colSnap: 'Axuste',
+      colModel: 'Modelo',
+      colClass: 'Clase IFC',
+      colName: 'Nome'
+    }
   },
   colorBy: {
     regionAriaLabel: 'Cor por propiedade e lenda',

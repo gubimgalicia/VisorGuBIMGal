@@ -52,6 +52,11 @@ export const en: I18nCatalogue = {
     csvFilenameClass: 'quantities-by-class.csv',
     csvFilenameStorey: 'quantities-by-storey.csv',
     csvFilenameElement: 'quantities-by-element.csv',
+    coordinatesCsvFilename: 'coordinates.csv',
+    statusCoordinatesCsvExported: {
+      one: 'Exported {count} point to {filename}.',
+      other: 'Exported {count} points to {filename}.'
+    },
     statusCsvExported: {
       one: 'Quantities exported to {filename} ({count} element).',
       other: 'Quantities exported to {filename} ({count} elements).'
@@ -540,14 +545,41 @@ export const en: I18nCatalogue = {
       areaLabel: 'Area',
       areaHint: 'Pick the boundary and close at the first point or press Enter.',
       angleLabel: 'Angle',
-      angleHint: 'Pick a point, the vertex, and another point.'
+      angleHint: 'Pick a point, the vertex, and another point.',
+      coordinateLabel: 'Coordinates',
+      coordinateHint: 'Pick a point (a vertex, an edge or a surface) to see its X, Y and Z.',
+      chainLabel: 'Edge line',
+      chainHint: 'Click an edge: it is followed from one end to the other, through adjoining elements of the same type too.'
     },
     detailDistance: 'ΔX {dx} · ΔY {dy} · ΔZ {dz} · horizontal {horizontal}',
     detailHeight: 'horizontal {horizontal} · direct {length}',
     detailArea: 'perimeter {perimeter}',
     detailAngle: 'supplementary {supplementary}°',
     squareMetresValue: '{value} m²',
-    degreesValue: '{value}°'
+    degreesValue: '{value}°',
+    coordinateValue: 'X {x} · Y {y} · Z {z}',
+    snapKinds: {
+      vertex: 'vertex',
+      edge: 'edge',
+      surface: 'surface',
+      chain: 'edge line'
+    },
+    chainValue: '{length} · {count} points',
+    chainDetail: 'from {from} to {to}',
+    chainClosed: 'closed',
+    chainTruncated: 'cut short: too many points',
+    tracing: 'Following the edge…',
+    coordCsvLabel: 'Points',
+    coordCsvTitle: 'Export the marked coordinates and edge lines to CSV',
+    coordCsv: {
+      colMeasurement: 'Measurement',
+      colKind: 'Kind',
+      colPoint: 'Point',
+      colSnap: 'Snap',
+      colModel: 'Model',
+      colClass: 'IFC class',
+      colName: 'Name'
+    }
   },
   colorBy: {
     regionAriaLabel: 'Color by property and legend',

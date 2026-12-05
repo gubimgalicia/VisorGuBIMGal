@@ -55,6 +55,7 @@ export interface BottomDockProps {
   // MeasureBar
   measure: MeasureController;
   onExportCsv: (options: CsvExportOptions) => void;
+  onExportCoordinates: () => void;
   isExportingCsv: boolean;
   csvLabelProperties: readonly string[];
 
@@ -154,6 +155,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
               <MeasureBar
                 controller={props.measure}
                 onExportCsv={props.onExportCsv}
+                onExportCoordinates={props.onExportCoordinates}
                 isExportingCsv={props.isExportingCsv}
                 availableProperties={props.csvLabelProperties}
               />

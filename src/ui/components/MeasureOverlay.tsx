@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
 import type { RendererPort } from '../../domain/kernel/RendererPort';
 import type { Vec3 } from '../../domain/measure/geometry';
-import { measurementText, type Measurement } from '../viewer/measure';
+import { coordinateText, measurementText, type Measurement } from '../viewer/measure';
+import { t } from '../i18n';
 import type { MeasureController, MeasureState } from '../viewer/MeasureController';
 
 interface MeasureOverlayProps {
@@ -33,6 +34,13 @@ function figure(
     }
     case 'angle':
       return { segments: pairs(p), anchor: p.length === 3 ? p[1] : null, dashed: [] };
+    case 'coordinate':
+      return { segments: [], anchor: p[0] ?? null, dashed: [] };
+    case 'chain': {
+      const segments = pairs(p);
+      if (measurement.closed && p.length > 2) segments.push([p[p.length - 1], p[0]]);
+      return { segments, anchor: p.length >= 2 ? p[Math.floor(p.length / 2)] : null, dashed: [] };
+    }
     default: {
       const anchor: Vec3 | null =
         p.length === 2 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2, (p[0][2] + p[1][2]) / 2] : null;
@@ -56,13 +64,24 @@ interface OverlayFill {
 interface OverlayDot {
   x: number;
   y: number;
+  r: number;
 }
 
 interface OverlayLabel {
+  /** 0 for the live readout under the pointer. */
   id: number;
+  kind: string;
   x: number;
   y: number;
   value: string;
+  /** Shown one under another instead of `value`: a point's X, Y and Z. */
+  lines?: string[];
+}
+
+/** A point's X, Y and Z as three label lines. */
+function coordinateLines(point: Vec3): string[] {
+  const { x, y, z } = coordinateText(point);
+  return [`X ${x}`, `Y ${y}`, `Z ${z}`];
 }
 
 export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
@@ -87,7 +106,7 @@ export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
 
   const scene = createMemo(() => {
     frameTick(); // track camera movement frames
-    const { draft, measurements, hover } = state();
+    const { draft, measurements, hover, hoverEdge, kind } = state();
     const project = (point: Vec3): Screen => props.renderer.project(point);
 
     const fills: OverlayFill[] = [];
@@ -100,9 +119,9 @@ export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
       const pb = project(b);
       if (pa && pb) lines.push({ className, x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y });
     };
-    const pushDot = (point: Vec3) => {
+    const pushDot = (point: Vec3, r = 3) => {
       const at = project(point);
-      if (at) dots.push(at);
+      if (at) dots.push({ ...at, r });
     };
 
     for (const measurement of measurements) {
@@ -115,10 +134,18 @@ export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
       }
       for (const [a, b] of segments) pushLine(a, b, 'measure-line');
       for (const [a, b] of dashed) pushLine(a, b, 'measure-line measure-dashed');
-      for (const point of measurement.points) pushDot(point);
+      const dotRadius = measurement.kind === 'chain' ? 2 : 3;
+      for (const point of measurement.points) pushDot(point, dotRadius);
       const at = anchor && project(anchor);
       if (at) {
-        labels.push({ id: measurement.id, x: at.x, y: at.y, value: measurementText(measurement).value });
+        labels.push({
+          id: measurement.id,
+          kind: measurement.kind,
+          x: at.x,
+          y: at.y,
+          value: measurementText(measurement).value,
+          lines: measurement.kind === 'coordinate' ? coordinateLines(measurement.points[0]) : undefined
+        });
       }
     }
 
@@ -135,7 +162,21 @@ export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
       }
     }
 
+    // The chain tool shows the edge a click would follow.
+    if (hoverEdge) pushLine(hoverEdge[0], hoverEdge[1], 'measure-line measure-hover-edge');
+
     const marker = hover ? project(hover.point) : null;
+    // The coordinate tool reads out the point under the pointer before the click.
+    if (kind === 'coordinate' && hover && marker) {
+      labels.push({
+        id: 0,
+        kind: 'hover',
+        x: marker.x,
+        y: marker.y,
+        value: '',
+        lines: [...coordinateLines(hover.point), t(`measure.snapKinds.${hover.kind}`)]
+      });
+    }
     return { fills, lines, dots, labels, hover, marker };
   });
 
@@ -150,7 +191,7 @@ export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
             {(ln) => <line class={ln.className} x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} />}
           </For>
           <For each={scene().dots}>
-            {(pt) => <circle class="measure-point" cx={pt.x} cy={pt.y} r={3} />}
+            {(pt) => <circle class="measure-point" cx={pt.x} cy={pt.y} r={pt.r} />}
           </For>
           <Show when={scene().marker && scene().hover}>
             <g
@@ -174,10 +215,14 @@ export const MeasureOverlay: Component<MeasureOverlayProps> = (props) => {
           {(lbl) => (
             <div
               class="measure-label tabular-nums"
+              classList={{ 'measure-label-lines': Boolean(lbl.lines), 'measure-hover-label': lbl.id === 0 }}
               data-id={lbl.id}
+              data-kind={lbl.kind}
               style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
             >
-              {lbl.value}
+              <Show when={lbl.lines} fallback={lbl.value}>
+                <For each={lbl.lines}>{(text) => <div>{text}</div>}</For>
+              </Show>
             </div>
           )}
         </For>

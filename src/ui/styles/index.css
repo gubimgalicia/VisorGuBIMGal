@@ -953,6 +953,23 @@ canvas.bim-viewport:focus-visible {
   stroke-width: 2;
 }
 
+.measure-hover-edge {
+  stroke: #22d3ee;
+  stroke-width: 4;
+}
+
+.measure-label.measure-label-lines {
+  transform: translate(10px, -110%);
+  padding: 2px 6px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.measure-label.measure-hover-label {
+  border-color: rgba(34, 211, 238, 0.7);
+  pointer-events: none;
+}
+
 .measure-label {
   position: absolute;
   transform: translate(-50%, -130%);

@@ -66,3 +66,7 @@ public/plugins/
 *[Ss][Dd][Oo]*
 ![Pp][Ss][Ee][Uu][Dd][Oo]*
 *.gubim-link.json
+
+# Private Allplan bridge models (box girder, precast girders) for local tests: never committed.
+# t184 and the e2e suite "bridges" use them; GUBIM_REQUIRE_MODELS=1 fails when they are missing.
+test/models/bridges/

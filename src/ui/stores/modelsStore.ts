@@ -1,6 +1,7 @@
 import { createStore } from './createStore';
 import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import type { SpatialTree } from '../../domain/kernel/KernelPort';
+import type { ElementBoxes } from '../../domain/kernel/elementBoxes';
 import type { ElementBatchMeta } from '../../infrastructure/export/gltfExport';
 import {
   createFailedModelRecord,
@@ -30,6 +31,7 @@ export function createModelsStore() {
   const store = createStore<ModelsState>(initialModelsState);
   const sources = new Map<ModelId, ModelFileSource>();
   const batchMetaByModel = new Map<ModelId, Map<number, ElementBatchMeta>>();
+  const boxesByModel = new Map<ModelId, ElementBoxes>();
 
   return {
     ...store,
@@ -48,6 +50,15 @@ export function createModelsStore() {
 
     getBatchMeta(modelId: ModelId): Map<number, ElementBatchMeta> | undefined {
       return batchMetaByModel.get(modelId);
+    },
+
+    /** Each element's box, gathered while the model streamed in (`accumulateElementBoxes`). */
+    setElementBoxes(modelId: ModelId, boxes: ElementBoxes): void {
+      boxesByModel.set(modelId, boxes);
+    },
+
+    getElementBoxes(modelId: ModelId): ElementBoxes | undefined {
+      return boxesByModel.get(modelId);
     },
 
     upsertModel(record: ModelRecord): void {
@@ -113,6 +124,7 @@ export function createModelsStore() {
     removeModel(modelId: ModelId): void {
       sources.delete(modelId);
       batchMetaByModel.delete(modelId);
+      boxesByModel.delete(modelId);
       store.setState((prev) => {
         const nextTrees = { ...prev.spatialTrees };
         delete nextTrees[modelId];
@@ -126,6 +138,7 @@ export function createModelsStore() {
     clearAll(): void {
       sources.clear();
       batchMetaByModel.clear();
+      boxesByModel.clear();
       store.reset();
     }
   };

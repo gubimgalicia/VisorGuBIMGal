@@ -287,3 +287,24 @@ Gemini auditó `db5a444..37d3f93` y encontró tres fallos que bloqueaban la PR, 
 | `registerIfcPath` | La página solo puede volver a pedir por ruta un archivo que el usuario ya dio al anfitrión; cualquier otra ruta devuelve `null`. En el anfitrión de depuración, `GUBIM_DESKTOP_TEST_REGISTER_ANY` lo permite para la lectura de 300 MB de D3. | Prueba `only_a_file_the_user_gave_counts_as_granted`; `desktop-check` D3 (anfitrión de publicación: ruta dada aceptada, ruta ajena rechazada). |
 
 **Sigue sin hacer:** el intercambio con MS Project no se ha abierto en MS Project ni en ProjectLibre (ninguno está instalado en este equipo). El color del paso sigue siendo solo del Gantt, a propósito (M-04). D3 mide ahora la memoria con el anfitrión de depuración, no con el de publicación: la lectura por rangos es el mismo código, pero sin optimizar.
+
+## 7. Coordenadas, CSV de puntos y líneas de arista (2026-12-05, a petición de Nick)
+
+Tres herramientas nuevas en la barra de medición, pensadas sobre todo para puentes. No cambian `KernelPort`, `RendererPort` ni `GeometryBatch` (R4).
+
+| Herramienta | Qué hace | Dónde |
+|---|---|---|
+| **Coordenadas** | Antes del clic, una etiqueta junto al cursor da X, Y y Z del punto ajustado (vértice, arista o superficie), al milímetro; el clic lo guarda en pantalla y en la lista. Son las coordenadas del IFC: en el puente de viga cajón ya son de proyecto (X ≈ 263 830, Y ≈ 4 751 900). | `measure.ts` (`coordinate`), `MeasureOverlay.tsx` |
+| **CSV de puntos** | Botón «CSV» en la fila «Puntos»: una fila por punto de cada medición de coordenadas y de cada línea de arista, con modelo, clase IFC, nombre y `GlobalId` del elemento de cada punto. UTF-8 con BOM, CRLF, separador coma. | `coordinatesCsv.ts`, `App.tsx` (`handleExportCoordinates`) |
+| **Línea de arista** | Al pasar por encima se resalta la arista bajo el cursor; el clic sigue esa arista por las esquinas mientras gire menos de 30° hacia el tramo más recto, en ambos sentidos, y continúa por los elementos vecinos de la misma clase IFC (soldadura a 1 mm). Da longitud, número de puntos y todos los puntos en orden. En el puente de viga cajón, un clic en el primer vano recorre los 7 `IfcBeam` de la viga (p. ej. 142,842 m y 131 puntos por el borde superior); la clase deja fuera las 5 627 barras de armado que hay dentro. | `edgeChain.ts`, `snap.ts` (`snapEdge`), `MeasureController.ts`, `elementIndex.ts` |
+
+Los vecinos se buscan por cajas de elemento que el hilo principal reúne del propio flujo de geometría (`elementBoxes.ts`, unos 170 ms para los 14 M de vértices del puente de 119 MB), sin preguntar al núcleo. Donde una malla tiene una unión en T (una arista larga sobre dos cortas), el recorrido toma el paso más corto entre los igual de rectos (0,5°), así que la línea es la misma desde cualquier arista suya.
+
+**Modelos de prueba:** los dos IFC de Allplan (`Puente_Viga_Cajon_ALLPLAN.ifc`, `Puente_Vigas_Prefabricadas_ALLPLAN.ifc`) están en `test/models/bridges/`, fuera de git. `t184` y la batería E2E `bridges` los usan; sin ellos se saltan, salvo con `GUBIM_REQUIRE_MODELS=1`, que los exige.
+
+| Prueba | Comprueba |
+|---|---|
+| `t184` (19) | Cajas `f32`, `q16` e instancias; cadenas: curva, esquina de 90°, vecino cargado al llegar, bucle cerrado, bifurcación, unión en T, tope de puntos; `snapEdge`; textos y CSV. Con los modelos: cajas frente a mallas (2 mm), viga prefabricada de 43,339 m que no pasa al vano siguiente, borde curvo del tablero (177,655 m, 71 puntos), las seis líneas que cruzan los 7 tramos de la viga cajón y que cada una de las más de 200 aristas sobre ellas da la misma línea. |
+| `bridges` (E2E, `gpu`/`gl2`/`none`, 8) | Con el ratón: resalte de la arista apuntada, línea completa igual a la del núcleo en Node, lectura X/Y/Z de una esquina antes y después del clic, CSV (filas, orden, `GlobalId` de los 7 tramos) igual al archivo descargado, apertura del puente prefabricado, sin errores de consola. |
+
+El borde superior de la viga cajón queda dentro de la losa de acera (`Acera izquierda`, z 1119,60–1121,56), así que no se ve desde ningún lado: para seguirlo hay que ocultar la acera. La E2E apunta a la primera de las seis líneas que se ve (la de 138,879 m bajo el voladizo).
