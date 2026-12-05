@@ -154,17 +154,21 @@ fn assert_same_stream(par: &StreamOutput, seq: &StreamOutput, what: &str) {
 /// parallel output must stay byte-identical to sequential.
 #[test]
 fn parallel_stream_matches_sequential_when_the_instance_budget_runs_out() {
-    let bytes = repeated_blocks_model(400, 40);
-    let unlimited = stream_with_budget(&bytes, false, None);
-    let mut budget_bit = false;
-    // A block is 12 triangles: these budgets keep 0, 1, 5 and 20 of the 40 shapes.
-    for budget in [0usize, 12, 60, 240] {
-        let seq = stream_with_budget(&bytes, false, Some(budget));
-        let par = stream_with_budget(&bytes, true, Some(budget));
-        budget_bit |= seq.batches != unlimited.batches;
-        assert_same_stream(&par, &seq, &format!("400 repeated blocks, budget {budget}"));
+    // 400 fits inside PARALLEL_FIRST_WAVE (512); 520 spills an 8-element tail (< PARALLEL_MIN_ELEMENTS = 64)
+    // into a second wave so tail elements must still honour the shared instance_budget.
+    for count in [400usize, 520] {
+        let bytes = repeated_blocks_model(count, 40);
+        let unlimited = stream_with_budget(&bytes, false, None);
+        let mut budget_bit = false;
+        // A block is 12 triangles: these budgets keep 0, 1, 5 and 20 of the 40 shapes.
+        for budget in [0usize, 12, 60, 240] {
+            let seq = stream_with_budget(&bytes, false, Some(budget));
+            let par = stream_with_budget(&bytes, true, Some(budget));
+            budget_bit |= seq.batches != unlimited.batches;
+            assert_same_stream(&par, &seq, &format!("{count} repeated blocks, budget {budget}"));
+        }
+        assert!(budget_bit, "the budget never ran out on {count} blocks: the test would prove nothing");
     }
-    assert!(budget_bit, "the budget never ran out: the test would prove nothing");
     for path in fixture_paths() {
         let bytes = std::fs::read(&path).expect("read fixture");
         for budget in [0usize, 12, 1_000] {

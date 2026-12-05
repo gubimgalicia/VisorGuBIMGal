@@ -816,7 +816,7 @@ impl GeometryStream {
         use rayon::prelude::*;
 
         let remaining = self.ids.len().saturating_sub(self.prefetch_cursor);
-        if remaining < PARALLEL_MIN_ELEMENTS {
+        if remaining == 0 || (self.prefetch_cursor == 0 && remaining < PARALLEL_MIN_ELEMENTS) {
             return;
         }
         let wave_cap = if self.prefetch_cursor == 0 {
