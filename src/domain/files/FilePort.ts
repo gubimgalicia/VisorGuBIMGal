@@ -51,7 +51,10 @@ export interface FilePort {
   pickIfcFiles(): Promise<OpenedFileSource[]>;
   /** Saves text or binary output via browser download or native save dialog. Returns true if saved. */
   saveFile(options: SaveFileOptions): Promise<boolean>;
-  /** Opens an IFC directly from a local file path (desktop only; returns null on web). */
+  /**
+   * Opens again, by path, an IFC the user already gave the desktop shell (picked, double-clicked or
+   * passed on the command line). Any other path gives null, as does the web.
+   */
   openPath(filePath: string): Promise<OpenedFileSource | null>;
   /** Subscribes to OS file-open requests (double-click `.ifc`, second instance). Returns unsubscribe fn. */
   onExternalOpen(listener: (source: OpenedFileSource) => void): () => void;

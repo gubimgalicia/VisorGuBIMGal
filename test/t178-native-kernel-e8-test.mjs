@@ -369,4 +369,33 @@ function buildElementShapeBuffer() {
   assert.equal(await adapter.getSpatialTree('m-race'), null);
 }
 
+// C18: the desktop shell is told the page's language now and on every switch, once per change.
+{
+  const { syncHostLocale } = await import('../src/infrastructure/desktop/hostLocale.ts');
+  const posted = [];
+  let current = 'es';
+  let listener = null;
+  const stop = syncHostLocale(
+    { postMessage: (m) => posted.push(m) },
+    () => current,
+    (fn) => {
+      listener = fn;
+      return () => {
+        listener = null;
+      };
+    }
+  );
+  current = 'en';
+  listener();
+  listener(); // same language again: nothing sent
+  current = 'gl';
+  listener();
+  assert.deepEqual(
+    posted.map((m) => [m.cmd, m.args.locale]),
+    [['setLocale', 'es'], ['setLocale', 'en'], ['setLocale', 'gl']]
+  );
+  stop();
+  assert.equal(listener, null);
+}
+
 console.log('t178-native-kernel-e8: all checks passed');

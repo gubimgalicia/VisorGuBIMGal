@@ -7,9 +7,11 @@
 //      and zero bytes copied over https://gubim-file.localhost.
 //   D2 a second launch with another .ifc exits at once and the first window opens it: two models,
 //      one VisorGuBIMGal process.
-//   D3 a 300 MB file read through gubim-file.localhost in 16 MiB ranges, as the app reads it,
-//      arrives intact (size and per-MB markers) while the shell's peak working set grows by less
-//      than 256 MB (E4). One whole-file response peaked at 2.4 GB: WebView2 copies responses.
+//   D3 registerIfcPath gives a token again for a file the user gave the shell and refuses any other
+//      path (release). Then (debug shell, which may register any path for this) a 300 MB file read
+//      through gubim-file.localhost in 16 MiB ranges, as the app reads it, arrives intact (size and
+//      per-MB markers) while the shell's peak working set grows by less than 256 MB (E4). One
+//      whole-file response peaked at 2.4 GB: WebView2 copies responses.
 //   D4 (debug shell) the page cannot leave the app: a link to another site, followed in place or
 //      in a new window, is handed to the user's browser (here a log, GUBIM_DESKTOP_TEST_EXTERNAL_LOG)
 //      and never requested by the WebView; the page and its model stay.
@@ -17,6 +19,7 @@
 //   D6 saving (debug shell, dialog replaced by GUBIM_DESKTOP_TEST_SAVE_DIR): the CSV and GLB
 //      exports land on disk with their real content.
 //   D7 no console errors, exceptions or CSP violations.
+//   D8 the shell's own messages (errors, phases, dialogs) follow the page's language.
 // Usage: node test/e2e/desktop-check.mjs [outDir]   (outDir outside the repo; default <tmp>/gubim-desktop)
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -174,8 +177,67 @@ try {
   );
   await shot(cdp, 'D2-second-instance');
 
-  // D3
+  // D3 (release): the page may ask again by path only for a file the user gave the shell; any
+  // other path is refused, so a page cannot read files the user never chose.
   const MB = 1 << 20;
+  const stranger = path.join(OUT, 'ajeno.ifc');
+  writeFileSync(stranger, 'ISO-10303-21;');
+  const regGiven = await bridgeCall(cdp, 'registerIfcPath', { path: fileA });
+  const regStranger = await bridgeCall(cdp, 'registerIfcPath', { path: stranger });
+  check(
+    'D3 registerIfcPath: a file the user gave is accepted again, any other path is refused',
+    regGiven.ok === true && typeof regGiven.result?.token === 'string' && regStranger.ok === true && regStranger.result === null,
+    { given: regGiven.result, stranger: regStranger.result }
+  );
+
+  // D5
+  const d5 = await bridgeCall(cdp, 'deleteEverything', {});
+  check('D5 unknown bridge command is refused', d5.ok === false && /desconocida/.test(d5.error), d5);
+
+  // D8: the shell's own messages follow the page's language (C18, desktop/src/i18n.rs). The
+  // language the page had is put back, since the shell's profile keeps it.
+  const localeSel = `document.querySelector('[data-testid="locale-select"]')`;
+  const prevLocale = await cdp.evaluate(`${localeSel}?.value ?? 'es'`);
+  const setLang = (v) =>
+    cdp.evaluate(`(() => { const s = ${localeSel}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(v)}); s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
+  await setLang('en');
+  const d8en = await bridgeCall(cdp, 'deleteEverything', {});
+  await setLang('gl');
+  const d8gl = await bridgeCall(cdp, 'deleteEverything', {});
+  await setLang(prevLocale);
+  const d8back = await bridgeCall(cdp, 'deleteEverything', {});
+  check(
+    'D8 shell messages follow the page language (en, gl, then back)',
+    /^Unknown command: /.test(d8en.error) && /^Orde descoñecida: /.test(d8gl.error) && d8back.error === d5.error,
+    { en: d8en.error, gl: d8gl.error, back: d8back.error, prevLocale }
+  );
+
+  const csp = await cdp.evaluate('window.__csp');
+  check('D7 release shell: no console errors, exceptions or CSP violations', errors.length === 0 && csp.length === 0, { errors: errors.slice(0, 5), csp });
+
+  cdp.close();
+  killShells();
+  await sleep(800);
+
+  // D6
+  const build = spawnSync('cargo', ['build'], { cwd: path.join(REPO, 'desktop'), stdio: 'inherit', shell: true });
+  if (build.status !== 0) throw new Error('cargo build (debug) failed');
+  const saves = path.join(OUT, 'saves');
+  const externalLog = path.join(OUT, 'external.log');
+  mkdirSync(saves, { recursive: true });
+  const dbgShell = spawn(DEBUG_EXE, ['--app-dir', path.join(STAGE, 'app'), fileA], {
+    env: envFor('profile-debug', {
+      GUBIM_DESKTOP_TEST_SAVE_DIR: saves,
+      GUBIM_DESKTOP_TEST_EXTERNAL_LOG: externalLog,
+      GUBIM_DESKTOP_TEST_REGISTER_ANY: '1'
+    }),
+    stdio: 'ignore'
+  });
+  session = await attach();
+  const dbg = session;
+  await dbg.waitFor(`document.querySelectorAll('.model-card[data-status="ready"]').length === 1`, 90000);
+
+  // D3 (debug shell, GUBIM_DESKTOP_TEST_REGISTER_ANY lets it register a file no one picked)
   const big = path.join(OUT, 'grande.ifc');
   const fd = openSync(big, 'w');
   const chunk = Buffer.alloc(MB, 0x20);
@@ -184,9 +246,9 @@ try {
     writeSync(fd, chunk);
   }
   closeSync(fd);
-  const peak0 = peakWorkingSet(first.pid);
-  const reg = await bridgeCall(cdp, 'registerIfcPath', { path: big });
-  const read = await cdp.evaluate(`(async () => {
+  const peak0 = peakWorkingSet(dbgShell.pid);
+  const reg = await bridgeCall(dbg.cdp, 'registerIfcPath', { path: big });
+  const read = await dbg.cdp.evaluate(`(async () => {
     const t = performance.now();
     const token = ${JSON.stringify(reg.result?.token ?? '')}, size = ${JSON.stringify(reg.result?.size ?? 0)}, CHUNK = 16 * ${MB};
     const u8 = new Uint8Array(size);
@@ -203,7 +265,7 @@ try {
     }
     return { bytes: u8.length, markers, ms: Math.round(ms) };
   })()`);
-  const peak1 = peakWorkingSet(first.pid);
+  const peak1 = peakWorkingSet(dbgShell.pid);
   const growthMb = (peak1 - peak0) / MB;
   check(
     'D3 300 MB file read in ranges arrives intact; shell peak working set grows < 256 MB',
@@ -211,30 +273,6 @@ try {
     { token: reg.result?.token, ...read, peakBeforeMb: +(peak0 / MB).toFixed(1), peakAfterMb: +(peak1 / MB).toFixed(1), growthMb: +growthMb.toFixed(1) }
   );
 
-  // D5
-  const d5 = await bridgeCall(cdp, 'deleteEverything', {});
-  check('D5 unknown bridge command is refused', d5.ok === false && /desconocida/.test(d5.error), d5);
-
-  const csp = await cdp.evaluate('window.__csp');
-  check('D7 release shell: no console errors, exceptions or CSP violations', errors.length === 0 && csp.length === 0, { errors: errors.slice(0, 5), csp });
-
-  cdp.close();
-  killShells();
-  await sleep(800);
-
-  // D6
-  const build = spawnSync('cargo', ['build'], { cwd: path.join(REPO, 'desktop'), stdio: 'inherit', shell: true });
-  if (build.status !== 0) throw new Error('cargo build (debug) failed');
-  const saves = path.join(OUT, 'saves');
-  const externalLog = path.join(OUT, 'external.log');
-  mkdirSync(saves, { recursive: true });
-  spawn(DEBUG_EXE, ['--app-dir', path.join(STAGE, 'app'), fileA], {
-    env: envFor('profile-debug', { GUBIM_DESKTOP_TEST_SAVE_DIR: saves, GUBIM_DESKTOP_TEST_EXTERNAL_LOG: externalLog }),
-    stdio: 'ignore'
-  });
-  session = await attach();
-  const dbg = session;
-  await dbg.waitFor(`document.querySelectorAll('.model-card[data-status="ready"]').length === 1`, 90000);
   await dbg.cdp.evaluate(`if (![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'CSV')) document.querySelector('[data-testid="dock-measure"]')?.click(), true`);
   await dbg.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'CSV')`, 5000);
   await dbg.cdp.evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'CSV').click(), true`);

@@ -5,6 +5,7 @@
 //! local HTTP file-copy overhead. Multi-model drawings, clash detection, and clash alignment DXF
 //! slicing execute directly in Rust memory without per-chunk IPC round trips through JavaScript.
 
+use crate::i18n::{tr, trf, Msg};
 use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -49,7 +50,7 @@ impl KernelErr {
     }
 
     pub fn model_not_open(model_id: &str) -> Self {
-        Self::new("model-not-open", format!("El modelo {model_id} no está abierto."), None)
+        Self::new("model-not-open", trf(Msg::ModelNotOpen, &[&model_id]), None)
     }
 
     pub fn internal(message: impl Into<String>) -> Self {
@@ -216,7 +217,7 @@ impl ModelThreadState {
 
         let bytes = match source {
             ModelSource::Path(ref p) => std::fs::read(p)
-                .map_err(|e| KernelErr::internal(format!("No se pudo leer {}: {e}", p.display())))?,
+                .map_err(|e| KernelErr::internal(trf(Msg::ReadFailed, &[&p.display(), &e])))?,
             ModelSource::Bytes(b) => b,
         };
         let qk = quick_key.unwrap_or_else(|| bytes_quick_key(&bytes));
@@ -244,10 +245,10 @@ impl ModelThreadState {
             let src = self
                 .source
                 .take()
-                .ok_or_else(|| KernelErr::internal("Fuente del modelo no disponible."))?;
+                .ok_or_else(|| KernelErr::internal(tr(Msg::SourceUnavailable)))?;
             let bytes = match src {
                 ModelSource::Path(p) => std::fs::read(&p).map_err(|e| {
-                    KernelErr::internal(format!("No se pudo leer {}: {e}", p.display()))
+                    KernelErr::internal(trf(Msg::ReadFailed, &[&p.display(), &e]))
                 })?,
                 ModelSource::Bytes(b) => b,
             };
@@ -297,7 +298,7 @@ impl ModelThreadState {
                             reader.purge();
                             // Corrupt cache during replay: surface error after purging so retry reopens cleanly.
                             let _ = reply.send(Err(KernelErr::internal(
-                                "La caché local de geometría estaba dañada; vuelve a abrir el modelo.",
+                                tr(Msg::CacheCorrupt),
                             )));
                             return;
                         }
@@ -517,16 +518,16 @@ impl ModelHandle {
                     }
                     Err(_) => {
                         let _ = init_tx.send(Err(KernelErr::internal(
-                            "El hilo nativo del modelo sufrió un fallo interno al abrir.",
+                            tr(Msg::ThreadPanicOnOpen),
                         )));
                     }
                 }
             })
-            .map_err(|e| KernelErr::internal(format!("No se pudo iniciar hilo del modelo: {e}")))?;
+            .map_err(|e| KernelErr::internal(trf(Msg::ThreadSpawnFailed, &[&e])))?;
 
         let summary = init_rx
             .recv()
-            .map_err(|_| KernelErr::internal("El hilo del modelo se cerró inesperadamente."))??;
+            .map_err(|_| KernelErr::internal(tr(Msg::ThreadClosedUnexpectedly)))??;
         Ok((Self { tx: cmd_tx, closed }, summary))
     }
 
@@ -536,11 +537,11 @@ impl ModelHandle {
 
     fn disconnected_err(&self) -> KernelErr {
         if self.closed.load(Ordering::Acquire) {
-            KernelErr::new("model-not-open", "El modelo se ha cerrado.", None)
+            KernelErr::new("model-not-open", tr(Msg::ModelClosed), None)
         } else {
             KernelErr {
                 fatal: true,
-                ..KernelErr::internal("El hilo nativo del modelo se detuvo inesperadamente.")
+                ..KernelErr::internal(tr(Msg::ThreadDied))
             }
         }
     }
@@ -692,7 +693,7 @@ impl KernelRuntime {
             let guard = self.models.lock().unwrap();
             let mut opening = self.opening.lock().unwrap();
             if guard.contains_key(model_id) || opening.contains_key(model_id) {
-                return Err(KernelErr::internal(format!("El modelo {model_id} ya está abierto.")));
+                return Err(KernelErr::internal(trf(Msg::ModelAlreadyOpen, &[&model_id])));
             }
             let gen_id = self.next_open_gen.fetch_add(1, Ordering::Relaxed);
             opening.insert(model_id.to_string(), gen_id);
@@ -874,7 +875,7 @@ impl KernelRuntime {
         let total = models.len().max(1);
 
         for (done, item) in models.into_iter().enumerate() {
-            on_progress("Cortando modelos", ((done * 90) / total) as u32);
+            on_progress(tr(Msg::PhaseCutting), ((done * 90) / total) as u32);
             let Some(req) = DrawingRequest::decode(&item.request) else {
                 lost.push(item.model_id);
                 continue;
@@ -930,14 +931,14 @@ impl KernelRuntime {
         if still_kept.is_empty() {
             return Err(KernelErr::new(
                 "model-not-open",
-                "Ningún modelo disponible para el plano.",
+                tr(Msg::NoModelForDrawing),
                 None,
             ));
         }
 
-        on_progress("Generando plano", 95);
+        on_progress(tr(Msg::PhaseDrawing), 95);
         let sheet_diagnostics_json = sheet.generate();
-        on_progress("Generando plano", 100);
+        on_progress(tr(Msg::PhaseDrawing), 100);
 
         let id = format!("native-drawing-{}", self.next_sheet.fetch_add(1, Ordering::Relaxed));
         self.sheets.lock().unwrap().insert(id.clone(), sheet);
@@ -962,10 +963,10 @@ impl KernelRuntime {
         let guard = self.sheets.lock().unwrap();
         let sheet = guard
             .get(drawing_id)
-            .ok_or_else(|| KernelErr::new("drawing-not-found", "El plano ya no existe.", None))?;
+            .ok_or_else(|| KernelErr::new("drawing-not-found", tr(Msg::DrawingGone), None))?;
         sheet
             .export(&ExportOptions { svg, scale, show_hidden, show_hatching, comment })
-            .ok_or_else(|| KernelErr::new("drawing-not-found", "El plano aún no está generado.", None))
+            .ok_or_else(|| KernelErr::new("drawing-not-found", tr(Msg::DrawingNotReady), None))
     }
 
     pub fn discard_drawing(&self, drawing_id: &str) {
@@ -993,17 +994,17 @@ impl KernelRuntime {
             let sheets = self.sheets.lock().unwrap();
             let sheet = sheets
                 .get(drawing_id)
-                .ok_or_else(|| KernelErr::new("drawing-not-found", "El plano ya no existe.", None))?;
+                .ok_or_else(|| KernelErr::new("drawing-not-found", tr(Msg::DrawingGone), None))?;
             sheet
                 .grid_cell()
-                .ok_or_else(|| KernelErr::new("drawing-not-found", "El plano aún no está generado.", None))?
+                .ok_or_else(|| KernelErr::new("drawing-not-found", tr(Msg::DrawingNotReady), None))?
         };
         let mut grids = self.grids.lock().unwrap();
         let grid = grids
             .get_mut(grid_id)
-            .ok_or_else(|| KernelErr::internal("El DXF combinado ya no existe."))?;
+            .ok_or_else(|| KernelErr::internal(tr(Msg::MasterDxfGone)))?;
         if !grid.add_cell(&cell, pk_m, pk_label, title) {
-            return Err(KernelErr::internal("El plano no se pudo añadir al DXF combinado."));
+            return Err(KernelErr::internal(tr(Msg::MasterDxfAddFailed)));
         }
         Ok(())
     }
@@ -1019,7 +1020,7 @@ impl KernelRuntime {
         let mut grids = self.grids.lock().unwrap();
         let grid = grids
             .get_mut(grid_id)
-            .ok_or_else(|| KernelErr::internal("El DXF combinado ya no existe."))?;
+            .ok_or_else(|| KernelErr::internal(tr(Msg::MasterDxfGone)))?;
         let cols = (columns > 0).then_some(columns as usize);
         grid.begin(cols, margin_m, include_hidden, include_hatch);
         Ok(())
@@ -1033,7 +1034,7 @@ impl KernelRuntime {
         let mut grids = self.grids.lock().unwrap();
         let grid = grids
             .get_mut(grid_id)
-            .ok_or_else(|| KernelErr::internal("El DXF combinado ya no existe."))?;
+            .ok_or_else(|| KernelErr::internal(tr(Msg::MasterDxfGone)))?;
         Ok(grid.next_chunk(target_bytes))
     }
 
@@ -1070,7 +1071,7 @@ impl KernelRuntime {
                     diagnostics.push(json!({
                         "severity": "warning",
                         "code": "clash-model-not-open",
-                        "message": "El modelo no está disponible y se omite del análisis de interferencias.",
+                        "message": tr(Msg::ClashModelSkipped),
                         "modelId": spec.model_id,
                     }));
                 }
@@ -1106,7 +1107,7 @@ impl KernelRuntime {
         }
 
         // Phase 1: compact f64 AABBs per open model.
-        on_progress("Calculando cajas envolventes", 5);
+        on_progress(tr(Msg::PhaseBoxes), 5);
         let mut bounds_by_model: HashMap<String, HashMap<u32, [f64; 6]>> = HashMap::new();
         let total_models = model_ids.len();
         for (idx, model_id) in model_ids.iter().enumerate() {
@@ -1187,7 +1188,7 @@ impl KernelRuntime {
             }));
         }
 
-        on_progress("Fase ancha (BVH)", 30);
+        on_progress(tr(Msg::PhaseBroad), 30);
         let raw_pairs = ClashSessionStore::broad_phase(&flat_a, &flat_b, clearance);
         let broad_phase_pairs = raw_pairs.len() / 2;
         if broad_phase_pairs == 0 {
@@ -1349,7 +1350,7 @@ impl KernelRuntime {
             let pct = 30 + ((done_pairs * 69) / broad_phase_pairs) as u32;
             if pct > last_pct {
                 last_pct = pct;
-                on_progress("Comprobando interferencias", pct);
+                on_progress(tr(Msg::PhaseClashes), pct);
             }
         }
 
@@ -1369,7 +1370,7 @@ impl KernelRuntime {
                 .then_with(|| x.b_id.cmp(&y.b_id))
         });
 
-        on_progress("Comprobando interferencias", 100);
+        on_progress(tr(Msg::PhaseClashes), 100);
         let clash_values: Vec<Value> = clashes
             .into_iter()
             .map(|c| {
@@ -1446,7 +1447,7 @@ impl KernelRuntime {
         let mut guard = self.clash_batches.lock().unwrap();
         let store = guard
             .get_mut(&args.batch_id)
-            .ok_or_else(|| KernelErr::internal("El generador de planos de choques no existe."))?;
+            .ok_or_else(|| KernelErr::internal(tr(Msg::ClashSheetGone)))?;
         store.clear_current_section();
         for (model_idx, chunk) in chunks {
             store.add_section_chunk(model_idx, &chunk);
@@ -1502,7 +1503,7 @@ impl KernelRuntime {
         let mut guard = self.clash_batches.lock().unwrap();
         let store = guard
             .get_mut(batch_id)
-            .ok_or_else(|| KernelErr::internal("El generador de planos de choques no existe."))?;
+            .ok_or_else(|| KernelErr::internal(tr(Msg::ClashSheetGone)))?;
         let cols = (columns > 0).then_some(columns as usize);
         store.begin_master_dxf(cols, margin_m);
         Ok(())
@@ -1516,7 +1517,7 @@ impl KernelRuntime {
         let mut guard = self.clash_batches.lock().unwrap();
         let store = guard
             .get_mut(batch_id)
-            .ok_or_else(|| KernelErr::internal("El generador de planos de choques no existe."))?;
+            .ok_or_else(|| KernelErr::internal(tr(Msg::ClashSheetGone)))?;
         Ok(store.next_master_dxf_chunk(target_bytes))
     }
 

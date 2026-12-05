@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::disk_cache::DiskCache;
 use crate::kernel_bridge::{self, BridgeHooks, UploadStore};
 use crate::kernel_runtime::KernelRuntime;
+use crate::i18n::{tr, trf, Msg};
 use crate::logic::{self, FileRegistry, FileToken, PendingFiles};
 
 const CLASS_NAME: PCWSTR = w!("VisorGuBIMGalWindow");
@@ -265,7 +266,7 @@ fn app_dir(args: &[String]) -> Result<PathBuf, String> {
         .map(|p| logic::without_verbatim_prefix(&p))
         .unwrap_or(dir);
     if !dir.join("index.html").is_file() {
-        return Err(format!("No se encuentra la aplicación en {}", dir.display()));
+        return Err(trf(Msg::AppNotFound, &[&dir.display()]));
     }
     Ok(dir)
 }
@@ -761,15 +762,31 @@ fn handle_request(req: logic::HostRequest) {
 
     let id = req.id;
     match req.cmd.as_str() {
+        // Fire and forget: the page tells the shell its language (C18); no reply.
+        "setLocale" => {
+            if let Some(tag) = req.args.get("locale").and_then(Value::as_str) {
+                crate::i18n::set_lang_tag(tag);
+            }
+        }
         "takePendingFiles" => {
             let files = with_shell(|s| s.pending.take_all()).unwrap_or_default();
             post_to_page(&logic::reply_ok(id, json!(files)));
         }
+        // A path the user already gave the shell (picked, double-clicked, on the command line).
+        // Any other path is refused, so a page cannot read files the user never chose.
         "registerIfcPath" => {
             let path = req.args.get("path").and_then(Value::as_str).map(PathBuf::from);
-            let tok = path
-                .filter(|p| logic::is_ifc_path(p))
-                .and_then(|p| with_shell(|s| s.registry.register(&p)).flatten());
+            let any_path = register_any_path_for_tests();
+            let tok = path.filter(|p| logic::is_ifc_path(p)).and_then(|p| {
+                with_shell(|s| {
+                    if any_path || s.registry.is_granted(&p) {
+                        s.registry.register(&p)
+                    } else {
+                        None
+                    }
+                })
+                .flatten()
+            });
             post_to_page(&logic::reply_ok(id, json!(tok)));
         }
         "pickIfcFiles" => post_job(move || {
@@ -842,7 +859,7 @@ fn handle_request(req: logic::HostRequest) {
                 .filter(|v: &Vec<String>| !v.is_empty())
                 .unwrap_or_else(|| vec!["xlsx".to_string()]);
             if source.is_empty() {
-                post_to_page(&logic::reply_err(id, "Indica un archivo elegido antes o la URL de un documento."));
+                post_to_page(&logic::reply_err(id, tr(Msg::NoSourceGiven)));
                 return;
             }
             if logic::looks_like_url(&source) {
@@ -851,7 +868,7 @@ fn handle_request(req: logic::HostRequest) {
                 open_granted_file(id, &source, &allowed_exts);
             }
         }
-        other => post_to_page(&logic::reply_err(id, &format!("Orden desconocida: {other}"))),
+        other => post_to_page(&logic::reply_err(id, &trf(Msg::UnknownCommand, &[&other]))),
     }
 }
 
@@ -1038,11 +1055,11 @@ fn pick_ifc_files(owner: HWND) -> Vec<PathBuf> {
         else {
             return Vec::new();
         };
-        let name = HSTRING::from("Modelos IFC (*.ifc)");
+        let name = HSTRING::from(tr(Msg::IfcFilterName));
         let spec = HSTRING::from("*.ifc");
         let filters = [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }];
         let _ = dialog.SetFileTypes(&filters);
-        let _ = dialog.SetTitle(&HSTRING::from("Abrir modelos IFC"));
+        let _ = dialog.SetTitle(&HSTRING::from(tr(Msg::OpenIfcTitle)));
         let opts = dialog.GetOptions().unwrap_or_default();
         let _ = dialog.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
         if dialog.Show(Some(owner)).is_err() {
@@ -1066,7 +1083,7 @@ fn pick_single_file(
     unsafe {
         let dialog = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         if !extensions.is_empty() {
-            let label = HSTRING::from(filter_name.unwrap_or("Archivos"));
+            let label = HSTRING::from(filter_name.unwrap_or(tr(Msg::AnyFilesFilterName)));
             let spec = HSTRING::from(
                 extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";"),
             );
@@ -1090,20 +1107,17 @@ fn open_granted_file(id: u64, source: &str, allowed_exts: &[String]) {
     let reply = with_shell(|s| {
         let Some((grant_id, path)) = s.grants.resolve(source) else {
             return Err(
-                "Archivo no autorizado: elígelo primero con el selector de archivos del complemento."
+                tr(Msg::FileNotGranted)
                     .to_string(),
             );
         };
         if !logic::has_allowed_extension(&path, allowed_exts) {
-            return Err(format!(
-                "Extensión de archivo no permitida (admitidas: {}).",
-                allowed_exts.join(", ")
-            ));
+            return Err(trf(Msg::ExtNotAllowed, &[&allowed_exts.join(", ")]));
         }
         let tok = s
             .registry
             .register(&path)
-            .ok_or_else(|| "El archivo elegido ya no existe.".to_string())?;
+            .ok_or_else(|| tr(Msg::ChosenFileGone).to_string())?;
         Ok(json!({
             "token": tok.token,
             "name": tok.name,
@@ -1112,7 +1126,7 @@ fn open_granted_file(id: u64, source: &str, allowed_exts: &[String]) {
             "grantId": grant_id,
         }))
     })
-    .unwrap_or_else(|| Err("Host no disponible.".to_string()));
+    .unwrap_or_else(|| Err(tr(Msg::HostUnavailable).to_string()));
     match reply {
         Ok(v) => post_to_page(&logic::reply_ok(id, v)),
         Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
@@ -1125,7 +1139,7 @@ fn fetch_cloud_document(id: u64, url: String, allowed_exts: Vec<String>) {
     if !logic::is_allowed_cloud_url(&url) {
         post_to_page(&logic::reply_err(
             id,
-            "Solo se admiten documentos https válidos de OneDrive o SharePoint (Microsoft 365).",
+            tr(Msg::CloudUrlOnly),
         ));
         return;
     }
@@ -1134,7 +1148,7 @@ fn fetch_cloud_document(id: u64, url: String, allowed_exts: Vec<String>) {
         let approved = with_shell(|s| s.approved_cloud_urls.contains(&url)).unwrap_or(false);
         if !approved {
             if !confirm_cloud_fetch(main_hwnd(), &url) {
-                post_to_page(&logic::reply_err(id, "Descarga cancelada por el usuario."));
+                post_to_page(&logic::reply_err(id, tr(Msg::DownloadCancelled)));
                 return;
             }
             with_shell(|s| s.approved_cloud_urls.insert(url.clone()));
@@ -1155,7 +1169,7 @@ fn fetch_cloud_document(id: u64, url: String, allowed_exts: Vec<String>) {
                         )),
                         None => post_to_page(&logic::reply_err(
                             id,
-                            "No se pudo registrar el archivo obtenido.",
+                            tr(Msg::RegisterFetchedFailed),
                         )),
                     }
                 }
@@ -1167,10 +1181,7 @@ fn fetch_cloud_document(id: u64, url: String, allowed_exts: Vec<String>) {
 
 /// Asks the user whether a plugin may open this Microsoft 365 document with their session.
 fn confirm_cloud_fetch(owner: HWND, url: &str) -> bool {
-    let text = format!(
-        "Un complemento quiere abrir este documento de Microsoft 365 con tu sesión de Excel \
-         (solo lectura, sin macros):\n\n{url}\n\n¿Permitirlo?"
-    );
+    let text = trf(Msg::ConfirmCloudFetch, &[&url]);
     let answer = unsafe {
         MessageBoxW(
             Some(owner),
@@ -1184,6 +1195,27 @@ fn confirm_cloud_fetch(owner: HWND, url: &str) -> bool {
 
 /// Maximum time allowed for PowerShell / Excel COM to materialize a cloud workbook snapshot.
 const CLOUD_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Debug shell only: `GUBIM_DESKTOP_TEST_REGISTER_ANY` lets `registerIfcPath` take any `.ifc`
+/// path, so `test/e2e/desktop-check.mjs` (D3) can read a large file without opening it as a model.
+/// A release shell never does.
+fn register_any_path_for_tests() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("GUBIM_DESKTOP_TEST_REGISTER_ANY").is_some()
+}
+
+/// Ends the hidden Excel a timed-out cloud fetch started. `taskkill` only acts if that process id
+/// is still an `EXCEL.EXE`, so a reused id never ends another program.
+fn kill_excel(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string(), "/FI", "IMAGENAME eq EXCEL.EXE"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+}
 
 /// Resolves an allowed Microsoft 365 URL to a local file: a synced OneDrive / SharePoint folder,
 /// else a read-only snapshot saved by Excel. The URL travels in an environment variable and the
@@ -1226,14 +1258,28 @@ fn run_cloud_fetch(
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| format!("No se pudo lanzar PowerShell para obtener el documento: {e}"))?;
+        .map_err(|e| trf(Msg::PowershellLaunchFailed, &[&e]))?;
 
-    let mut child_out = child.stdout.take();
+    let child_out = child.stdout.take();
     let mut child_err = child.stderr.take();
+    // The script prints Excel's process id as soon as it starts it (`EXCELPID|n`), so a timeout
+    // can end that Excel too: Excel is a COM server started by Windows, not a child of PowerShell,
+    // and would otherwise stay open, hidden, after PowerShell is killed.
+    let excel_pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let excel_pid_seen = Arc::clone(&excel_pid);
     let out_reader = std::thread::spawn(move || {
+        use std::io::BufRead as _;
         let mut buf = Vec::new();
-        if let Some(ref mut s) = child_out {
-            let _ = s.read_to_end(&mut buf);
+        if let Some(s) = child_out {
+            let mut reader = std::io::BufReader::new(s);
+            let mut line = Vec::new();
+            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                if let Some(pid) = logic::parse_excel_pid(&String::from_utf8_lossy(&line)) {
+                    excel_pid_seen.store(pid, std::sync::atomic::Ordering::Relaxed);
+                }
+                buf.extend_from_slice(&line);
+                line.clear();
+            }
         }
         buf
     });
@@ -1253,15 +1299,17 @@ fn run_cloud_fetch(
                 if started.elapsed() >= CLOUD_FETCH_TIMEOUT {
                     let _ = child.kill();
                     let _ = child.wait();
+                    kill_excel(excel_pid.load(std::sync::atomic::Ordering::Relaxed));
                     let _ = std::fs::remove_file(&dest_path);
-                    return Err("Tiempo de espera agotado al obtener el documento remoto.".into());
+                    return Err(tr(Msg::CloudTimeout).into());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             Err(e) => {
                 let _ = child.kill();
+                kill_excel(excel_pid.load(std::sync::atomic::Ordering::Relaxed));
                 let _ = std::fs::remove_file(&dest_path);
-                return Err(format!("Error esperando a PowerShell: {e}"));
+                return Err(trf(Msg::PowershellWaitFailed, &[&e]));
             }
         }
     };
@@ -1274,7 +1322,7 @@ fn run_cloud_fetch(
         let err = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
         let out = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
         let detail = if !err.is_empty() { err } else { out };
-        return Err(format!("No se pudo obtener el libro remoto: {detail}"));
+        return Err(trf(Msg::CloudFetchFailed, &[&detail]));
     }
 
     let stdout = String::from_utf8_lossy(&stdout_bytes);
@@ -1285,10 +1333,7 @@ fn run_cloud_fetch(
             let local = PathBuf::from(file_raw.trim());
             if logic::is_within_dir(&local, &mount) {
                 if !logic::has_allowed_extension(&local, allowed_exts) {
-                    return Err(format!(
-                        "Extensión de archivo no permitida (admitidas: {}).",
-                        allowed_exts.join(", ")
-                    ));
+                    return Err(trf(Msg::ExtNotAllowed, &[&allowed_exts.join(", ")]));
                 }
                 return Ok((local, "onedrive", url_name));
             }
@@ -1297,22 +1342,19 @@ fn run_cloud_fetch(
     if logic::is_within_dir(&dest_path, &cache_dir) {
         if !logic::has_allowed_extension(&dest_path, allowed_exts) {
             let _ = std::fs::remove_file(&dest_path);
-            return Err(format!(
-                "Extensión de archivo no permitida (admitidas: {}).",
-                allowed_exts.join(", ")
-            ));
+            return Err(trf(Msg::ExtNotAllowed, &[&allowed_exts.join(", ")]));
         }
         return Ok((dest_path, "cloud_office", url_name));
     }
     let _ = std::fs::remove_file(&dest_path);
-    Err("No se recibió ninguna instantánea del documento remoto.".into())
+    Err(tr(Msg::NoSnapshot).into())
 }
 
 /// Shows the save dialog and writes the file. `Ok(false)` when the user cancels.
 fn save_file(owner: HWND, req: &logic::SaveRequest, bytes: &[u8]) -> Result<bool, String> {
     let target = save_target(owner, req);
     let Some(target) = target else { return Ok(false) };
-    std::fs::write(&target, bytes).map_err(|e| format!("No se pudo escribir {}: {e}", target.display()))?;
+    std::fs::write(&target, bytes).map_err(|e| trf(Msg::WriteFailed, &[&target.display(), &e]))?;
     Ok(true)
 }
 

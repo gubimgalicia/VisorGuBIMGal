@@ -1,6 +1,7 @@
 //! Dispatches `kernel:*` WebView2 bridge commands to `KernelRuntime` on background threads
 //! and returns JSON or binary (`WebView2 SharedBuffer`) replies on the UI thread (E8).
 
+use crate::i18n::{tr, trf, Msg};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -39,27 +40,27 @@ fn req_str(args: &Value, key: &str) -> Result<String, KernelErr> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| KernelErr::internal(format!("Falta el parámetro `{key}`.")))
+        .ok_or_else(|| KernelErr::internal(trf(Msg::MissingParam, &[&key])))
 }
 
 fn req_u32(args: &Value, key: &str) -> Result<u32, KernelErr> {
     args.get(key)
         .and_then(Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
-        .ok_or_else(|| KernelErr::internal(format!("Falta el parámetro numérico `{key}`.")))
+        .ok_or_else(|| KernelErr::internal(trf(Msg::MissingNumParam, &[&key])))
 }
 
 fn req_f64(args: &Value, key: &str) -> Result<f64, KernelErr> {
     args.get(key)
         .and_then(Value::as_f64)
-        .ok_or_else(|| KernelErr::internal(format!("Falta el parámetro `{key}`.")))
+        .ok_or_else(|| KernelErr::internal(trf(Msg::MissingParam, &[&key])))
 }
 
 fn req_f64_vec(args: &Value, key: &str) -> Result<Vec<f64>, KernelErr> {
     let arr = args
         .get(key)
         .and_then(Value::as_array)
-        .ok_or_else(|| KernelErr::internal(format!("Falta la lista `{key}`.")))?;
+        .ok_or_else(|| KernelErr::internal(trf(Msg::MissingList, &[&key])))?;
     // JSON encodes NaN/Infinity as `null`, which DrawingRequest decodes as NaN (unlimited depth).
     Ok(arr
         .iter()
@@ -121,7 +122,7 @@ pub fn handle_kernel_command(
                 post_err(
                     &post_json,
                     id,
-                    &KernelErr::internal("El archivo local no está registrado o ya no existe."),
+                    &KernelErr::internal(tr(Msg::LocalFileNotRegistered)),
                 );
                 return true;
             };
@@ -152,7 +153,7 @@ pub fn handle_kernel_command(
                 post_err(
                     &post_json,
                     id,
-                    &KernelErr::internal("No se encontraron los bytes subidos del modelo."),
+                    &KernelErr::internal(tr(Msg::UploadMissing)),
                 );
                 return true;
             };
@@ -248,7 +249,7 @@ pub fn handle_kernel_command(
             let (Ok(model_id), Ok(express_id)) =
                 (req_str(&args, "modelId"), req_u32(&args, "expressId"))
             else {
-                post_err(&post_json, id, &KernelErr::internal("Parámetros inválidos en elementDetails."));
+                post_err(&post_json, id, &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"elementDetails"])));
                 return true;
             };
             std::thread::spawn(move || match rt.element_details(&model_id, express_id) {
@@ -276,7 +277,7 @@ pub fn handle_kernel_command(
                 req_str(&args, "field"),
                 req_str(&args, "text"),
             ) else {
-                post_err(&post_json, id, &KernelErr::internal("Parámetros inválidos en findElements."));
+                post_err(&post_json, id, &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"findElements"])));
                 return true;
             };
             let property_name = args
@@ -294,7 +295,7 @@ pub fn handle_kernel_command(
             let (Ok(model_id), Ok(express_id)) =
                 (req_str(&args, "modelId"), req_u32(&args, "expressId"))
             else {
-                post_err(&post_json, id, &KernelErr::internal("Parámetros inválidos en elementMesh."));
+                post_err(&post_json, id, &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"elementMesh"])));
                 return true;
             };
             std::thread::spawn(move || match rt.element_mesh(&model_id, express_id) {
@@ -331,7 +332,7 @@ pub fn handle_kernel_command(
                 post_err(
                     &post_json,
                     id,
-                    &KernelErr::internal("Parámetros inválidos en elementSlabSpan."),
+                    &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"elementSlabSpan"])),
                 );
                 return true;
             };
@@ -360,7 +361,7 @@ pub fn handle_kernel_command(
             {
                 Some(m) => m,
                 None => {
-                    post_err(&post_json, id, &KernelErr::internal("Lista de modelos inválida."));
+                    post_err(&post_json, id, &KernelErr::internal(tr(Msg::InvalidModelList)));
                     return true;
                 }
             };
@@ -416,7 +417,7 @@ pub fn handle_kernel_command(
                 post_err(
                     &post_json,
                     id,
-                    &KernelErr::internal("Parámetros inválidos en addDrawingToGrid."),
+                    &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"addDrawingToGrid"])),
                 );
                 return true;
             };
@@ -479,7 +480,7 @@ pub fn handle_kernel_command(
             {
                 Some(v) => v,
                 None => {
-                    post_err(&post_json, id, &KernelErr::internal("setA inválido."));
+                    post_err(&post_json, id, &KernelErr::internal(trf(Msg::InvalidSet, &[&"setA"])));
                     return true;
                 }
             };
@@ -490,7 +491,7 @@ pub fn handle_kernel_command(
             {
                 Some(v) => v,
                 None => {
-                    post_err(&post_json, id, &KernelErr::internal("setB inválido."));
+                    post_err(&post_json, id, &KernelErr::internal(trf(Msg::InvalidSet, &[&"setB"])));
                     return true;
                 }
             };
@@ -523,7 +524,7 @@ pub fn handle_kernel_command(
                     post_err(
                         &post_json,
                         id,
-                        &KernelErr::internal(format!("Argumentos inválidos en clashBatchSliceSection: {e}")),
+                        &KernelErr::internal(trf(Msg::InvalidArgsIn, &[&"clashBatchSliceSection", &e])),
                     );
                     return true;
                 }
@@ -595,7 +596,7 @@ pub fn handle_kernel_command(
                 req_str(&args, "selfModelId"),
                 req_str(&args, "conflict"),
             ) else {
-                post_err(&post_json, id, &KernelErr::internal("Parámetros inválidos en applyClashDxf."));
+                post_err(&post_json, id, &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"applyClashDxf"])));
                 return true;
             };
             let open_model_ids: Vec<String> = args
@@ -615,7 +616,7 @@ pub fn handle_kernel_command(
                 .unwrap_or_default();
             let now_ms = args.get("nowMs").and_then(Value::as_f64).unwrap_or(0.0);
             let Some(dxf_bytes) = uploaded else {
-                post_err(&post_json, id, &KernelErr::internal("Faltan los bytes del DXF subido."));
+                post_err(&post_json, id, &KernelErr::internal(tr(Msg::DxfUploadMissing)));
                 return true;
             };
             std::thread::spawn(move || {
@@ -644,7 +645,7 @@ pub fn handle_kernel_command(
             post_json(logic::reply_ok(id, json!(true)));
         }
         other => {
-            post_json(logic::reply_err(id, &format!("Orden de kernel desconocida: {other}")));
+            post_json(logic::reply_err(id, &trf(Msg::UnknownKernelCommand, &[&other])));
         }
     }
     true

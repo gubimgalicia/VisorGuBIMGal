@@ -25,6 +25,8 @@ mod disk_cache;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod kernel_bridge;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod i18n;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod kernel_runtime;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod logic;
@@ -35,7 +37,7 @@ mod host;
 #[cfg(windows)]
 fn main() {
     if let Err(err) = host::run() {
-        host::fatal(&format!("No se pudo iniciar VisorGuBIMGal.\n\n{err}"));
+        host::fatal(&i18n::trf(i18n::Msg::StartFailed, &[&err]));
         std::process::exit(1);
     }
 }

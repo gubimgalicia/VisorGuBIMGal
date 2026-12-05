@@ -116,6 +116,12 @@ impl FileRegistry {
     pub fn resolve(&self, token: &str) -> Option<&Path> {
         self.paths.get(token).map(PathBuf::as_path)
     }
+
+    /// True when the user already gave the shell this file (picked, double-clicked, passed on the
+    /// command line or dropped), so the page may ask for it again by path.
+    pub fn is_granted(&self, path: &Path) -> bool {
+        fs::canonicalize(path).is_ok_and(|canonical| self.paths.values().any(|p| *p == canonical))
+    }
 }
 
 /// Files waiting for the page: launch arguments and files that arrive before the page asks.
@@ -537,6 +543,11 @@ pub fn is_allowed_cloud_url(url: &str) -> bool {
     true
 }
 
+/// The process id in a `EXCELPID|<n>` line of [`CLOUD_FETCH_SCRIPT`]'s output.
+pub fn parse_excel_pid(line: &str) -> Option<u32> {
+    line.trim().strip_prefix("EXCELPID|")?.trim().parse().ok().filter(|&pid| pid != 0)
+}
+
 /// Environment variable carrying the document URL into [`CLOUD_FETCH_SCRIPT`].
 pub const CLOUD_SRC_ENV: &str = "GUBIM_SRC_URL";
 /// Environment variable carrying the snapshot path into [`CLOUD_FETCH_SCRIPT`].
@@ -587,6 +598,13 @@ $excel = $null
 $wb = $null
 try {
     $excel = New-Object -ComObject Excel.Application
+    # Tell the shell which Excel this is, so a timeout can end it (Excel is not our child process).
+    try {
+        Add-Type -Namespace GuBim -Name Win32 -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint pid);'
+        $excelPid = [uint32]0
+        [void][GuBim.Win32]::GetWindowThreadProcessId([System.IntPtr][int64]$excel.Hwnd, [ref]$excelPid)
+        if ($excelPid -ne 0) { [Console]::Out.WriteLine('EXCELPID|' + $excelPid); [Console]::Out.Flush() }
+    } catch {}
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $excel.AskToUpdateLinks = $false
@@ -693,6 +711,24 @@ mod tests {
         assert!(reg.resolve("f-999").is_none());
         assert!(reg.register(&dir).is_none(), "a folder is not a file");
         assert!(reg.register(&dir.join("nope.ifc")).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_file_the_user_gave_counts_as_granted() {
+        let dir = temp_dir("granted");
+        let given = dir.join("dado.ifc");
+        let other = dir.join("otro.ifc");
+        fs::write(&given, b"ISO").unwrap();
+        fs::write(&other, b"ISO").unwrap();
+        let mut reg = FileRegistry::default();
+        assert!(!reg.is_granted(&given));
+        reg.register(&given).expect("file");
+        assert!(reg.is_granted(&given));
+        // The same file by another spelling of its path is still that file.
+        assert!(reg.is_granted(&dir.join(".").join("dado.ifc")));
+        assert!(!reg.is_granted(&other), "a file the user never gave is not granted");
+        assert!(!reg.is_granted(&dir.join("nope.ifc")));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -889,6 +925,12 @@ mod tests {
         }
         assert!(looks_like_url("https://x"));
         assert!(!looks_like_url(r"C:\x.xlsx"));
+
+        assert_eq!(parse_excel_pid("EXCELPID|4242\r\n"), Some(4242));
+        assert_eq!(parse_excel_pid("EXCELPID|0"), None);
+        assert_eq!(parse_excel_pid("CLOUD|C:\\x.xlsx"), None);
+        assert_eq!(parse_excel_pid("EXCELPID|abc"), None);
+        assert!(CLOUD_FETCH_SCRIPT.contains("'EXCELPID|' + $excelPid"));
 
         let dir = temp_dir("within");
         let mount = dir.join("OneDrive");
