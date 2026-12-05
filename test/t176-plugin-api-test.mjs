@@ -113,6 +113,12 @@ await check('plugin entry path guard allows only same-origin relative JS/MJS pat
   assert.equal(isSafeRelativePluginEntry('../escape.mjs'), false);
   assert.equal(isSafeRelativePluginEntry('/root.mjs'), false);
   assert.equal(isSafeRelativePluginEntry('./readme.txt'), false);
+  assert.equal(isSafeRelativePluginEntry('%2e%2e/escape.mjs'), false);
+  assert.equal(isSafeRelativePluginEntry('sub/%2E%2E/%2e%2e/x.js'), false);
+  assert.equal(isSafeRelativePluginEntry('readme.txt?.js'), false);
+  assert.equal(isSafeRelativePluginEntry('readme.txt#.mjs'), false);
+  assert.equal(isSafeRelativePluginEntry('%2F%2Fevil.example/x.mjs'), false);
+  assert.equal(isSafeRelativePluginEntry('bad%E0%A4%A.mjs'), false);
 });
 
 await check('pluginRegistry manages lifecycle, element augmentation, and cleanup', () => {

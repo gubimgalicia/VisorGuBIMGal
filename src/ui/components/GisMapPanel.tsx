@@ -136,17 +136,13 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
   createEffect(() => {
     const mode = overlayMode();
     const frames = geoFrames();
-    const frameIds = new Set(frames.map((f) => f.modelId));
     const models = props.models;
     void zenithalRefreshRev();
 
-    // Markers appear in 'marker' mode, plus for any georeferenced model that lacks full bounds/localToMap.
+    // Every model with a map position keeps its pin, in every overlay mode: the pin's popup is
+    // where the model's coordinates are read, and the contours/zenithal image only add its shape.
     const markers = models
-      .filter(
-        (m) =>
-          m.coordinateReference?.latLng &&
-          (mode === 'marker' || !frameIds.has(m.id))
-      )
+      .filter((m) => m.coordinateReference?.latLng)
       .map((m) => ({
         id: m.id,
         title: m.fileName,
