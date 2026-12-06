@@ -10,6 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { takeBatch } from '../lib/take-batch.mjs';
+import { registerTsResolve } from '../lib/ts-resolve.mjs';
+
+// drawingRequest imports the shared i18n folder.
+registerTsResolve();
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
