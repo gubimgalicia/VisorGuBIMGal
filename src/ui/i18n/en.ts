@@ -777,6 +777,7 @@ export const en: I18nCatalogue = {
     computingPlan: 'Computing floor plan…',
     noStoreys: 'No storeys',
     badViewBox: 'The plan does not include a usable viewBox.',
+    badExtents: 'The plan does not say where it lies in the model.',
     failed: 'Could not generate minimap.'
   },
   csv: {

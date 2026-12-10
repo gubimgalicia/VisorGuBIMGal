@@ -4,9 +4,11 @@
 // node --experimental-strip-types test/t160-minimap-test.mjs
 import assert from 'node:assert/strict';
 import {
+  dxfExtents,
   eyeOf,
   minimapFrame,
   pinCone,
+  sheetFrame,
   storeyAt,
   svgPlanSheet,
   toMinimap,
@@ -279,6 +281,45 @@ check('svgPlanSheet recovers the writer margin, and the frame maps model x, y as
   assert.equal(svgPlanSheet('<svg viewBox="0 0 0 4">'), null);
 });
 
+/** The header of a DXF from cad-slicer's dxf.rs: group code and value on alternate lines, CRLF. */
+const dxfHeader = (low, high) =>
+  ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$DWGCODEPAGE', '3', 'ANSI_1252',
+    '9', '$EXTMIN', '10', String(low[0]), '20', String(low[1]), '30', '0',
+    '9', '$EXTMAX', '10', String(high[0]), '20', String(high[1]), '30', '0',
+    '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES', '0', 'ENDSEC', '0', 'EOF', ''].join('\r\n');
+
+check('dxfExtents reads $EXTMIN and $EXTMAX from text or bytes, and refuses a header without them', () => {
+  const text = dxfHeader([0, -0.95], [26, 15.04]);
+  assert.deepEqual(dxfExtents(text), { min: { x: 0, y: -0.95 }, max: { x: 26, y: 15.04 } });
+  assert.deepEqual(dxfExtents(new TextEncoder().encode(text)), { min: { x: 0, y: -0.95 }, max: { x: 26, y: 15.04 } });
+  assert.deepEqual(dxfExtents(text.replaceAll('\r\n', '\n')), { min: { x: 0, y: -0.95 }, max: { x: 26, y: 15.04 } });
+  assert.equal(dxfExtents('0\r\nSECTION\r\n2\r\nHEADER\r\n0\r\nENDSEC\r\n0\r\nEOF\r\n'), null);
+  assert.equal(dxfExtents(dxfHeader([0, 0], ['x', 1])), null);
+  assert.equal(dxfExtents(dxfHeader([5, 0], [1, 1])), null, 'low beyond high');
+});
+
+check('sheetFrame places a storey plan where svg.rs drew it, however the whole model extends', () => {
+  // A storey cut drawing x 0..26 and y -0.95..15.04 inside a model whose ground slab reaches
+  // x -0.575..33.575 and y -15.575..22.575. svg.rs gives it a 0.52 m margin: viewBox 27.04 x 17.03.
+  const sheet = svgPlanSheet('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 27.04 17.03">');
+  assert.ok(sheet, 'sheet expected');
+  close(sheet.margin, 0.52, 'margin', 1e-12);
+  const frame = sheetFrame(sheet, dxfExtents(dxfHeader([0, -0.95], [26, 15.04])));
+  const south = toMinimap(frame, 0, -0.95);
+  close(south.x, 0.52, 'west wall x', 1e-12);
+  close(south.y, 17.03 - 0.52, 'south wall y', 1e-12);
+  const north = toMinimap(frame, 26, 15.04);
+  close(north.x, 27.04 - 0.52, 'east wall x', 1e-12);
+  close(north.y, 0.52, 'north wall y', 1e-12);
+  // An eye 2 m west of the west wall stays west of it on the map. Centring the plan in the
+  // model's bounds, as the minimap once did, moved it 3.5 m east: inside the building.
+  const eye = toMinimap(frame, -2, 3);
+  assert.ok(eye.x < south.x, `eye x ${eye.x} should be west of the wall at ${south.x}`);
+  const back = toModel(frame, eye.x, eye.y);
+  close(back.x, -2, 'round trip x', 1e-12);
+  close(back.y, 3, 'round trip y', 1e-12);
+});
+
 check('pinCone keeps an eye off the map on its edge, the cone moved with it', () => {
   // A 10 x 4 sheet in a square shows 10 x 10: x from 0 to 10, y from -3 to 7.
   const cone = { apex: { x: 14, y: 2 }, left: { x: 12, y: 1 }, right: { x: 12, y: 3 }, heading: 4.71 };
@@ -297,4 +338,4 @@ check('pinCone keeps an eye off the map on its edge, the cone moved with it', ()
   assert.deepEqual(corner.cone.left, { x: 1.5, y: 5.5 });
 });
 
-console.log(`\nt160-minimap-test: ${passed}/17 pass`);
+console.log(`\nt160-minimap-test: ${passed}/19 pass`);

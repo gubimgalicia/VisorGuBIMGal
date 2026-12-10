@@ -777,6 +777,7 @@ export const es = {
     computingPlan: 'Calculando el plano…',
     noStoreys: 'Sin plantas',
     badViewBox: 'El plano no trae un viewBox utilizable.',
+    badExtents: 'El plano no indica dónde está en el modelo.',
     failed: 'No se pudo generar el minimapa.'
   },
   csv: {

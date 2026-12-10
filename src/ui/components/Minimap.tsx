@@ -3,8 +3,9 @@ import type { KernelPort, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { CameraPose, RendererPort } from '../../domain/kernel/RendererPort';
 import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import {
+  dxfExtents,
   eyeOf,
-  minimapFrame,
+  sheetFrame,
   storeyAt,
   svgPlanSheet,
   pinCone,
@@ -26,11 +27,6 @@ export interface FrameSignal {
   subscribe(listener: () => void): () => void;
 }
 
-interface PlanBounds {
-  min: { x: number; y: number };
-  max: { x: number; y: number };
-}
-
 interface Plan {
   svg: string;
   frame: MinimapFrame;
@@ -46,22 +42,6 @@ interface MinimapProps {
   spatialTrees: Record<ModelId, SpatialTree | null | undefined>;
   frames: FrameSignal;
   storey?: { name: string; level: number } | null;
-}
-
-function planBounds(models: readonly ModelRecord[]): PlanBounds | null {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const model of models) {
-    const bounds = model.bounds;
-    if (!bounds) continue;
-    minX = Math.min(minX, bounds.min.x);
-    minY = Math.min(minY, bounds.min.y);
-    maxX = Math.max(maxX, bounds.max.x);
-    maxY = Math.max(maxY, bounds.max.y);
-  }
-  return Number.isFinite(minX) ? { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } } : null;
 }
 
 export const Minimap: Component<MinimapProps> = (props) => {
@@ -120,18 +100,18 @@ export const Minimap: Component<MinimapProps> = (props) => {
 
   const modelIds = createMemo(() => props.models.map((model) => model.id));
   const modelKey = createMemo(() => [...modelIds()].sort().join('\u0000'));
-  const bounds = createMemo(() => planBounds(props.models));
-  const hasBounds = createMemo(() => bounds() !== null);
+  // A model has bounds once its geometry has streamed: cut it before that and the plan misses it.
+  const hasBounds = createMemo(() => props.models.some((model) => model.bounds));
 
   createEffect(() => {
     const level = storeyLevel();
     const name = storeyName();
     modelKey(); // track model set changes
-    const readyBounds = hasBounds() ? bounds() : null;
+    const ready = hasBounds();
     const ids = modelIds();
     const kernel = props.kernel;
 
-    if (level === null || name === null || ids.length === 0 || !readyBounds) {
+    if (level === null || name === null || ids.length === 0 || !ready) {
       setPlan(null);
       setPlanError(null);
       setIsGenerating(false);
@@ -142,8 +122,6 @@ export const Minimap: Component<MinimapProps> = (props) => {
     let drawingId: string | null = null;
     setIsGenerating(true);
     setPlanError(null);
-    const boundsX = readyBounds.max.x - readyBounds.min.x;
-    const boundsY = readyBounds.max.y - readyBounds.min.y;
 
     const generate = async () => {
       try {
@@ -154,16 +132,20 @@ export const Minimap: Component<MinimapProps> = (props) => {
           includeHiddenLines: false,
           includeHatching: false
         });
-        drawingId = generated.drawingId;
+        const generatedId = generated.drawingId;
+        drawingId = generatedId;
         if (cancelled) return;
 
-        const exported = await kernel.exportDrawing(drawingId, {
-          format: 'svg',
-          fileName: 'minimap',
-          units: 'm',
-          showHiddenLines: false,
-          showHatching: false
-        });
+        const exportAs = (format: 'svg' | 'dxf') =>
+          kernel.exportDrawing(generatedId, {
+            format,
+            fileName: 'minimap',
+            units: 'm',
+            showHiddenLines: false,
+            showHatching: false
+          });
+        // The SVG is what the map shows; the DXF header says where that sheet lies in the model.
+        const [exported, located] = await Promise.all([exportAs('svg'), exportAs('dxf')]);
         if (cancelled) return;
 
         const svg =
@@ -173,16 +155,9 @@ export const Minimap: Component<MinimapProps> = (props) => {
         const sheet = svgPlanSheet(svg);
         if (!sheet) throw new Error(t('minimap.badViewBox'));
 
-        const spanX = Math.max(0, sheet.width - 2 * sheet.margin);
-        const spanY = Math.max(0, sheet.height - 2 * sheet.margin);
-        const lowX = readyBounds.min.x + (boundsX - spanX) / 2;
-        const lowY = readyBounds.min.y + (boundsY - spanY) / 2;
-        const frame = minimapFrame(
-          { min: { x: lowX, y: lowY }, max: { x: lowX + spanX, y: lowY + spanY } },
-          sheet.width,
-          sheet.height,
-          sheet.margin
-        );
+        const extents = dxfExtents(located.content);
+        if (!extents) throw new Error(t('minimap.badExtents'));
+        const frame = sheetFrame(sheet, extents);
 
         if (cancelled || !mounted) return;
         setPlan({

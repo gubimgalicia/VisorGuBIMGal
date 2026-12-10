@@ -777,6 +777,7 @@ export const gl: I18nCatalogue = {
     computingPlan: 'Calculando o plano…',
     noStoreys: 'Sen plantas',
     badViewBox: 'O plano non trae un viewBox utilizable.',
+    badExtents: 'O plano non indica onde está no modelo.',
     failed: 'Non se puido xerar o minimapa.'
   },
   csv: {
