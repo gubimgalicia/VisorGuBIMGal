@@ -333,25 +333,31 @@ try {
     check('N5 zoom to selection', vnear(p.target, centre, 1e-6 * Math.max(1, size)) && p.distance < d0 && inside, { d0: d0.toFixed(2), d1: p.distance.toFixed(2), inside });
   }
 
-  // N7: first person, one W press walks forward horizontally by max(0.35, min(25, 0.06 d)).
+  // N7: first person, holding W walks forward along the view every frame, and glides to rest after release.
   {
     await evaluate(`document.querySelector('.nav-fp-btn').click(), __t.frames(2)`);
     const navMode = await evaluate(`__t.R().getNavigationMode()`);
     const p0 = await pose();
     const e0 = await evaluate(`__t.eye(${JSON.stringify(p0)})`);
-    const step = Math.max(0.35, Math.min(25, p0.distance * 0.06));
     await evaluate(`document.activeElement && document.activeElement.blur(), document.querySelector('canvas.bim-viewport').focus()`);
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87, text: 'w' });
+    await evaluate('__t.frames(10)');
+    const eHeld = await evaluate(`__t.eye(${JSON.stringify(await pose())})`);
+    await evaluate('__t.frames(10)');
+    const eLater = await evaluate(`__t.eye(${JSON.stringify(await pose())})`);
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 });
-    await evaluate('__t.frames(3)');
+    await evaluate('__t.frames(60)');
     const p1 = await pose();
     const e1 = await evaluate(`__t.eye(${JSON.stringify(p1)})`);
+    await evaluate('__t.frames(10)');
+    const e2 = await evaluate(`__t.eye(${JSON.stringify(await pose())})`);
     const d = e1.map((v, k) => v - e0[k]);
+    const moved = Math.hypot(...d);
     const l = await evaluate(`__t.look(${JSON.stringify(p0)})`);
-    const lh = Math.hypot(l[0], l[1]);
-    const along = (d[0] * l[0] + d[1] * l[1]) / lh;
-    const expected = l.map((v) => v * step);
-    check('N7 first-person W moves one step along the view', navMode === 'first-person' && vnear(d, expected, 1e-6 * step), { navMode, d, expected, horizontalAlong: along });
+    const along = moved > 0 ? d.reduce((sum, v, k) => sum + v * l[k], 0) / (moved * Math.hypot(...l)) : 0;
+    const kept = Math.hypot(...eLater.map((v, k) => v - eHeld[k])) > 0;
+    const rested = Math.hypot(...e2.map((v, k) => v - e1[k])) < 1e-9;
+    check('N7 first-person held W walks along the view and comes to rest', navMode === 'first-person' && moved > 0 && along > 1 - 1e-9 && kept && rested, { navMode, d, along, kept, rested });
     await evaluate(`document.querySelector('.nav-fp-btn').click(), __t.frames(2)`);
   }
 
