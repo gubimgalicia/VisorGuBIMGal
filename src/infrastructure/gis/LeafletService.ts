@@ -126,7 +126,7 @@ export class LeafletService {
       });
 
       const m = L.marker(latLng, { icon: customIcon });
-      m.bindPopup(`<strong>${marker.title}</strong><br/>Coordenadas: ${marker.lat.toFixed(5)}, ${marker.lng.toFixed(5)}`);
+      m.bindPopup(`<strong>${escapePopupText(marker.title)}</strong><br/>Coordenadas: ${marker.lat.toFixed(5)}, ${marker.lng.toFixed(5)}`);
       m.addTo(this.markersLayer);
     }
 
@@ -155,7 +155,7 @@ export class LeafletService {
           fillOpacity: 0.14,
           className: 'gis-model-footprint'
         });
-        poly.bindPopup(`<strong>${item.title}</strong>`);
+        poly.bindPopup(`<strong>${escapePopupText(item.title)}</strong>`);
         poly.addTo(this.contoursLayer);
       }
 
@@ -257,7 +257,7 @@ export class LeafletService {
         opacity: poly.active ? 0.95 : 0.7,
         className: 'gis-alignment-polyline'
       });
-      line.bindPopup(`<strong>${poly.name}</strong><br/>${poly.pkRange}`);
+      line.bindPopup(`<strong>${escapePopupText(poly.name)}</strong><br/>${escapePopupText(poly.pkRange)}`);
       line.addTo(this.alignmentsLayer);
     }
 
@@ -293,3 +293,16 @@ export class LeafletService {
 }
 
 export const leafletService = new LeafletService();
+
+/**
+ * Leaflet popups take HTML. File names and LandXML alignment names come from user files, so they
+ * are escaped before they reach `bindPopup`.
+ */
+export function escapePopupText(text: string): string {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}

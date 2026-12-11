@@ -52,6 +52,11 @@ export const gl: I18nCatalogue = {
     csvFilenameClass: 'medicions-por-clase.csv',
     csvFilenameStorey: 'medicions-por-planta.csv',
     csvFilenameElement: 'medicions-por-elemento.csv',
+    coordinatesCsvFilename: 'coordenadas.csv',
+    statusCoordinatesCsvExported: {
+      one: 'Exportouse {count} punto a {filename}.',
+      other: 'Exportáronse {count} puntos a {filename}.'
+    },
     statusCsvExported: {
       one: 'Medicións exportadas a {filename} ({count} elemento).',
       other: 'Medicións exportadas a {filename} ({count} elementos).'
@@ -250,6 +255,9 @@ export const gl: I18nCatalogue = {
     tabSetsCount: 'Conxuntos ({count})'
   },
   selectionSets: {
+    chipName: 'Nome: {value}',
+    chipStorey: 'Planta: {value}',
+    chipMaterial: 'Mat.: {value}',
     newBtn: 'Novo conxunto',
     newTitle: 'Crear un conxunto de selección intelixente con criterios compostos',
     emptyHint:
@@ -537,14 +545,41 @@ export const gl: I18nCatalogue = {
       areaLabel: 'Área',
       areaHint: 'Marca o contorno e péchao no primeiro punto ou con Intro.',
       angleLabel: 'Ángulo',
-      angleHint: 'Marca un punto, o vértice e outro punto.'
+      angleHint: 'Marca un punto, o vértice e outro punto.',
+      coordinateLabel: 'Coordenadas',
+      coordinateHint: 'Marca un punto (un vértice, unha aresta ou unha superficie) para ver as súas X, Y e Z.',
+      chainLabel: 'Liña de aresta',
+      chainHint: 'Preme unha aresta: séguese dun extremo ao outro, tamén por elementos contiguos do mesmo tipo.'
     },
     detailDistance: 'ΔX {dx} · ΔY {dy} · ΔZ {dz} · horizontal {horizontal}',
     detailHeight: 'horizontal {horizontal} · directa {length}',
     detailArea: 'perímetro {perimeter}',
     detailAngle: 'suplementario {supplementary}°',
     squareMetresValue: '{value} m²',
-    degreesValue: '{value}°'
+    degreesValue: '{value}°',
+    coordinateValue: 'X {x} · Y {y} · Z {z}',
+    snapKinds: {
+      vertex: 'vértice',
+      edge: 'aresta',
+      surface: 'superficie',
+      chain: 'liña de aresta'
+    },
+    chainValue: '{length} · {count} puntos',
+    chainDetail: 'de {from} a {to}',
+    chainClosed: 'pechada',
+    chainTruncated: 'cortada: demasiados puntos',
+    tracing: 'Seguindo a aresta…',
+    coordCsvLabel: 'Puntos',
+    coordCsvTitle: 'Exportar a CSV as coordenadas e as liñas de aresta marcadas',
+    coordCsv: {
+      colMeasurement: 'Medición',
+      colKind: 'Tipo',
+      colPoint: 'Punto',
+      colSnap: 'Axuste',
+      colModel: 'Modelo',
+      colClass: 'Clase IFC',
+      colName: 'Nome'
+    }
   },
   colorBy: {
     regionAriaLabel: 'Cor por propiedade e lenda',
@@ -964,6 +999,12 @@ export const gl: I18nCatalogue = {
     downloadRoundTripCsvBtn: 'Rexistro CSV',
     downloadRoundTripCsvTitle: 'Gardar o rexistro CSV de desprazamentos e redobrados aplicados'
   },
+  xlsx: {
+    errMissingWorkbook: 'Ficheiro .xlsx non válido: falta xl/workbook.xml ou as súas relacións.',
+    errNoSheets: 'O libro de Excel non contén follas.',
+    errSheetNotFound: 'Non se atopou a folla «{name}». Dispoñibles: {available}',
+    errSheetUnreadable: 'Non se puido ler a folla «{name}».'
+  },
   qto: {
     needModel: 'Carga polo menos un modelo IFC para calcular medicións e control de volumes (QTO).',
     scopeLabel: 'Ámbito',
@@ -1034,9 +1075,16 @@ export const gl: I18nCatalogue = {
     emptyResult: 'Non hai elementos que mostrar cos filtros actuais.',
     promptCalculate: 'Preme «Calcular QTO» para medir volumes exactos f64, áreas e auditar IfcQuantityVolume.',
     exportedStatus: 'Medicións exportadas a {filename}.',
+    exportFailedStatus: 'Non se puideron exportar as medicións: {message}',
     errorFallback: 'Erro ao calcular as medicións QTO.'
   },
   schedule4d: {
+    defaultProjectName: 'Planificación 4D',
+    defaultPhase: 'Xeral',
+    defaultStepName: 'Paso {n}',
+    errInvalidJson: 'Formato JSON de planificación 4D non válido.',
+    errEmptyCsv: 'O ficheiro CSV non contén tarefas 4D.',
+    errNotMsProject: 'O XML non é un ficheiro de MS Project (<Project>).',
     needModel: 'Carga polo menos un modelo IFC para vincular e simular unha planificación 4D.',
     importBtn: 'Importar',
     importTitle: 'Importar planificación 4D (.json, MS Project .xml ou .csv de 13 columnas)',
@@ -1106,6 +1154,9 @@ export const gl: I18nCatalogue = {
       'Importa un ficheiro construction_steps.json, MS Project XML ou CSV, ou preme «Xerar» para crear unha planificación 4D automática desde o modelo IFC.',
     resolvingMatches: 'Vinculando tarefas 4D con elementos IFC…',
     importError: 'Erro ao importar planificación 4D: {message}',
+    importNonFsLinks:
+      'Vínculos de tipo CC, FF ou CF: {count}. O motor 4D só admite Fin a comezo (FC) e importáronse como FC: revisa as súas datas.',
+    importPercentLags: 'Demoras en porcentaxe: {count}. Importáronse sen demora.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarefa(s); ignoráronse os ciclos.',
     jsonFilename: 'construction_steps.json',
@@ -1118,6 +1169,18 @@ export const gl: I18nCatalogue = {
     kernelStopped: 'O núcleo detívose.',
     kernelStoppedWorker: 'O núcleo detívose: fallo inesperado no Worker.',
     nativeKernelError: 'Erro do núcleo nativo.',
+    desktopHostError: 'Erro do anfitrión de escritorio.',
+    localFileChanged: 'O ficheiro local cambiou mentres se lía.',
+    crsMismatchOmitted: 'O CRS do modelo difire do común e omítese do plano.',
+    modelNotOpenPlain: 'O modelo non está aberto.',
+    outOfMemory: 'O modelo non cabe na memoria dispoñible.',
+    cacheCorrupt: 'A caché de xeometría deste modelo estaba danada e borrouse: volve abrilo.',
+    drawingMissing: 'O plano non existe.',
+    sectionGridMissing: 'O DXF combinado de seccións non existe.',
+    clashSessionMissing: 'A sesión de interferencias non existe.',
+    clashSheetMissing: 'O xerador de planos de choques non existe.',
+    drawingNotReady: 'O plano aínda non está xerado.',
+    gridAddFailed: 'Non se puido engadir o plano ao DXF combinado.',
     noDesktopHost: 'Non hai anfitrión de escritorio.',
     bufferReadError: 'Non se puido ler o búfer ({status}).',
     kernelBytesSendError: 'Erro ao enviar bytes ao núcleo ({status}).',

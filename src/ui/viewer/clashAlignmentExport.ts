@@ -12,7 +12,7 @@ import type {
 import type { KernelPort, ProgressHandler } from '../../domain/kernel/KernelPort';
 import type { ModelId } from '../../domain/models/ModelRecord';
 import type { ClashDisplayEntry } from './clashDetector';
-import { StreamingZipEntry, writeZip, type DeflatedZipEntry, type ZipEntry } from './zipArchive';
+import { StreamingZipEntry, writeZip, type DeflatedZipEntry, type ZipEntry } from '../../domain/archive/zipArchive';
 
 export interface ClashAlignmentZipExportResult {
   zipBytes: Uint8Array;

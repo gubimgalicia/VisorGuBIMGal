@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n';
 import type { KernelPort, SpatialNode, SpatialTree } from '../kernel/KernelPort';
 import type { ElementDisplay } from '../kernel/RendererPort';
 import type { ModelId, ModelRecord } from '../models/ModelRecord';
@@ -62,9 +63,14 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   const baseStart = isValidIsoDate(input.start_date) ? input.start_date : todayIsoUtc();
   const byId = new Map<string, ScheduleStep>();
   const cloned = input.steps.map((s) => {
+    // A repeated id would replace the earlier step in `byId` and lose its dates: suffix it.
+    let id = s.id;
+    for (let n = 2; byId.has(id); n++) id = `${s.id}~${n}`;
     const copy: ScheduleStep = {
       ...s,
-      duration_days: Math.max(1, Math.round(Number.isFinite(s.duration_days) ? s.duration_days : 1)),
+      id,
+      // Zero days is a milestone.
+      duration_days: Math.max(0, Math.round(Number.isFinite(s.duration_days) ? s.duration_days : 1)),
       lag_days: Math.round(Number.isFinite(s.lag_days) ? s.lag_days : 0),
       depends_on: [...new Set(s.depends_on.filter((d) => d && d !== s.id))],
       ifc_guids: [...s.ifc_guids]
@@ -158,7 +164,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   const phaseOrder: string[] = [];
   const phaseMap = new Map<string, ScheduleStep[]>();
   for (const step of cloned) {
-    const p = step.phase.trim() || 'General';
+    const p = step.phase.trim() || t('schedule4d.defaultPhase');
     let list = phaseMap.get(p);
     if (!list) {
       list = [];
@@ -189,7 +195,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   return {
     schedule: {
       version: input.version || SCHEDULE_4D_VERSION,
-      project_name: input.project_name || 'Planificación 4D',
+      project_name: input.project_name || t('schedule4d.defaultProjectName'),
       start_date: baseStart,
       steps: cloned
     },
@@ -423,12 +429,97 @@ const COLOR_DEMOLISH_HEX = '#ef4444';
 const COLOR_COMPLETED_HEX = '#22c55e';
 const COLOR_PENDING_HEX = '#64748b';
 
-const STATE_PRIORITY: Record<StepState, number> = {
-  pending: 1,
-  completed: 2,
-  active: 3,
-  removed: 4
-};
+interface ElementStepState {
+  step: ScheduleStep;
+  state: StepState;
+}
+
+interface ResolvedElementState {
+  state: StepState;
+  isDemolish: boolean;
+  colorHex?: string;
+}
+
+/**
+ * An element's state from every step that touches it, read as a lifecycle in time order:
+ * - a step in progress wins (demolition over construction when both run);
+ * - otherwise the most recently started step decides (built → completed, demolished or
+ *   temporary-and-over → removed), so an element built and later demolished is pending before
+ *   it is built, and one demolished and later rebuilt shows again;
+ * - before any step starts, the first step decides: pending if it builds the element, already
+ *   there (completed) if it demolishes it.
+ */
+function resolveElementState(entries: readonly ElementStepState[]): ResolvedElementState {
+  const active = entries.filter((e) => e.state === 'active');
+  if (active.length > 0) {
+    const pick = active.find((e) => e.step.kind === 'demolish') ?? active[active.length - 1];
+    return { state: 'active', isDemolish: pick.step.kind === 'demolish', colorHex: pick.step.color };
+  }
+  let latest: ElementStepState | null = null;
+  let latestStart = -Infinity;
+  for (const e of entries) {
+    const startMs = parseIsoDateUtc(e.step.start_date);
+    // Started steps are 'completed' or 'removed' here; 'completed' on a demolish step means
+    // "not started yet" (the element still stands), so it does not count as started.
+    const started = e.state === 'removed' || (e.state === 'completed' && e.step.kind !== 'demolish');
+    if (started && startMs >= latestStart) {
+      latest = e;
+      latestStart = startMs;
+    }
+  }
+  if (latest) {
+    return {
+      state: latest.state,
+      isDemolish: latest.step.kind === 'demolish',
+      colorHex: latest.step.color
+    };
+  }
+  // Nothing has started: the first step decides. A demolition first means the element stands now.
+  let first: ElementStepState | null = null;
+  for (const e of entries) {
+    if (!first || parseIsoDateUtc(e.step.start_date) < parseIsoDateUtc(first.step.start_date)) first = e;
+  }
+  if (first && first.step.kind !== 'demolish') {
+    return { state: 'pending', isDemolish: false, colorHex: first.step.color };
+  }
+  return { state: 'completed', isDemolish: true, colorHex: first?.step.color };
+}
+
+/** True when no step matched any element yet (the matches were never resolved for these models). */
+export function stepMatchesAreEmpty(stepMatches: StepMatchesMap): boolean {
+  return Object.values(stepMatches).every(
+    (perModel) => !perModel || Object.values(perModel).every((ids) => !ids || ids.length === 0)
+  );
+}
+
+/**
+ * Keeps, in each clash set, only elements on site at the 4D date: scheduled elements that are in
+ * progress or done. Elements no step touches are kept when the 4D view shows them
+ * (`keepUnscheduled`), so site and context elements still take part. An empty `expressIds` means
+ * the whole model, expanded with `allElementIds`.
+ */
+export function filterClashSetsBy4d(
+  specs: readonly { modelId: ModelId; expressIds: readonly number[] }[],
+  snap: Pick<Visual4dSnapshot, 'presentMatches' | 'displayByModel'>,
+  options: { keepUnscheduled: boolean; allElementIds: (modelId: ModelId) => readonly number[] }
+): { modelId: ModelId; expressIds: number[] }[] {
+  const out: { modelId: ModelId; expressIds: number[] }[] = [];
+  for (const spec of specs) {
+    const present = new Set(snap.presentMatches[spec.modelId] ?? []);
+    const scheduled = snap.displayByModel.get(spec.modelId)?.entries;
+    const keep = (id: number) =>
+      present.has(id) || (options.keepUnscheduled && !(scheduled?.has(id) ?? false));
+    const base =
+      spec.expressIds.length > 0
+        ? spec.expressIds
+        : options.keepUnscheduled
+          ? options.allElementIds(spec.modelId)
+          : [...present].sort((a, b) => a - b);
+    const expressIds = base.filter(keep);
+    if (expressIds.length > 0) out.push({ modelId: spec.modelId, expressIds });
+  }
+  return out;
+}
 
 /**
  * Computes per-model 3D visibility/ghost rules, status colors, legend, and on-site elements
@@ -445,10 +536,10 @@ export function build4dVisualSnapshot(
   const colorCompletedOriginal = options.colorCompletedOriginal ?? false;
   const unscheduledMode = options.unscheduledMode ?? 'ghost';
   const labels = options.labels ?? {
-    active: 'En curso',
-    demolishing: 'Demolición / retirada',
-    completed: 'Completado',
-    pending: 'Pendiente'
+    active: t('schedule4d.stateActive'),
+    demolishing: t('schedule4d.stateDemolishing'),
+    completed: t('schedule4d.stateCompleted'),
+    pending: t('schedule4d.statePending')
   };
 
   const stepStates = new Map<string, StepState>();
@@ -459,33 +550,33 @@ export function build4dVisualSnapshot(
     if (st === 'active') activeSteps.push(step);
   }
 
-  // Resolve final state per (modelId, expressId).
-  const elemStateByModel = new Map<
-    ModelId,
-    Map<number, { state: StepState; isDemolish: boolean; colorHex?: string }>
-  >();
-
+  // Every step touching each (modelId, expressId), then one lifecycle state per element.
+  const stepsByModel = new Map<ModelId, Map<number, ElementStepState[]>>();
   for (const step of schedule.steps) {
     const st = stepStates.get(step.id)!;
     const perModel = stepMatches[step.id];
     if (!perModel) continue;
     for (const [modelId, ids] of Object.entries(perModel)) {
-      let map = elemStateByModel.get(modelId);
+      let map = stepsByModel.get(modelId);
       if (!map) {
         map = new Map();
-        elemStateByModel.set(modelId, map);
+        stepsByModel.set(modelId, map);
       }
       for (const id of ids) {
-        const prev = map.get(id);
-        if (!prev || STATE_PRIORITY[st] >= STATE_PRIORITY[prev.state]) {
-          map.set(id, {
-            state: st,
-            isDemolish: step.kind === 'demolish',
-            colorHex: step.color
-          });
+        let list = map.get(id);
+        if (!list) {
+          list = [];
+          map.set(id, list);
         }
+        list.push({ step, state: st });
       }
     }
+  }
+  const elemStateByModel = new Map<ModelId, Map<number, ResolvedElementState>>();
+  for (const [modelId, map] of stepsByModel) {
+    const resolved = new Map<number, ResolvedElementState>();
+    for (const [id, list] of map) resolved.set(id, resolveElementState(list));
+    elemStateByModel.set(modelId, resolved);
   }
 
   const othersDisplay: ElementDisplay =

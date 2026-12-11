@@ -18,7 +18,7 @@ import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import {
   exportMsProjectXml,
   exportScheduleCsv,
-  parseMsProjectXml,
+  parseMsProjectXmlDetailed,
   parseScheduleCsv,
   parseScheduleJson,
   serializeScheduleJson
@@ -215,7 +215,18 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       const lower = file.name.toLowerCase();
       let parsed;
       if (lower.endsWith('.xml')) {
-        parsed = parseMsProjectXml(text);
+        const imported = parseMsProjectXmlDetailed(text);
+        parsed = imported.schedule;
+        const notices: string[] = [];
+        if (imported.warnings.nonFinishToStartLinks > 0) {
+          notices.push(
+            t('schedule4d.importNonFsLinks', { count: imported.warnings.nonFinishToStartLinks })
+          );
+        }
+        if (imported.warnings.percentLags > 0) {
+          notices.push(t('schedule4d.importPercentLags', { count: imported.warnings.percentLags }));
+        }
+        if (notices.length > 0) setStatusMsg(notices.join(' '));
       } else if (lower.endsWith('.csv')) {
         parsed = parseScheduleCsv(text, file.name.replace(/\.csv$/i, ''));
       } else {
@@ -341,7 +352,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     const step: ScheduleStep = {
       id,
       name: draftName().trim(),
-      phase: draftPhase().trim() || 'General',
+      phase: draftPhase().trim() || t('schedule4d.defaultPhase'),
       kind: draftKind(),
       duration_days: dur,
       start_date: draftStart(),

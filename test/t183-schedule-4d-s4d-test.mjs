@@ -32,14 +32,17 @@ const {
   build4dVisualSnapshot,
   diffDaysIso,
   evaluateStepState,
+  filterClashSetsBy4d,
   generateScheduleFromModel,
   resolveScheduleDates,
-  resolveScheduleElementMatches
+  resolveScheduleElementMatches,
+  stepMatchesAreEmpty
 } = await import('../src/domain/schedule4d/schedule.ts');
 const {
   exportMsProjectXml,
   exportScheduleCsv,
   parseMsProjectXml,
+  parseMsProjectXmlDetailed,
   parseScheduleCsv,
   parseScheduleJson,
   SCHEDULE_CSV_COLUMNS,
@@ -471,6 +474,179 @@ await test('JSON, 13-column CSV, and MS Project XML round-trips preserve depende
   assert.equal(xmlById.get('step-03')?.lag_days, -2);
   assert.equal(xmlById.get('step-03')?.pset_filter?.property, 'Fase4D');
   assert.equal(xmlById.get('step-04')?.storey, 'Planta 1');
+
+  // Calendar days go out as elapsed days (24 h), so MS Project does not stretch them over weekends.
+  assert.ok(xmlText.includes('<DurationFormat>8</DurationFormat>'));
+  assert.ok(!xmlText.includes('<LagFormat>7</LagFormat>'));
+  assert.match(xmlText, /<LinkLag>28800<\/LinkLag>\s*<LagFormat>8<\/LagFormat>/); // +2 elapsed days
+  assert.match(xmlText, /<LinkLag>-28800<\/LinkLag>/);
+});
+
+await test('MS Project import reads working vs elapsed time, MinutesPerDay, and warns on non-FS links and % lags', () => {
+  const task = (uid, name, inner = '') =>
+    `<Task><UID>${uid}</UID><ID>${uid}</ID><Name>${name}</Name><OutlineLevel>1</OutlineLevel>` +
+    `<Summary>0</Summary><Start>2026-03-02T08:00:00</Start>${inner}</Task>`;
+  const xml = (minutesPerDay, tasks) =>
+    `<?xml version="1.0"?><Project xmlns="http://schemas.microsoft.com/project"><Name>Obra</Name>` +
+    `<StartDate>2026-03-02T08:00:00</StartDate>${minutesPerDay}<Tasks>${tasks}</Tasks></Project>`;
+
+  const { schedule, warnings } = parseMsProjectXmlDetailed(
+    xml(
+      '',
+      task(1, 'Work 2d', '<Duration>PT16H0M0S</Duration><DurationFormat>7</DurationFormat>') +
+        task(2, 'Elapsed 2d', '<Duration>PT48H0M0S</Duration><DurationFormat>8</DurationFormat>' +
+          '<PredecessorLink><PredecessorUID>1</PredecessorUID><Type>1</Type>' +
+          '<LinkLag>9600</LinkLag><LagFormat>7</LagFormat></PredecessorLink>') +
+        task(3, 'SS link', '<Duration>PT8H0M0S</Duration>' +
+          '<PredecessorLink><PredecessorUID>2</PredecessorUID><Type>3</Type>' +
+          '<LinkLag>28800</LinkLag><LagFormat>8</LagFormat></PredecessorLink>') +
+        task(4, 'Percent lag', '<Duration>PT8H0M0S</Duration>' +
+          '<PredecessorLink><PredecessorUID>3</PredecessorUID>' +
+          '<LinkLag>500</LinkLag><LagFormat>19</LagFormat></PredecessorLink>')
+    )
+  );
+  const byName = new Map(schedule.steps.map((s) => [s.name, s]));
+  assert.equal(byName.get('Work 2d').duration_days, 2); // 16 working hours, 8 h a day
+  assert.equal(byName.get('Elapsed 2d').duration_days, 2); // 48 elapsed hours
+  assert.equal(byName.get('Elapsed 2d').lag_days, 2); // 9600 tenths of a minute at 480 min/day
+  assert.equal(byName.get('SS link').lag_days, 2); // 28800 tenths, elapsed
+  assert.equal(byName.get('Percent lag').lag_days, 0);
+  assert.deepEqual(warnings, { nonFinishToStartLinks: 1, percentLags: 1 });
+
+  // A project with 10-hour working days.
+  const tenHours = parseMsProjectXmlDetailed(
+    xml('<MinutesPerDay>600</MinutesPerDay>', task(1, 'Work 2d', '<Duration>PT20H0M0S</Duration>'))
+  );
+  assert.equal(tenHours.schedule.steps[0].duration_days, 2);
+  assert.deepEqual(tenHours.warnings, { nonFinishToStartLinks: 0, percentLags: 0 });
+
+  // Files written before elapsed days (8 h days, LagFormat 7) still read the same.
+  const legacy = parseMsProjectXml(
+    xml(
+      '<MinutesPerDay>480</MinutesPerDay>',
+      task(1, 'A', '<Duration>PT24H0M0S</Duration>') +
+        task(2, 'B', '<Duration>PT16H0M0S</Duration><PredecessorLink><PredecessorUID>1</PredecessorUID>' +
+          '<Type>1</Type><LagFormat>7</LagFormat><LinkLag>-9600</LinkLag></PredecessorLink>')
+    )
+  );
+  assert.equal(legacy.steps[0].duration_days, 3);
+  assert.equal(legacy.steps[1].duration_days, 2);
+  assert.equal(legacy.steps[1].lag_days, -2);
+});
+
+await test('4D element state follows its steps in time order (build then demolish, demolish then rebuild)', () => {
+  const step = (id, kind, start, days) => ({
+    id, name: id, phase: 'F', kind, duration_days: days, start_date: start,
+    end_date: addDaysIso(start, days), depends_on: [], lag_days: 0, ifc_guids: []
+  });
+  const schedule = {
+    version: 1,
+    project_name: 'Ciclo',
+    start_date: '2026-01-01',
+    steps: [
+      step('build', 'construct', '2026-02-01', 10),
+      step('demo', 'demolish', '2026-04-01', 5),
+      step('old-demo', 'demolish', '2026-01-10', 5),
+      step('rebuild', 'construct', '2026-03-01', 10)
+    ]
+  };
+  // Element 1: built in February, demolished in April. Element 2: demolished in January, rebuilt in March.
+  const matches = {
+    build: { m: [1] },
+    demo: { m: [1] },
+    'old-demo': { m: [2] },
+    rebuild: { m: [2] }
+  };
+  const at = (date) => {
+    const snap = build4dVisualSnapshot(schedule, date, matches, ['m']);
+    const e = snap.displayByModel.get('m').entries;
+    return [e.get(1), e.get(2), snap.presentMatches.m ?? []];
+  };
+  // 1 Jan: 1 not built yet (was shown as completed before), 2 still standing.
+  assert.deepEqual(at('2026-01-01'), ['ghost', 'visible', [2]]);
+  // 20 Jan: 2 demolished.
+  assert.deepEqual(at('2026-01-20'), ['ghost', 'hidden', []]);
+  // 15 Feb: 1 built; 2 waiting to be rebuilt.
+  assert.deepEqual(at('2026-02-15'), ['visible', 'hidden', [1]]);
+  // 20 Mar: 2 rebuilt (was hidden for good before).
+  assert.deepEqual(at('2026-03-20'), ['visible', 'visible', [1, 2]]);
+  // 10 Apr: 1 demolished.
+  assert.deepEqual(at('2026-04-10'), ['hidden', 'visible', [2]]);
+});
+
+await test('4D clash filter keeps unscheduled elements when the 4D view shows them', () => {
+  const schedule = {
+    version: 1,
+    project_name: 'Filtro',
+    start_date: '2026-01-01',
+    steps: [
+      { id: 's1', name: 's1', phase: 'F', kind: 'construct', duration_days: 5, start_date: '2026-01-01',
+        end_date: '2026-01-06', depends_on: [], lag_days: 0, ifc_guids: [] },
+      { id: 's2', name: 's2', phase: 'F', kind: 'construct', duration_days: 5, start_date: '2026-03-01',
+        end_date: '2026-03-06', depends_on: [], lag_days: 0, ifc_guids: [] }
+    ]
+  };
+  const matches = { s1: { m: [10] }, s2: { m: [20] } };
+  const snap = build4dVisualSnapshot(schedule, '2026-02-01', matches, ['m']);
+  const all = () => [10, 20, 30, 40];
+  // 10 built, 20 pending, 30 and 40 in no step (terrain, existing buildings).
+  assert.deepEqual(
+    filterClashSetsBy4d([{ modelId: 'm', expressIds: [] }], snap, { keepUnscheduled: true, allElementIds: all }),
+    [{ modelId: 'm', expressIds: [10, 30, 40] }]
+  );
+  assert.deepEqual(
+    filterClashSetsBy4d([{ modelId: 'm', expressIds: [] }], snap, { keepUnscheduled: false, allElementIds: all }),
+    [{ modelId: 'm', expressIds: [10] }]
+  );
+  assert.deepEqual(
+    filterClashSetsBy4d([{ modelId: 'm', expressIds: [20, 30] }], snap, { keepUnscheduled: true, allElementIds: all }),
+    [{ modelId: 'm', expressIds: [30] }]
+  );
+  assert.equal(stepMatchesAreEmpty({}), true);
+  assert.equal(stepMatchesAreEmpty({ s1: {}, s2: { m: [] } }), true, 'per-step empty maps are still unresolved');
+  assert.equal(stepMatchesAreEmpty(matches), false);
+});
+
+await test('MS Project milestones stay zero days and repeated WBS codes keep every task', () => {
+  const xml =
+    '<?xml version="1.0"?><Project xmlns="http://schemas.microsoft.com/project"><Name>Hitos</Name>' +
+    '<StartDate>2026-03-02T08:00:00</StartDate><Tasks>' +
+    '<Task><UID>1</UID><ID>1</ID><Name>Hito</Name><WBS>1</WBS><OutlineLevel>1</OutlineLevel><Summary>0</Summary>' +
+    '<Start>2026-03-02T08:00:00</Start><Finish>2026-03-02T08:00:00</Finish><Duration>PT0H0M0S</Duration>' +
+    '<DurationFormat>7</DurationFormat><Milestone>1</Milestone></Task>' +
+    '<Task><UID>2</UID><ID>2</ID><Name>Tarea A</Name><WBS>2</WBS><OutlineLevel>1</OutlineLevel><Summary>0</Summary>' +
+    '<Start>2026-03-02T08:00:00</Start><Duration>PT16H0M0S</Duration>' +
+    '<PredecessorLink><PredecessorUID>1</PredecessorUID><Type>1</Type></PredecessorLink></Task>' +
+    '<Task><UID>3</UID><ID>3</ID><Name>Tarea B</Name><WBS>2</WBS><OutlineLevel>1</OutlineLevel><Summary>0</Summary>' +
+    '<Start>2026-03-02T08:00:00</Start><Duration>PT8H0M0S</Duration>' +
+    '<PredecessorLink><PredecessorUID>2</PredecessorUID><Type>1</Type></PredecessorLink></Task>' +
+    '<Task><UID>4</UID><ID>4</ID><Name>Hito elapsed</Name><WBS>4</WBS><OutlineLevel>1</OutlineLevel><Summary>0</Summary>' +
+    '<Start>2026-03-02T08:00:00</Start><Duration>PT0H0M0S</Duration><DurationFormat>8</DurationFormat></Task>' +
+    '</Tasks></Project>';
+  const { schedule } = parseMsProjectXmlDetailed(xml);
+  assert.equal(schedule.steps.length, 4);
+  const byName = new Map(schedule.steps.map((s) => [s.name, s]));
+  assert.equal(byName.get('Hito').duration_days, 0);
+  assert.equal(byName.get('Hito').end_date, byName.get('Hito').start_date);
+  assert.equal(byName.get('Hito elapsed').duration_days, 0);
+  const ids = schedule.steps.map((s) => s.id);
+  assert.equal(new Set(ids).size, ids.length, `step ids must be unique: ${ids}`);
+  // B follows A (not itself) and A follows the milestone.
+  assert.equal(byName.get('Tarea A').start_date, '2026-03-02');
+  assert.equal(byName.get('Tarea B').start_date, byName.get('Tarea A').end_date);
+  assert.deepEqual(byName.get('Tarea B').depends_on, [byName.get('Tarea A').id]);
+  // Round trip keeps the milestone.
+  const back = parseMsProjectXmlDetailed(exportMsProjectXml(schedule)).schedule;
+  assert.equal(back.steps.find((s) => s.name === 'Hito').duration_days, 0);
+  // Duplicate ids given directly to the engine are kept apart, not merged.
+  const dup = resolveScheduleDates({
+    version: 1, project_name: 'D', start_date: '2026-01-01',
+    steps: [
+      { id: 'x', name: 'one', phase: 'F', kind: 'construct', duration_days: 1, start_date: '2026-01-01', end_date: '', depends_on: [], lag_days: 0, ifc_guids: [] },
+      { id: 'x', name: 'two', phase: 'F', kind: 'construct', duration_days: 3, start_date: '2026-02-01', end_date: '', depends_on: [], lag_days: 0, ifc_guids: [] }
+    ]
+  }).schedule;
+  assert.deepEqual(dup.steps.map((s) => [s.id, s.start_date]), [['x', '2026-01-01'], ['x~2', '2026-02-01']]);
 });
 
 await test('schedule4dStore & P1 IndexedDB sessionSync persist, hydrate, sanitize, and reset schedule state', async () => {

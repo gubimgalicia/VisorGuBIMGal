@@ -187,3 +187,5 @@ export interface ClashDxfRoundTripResult {
    */
   patchedModels?: { modelId: ModelId; patchedIfcBytes: Uint8Array; applied: number }[];
 }
+
+export type ClashPresetId = 'all-vs-all' | 'pipes-vs-structure' | 'custom';

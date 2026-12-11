@@ -1,4 +1,4 @@
-import { writeZip } from '../../ui/viewer/zipArchive';
+import { writeZip } from '../archive/zipArchive';
 
 export type XlsxCellValue = string | number | boolean | null | undefined;
 
@@ -43,9 +43,12 @@ function sanitizeSheetName(name: string, used: Set<string>, fallbackIndex: numbe
   let base = name
     .replace(/[\\/*?:[\]]/g, ' ')
     .replace(/\s+/g, ' ')
+    .trim()
+    // Excel refuses a sheet name that starts or ends with an apostrophe.
+    .replace(/^'+|'+$/g, '')
     .trim();
   if (!base) base = `Sheet ${fallbackIndex}`;
-  if (base.length > 31) base = base.slice(0, 31).trim();
+  if (base.length > 31) base = base.slice(0, 31).replace(/'+$/, '').trim();
   let candidate = base;
   let suffix = 2;
   while (used.has(candidate.toLowerCase())) {
@@ -74,11 +77,11 @@ function renderCellXml(ref: string, value: XlsxCellValue, styleIdx?: number): st
 }
 
 function buildWorksheetXml(sheet: XlsxWriteSheet): string {
-  const colCount = Math.max(
-    sheet.headers.length,
-    ...sheet.rows.map((r) => r.length),
-    1
-  );
+  // A loop, not `Math.max(...rows)`: one argument per row overflows the stack past ~100k rows.
+  let colCount = Math.max(sheet.headers.length, 1);
+  for (const row of sheet.rows) {
+    if (row.length > colCount) colCount = row.length;
+  }
   const colWidths = new Array<number>(colCount).fill(10);
   const bumpWidth = (col: number, val: XlsxCellValue) => {
     if (val === null || val === undefined) return;

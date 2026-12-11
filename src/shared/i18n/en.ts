@@ -52,6 +52,11 @@ export const en: I18nCatalogue = {
     csvFilenameClass: 'quantities-by-class.csv',
     csvFilenameStorey: 'quantities-by-storey.csv',
     csvFilenameElement: 'quantities-by-element.csv',
+    coordinatesCsvFilename: 'coordinates.csv',
+    statusCoordinatesCsvExported: {
+      one: 'Exported {count} point to {filename}.',
+      other: 'Exported {count} points to {filename}.'
+    },
     statusCsvExported: {
       one: 'Quantities exported to {filename} ({count} element).',
       other: 'Quantities exported to {filename} ({count} elements).'
@@ -250,6 +255,9 @@ export const en: I18nCatalogue = {
     tabSetsCount: 'Sets ({count})'
   },
   selectionSets: {
+    chipName: 'Name: {value}',
+    chipStorey: 'Storey: {value}',
+    chipMaterial: 'Mat.: {value}',
     newBtn: 'New set',
     newTitle: 'Create a smart selection set with compound rules',
     emptyHint:
@@ -537,14 +545,41 @@ export const en: I18nCatalogue = {
       areaLabel: 'Area',
       areaHint: 'Pick the boundary and close at the first point or press Enter.',
       angleLabel: 'Angle',
-      angleHint: 'Pick a point, the vertex, and another point.'
+      angleHint: 'Pick a point, the vertex, and another point.',
+      coordinateLabel: 'Coordinates',
+      coordinateHint: 'Pick a point (a vertex, an edge or a surface) to see its X, Y and Z.',
+      chainLabel: 'Edge line',
+      chainHint: 'Click an edge: it is followed from one end to the other, through adjoining elements of the same type too.'
     },
     detailDistance: 'ΔX {dx} · ΔY {dy} · ΔZ {dz} · horizontal {horizontal}',
     detailHeight: 'horizontal {horizontal} · direct {length}',
     detailArea: 'perimeter {perimeter}',
     detailAngle: 'supplementary {supplementary}°',
     squareMetresValue: '{value} m²',
-    degreesValue: '{value}°'
+    degreesValue: '{value}°',
+    coordinateValue: 'X {x} · Y {y} · Z {z}',
+    snapKinds: {
+      vertex: 'vertex',
+      edge: 'edge',
+      surface: 'surface',
+      chain: 'edge line'
+    },
+    chainValue: '{length} · {count} points',
+    chainDetail: 'from {from} to {to}',
+    chainClosed: 'closed',
+    chainTruncated: 'cut short: too many points',
+    tracing: 'Following the edge…',
+    coordCsvLabel: 'Points',
+    coordCsvTitle: 'Export the marked coordinates and edge lines to CSV',
+    coordCsv: {
+      colMeasurement: 'Measurement',
+      colKind: 'Kind',
+      colPoint: 'Point',
+      colSnap: 'Snap',
+      colModel: 'Model',
+      colClass: 'IFC class',
+      colName: 'Name'
+    }
   },
   colorBy: {
     regionAriaLabel: 'Color by property and legend',
@@ -964,6 +999,12 @@ export const en: I18nCatalogue = {
     downloadRoundTripCsvBtn: 'Audit CSV',
     downloadRoundTripCsvTitle: 'Save the CSV audit log of applied displacements and reroutes'
   },
+  xlsx: {
+    errMissingWorkbook: 'Invalid .xlsx file: xl/workbook.xml or its relationships are missing.',
+    errNoSheets: 'The Excel workbook contains no sheets.',
+    errSheetNotFound: 'Sheet «{name}» not found. Available: {available}',
+    errSheetUnreadable: 'Could not read the sheet «{name}».'
+  },
   qto: {
     needModel: 'Load at least one IFC model to calculate quantities and volume QA (QTO).',
     scopeLabel: 'Scope',
@@ -1034,9 +1075,16 @@ export const en: I18nCatalogue = {
     emptyResult: 'No elements to display with the current filters.',
     promptCalculate: 'Click “Calculate QTO” to measure exact f64 volumes, areas, and audit IfcQuantityVolume.',
     exportedStatus: 'Quantities exported to {filename}.',
+    exportFailedStatus: 'Could not export the quantities: {message}',
     errorFallback: 'Error calculating QTO quantities.'
   },
   schedule4d: {
+    defaultProjectName: '4D schedule',
+    defaultPhase: 'General',
+    defaultStepName: 'Step {n}',
+    errInvalidJson: 'Invalid 4D schedule JSON format.',
+    errEmptyCsv: 'The CSV file contains no 4D tasks.',
+    errNotMsProject: 'The XML is not an MS Project file (<Project>).',
     needModel: 'Load at least one IFC model to link and simulate a 4D construction schedule.',
     importBtn: 'Import',
     importTitle: 'Import 4D schedule (.json, MS Project .xml, or 13-column .csv)',
@@ -1106,6 +1154,9 @@ export const en: I18nCatalogue = {
       'Import a construction_steps.json, MS Project XML, or CSV file, or click “Generate” to build an automatic 4D schedule from the IFC model.',
     resolvingMatches: 'Linking 4D tasks with IFC elements…',
     importError: 'Error importing 4D schedule: {message}',
+    importNonFsLinks:
+      'SS, FF or SF links: {count}. The 4D engine supports Finish-to-Start (FS) only and imported them as FS: check their dates.',
+    importPercentLags: 'Lags given as a percentage: {count}. Imported with no lag.',
     exportedStatus: '4D schedule exported to {filename}.',
     cycleWarning: 'Circular dependency detected in {count} task(s); cycles were ignored.',
     jsonFilename: 'construction_steps.json',
@@ -1118,6 +1169,18 @@ export const en: I18nCatalogue = {
     kernelStopped: 'The kernel has stopped.',
     kernelStoppedWorker: 'The kernel has stopped: unexpected Worker failure.',
     nativeKernelError: 'Native kernel error.',
+    desktopHostError: 'Desktop host error.',
+    localFileChanged: 'The local file changed while it was being read.',
+    crsMismatchOmitted: "The model's CRS differs from the common one, so it is left out of the drawing.",
+    modelNotOpenPlain: 'The model is not open.',
+    outOfMemory: 'The model does not fit in the available memory.',
+    cacheCorrupt: "This model's geometry cache was damaged and has been deleted: open it again.",
+    drawingMissing: 'The drawing does not exist.',
+    sectionGridMissing: 'The combined section DXF does not exist.',
+    clashSessionMissing: 'The clash session does not exist.',
+    clashSheetMissing: 'The clash drawing generator does not exist.',
+    drawingNotReady: 'The drawing has not been generated yet.',
+    gridAddFailed: 'The drawing could not be added to the combined DXF.',
     noDesktopHost: 'No desktop host available.',
     bufferReadError: 'Could not read buffer ({status}).',
     kernelBytesSendError: 'Error sending bytes to kernel ({status}).',

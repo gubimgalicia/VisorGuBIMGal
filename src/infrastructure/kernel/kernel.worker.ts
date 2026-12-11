@@ -1,3 +1,4 @@
+import { isLocaleId, setLocale, t } from '../../shared/i18n';
 import type { ModelId } from '../../domain/models/ModelRecord';
 import type { GeometryBatch } from '../../domain/kernel/GeometryBatch';
 import type {
@@ -91,7 +92,7 @@ let writing: {
 let tree: string | null | undefined;
 
 function current(): { modelId: ModelId; model: Model } {
-  if (!open) throw new RequestError('model-not-open', 'El modelo no está abierto.');
+  if (!open) throw new RequestError('model-not-open', t('infra.modelNotOpenPlain'));
   if (!open.model) {
     open.model = new Model(open.bytes ?? new Uint8Array());
     open.bytes = null;
@@ -197,7 +198,7 @@ function toRequestError(error: unknown): RequestError {
     clashSession = null;
     clashBatch = null;
     return allocationFailed()
-      ? new RequestError('out-of-memory', 'El modelo no cabe en la memoria disponible.')
+      ? new RequestError('out-of-memory', t('infra.outOfMemory'))
       : new RequestError('internal', `El kernel se ha detenido: ${text}`);
   }
   const [code, offset, ...message] = text.split('|');
@@ -247,7 +248,7 @@ function replayStep(modelId: ModelId, cache: NonNullable<typeof replay>): { valu
     replay = null;
     abandon(cache);
     if (error instanceof CacheCorrupt) {
-      throw new RequestError('internal', 'La caché de geometría de este modelo estaba dañada y se ha borrado: vuelve a abrirlo.');
+      throw new RequestError('internal', t('infra.cacheCorrupt'));
     }
     throw error;
   }
@@ -341,22 +342,22 @@ function elementMesh(expressId: number): { value: ElementMesh | null; transfer: 
 }
 
 function currentSheet(): Sheet {
-  if (!sheet) throw new RequestError('drawing-not-found', 'El plano no existe.');
+  if (!sheet) throw new RequestError('drawing-not-found', t('infra.drawingMissing'));
   return sheet;
 }
 
 function currentSectionGrid(): SectionGrid {
-  if (!sectionGrid) throw new RequestError('internal', 'El DXF combinado de secciones no existe.');
+  if (!sectionGrid) throw new RequestError('internal', t('infra.sectionGridMissing'));
   return sectionGrid;
 }
 
 function currentClash(): ClashSession {
-  if (!clashSession) throw new RequestError('internal', 'La sesión de interferencias no existe.');
+  if (!clashSession) throw new RequestError('internal', t('infra.clashSessionMissing'));
   return clashSession;
 }
 
 function currentClashBatch(): ClashBatchSlicer {
-  if (!clashBatch) throw new RequestError('internal', 'El generador de planos de choques no existe.');
+  if (!clashBatch) throw new RequestError('internal', t('infra.clashSheetMissing'));
   return clashBatch;
 }
 
@@ -387,12 +388,16 @@ function exportSheet(
 ): { value: unknown; transfer: Transferable[] } {
   const { svg, scale, showHidden, showHatching, comment } = request;
   const bytes = currentSheet().export(svg, scale, showHidden, showHatching, comment);
-  if (!bytes) throw new RequestError('drawing-not-found', 'El plano aún no está generado.');
+  if (!bytes) throw new RequestError('drawing-not-found', t('infra.drawingNotReady'));
   return { value: bytes, transfer: [bytes.buffer as ArrayBuffer] };
 }
 
 async function handle(request: WorkerRequest): Promise<{ value: unknown; transfer: Transferable[] }> {
   switch (request.op) {
+    case 'set-locale':
+      // The page's language, for the messages this Worker builds (C18).
+      if (isLocaleId(request.locale)) setLocale(request.locale);
+      return { value: undefined, transfer: [] };
     case 'draw-start':
       current().model.startDrawing(new Float64Array(request.request));
       return { value: undefined, transfer: [] };
@@ -415,7 +420,7 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       return exportSheet(request);
     case 'sheet-grid-cell': {
       const cell = currentSheet().gridCell();
-      if (!cell) throw new RequestError('drawing-not-found', 'El plano aún no está generado.');
+      if (!cell) throw new RequestError('drawing-not-found', t('infra.drawingNotReady'));
       return { value: cell, transfer: [cell.buffer as ArrayBuffer] };
     }
     case 'grid-new':
@@ -424,7 +429,7 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       return { value: undefined, transfer: [] };
     case 'grid-add':
       if (!currentSectionGrid().addCell(request.cell, request.pkM, request.pkLabel, request.title)) {
-        throw new RequestError('internal', 'El plano no se pudo añadir al DXF combinado.');
+        throw new RequestError('internal', t('infra.gridAddFailed'));
       }
       return { value: undefined, transfer: [] };
     case 'grid-begin':

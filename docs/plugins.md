@@ -55,6 +55,14 @@ export default {
 
 - **Scene & Selection**: `getModels()`, `getSpatialTrees()`, `subscribeModels(fn)`, `getSelectedElement()`, `subscribeSelection(fn)`, `getElementDetails(ref)`, `selectElement(ref, zoom?)`
 - **Visual Overrides**: `applyColorScheme(scheme)`, `clearColorScheme()`, `isolate(target)`, `hide(target)`, `notifyPropertiesChanged()`, `setStatusMessage(text)`
-- **Files & Cloud Workbooks (Desktop)**: `pickFile(options)`, `fetchExternalFile(source, options?)` (local path, synced OneDrive folder, or authenticated Microsoft 365 workbook), `saveFile(options)`
+- **Files & Cloud Workbooks (Desktop)**: `pickFile(options)`, `fetchExternalFile(source, options?)` (see below), `saveFile(options)`
 - **Scoped Persistence**: `storage.get(key)`, `storage.set(key, value)`, `storage.remove(key)`
 - **Zero-Dependency Utilities (`ctx.utils`)**: `readZip`, `parseXml`, `listWorkbookSheets`, `readXlsxRowsByColumnLetters`, `readXlsxTable`, `excelSerialToIsoDate`, `hexToRgbaU32`, `extractSpatialElements`
+
+## External Files (Desktop): What a Plugin May Open
+
+The desktop shell only lets the page read files the user chose:
+
+- `pickFile(options)` opens the native dialog. The result carries a `grantId`: an opaque id, kept across sessions, that stands for that file. The page never learns the file's path.
+- `fetchExternalFile(grantId)` opens that file again later. The exact path of a file the user picked before is also accepted. Any other local path is refused, without the host touching it.
+- `fetchExternalFile('https://…')` opens a Microsoft 365 workbook. Only `https` URLs on `*.sharepoint.com`, `onedrive.live.com` and `d.docs.live.net` are accepted. The first time each URL is requested in a session, the user is asked to allow it. A synced OneDrive / SharePoint folder on the PC is used when it holds the file; otherwise Excel saves a read-only snapshot with macros forced off and workbook events disabled.

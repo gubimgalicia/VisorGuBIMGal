@@ -15,6 +15,7 @@ import {
   PanelRightClose
 } from './icons';
 import type { FilePort, OpenedFileSource } from '../../domain/files/FilePort';
+import type { KernelPort } from '../../domain/kernel/KernelPort';
 import type { ViewPreset } from '../../domain/kernel/RendererPort';
 import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
@@ -24,6 +25,8 @@ import { getLocale, isLocaleId, setLocale, t, type LocaleId } from '../i18n';
 
 interface HeaderProps {
   filePort: FilePort;
+  /** For the geometry cache control. */
+  kernel: Pick<KernelPort, 'getCacheUsage' | 'clearCache'>;
   onOpenFile: (file: OpenedFileSource) => void;
   onOpenFiles?: (files: readonly OpenedFileSource[]) => void;
   onOpenLandXmlFiles?: (files: readonly File[]) => void;
@@ -403,7 +406,7 @@ export const Header: Component<HeaderProps> = (props) => {
                 }}
               >
                 <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-                  <GeometryCacheControl />
+                  <GeometryCacheControl kernel={props.kernel} />
                   <SessionStorageControl />
                 </div>
                 <button class="btn btn-secondary" onClick={() => setShowAbout(false)}>

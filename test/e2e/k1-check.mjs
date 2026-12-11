@@ -41,7 +41,7 @@ registerHooks({
 });
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const { readZip } = await import(pathToFileURL(path.join(REPO, 'src/ui/viewer/zipArchive.ts')).href);
+const { readZip } = await import(pathToFileURL(path.join(REPO, 'src/domain/archive/zipArchive.ts')).href);
 
 const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outRoot = './out'] = process.argv.slice(2);
 const outDir = path.resolve(outRoot, `k1-${mode}`);

@@ -11,7 +11,12 @@
 //! - Saving: the page posts the bytes to `https://gubim-file.localhost/__save?name=&filter=&ext=`
 //!   and the host asks where with the native save dialog.
 //! - Messages `{ id, cmd, args }` from the page: `pickIfcFiles`, `registerIfcPath`,
-//!   `takePendingFiles`. Replies `{ id, ok, result | error }`; events `{ event: "open-file", file }`.
+//!   `takePendingFiles`, `pickFile`, `fetchExternalFile` and the native kernel's `kernel:*`
+//!   commands (E8). Replies `{ id, ok, result | error }`; events `{ event: "open-file", file }`.
+//! - Plugins read only files the user chose: `pickFile` grants the picked file (an opaque
+//!   `grantId`, kept in `%LOCALAPPDATA%\VisorGuBIMGal\file-grants.json`); `fetchExternalFile`
+//!   reopens a granted file, or fetches an `https` Microsoft 365 workbook once the user allows
+//!   that URL (`docs/plugins.md`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 // Off Windows only the tests use it (CI runs them on Linux).
@@ -21,6 +26,8 @@ mod disk_cache;
 mod ed25519;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod kernel_bridge;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod i18n;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod kernel_runtime;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -34,7 +41,7 @@ mod host;
 #[cfg(windows)]
 fn main() {
     if let Err(err) = host::run() {
-        host::fatal(&format!("No se pudo iniciar VisorGuBIMGal.\n\n{err}"));
+        host::fatal(&i18n::trf(i18n::Msg::StartFailed, &[&err]));
         std::process::exit(1);
     }
 }

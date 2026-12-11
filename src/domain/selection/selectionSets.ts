@@ -1,9 +1,11 @@
 import {
   bindAlignmentToModel,
   formatStationPk,
+  type AlignmentProjection,
   type BoundAlignment,
   type HorizontalAlignment
 } from '../alignment/landXml';
+import { t } from '../../shared/i18n';
 import type { ClashSetSpec } from '../clash/ClashTypes';
 import type { ElementDetails, KernelPort, SpatialNode, SpatialTree } from '../kernel/KernelPort';
 import type { AttributeValue, MaterialInfo, ModelId, ModelRecord, PropertySetItem } from '../models/ModelRecord';
@@ -122,12 +124,33 @@ export function isActiveCriterion(c: SelectionCriterion): boolean {
     case 'material':
       return c.value.trim().length > 0;
     case 'property':
+      // Without a value, 'contains' would match every element and 'equals' none: not a filter yet.
       return c.operator === 'exists'
         ? c.propertyName.trim().length > 0
-        : c.propertyName.trim().length > 0 || c.value.trim().length > 0;
+        : c.value.trim().length > 0;
     case 'pkRange':
       return Number.isFinite(c.minPkM) && Number.isFinite(c.maxPkM);
   }
+}
+
+/**
+ * Whether a point projected on an alignment lies within `[lo, hi]`. A point before the start or
+ * past the end projects onto that end (`clamped`): its station is carried on along the end tangent
+ * so an element far beyond the alignment does not count as being at its first or last PK.
+ */
+export function isStationInRange(
+  proj: Pick<AlignmentProjection, 'station' | 'point' | 'tangent' | 'clamped'>,
+  xy: readonly [number, number],
+  lo: number,
+  hi: number
+): boolean {
+  let station = proj.station;
+  if (proj.clamped) {
+    const along =
+      (xy[0] - proj.point[0]) * proj.tangent[0] + (xy[1] - proj.point[1]) * proj.tangent[1];
+    station += along;
+  }
+  return station >= lo && station <= hi;
 }
 
 export function hexToPackedRgba(hex: string): number {
@@ -347,12 +370,12 @@ export async function evaluateSelectionSet(
     const resolveBound = (alignmentName?: string): BoundAlignment | null => {
       const key = alignmentName ?? '__active__';
       if (boundByKey.has(key)) return boundByKey.get(key) ?? null;
-      const chosen =
-        (alignmentName
-          ? alignments.find((a) => a.name === alignmentName)
-          : ctx.activeAlignmentName
+      // A named alignment that is not loaded matches nothing; it never falls back to another one.
+      const chosen = alignmentName
+        ? alignments.find((a) => a.name === alignmentName)
+        : ((ctx.activeAlignmentName
             ? alignments.find((a) => a.name === ctx.activeAlignmentName)
-            : undefined) ?? alignments[0];
+            : undefined) ?? alignments[0]);
       const bound = chosen ? bindAlignmentToModel(chosen, model.coordinateReference, model.bounds) : null;
       boundByKey.set(key, bound);
       return bound;
@@ -408,7 +431,7 @@ export async function evaluateSelectionSet(
               const proj = bound.projectLocal(xy[0], xy[1]);
               const lo = Math.min(c.minPkM, c.maxPkM);
               const hi = Math.max(c.minPkM, c.maxPkM);
-              hit = proj.station >= lo && proj.station <= hi;
+              hit = isStationInRange(proj, xy, lo, hi);
             }
           }
         }
@@ -490,11 +513,11 @@ export function formatCriterionChip(c: SelectionCriterion): string {
     case 'class':
       return `IFC: ${c.value}`;
     case 'name':
-      return `Nombre: ${c.value}`;
+      return t('selectionSets.chipName', { value: c.value });
     case 'storey':
-      return `Planta: ${c.value}`;
+      return t('selectionSets.chipStorey', { value: c.value });
     case 'material':
-      return `Mat.: ${c.value}`;
+      return t('selectionSets.chipMaterial', { value: c.value });
     case 'property':
       return c.operator === 'exists'
         ? `${c.propertyName} ≠ ∅`

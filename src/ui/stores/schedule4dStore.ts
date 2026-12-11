@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { createStore } from './createStore';
 import {
   resolveScheduleDates,
@@ -74,7 +75,7 @@ export function createSchedule4dStore() {
       const prev = store.getState();
       const base: ConstructionSchedule = prev.schedule ?? {
         version: '1.0',
-        project_name: 'Planificación 4D',
+        project_name: t('schedule4d.defaultProjectName'),
         start_date: step.start_date || todayIsoUtc(),
         steps: []
       };

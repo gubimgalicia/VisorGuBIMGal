@@ -8,14 +8,35 @@ import {
   reduceGisOnlineState
 } from '../src/ui/viewer/gisOnline.ts';
 import { WebFilePort } from '../src/infrastructure/files/WebFilePort.ts';
-import {
+import { registerHooks } from 'node:module';
+import { existsSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Resolve directory imports (DesktopFilePort imports ../../shared/i18n) under Node ESM.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (err) {
+      if (specifier.startsWith('.') && context.parentURL) {
+        const base = path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier);
+        for (const candidate of [`${base}.ts`, path.join(base, 'index.ts')]) {
+          if (existsSync(candidate)) return nextResolve(pathToFileURL(candidate).href, context);
+        }
+      }
+      throw err;
+    }
+  }
+});
+
+const {
   DESKTOP_READ_CHUNK,
   DesktopFilePort,
   desktopFileUrl,
   desktopSaveUrl,
   isDesktopHost,
   readDesktopFile
-} from '../src/infrastructure/files/DesktopFilePort.ts';
+} = await import('../src/infrastructure/files/DesktopFilePort.ts');
 
 let passed = 0;
 async function test(name, fn) {
@@ -90,6 +111,27 @@ await test('no desktop host branches leak outside composition.ts, DesktopFilePor
   }
   walk(root);
   assert.deepEqual(violations, [], `desktop references found outside composition: ${violations.join(', ')}`);
+});
+
+await test('layers point inward: domain and shared import neither infrastructure nor ui; infrastructure never imports ui', () => {
+  const root = path.resolve('src');
+  const rules = [
+    ['domain', /from '(?:\.\.\/)+(?:infrastructure|ui)\//],
+    ['shared', /from '(?:\.\.\/)+(?:infrastructure|ui|domain)\//],
+    ['infrastructure', /from '(?:\.\.\/)+ui\//]
+  ];
+  const violations = [];
+  for (const [layer, outward] of rules) {
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir)) {
+        const full = path.join(dir, entry);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (/\.tsx?$/.test(full) && outward.test(readFileSync(full, 'utf8'))) violations.push(path.relative(root, full));
+      }
+    };
+    walk(path.join(root, layer));
+  }
+  assert.deepEqual(violations, [], `outward imports: ${violations.join(', ')}`);
 });
 
 await test('Tauri is gone: no src-tauri, no @tauri-apps packages (E9)', () => {

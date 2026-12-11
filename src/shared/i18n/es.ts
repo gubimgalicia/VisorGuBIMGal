@@ -52,6 +52,11 @@ export const es = {
     csvFilenameClass: 'mediciones-por-clase.csv',
     csvFilenameStorey: 'mediciones-por-planta.csv',
     csvFilenameElement: 'mediciones-por-elemento.csv',
+    coordinatesCsvFilename: 'coordenadas.csv',
+    statusCoordinatesCsvExported: {
+      one: 'Exportado {count} punto a {filename}.',
+      other: 'Exportados {count} puntos a {filename}.'
+    },
     statusCsvExported: {
       one: 'Mediciones exportadas a {filename} ({count} elemento).',
       other: 'Mediciones exportadas a {filename} ({count} elementos).'
@@ -250,6 +255,9 @@ export const es = {
     tabSetsCount: 'Conjuntos ({count})'
   },
   selectionSets: {
+    chipName: 'Nombre: {value}',
+    chipStorey: 'Planta: {value}',
+    chipMaterial: 'Mat.: {value}',
     newBtn: 'Nuevo conjunto',
     newTitle: 'Crear un conjunto de selección inteligente con criterios compuestos',
     emptyHint:
@@ -537,14 +545,41 @@ export const es = {
       areaLabel: 'Área',
       areaHint: 'Marca el contorno y ciérralo en el primer punto o con Intro.',
       angleLabel: 'Ángulo',
-      angleHint: 'Marca un punto, el vértice y otro punto.'
+      angleHint: 'Marca un punto, el vértice y otro punto.',
+      coordinateLabel: 'Coordenadas',
+      coordinateHint: 'Marca un punto (un vértice, una arista o una superficie) para ver sus X, Y y Z.',
+      chainLabel: 'Línea de arista',
+      chainHint: 'Pulsa una arista: se sigue de un extremo a otro, también por elementos contiguos del mismo tipo.'
     },
     detailDistance: 'ΔX {dx} · ΔY {dy} · ΔZ {dz} · horizontal {horizontal}',
     detailHeight: 'horizontal {horizontal} · directa {length}',
     detailArea: 'perímetro {perimeter}',
     detailAngle: 'suplementario {supplementary}°',
     squareMetresValue: '{value} m²',
-    degreesValue: '{value}°'
+    degreesValue: '{value}°',
+    coordinateValue: 'X {x} · Y {y} · Z {z}',
+    snapKinds: {
+      vertex: 'vértice',
+      edge: 'arista',
+      surface: 'superficie',
+      chain: 'línea de arista'
+    },
+    chainValue: '{length} · {count} puntos',
+    chainDetail: 'de {from} a {to}',
+    chainClosed: 'cerrada',
+    chainTruncated: 'cortada: demasiados puntos',
+    tracing: 'Siguiendo la arista…',
+    coordCsvLabel: 'Puntos',
+    coordCsvTitle: 'Exportar a CSV las coordenadas y las líneas de arista marcadas',
+    coordCsv: {
+      colMeasurement: 'Medición',
+      colKind: 'Tipo',
+      colPoint: 'Punto',
+      colSnap: 'Ajuste',
+      colModel: 'Modelo',
+      colClass: 'Clase IFC',
+      colName: 'Nombre'
+    }
   },
   colorBy: {
     regionAriaLabel: 'Color por propiedad y leyenda',
@@ -964,6 +999,12 @@ export const es = {
     downloadRoundTripCsvBtn: 'Registro CSV',
     downloadRoundTripCsvTitle: 'Guardar el registro CSV de desplazamientos y redoblados aplicados'
   },
+  xlsx: {
+    errMissingWorkbook: 'Archivo .xlsx inválido: falta xl/workbook.xml o sus relaciones.',
+    errNoSheets: 'El libro Excel no contiene hojas.',
+    errSheetNotFound: 'Hoja «{name}» no encontrada. Disponibles: {available}',
+    errSheetUnreadable: 'No se pudo leer la hoja «{name}».'
+  },
   qto: {
     needModel: 'Carga al menos un modelo IFC para calcular mediciones y control de volúmenes (QTO).',
     scopeLabel: 'Ámbito',
@@ -1034,9 +1075,16 @@ export const es = {
     emptyResult: 'No hay elementos que mostrar con los filtros actuales.',
     promptCalculate: 'Pulsa «Calcular QTO» para medir volúmenes exactos f64, áreas y auditar IfcQuantityVolume.',
     exportedStatus: 'Mediciones exportadas a {filename}.',
+    exportFailedStatus: 'No se pudieron exportar las mediciones: {message}',
     errorFallback: 'Error al calcular las mediciones QTO.'
   },
   schedule4d: {
+    defaultProjectName: 'Planificación 4D',
+    defaultPhase: 'General',
+    defaultStepName: 'Paso {n}',
+    errInvalidJson: 'Formato JSON de planificación 4D no válido.',
+    errEmptyCsv: 'El archivo CSV no contiene tareas 4D.',
+    errNotMsProject: 'El XML no es un archivo MS Project (<Project>).',
     needModel: 'Carga al menos un modelo IFC para vincular y simular una planificación 4D.',
     importBtn: 'Importar',
     importTitle: 'Importar planificación 4D (.json, MS Project .xml o .csv de 13 columnas)',
@@ -1106,6 +1154,9 @@ export const es = {
       'Importa un archivo construction_steps.json, MS Project XML o CSV, o pulsa «Generar» para crear una planificación 4D automática desde el modelo IFC.',
     resolvingMatches: 'Vinculando tareas 4D con elementos IFC…',
     importError: 'Error al importar planificación 4D: {message}',
+    importNonFsLinks:
+      'Vínculos de tipo CC, FF o CF: {count}. El motor 4D solo admite Fin a comienzo (FC) y se han importado como FC: revisa sus fechas.',
+    importPercentLags: 'Posposiciones en porcentaje: {count}. Se han importado sin posposición.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarea(s); se han ignorado los ciclos.',
     jsonFilename: 'construction_steps.json',
@@ -1118,6 +1169,18 @@ export const es = {
     kernelStopped: 'El kernel se ha detenido.',
     kernelStoppedWorker: 'El kernel se ha detenido: fallo inesperado en Worker.',
     nativeKernelError: 'Error del kernel nativo.',
+    desktopHostError: 'Error del anfitrión de escritorio.',
+    localFileChanged: 'El archivo local cambió mientras se leía.',
+    crsMismatchOmitted: 'El CRS del modelo difiere del común y se omite del plano.',
+    modelNotOpenPlain: 'El modelo no está abierto.',
+    outOfMemory: 'El modelo no cabe en la memoria disponible.',
+    cacheCorrupt: 'La caché de geometría de este modelo estaba dañada y se ha borrado: vuelve a abrirlo.',
+    drawingMissing: 'El plano no existe.',
+    sectionGridMissing: 'El DXF combinado de secciones no existe.',
+    clashSessionMissing: 'La sesión de interferencias no existe.',
+    clashSheetMissing: 'El generador de planos de choques no existe.',
+    drawingNotReady: 'El plano aún no está generado.',
+    gridAddFailed: 'El plano no se pudo añadir al DXF combinado.',
     noDesktopHost: 'No hay anfitrión de escritorio.',
     bufferReadError: 'No se pudo leer el búfer ({status}).',
     kernelBytesSendError: 'Error al enviar bytes al kernel ({status}).',

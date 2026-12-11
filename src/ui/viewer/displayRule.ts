@@ -1,22 +1,11 @@
 import type { SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ElementDisplay } from '../../domain/kernel/RendererPort';
-import type { ElementRef, ModelId } from '../../domain/models/ModelRecord';
+import type { ModelId } from '../../domain/models/ModelRecord';
 
-/** What an isolate or hide action applies to. A class spans every model. */
-export type DisplayTarget =
-  | { by: 'class'; type: string }
-  | { by: 'spatial'; modelId: ModelId; expressId: number; name: string }
-  | { by: 'element'; ref: ElementRef }
-  /** The results of a search when it was applied: a model loaded later is not part of it. */
-  | { by: 'search'; label: string; matches: Readonly<Record<ModelId, readonly number[]>> };
-
-export interface DisplayRule {
-  /** Only its members are drawn as usual; the rest are hidden, or ghosts with `ghost`. */
-  isolate: DisplayTarget | null;
-  /** Hidden whatever the isolation says. */
-  hidden: DisplayTarget[];
-  ghost: boolean;
-}
+export type { DisplayTarget } from '../../domain/display/displayTypes';
+import type { DisplayTarget } from '../../domain/display/displayTypes';
+export type { DisplayRule } from '../../domain/display/displayTypes';
+import type { DisplayRule } from '../../domain/display/displayTypes';
 
 export const SHOW_ALL: DisplayRule = { isolate: null, hidden: [], ghost: false };
 

@@ -566,6 +566,40 @@ struct PrefetchedElement {
     deferred_instances: Vec<DeferredInstance>,
     dropped: usize,
     eval_diagnostics: Vec<Diagnostic>,
+    /// Kept shapes the worker handed out for this element, `(key, triangles)` in call order.
+    instance_touches: Vec<(u32, usize)>,
+}
+
+/// The model-wide budget of instanced triangles, applied in element order on the parallel path.
+/// A single evaluator decides each repeated shape at its first use: kept if it fits what is left.
+/// Parallel workers keep every clean shape and log their uses; replaying the logs here, element by
+/// element, reproduces that decision whatever thread evaluated the shape.
+#[cfg(feature = "parallel")]
+#[derive(Default)]
+struct InstanceBudget {
+    used: usize,
+    decided: HashMap<u32, bool>,
+}
+
+#[cfg(feature = "parallel")]
+impl InstanceBudget {
+    fn replay(&mut self, touches: &[(u32, usize)], budget: usize) {
+        for &(key, triangles) in touches {
+            let used = &mut self.used;
+            self.decided.entry(key).or_insert_with(|| {
+                let next = used.saturating_add(triangles);
+                let fits = next <= budget;
+                if fits {
+                    *used = next;
+                }
+                fits
+            });
+        }
+    }
+
+    fn kept(&self, key: u32) -> bool {
+        self.decided.get(&key).copied().unwrap_or(false)
+    }
 }
 
 /// Minimum remaining elements before engaging multi-core `rayon` wave evaluation.
@@ -708,6 +742,8 @@ pub struct GeometryStream {
     prefetch_cursor: usize,
     #[cfg(feature = "parallel")]
     parallel: bool,
+    #[cfg(feature = "parallel")]
+    instance_budget: InstanceBudget,
     mesh_count: u32,
     bounds: Option<(DVec3, DVec3)>,
     diagnostics: Vec<Diagnostic>,
@@ -726,6 +762,8 @@ impl GeometryStream {
             prefetch_cursor: 0,
             #[cfg(feature = "parallel")]
             parallel: true,
+            #[cfg(feature = "parallel")]
+            instance_budget: InstanceBudget::default(),
             mesh_count: 0,
             bounds: None,
             diagnostics: Vec::new(),
@@ -778,7 +816,7 @@ impl GeometryStream {
         use rayon::prelude::*;
 
         let remaining = self.ids.len().saturating_sub(self.prefetch_cursor);
-        if remaining < PARALLEL_MIN_ELEMENTS {
+        if remaining == 0 || (self.prefetch_cursor == 0 && remaining < PARALLEL_MIN_ELEMENTS) {
             return;
         }
         let wave_cap = if self.prefetch_cursor == 0 {
@@ -806,11 +844,13 @@ impl GeometryStream {
                                 deferred_instances: Vec::new(),
                                 dropped: 0,
                                 eval_diagnostics: Vec::new(),
+                                instance_touches: Vec::new(),
                             });
                             continue;
                         }
                         let geom = worker_eval.evaluate(id);
                         let eval_diagnostics = worker_eval.take_diagnostics();
+                        let instance_touches = worker_eval.take_instance_touches();
                         let (prepared, deferred_instances, dropped) = match geom {
                             Some(g) => prepare_parts(g, worker_eval),
                             None => (None, Vec::new(), 0),
@@ -821,6 +861,7 @@ impl GeometryStream {
                             deferred_instances,
                             dropped,
                             eval_diagnostics,
+                            instance_touches,
                         });
                     }
                     local
@@ -870,9 +911,16 @@ impl GeometryStream {
                     if !item.eval_diagnostics.is_empty() {
                         evaluator.push_diagnostics(item.eval_diagnostics);
                     }
+                    let budget = evaluator.instance_budget();
+                    self.instance_budget.replay(&item.instance_touches, budget);
+                    let kept: Vec<DeferredInstance> = item
+                        .deferred_instances
+                        .into_iter()
+                        .filter(|d| self.instance_budget.kept(d.key))
+                        .collect();
                     let mut prepared = item.prepared;
                     if let Some(ref mut prep) = prepared {
-                        attach_instances(prep, item.deferred_instances, &mut self.shapes);
+                        attach_instances(prep, kept, &mut self.shapes);
                     }
                     if let Some(ready) = self.finalize_prepared(item.id, prepared, item.dropped) {
                         return Some(ready);

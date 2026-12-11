@@ -116,6 +116,12 @@ impl FileRegistry {
     pub fn resolve(&self, token: &str) -> Option<&Path> {
         self.paths.get(token).map(PathBuf::as_path)
     }
+
+    /// True when the user already gave the shell this file (picked, double-clicked, passed on the
+    /// command line or dropped), so the page may ask for it again by path.
+    pub fn is_granted(&self, path: &Path) -> bool {
+        fs::canonicalize(path).is_ok_and(|canonical| self.paths.values().any(|p| *p == canonical))
+    }
 }
 
 /// Files waiting for the page: launch arguments and files that arrive before the page asks.
@@ -186,17 +192,21 @@ pub fn reply_err(id: u64, message: &str) -> String {
     serde_json::json!({ "id": id, "ok": false, "error": message }).to_string()
 }
 
-pub fn reply_kernel_err(id: u64, code: &str, message: &str, offset: Option<usize>) -> String {
-    match offset {
-        Some(off) => serde_json::json!({
-            "id": id, "ok": false, "code": code, "error": message, "offset": off
-        })
-        .to_string(),
-        None => serde_json::json!({
-            "id": id, "ok": false, "code": code, "error": message
-        })
-        .to_string(),
+pub fn reply_kernel_err(
+    id: u64,
+    code: &str,
+    message: &str,
+    offset: Option<usize>,
+    fatal: bool,
+) -> String {
+    let mut reply = serde_json::json!({ "id": id, "ok": false, "code": code, "error": message });
+    if let Some(off) = offset {
+        reply["offset"] = serde_json::json!(off);
     }
+    if fatal {
+        reply["fatal"] = serde_json::json!(true);
+    }
+    reply.to_string()
 }
 
 pub fn kernel_progress_event(id: u64, phase: &str, percent: u32) -> String {
@@ -360,6 +370,296 @@ pub fn without_verbatim_prefix(path: &Path) -> PathBuf {
     }
 }
 
+/// Most files kept in the grant list; the oldest are forgotten first.
+pub const MAX_FILE_GRANTS: usize = 256;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct GrantEntry {
+    id: String,
+    path: PathBuf,
+}
+
+/// Files the user picked for plugins (`pickFile`), kept across sessions so a plugin can open
+/// them again later (`fetchExternalFile`) by grant id or by their exact path. Like
+/// [`FileRegistry`], the page can never name a file the user did not choose: a path is only
+/// compared as text against the list and never touched on disk unless it is in it, so an
+/// unknown UNC path does not make Windows connect to that server.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct FileGrants {
+    #[serde(default)]
+    next_id: u64,
+    /// Oldest first.
+    #[serde(default)]
+    entries: Vec<GrantEntry>,
+}
+
+/// Comparable form of a path: verbatim prefix and quotes removed, `\` separators, lower case
+/// (Windows paths are case-insensitive), no trailing separator.
+fn path_key(path: &str) -> String {
+    let plain = without_verbatim_prefix(Path::new(path.trim().trim_matches('"')));
+    plain
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+impl FileGrants {
+    /// The list saved at `file`, or an empty one if it is missing or unreadable.
+    pub fn load(file: &Path) -> Self {
+        fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// Writes the list atomically (temporary file, then rename).
+    pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = file.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        fs::rename(&tmp, file)
+    }
+
+    /// Records a file the user picked and returns its grant id (the same id if already granted).
+    pub fn grant(&mut self, path: &Path) -> Option<String> {
+        let canonical = without_verbatim_prefix(&fs::canonicalize(path).ok()?);
+        let key = path_key(&canonical.to_string_lossy());
+        if let Some(pos) = self.entries.iter().position(|e| path_key(&e.path.to_string_lossy()) == key) {
+            let entry = self.entries.remove(pos);
+            let id = entry.id.clone();
+            self.entries.push(entry);
+            return Some(id);
+        }
+        self.next_id += 1;
+        let id = format!("g-{}", self.next_id);
+        self.entries.push(GrantEntry { id: id.clone(), path: canonical });
+        if self.entries.len() > MAX_FILE_GRANTS {
+            let excess = self.entries.len() - MAX_FILE_GRANTS;
+            self.entries.drain(..excess);
+        }
+        Some(id)
+    }
+
+    /// The granted file named by `source`: a grant id, or the exact path of a granted file.
+    /// Returns the grant id with the path. Never reads the disk for a path not in the list.
+    pub fn resolve(&self, source: &str) -> Option<(String, PathBuf)> {
+        let source = source.trim().trim_matches('"');
+        if let Some(entry) = self.entries.iter().find(|e| e.id == source) {
+            return Some((entry.id.clone(), entry.path.clone()));
+        }
+        let key = path_key(source);
+        self.entries
+            .iter()
+            .find(|e| path_key(&e.path.to_string_lossy()) == key)
+            .map(|e| (e.id.clone(), e.path.clone()))
+    }
+}
+
+/// Hosts `fetchExternalFile` may hand to Excel: Microsoft 365 / OneDrive only.
+const CLOUD_HOSTS: &[&str] = &["onedrive.live.com", "d.docs.live.net"];
+/// Host suffixes for SharePoint and OneDrive for Business (`<tenant>-my.sharepoint.com`).
+const CLOUD_HOST_SUFFIXES: &[&str] = &[".sharepoint.com"];
+
+/// True if `source` is meant as a URL rather than a file (it has a scheme).
+pub fn looks_like_url(source: &str) -> bool {
+    source.contains("://")
+}
+
+/// True if `path`'s extension matches one of `allowed_exts` (case-insensitive, without `.`).
+pub fn has_allowed_extension(path: &Path, allowed_exts: &[String]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| allowed_exts.iter().any(|a| a.eq_ignore_ascii_case(e)))
+}
+
+/// True if `candidate` resolves to an existing file strictly inside `root` (after canonicalizing
+/// both paths so `..` segments or junctions outside `root` are rejected).
+pub fn is_within_dir(candidate: &Path, root: &Path) -> bool {
+    let (Ok(cand), Ok(base)) = (fs::canonicalize(candidate), fs::canonicalize(root)) else {
+        return false;
+    };
+    if !cand.is_file() || !base.is_dir() {
+        return false;
+    }
+    let cand_plain = without_verbatim_prefix(&cand)
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_lowercase();
+    let mut base_prefix = without_verbatim_prefix(&base)
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase();
+    base_prefix.push('\\');
+    cand_plain.starts_with(&base_prefix)
+}
+
+/// May `fetchExternalFile` open this cloud document? `https` on a Microsoft 365 / OneDrive host
+/// only: no other scheme, no credentials or port in the authority, no spaces, control characters,
+/// backslashes, or `.` / `..` path traversal segments (raw or percent-encoded).
+pub fn is_allowed_cloud_url(url: &str) -> bool {
+    if url.len() > 4096
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains(['@', ':']) {
+        return false;
+    }
+    let host = authority.to_ascii_lowercase();
+    if !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
+        return false;
+    }
+    let host_ok = CLOUD_HOSTS.contains(&host.as_str())
+        || CLOUD_HOST_SUFFIXES
+            .iter()
+            .any(|suffix| host.len() > suffix.len() && host.ends_with(suffix));
+    if !host_ok {
+        return false;
+    }
+    let after_host = &rest[authority.len()..];
+    let raw_path = after_host.split(['?', '#']).next().unwrap_or("");
+    let decoded_path = percent_decode(raw_path);
+    let lower_decoded = decoded_path.to_ascii_lowercase();
+    if decoded_path.contains(['\\', '\0'])
+        || lower_decoded.contains("%2e")
+        || lower_decoded.contains("%2f")
+        || lower_decoded.contains("%5c")
+    {
+        return false;
+    }
+    for check in [raw_path, decoded_path.as_str()] {
+        if check.split('/').any(|seg| seg == "." || seg == "..") {
+            return false;
+        }
+    }
+    true
+}
+
+/// The process id in a `EXCELPID|<n>` line of [`CLOUD_FETCH_SCRIPT`]'s output.
+pub fn parse_excel_pid(line: &str) -> Option<u32> {
+    line.trim().strip_prefix("EXCELPID|")?.trim().parse().ok().filter(|&pid| pid != 0)
+}
+
+/// Environment variable carrying the document URL into [`CLOUD_FETCH_SCRIPT`].
+pub const CLOUD_SRC_ENV: &str = "GUBIM_SRC_URL";
+/// Environment variable carrying the snapshot path into [`CLOUD_FETCH_SCRIPT`].
+pub const CLOUD_DEST_ENV: &str = "GUBIM_DEST_PATH";
+
+/// Resolves a Microsoft 365 document URL to a local file. The URL and destination arrive in
+/// environment variables, never in the script text, so no character of the URL can end a string
+/// and run as code. 1. a OneDrive / SharePoint folder synced on this PC; 2. otherwise a read-only
+/// snapshot saved by Excel through COM, with macros forced off and events disabled.
+pub const CLOUD_FETCH_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$SourceUrl = $env:GUBIM_SRC_URL
+$DestPath = $env:GUBIM_DEST_PATH
+if ([string]::IsNullOrEmpty($SourceUrl) -or [string]::IsNullOrEmpty($DestPath)) { throw 'missing input' }
+$cleanUrl = ($SourceUrl -split '[?#]')[0]
+# Excel needs the query (onedrive.live.com/edit.aspx?resid=...), but never the fragment.
+$openUrl = ($SourceUrl -split '#')[0]
+$unescapedUrl = [System.Uri]::UnescapeDataString($cleanUrl)
+
+$regRoot = 'HKCU:\Software\SyncEngines\Providers\OneDrive'
+if (Test-Path $regRoot) {
+    $bestNs = ''
+    $bestMount = ''
+    foreach ($sub in Get-ChildItem $regRoot -ErrorAction SilentlyContinue) {
+        $props = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue
+        if ($props.UrlNamespace -and $props.MountPoint) {
+            $ns = ([System.Uri]::UnescapeDataString($props.UrlNamespace).TrimEnd('/')) + '/'
+            if ($unescapedUrl.StartsWith($ns, [System.StringComparison]::OrdinalIgnoreCase) -and $ns.Length -gt $bestNs.Length) {
+                $bestNs = $ns
+                $bestMount = $props.MountPoint
+            }
+        }
+    }
+    if ($bestNs -ne '' -and $bestMount -ne '') {
+        $rel = $unescapedUrl.Substring($bestNs.Length).TrimStart('/')
+        $mountFull = [System.IO.Path]::GetFullPath($bestMount).TrimEnd('\') + '\'
+        $candFull = [System.IO.Path]::GetFullPath((Join-Path $mountFull ($rel -replace '/', '\')))
+        if ($candFull.StartsWith($mountFull, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $candFull -PathType Leaf)) {
+            [Console]::Out.WriteLine('ONEDRIVE|' + $mountFull + '|' + $candFull)
+            exit 0
+        }
+    }
+}
+
+if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
+$excel = $null
+$wb = $null
+try {
+    $excel = New-Object -ComObject Excel.Application
+    # Tell the shell which Excel this is, so a timeout can end it (Excel is not our child process).
+    try {
+        Add-Type -Namespace GuBim -Name Win32 -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint pid);'
+        $excelPid = [uint32]0
+        [void][GuBim.Win32]::GetWindowThreadProcessId([System.IntPtr][int64]$excel.Hwnd, [ref]$excelPid)
+        if ($excelPid -ne 0) { [Console]::Out.WriteLine('EXCELPID|' + $excelPid); [Console]::Out.Flush() }
+    } catch {}
+    $excel.Visible = $false
+    $excel.DisplayAlerts = $false
+    $excel.AskToUpdateLinks = $false
+    $excel.EnableEvents = $false
+    # msoAutomationSecurityForceDisable: no macro in the workbook may run.
+    $excel.AutomationSecurity = 3
+    # UpdateLinks = 0, ReadOnly = true
+    $wb = $excel.Workbooks.Open($openUrl, 0, $true)
+    $wb.SaveCopyAs($DestPath)
+    [Console]::Out.WriteLine('CLOUD|' + $DestPath)
+}
+finally {
+    if ($wb -ne $null) {
+        try { $wb.Close($false) } catch {}
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb)
+    }
+    if ($excel -ne $null) {
+        try { $excel.Quit() } catch {}
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
+    }
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+}
+"#;
+
+/// Standard base64 (RFC 4648, with padding).
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> shift & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// `powershell.exe` arguments that run `script` as given. `-EncodedCommand` (UTF-16LE, base64)
+/// avoids every command-line quoting rule; data goes in environment variables, never in `script`.
+pub fn powershell_args(script: &str) -> Vec<String> {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    vec![
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-EncodedCommand".into(),
+        base64_encode(&utf16),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,6 +711,24 @@ mod tests {
         assert!(reg.resolve("f-999").is_none());
         assert!(reg.register(&dir).is_none(), "a folder is not a file");
         assert!(reg.register(&dir.join("nope.ifc")).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_file_the_user_gave_counts_as_granted() {
+        let dir = temp_dir("granted");
+        let given = dir.join("dado.ifc");
+        let other = dir.join("otro.ifc");
+        fs::write(&given, b"ISO").unwrap();
+        fs::write(&other, b"ISO").unwrap();
+        let mut reg = FileRegistry::default();
+        assert!(!reg.is_granted(&given));
+        reg.register(&given).expect("file");
+        assert!(reg.is_granted(&given));
+        // The same file by another spelling of its path is still that file.
+        assert!(reg.is_granted(&dir.join(".").join("dado.ifc")));
+        assert!(!reg.is_granted(&other), "a file the user never gave is not granted");
+        assert!(!reg.is_granted(&dir.join("nope.ifc")));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -523,5 +841,164 @@ mod tests {
         );
         assert_eq!(without_verbatim_prefix(Path::new(r"D:\app")), PathBuf::from(r"D:\app"));
         assert!(!is_external_web_url("file:///C:/x"));
+    }
+
+    #[test]
+    fn grants_resolve_only_picked_files_by_id_or_exact_path() {
+        let dir = temp_dir("grants");
+        let book = dir.join("Medición Puente.xlsx");
+        let other = dir.join("secret.xlsx");
+        fs::write(&book, b"PK").unwrap();
+        fs::write(&other, b"PK").unwrap();
+        let mut grants = FileGrants::default();
+        let id = grants.grant(&book).expect("granted");
+        assert_eq!(grants.grant(&book).as_deref(), Some(id.as_str()), "same file, same id");
+
+        let (rid, rpath) = grants.resolve(&id).expect("by id");
+        assert_eq!(rid, id);
+        assert_eq!(fs::canonicalize(&rpath).unwrap(), fs::canonicalize(&book).unwrap());
+        let by_path = rpath.to_string_lossy().to_uppercase();
+        assert_eq!(grants.resolve(&format!("\"{by_path}\"")).map(|g| g.0), Some(id.clone()));
+
+        assert!(grants.resolve(&other.to_string_lossy()).is_none(), "never picked");
+        assert!(grants.resolve(r"\\attacker\share\x.xlsx").is_none());
+        assert!(grants.resolve("g-999").is_none());
+        assert!(grants.grant(&dir.join("missing.xlsx")).is_none());
+
+        let file = dir.join("grants").join("file-grants.json");
+        grants.save(&file).unwrap();
+        let loaded = FileGrants::load(&file);
+        assert_eq!(loaded.resolve(&id).map(|g| g.0), Some(id.clone()));
+        assert!(FileGrants::load(&dir.join("nope.json")).resolve(&id).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grants_forget_the_oldest_past_the_cap() {
+        let dir = temp_dir("grants-cap");
+        let mut grants = FileGrants::default();
+        let mut ids = Vec::new();
+        for i in 0..MAX_FILE_GRANTS + 2 {
+            let f = dir.join(format!("b{i}.xlsx"));
+            fs::write(&f, b"PK").unwrap();
+            ids.push(grants.grant(&f).unwrap());
+        }
+        assert!(grants.resolve(&ids[0]).is_none());
+        assert!(grants.resolve(&ids[1]).is_none());
+        assert!(grants.resolve(&ids[2]).is_some());
+        assert!(grants.resolve(ids.last().unwrap()).is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_https_microsoft_365_urls_are_fetched() {
+        for ok in [
+            "https://contoso.sharepoint.com/sites/obra/Shared%20Documents/Medici%C3%B3n.xlsx",
+            "https://contoso-my.sharepoint.com/personal/a_b/Documents/x.xlsx?web=1",
+            "https://onedrive.live.com/edit.aspx?resid=1",
+            "https://d.docs.live.net/abc/x.xlsx",
+            "https://d.docs.live.net/abc/x.xlsx#Sheet1",
+            "https://contoso.sharepoint.com/x/Nick\u{2019}s.xlsx",
+        ] {
+            assert!(is_allowed_cloud_url(ok), "{ok}");
+        }
+        for bad in [
+            "http://contoso.sharepoint.com/x.xlsx",
+            "https://sharepoint.com/x.xlsx",
+            "https://evil.com/.sharepoint.com/x.xlsx",
+            "https://contoso.sharepoint.com.evil.com/x.xlsx",
+            "https://user@contoso.sharepoint.com/x.xlsx",
+            "https://contoso.sharepoint.com:8443/x.xlsx",
+            "https://contoso.sharepoint.com/a b.xlsx",
+            "https://contoso.sharepoint.com/x\n.xlsx",
+            "https://evil.com\\@contoso.sharepoint.com/x.xlsx",
+            "https://d.docs.live.net/abc/../secret.xlsx",
+            "https://d.docs.live.net/abc/%2e%2e/%2e%2e/.ssh/id_rsa",
+            "https://d.docs.live.net/abc/%252e%252e/secret.xlsx",
+            "https://contoso.sharepoint.com/sites/obra/./x.xlsx",
+            "https://contoso.sharepoint.com/sites/obra%5c..%5cx.xlsx",
+            "file:///C:/x.xlsx",
+            "C:\\x.xlsx",
+            "",
+        ] {
+            assert!(!is_allowed_cloud_url(bad), "{bad}");
+        }
+        assert!(looks_like_url("https://x"));
+        assert!(!looks_like_url(r"C:\x.xlsx"));
+
+        assert_eq!(parse_excel_pid("EXCELPID|4242\r\n"), Some(4242));
+        assert_eq!(parse_excel_pid("EXCELPID|0"), None);
+        assert_eq!(parse_excel_pid("CLOUD|C:\\x.xlsx"), None);
+        assert_eq!(parse_excel_pid("EXCELPID|abc"), None);
+        assert!(CLOUD_FETCH_SCRIPT.contains("'EXCELPID|' + $excelPid"));
+
+        let dir = temp_dir("within");
+        let mount = dir.join("OneDrive");
+        let outside = dir.join("outside.txt");
+        fs::create_dir_all(&mount).unwrap();
+        let inside = mount.join("book.XLSX");
+        fs::write(&inside, b"PK").unwrap();
+        fs::write(&outside, b"secret").unwrap();
+        assert!(is_within_dir(&inside, &mount));
+        assert!(!is_within_dir(&mount.join("..").join("outside.txt"), &mount));
+        assert!(has_allowed_extension(&inside, &["xlsx".into()]));
+        assert!(!has_allowed_extension(&outside, &["xlsx".into()]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn base64_matches_rfc4648_vectors() {
+        for (input, expected) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64_encode(input.as_bytes()), expected);
+        }
+    }
+
+    #[test]
+    fn cloud_fetch_script_takes_its_data_from_the_environment_only() {
+        let args = powershell_args(CLOUD_FETCH_SCRIPT);
+        assert_eq!(args[..3], ["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+        assert_eq!(args.len(), 4);
+        assert!(!args.iter().any(|a| a.contains("Bypass")));
+        assert!(CLOUD_FETCH_SCRIPT.contains(&format!("$env:{CLOUD_SRC_ENV}")));
+        assert!(CLOUD_FETCH_SCRIPT.contains(&format!("$env:{CLOUD_DEST_ENV}")));
+        assert!(CLOUD_FETCH_SCRIPT.contains("$excel.AutomationSecurity = 3"));
+        assert!(CLOUD_FETCH_SCRIPT.contains("$excel.EnableEvents = $false"));
+        let open = CLOUD_FETCH_SCRIPT.find("Workbooks.Open").unwrap();
+        assert!(CLOUD_FETCH_SCRIPT.find("AutomationSecurity").unwrap() < open);
+        assert!(!CLOUD_FETCH_SCRIPT.contains("param("));
+    }
+
+    /// The URL reaches PowerShell as data: quotes of every kind, `$()` and backticks come back
+    /// unchanged instead of ending a string and running (the 65c08fd injection).
+    #[cfg(windows)]
+    #[test]
+    fn hostile_urls_reach_powershell_unchanged() {
+        use std::process::Command;
+        let echo = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n\
+             [Console]::Out.Write($env:{CLOUD_SRC_ENV})"
+        );
+        for url in [
+            "https://x.sharepoint.com/a\u{2019}; Write-Output INJECTED; Write-Output \u{2018}",
+            "https://x.sharepoint.com/a'; Write-Output INJECTED; '",
+            "https://x.sharepoint.com/$(Write-Output INJECTED)`n\"",
+            "https://x.sharepoint.com/Medici%C3%B3n \u{201A}\u{201B}.xlsx",
+        ] {
+            let out = Command::new("powershell")
+                .args(powershell_args(&echo))
+                .env(CLOUD_SRC_ENV, url)
+                .output()
+                .expect("powershell runs");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), url);
+        }
     }
 }

@@ -4,11 +4,11 @@ import {
   isValidIsoDate,
   type ConstructionSchedule
 } from '../../domain/schedule4d/types';
-import type { BcfProject, BcfTopic, BcfViewpoint } from '../../ui/viewer/bcf';
-import type { ClashPresetId } from '../../ui/viewer/clashDetector';
-import type { SavedView } from '../../ui/viewer/savedViews';
-import type { LeftTabId, RightTabId } from '../../ui/stores/workspaceStore';
-import type { LocaleId } from '../../ui/i18n';
+import type { BcfProject, BcfTopic, BcfViewpoint } from '../../domain/bcf/bcfTypes';
+import type { ClashPresetId } from '../../domain/clash/ClashTypes';
+import type { SavedView } from '../../domain/views/savedViewTypes';
+import type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import type { LocaleId } from '../../shared/i18n';
 
 /**
  * Local-only browser session persistence backed by IndexedDB (P1).

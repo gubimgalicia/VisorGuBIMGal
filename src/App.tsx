@@ -16,7 +16,7 @@ import { PluginPanelHost } from './ui/components/PluginPanelHost';
 import { BottomDock } from './ui/components/BottomDock';
 import { createScopedPluginStorage, pluginRegistry } from './ui/plugins/pluginRegistry';
 import { initPlugins } from './ui/plugins/pluginLoader';
-import { readZip } from './ui/viewer/zipArchive';
+import { readZip } from './domain/archive/zipArchive';
 import { parseXml } from './domain/xml/xmlTree';
 import {
   excelSerialToIsoDate,
@@ -67,6 +67,9 @@ import { AlignmentOverlay } from './ui/components/AlignmentOverlay';
 import { Minimap } from './ui/components/Minimap';
 import { walkStart, walkStoreys } from './ui/viewer/storeyWalk';
 import { MeasureController } from './ui/viewer/MeasureController';
+import { createNeighbourLookup, elementEntries } from './ui/viewer/elementIndex';
+import { buildCoordinatesCsv, coordinateMeasurements, type CoordinateElementInfo } from './ui/viewer/coordinatesCsv';
+import { accumulateElementBoxes, type ElementBoxes, type ShapeBoxes } from './domain/kernel/elementBoxes';
 import { pickFace, VERTEX_RADIUS } from './domain/measure/snap';
 import { sceneBounds, sectionPlanes } from './ui/viewer/section';
 import { BimViewer } from './ui/viewer/BimViewer';
@@ -94,6 +97,7 @@ import {
   useStoreSelector,
   viewsStore,
   workspaceStore,
+  clampGisHeightToViewport,
   type ColorOverrideKind,
   type LeftTabId,
   type RightTabId
@@ -279,7 +283,14 @@ export default function App() {
   });
 
   const ifcClasses = createMemo(() => classCounts(Object.values(spatialTrees())));
-  const measure = new MeasureController(renderer, kernel);
+  const measure = new MeasureController(
+    renderer,
+    kernel,
+    createNeighbourLookup(
+      (modelId) => modelsStore.getElementBoxes(modelId),
+      (modelId) => modelsStore.getState().spatialTrees[modelId]
+    )
+  );
 
   // After-frame signal for the minimap
   const minimapListeners = new Set<() => void>();
@@ -656,10 +667,13 @@ export default function App() {
       let streamDiagnostics: KernelDiagnostic[] = [];
       let completed = false;
       const batchMetaMap = new Map<number, ElementBatchMeta>();
+      const elementBoxes: ElementBoxes = new Map();
+      const shapeBoxes: ShapeBoxes = new Map();
 
       for await (const event of kernel.streamGeometry(modelId)) {
         if (event.type === 'batch') {
           extractBatchElementMeta(event.batch.meshTable, batchMetaMap, event.batch.instanceTable);
+          accumulateElementBoxes(event.batch, elementBoxes, shapeBoxes);
           renderer.addBatch(event.batch);
         } else if (event.type === 'progress') {
           workspaceStore.setStatusText(t('app.statusLoadedMeshesProgress', { count: event.processedElements }));
@@ -677,6 +691,7 @@ export default function App() {
       }
 
       modelsStore.setBatchMeta(modelId, batchMetaMap);
+      modelsStore.setElementBoxes(modelId, elementBoxes);
       renderer.finishModel(modelId, modelBounds);
 
       const tree = await kernel.getSpatialTree(modelId);
@@ -960,6 +975,49 @@ export default function App() {
 
   const handleDeleteSavedView = (id: string) => {
     viewsStore.deleteView(id);
+  };
+
+  /** The marked coordinates and edge lines, one row per point, with the element of each. */
+  const handleExportCoordinates = async () => {
+    const marked = coordinateMeasurements(measure.getState().measurements);
+    if (marked.length === 0) return;
+    try {
+      const info = new Map<string, CoordinateElementInfo>();
+      for (const measurement of marked) {
+        for (const source of measurement.sources ?? []) {
+          const ref = source.ref;
+          const key = ref && `${ref.modelId}#${ref.expressId}`;
+          if (!ref || !key || info.has(key)) continue;
+          const entry = elementEntries(spatialTrees()[ref.modelId]).get(ref.expressId);
+          const details = await kernel.getElementDetails(ref).catch(() => null);
+          info.set(key, {
+            fileName: models().find((m) => m.id === ref.modelId)?.fileName,
+            ifcType: details?.type ?? entry?.type,
+            name: details?.name ?? entry?.name,
+            globalId: details?.globalId
+          });
+        }
+      }
+      const csv = buildCoordinatesCsv(marked, (ref) => info.get(`${ref.modelId}#${ref.expressId}`));
+      const filename = t('app.coordinatesCsvFilename');
+      const count = marked.reduce((sum, m) => sum + m.points.length, 0);
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__gubim_last_coordinates_csv__ = { filename, content: csv, count };
+      }
+      await filePort.saveFile({
+        defaultName: filename,
+        content: csv,
+        mimeType: 'text/csv;charset=utf-8',
+        filterName: 'CSV',
+        extensions: ['csv']
+      });
+      workspaceStore.setStatusText(t('app.statusCoordinatesCsvExported', { filename, count }));
+    } catch (err) {
+      console.error('Error exporting coordinates:', err);
+      workspaceStore.setStatusText(
+        t('app.statusCsvError', { message: err instanceof Error ? err.message : t('common.error') })
+      );
+    }
   };
 
   const handleExportCsv = async (options: CsvExportOptions) => {
@@ -1479,11 +1537,31 @@ export default function App() {
     window.addEventListener('mouseup', onUp);
   };
 
-  const clampGisHeightToViewport = (height: number) => {
-    const mainHeight = viewportCenterRef?.clientHeight ?? 0;
-    const maxAllowed = mainHeight > 240 ? mainHeight - 100 : 800;
-    return Math.max(140, Math.min(maxAllowed, Math.round(height)));
+  const fitGisHeight = (height: number) =>
+    clampGisHeightToViewport(height, viewportCenterRef?.clientHeight ?? 0);
+
+  // The map height is limited while dragging, but the window can shrink afterwards, and a height
+  // saved in a tall window can be too much when the map opens: limit it again then.
+  const refitGisHeight = () => {
+    const { isGisExpanded, gisHeight } = workspaceStore.getState();
+    if (!isGisExpanded) return;
+    const fitted = fitGisHeight(gisHeight);
+    if (fitted !== gisHeight) workspaceStore.setGisHeight(fitted);
   };
+  onMount(() => {
+    if (!viewportCenterRef || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => refitGisHeight());
+    observer.observe(viewportCenterRef);
+    onCleanup(() => observer.disconnect());
+  });
+  createEffect(
+    on(
+      () => workspaceState().isGisExpanded,
+      (open) => {
+        if (open) refitGisHeight();
+      }
+    )
+  );
 
   const startGisResize = (startEvent: MouseEvent) => {
     startEvent.preventDefault();
@@ -1493,7 +1571,7 @@ export default function App() {
 
     const onMove = (moveEvent: MouseEvent) => {
       const dy = startY - moveEvent.clientY;
-      workspaceStore.setGisHeight(clampGisHeightToViewport(initialHeight + dy));
+      workspaceStore.setGisHeight(fitGisHeight(initialHeight + dy));
     };
     const onUp = () => {
       setResizingSide(null);
@@ -1507,7 +1585,7 @@ export default function App() {
   const toggleGisSplitPreset = () => {
     const cur = workspaceStore.getState().gisHeight;
     const mainHeight = viewportCenterRef?.clientHeight ?? 700;
-    const expanded = clampGisHeightToViewport(mainHeight * 0.62);
+    const expanded = fitGisHeight(mainHeight * 0.62);
     workspaceStore.setGisHeight(cur > 320 ? 260 : expanded);
   };
 
@@ -1570,6 +1648,7 @@ export default function App() {
     <div class="app-container" data-testid="app-shell">
       <Header
         filePort={filePort}
+        kernel={kernel}
         onOpenFile={(file) => void loadIfcFile(file)}
         onOpenFiles={(files) => void loadIfcFiles(files)}
         onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
@@ -1823,6 +1902,7 @@ export default function App() {
                 onTogglePickFace={handleTogglePickFace}
                 measure={measure}
                 onExportCsv={(options) => void handleExportCsv(options)}
+                onExportCoordinates={() => void handleExportCoordinates()}
                 isExportingCsv={isExportingCsv()}
                 csvLabelProperties={csvLabelProperties()}
                 colorByMode={displayState().colorByMode}
@@ -1857,12 +1937,12 @@ export default function App() {
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
                   workspaceStore.setGisHeight(
-                    clampGisHeightToViewport(workspaceStore.getState().gisHeight + 24)
+                    fitGisHeight(workspaceStore.getState().gisHeight + 24)
                   );
                 } else if (e.key === 'ArrowDown') {
                   e.preventDefault();
                   workspaceStore.setGisHeight(
-                    clampGisHeightToViewport(workspaceStore.getState().gisHeight - 24)
+                    fitGisHeight(workspaceStore.getState().gisHeight - 24)
                   );
                 }
               }}

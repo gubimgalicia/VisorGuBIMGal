@@ -40,7 +40,7 @@ const {
 const { writeXlsxWorkbook, indexToColumnLetters } = await import(
   '../src/domain/spreadsheet/xlsxWriter.ts'
 );
-const { listWorkbookSheets, readXlsxTable } = await import(
+const { listWorkbookSheets, readXlsxTable, resolveWorkbookTarget } = await import(
   '../src/domain/spreadsheet/xlsxReader.ts'
 );
 
@@ -346,6 +346,35 @@ await test('collectQtoRows and aggregateQto group by class, material, storey, La
   const qaTable = await readXlsxTable(xlsxBytes, { sheetName: sheets[2].name });
   assert.equal(qaTable.rows.length, 1); // Only the divergent IfcWall (#102)
   assert.equal(qaTable.rows[0][sheets[2].headers[2]], 'GUID-102');
+});
+
+await test('xlsx sheet names drop edge apostrophes, and relative sheet targets resolve from xl/', async () => {
+  const bytes = await writeXlsxWorkbook([
+    { name: "'Resumen'", headers: ['A'], rows: [['1']] },
+    { name: "Nick's", headers: ['A'], rows: [['2']] }
+  ]);
+  const meta = await listWorkbookSheets(bytes);
+  assert.deepEqual(meta.sheetNames, ['Resumen', "Nick's"]);
+  assert.equal(resolveWorkbookTarget('worksheets/sheet1.xml'), 'xl/worksheets/sheet1.xml');
+  assert.equal(resolveWorkbookTarget('/xl/worksheets/sheet1.xml'), 'xl/worksheets/sheet1.xml');
+  assert.equal(resolveWorkbookTarget('xl/worksheets/sheet1.xml'), 'xl/worksheets/sheet1.xml');
+  assert.equal(resolveWorkbookTarget('../xl/worksheets/sheet2.xml'), 'xl/worksheets/sheet2.xml');
+  assert.equal(resolveWorkbookTarget('./worksheets/./sheet3.xml'), 'xl/worksheets/sheet3.xml');
+  assert.equal(resolveWorkbookTarget('../../etc/x.xml'), '');
+});
+
+await test('writeXlsxWorkbook handles a detail sheet of 200 000 elements (rebar-heavy bridge)', async () => {
+  // 65c08fd spread one argument per row into Math.max and threw RangeError past ~100k rows.
+  const rows = Array.from({ length: 200_000 }, (_, i) => [i + 1, 'IfcReinforcingBar', 0.0123, `GUID-${i}`]);
+  rows[199_999] = [...rows[199_999], 'extra column'];
+  const bytes = await writeXlsxWorkbook([
+    { name: 'Detalle elementos', headers: ['id', 'class', 'volume', 'guid'], rows }
+  ]);
+  const meta = await listWorkbookSheets(bytes);
+  assert.deepEqual(meta.sheetNames, ['Detalle elementos']);
+  const table = await readXlsxTable(bytes, { sheetName: 'Detalle elementos' });
+  assert.equal(table.rows.length, 200_000);
+  assert.equal(table.rows[199_999].guid, 'GUID-199999');
 });
 
 console.log(`\n${passed} tests passed.`);

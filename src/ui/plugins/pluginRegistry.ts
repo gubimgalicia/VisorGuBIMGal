@@ -19,17 +19,30 @@ export function isValidPluginId(id: string): boolean {
 }
 
 /**
- * Validates that a runtime plugin entry path inside `plugins/manifest.json` is strictly
- * same-origin relative (no scheme, no protocol-relative `//`, no `..` traversal).
+ * Validates that a runtime plugin entry path inside `plugin/manifest.json` is strictly
+ * same-origin relative (no scheme, no protocol-relative `//`, no `..` traversal, raw or
+ * percent-encoded) and names a `.js` / `.mjs` file (no query or fragment).
  */
 export function isSafeRelativePluginEntry(entry: string): boolean {
   const trimmed = entry.trim();
   if (!trimmed) return false;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
-  if (trimmed.startsWith('//') || trimmed.startsWith('/') || trimmed.startsWith('\\')) return false;
-  const parts = trimmed.replace(/\\/g, '/').split('/');
-  if (parts.some((p) => p === '..')) return false;
-  return /\.(mjs|js)$/i.test(trimmed);
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    return false;
+  }
+  // A query or fragment would let `x.txt?.js` pass the extension check.
+  if (/[?#]/.test(trimmed) || /[?#]/.test(decoded)) return false;
+  for (const candidate of [trimmed, decoded]) {
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) return false;
+    if (candidate.startsWith('//') || candidate.startsWith('/') || candidate.startsWith('\\')) {
+      return false;
+    }
+    const parts = candidate.replace(/\\/g, '/').split('/');
+    if (parts.some((p) => p === '..')) return false;
+  }
+  return /\.(mjs|js)$/i.test(decoded);
 }
 
 export function createScopedPluginStorage(pluginId: string): PluginStorage {

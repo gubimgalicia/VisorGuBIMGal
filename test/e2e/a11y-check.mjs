@@ -160,14 +160,15 @@ try {
     rightProps.focus();
     rightProps.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     const rightActive = document.activeElement?.getAttribute('data-testid');
-    const rightSelected = document.querySelector('[data-testid="tab-dxf"]')?.getAttribute('aria-selected');
+    // RIGHT_TABS order (workspaceStore.ts): props, qto, schedule4d, dxf, ids, bcf.
+    const rightSelected = document.querySelector('[data-testid="tab-qto"]')?.getAttribute('aria-selected');
     return { leftActive, leftSelected, rightActive, rightSelected };
   })()`);
   check(
     'A3 ARIA tablist arrow-key navigation (left rail & right inspector)',
     tabNav.leftActive === 'tab-tree' &&
       tabNav.leftSelected === 'true' &&
-      tabNav.rightActive === 'tab-dxf' &&
+      tabNav.rightActive === 'tab-qto' &&
       tabNav.rightSelected === 'true',
     tabNav
   );

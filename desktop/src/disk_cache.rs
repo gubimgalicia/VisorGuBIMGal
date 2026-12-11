@@ -267,6 +267,7 @@ pub enum CachedBatchStep {
 }
 
 pub struct DiskCacheReader {
+    path: PathBuf,
     file: File,
     records: Vec<RecordSpan>,
     next_batch_idx: usize,
@@ -329,7 +330,19 @@ impl DiskCacheReader {
         if !records[1..n - 3].iter().all(|r| r.kind == KIND_BATCH) {
             return None;
         }
-        Some(Self { file, records, next_batch_idx: 1 })
+        Some(Self {
+            path: path.to_path_buf(),
+            file,
+            records,
+            next_batch_idx: 1,
+        })
+    }
+
+    /// Closes the reader and deletes the backing `.gbc` file so a corrupted entry is not replayed.
+    pub fn purge(self) {
+        let path = self.path;
+        drop(self.file);
+        let _ = fs::remove_file(path);
     }
 
     fn read_bytes(&mut self, span: RecordSpan) -> std::io::Result<Vec<u8>> {

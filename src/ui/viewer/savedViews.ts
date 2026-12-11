@@ -3,22 +3,8 @@ import type { ElementRef, ModelId, ModelRecord } from '../../domain/models/Model
 import { withoutModel, type DisplayRule, type DisplayTarget } from './displayRule';
 import type { SectionState } from './section';
 import { t } from '../i18n';
-
-export interface SavedView {
-  id: string;
-  name: string;
-  camera: {
-    target: [number, number, number];
-    distance: number;
-    azimuth: number;
-    elevation: number;
-    projection?: CameraProjection;
-  };
-  hiddenModelIds: ModelId[];
-  displayRule: DisplayRule;
-  section: SectionState;
-  selectedRef: ElementRef | null;
-}
+export type { SavedView } from '../../domain/views/savedViewTypes';
+import type { SavedView } from '../../domain/views/savedViewTypes';
 
 export interface CaptureSavedViewInput {
   id: string;

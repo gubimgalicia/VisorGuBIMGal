@@ -158,6 +158,45 @@ function byPixels(a: Candidate, b: Candidate): number {
   return a.pixels - b.pixels;
 }
 
+/** A visible edge near the pointer: its corners, as indices of the mesh, and the nearest point. */
+export interface EdgeSnap {
+  a: number;
+  b: number;
+  point: Vec3;
+}
+
+/**
+ * The visible edge within EDGE_RADIUS nearest the pointer, ignoring corners: for picking a line
+ * rather than a point. Only what the planes keep counts, and only this mesh hides things.
+ */
+export function snapEdge(
+  mesh: SnapMesh,
+  viewport: Viewport,
+  pointer: { x: number; y: number },
+  planes: readonly SectionPlane[]
+): EdgeSnap | null {
+  const ray = viewport.rayAt(pointer.x, pointer.y);
+  if (!ray) return null;
+  const found: (EdgeSnap & { pixels: number })[] = [];
+  for (let e = 0; e + 1 < mesh.edges.length; e += 2) {
+    const a = mesh.edges[e];
+    const b = mesh.edges[e + 1];
+    const pa = vertex(mesh.positions, a);
+    const pb = vertex(mesh.positions, b);
+    const range = clipSegment(pa, pb, planes);
+    if (!range) continue;
+    const point = nearestOnSegment(pa, pb, range, ray);
+    const at = viewport.project(point);
+    const pixels = at ? Math.hypot(at.x - pointer.x, at.y - pointer.y) : null;
+    if (pixels !== null && pixels <= EDGE_RADIUS) found.push({ a, b, point, pixels });
+  }
+  found.sort(byPixels);
+  for (const { a, b, point } of found) {
+    if (visible(mesh, viewport, point, planes)) return { a, b, point };
+  }
+  return null;
+}
+
 /**
  * The point to measure under the pointer: a visible corner within VERTEX_RADIUS, else a visible
  * edge within EDGE_RADIUS, else the nearest surface under the pointer. Only what the planes keep

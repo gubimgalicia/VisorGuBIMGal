@@ -15,8 +15,11 @@ import type {
   XlsxWorkbookMeta
 } from '../spreadsheet/xlsxReader';
 import type { XmlNode } from '../xml/xmlTree';
-import type { ColorableElement, ColorSchemeResult } from '../../ui/viewer/colorByProperty';
-import type { DisplayTarget } from '../../ui/viewer/displayRule';
+import type {
+  ColorableElement,
+  ColorSchemeResult,
+  DisplayTarget
+} from '../display/displayTypes';
 
 /** Scoped key-value storage isolated per plugin id. */
 export interface PluginStorage {

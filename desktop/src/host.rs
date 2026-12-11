@@ -4,7 +4,7 @@
 //! shell state is borrowed: a dialog pumps messages and the window procedure needs that state.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::disk_cache::DiskCache;
 use crate::kernel_bridge::{self, BridgeHooks, UploadStore};
 use crate::kernel_runtime::KernelRuntime;
+use crate::i18n::{tr, trf, Msg};
 use crate::logic::{self, FileRegistry, FileToken, PendingFiles};
 use crate::updater::{self, UpdateChannel, UpdateManifest, UpdateStatus};
 
@@ -68,6 +69,11 @@ struct Shell {
     update_status: UpdateStatus,
     pending_update: Option<UpdateManifest>,
     update_busy: bool,
+    /// Files the user picked for plugins, kept across sessions in `grants_file`.
+    grants: logic::FileGrants,
+    grants_file: PathBuf,
+    /// Microsoft 365 document URLs the user allowed plugins to fetch this session.
+    approved_cloud_urls: HashSet<String>,
 }
 
 thread_local! {
@@ -127,6 +133,10 @@ fn run_jobs() {
     }
 }
 
+fn external_cache_dir() -> PathBuf {
+    std::env::temp_dir().join("visor_gubim_ext_cache")
+}
+
 fn release_all_buffers(shell: &mut Shell) {
     for (_, sb) in shell.shared_buffers.drain() {
         unsafe {
@@ -137,6 +147,7 @@ fn release_all_buffers(shell: &mut Shell) {
     if let Ok(mut up) = shell.uploads.lock() {
         up.clear();
     }
+    let _ = std::fs::remove_dir_all(external_cache_dir());
 }
 
 pub fn fatal(message: &str) {
@@ -180,6 +191,11 @@ pub fn run() -> Result<(), String> {
         _ => Some(DiskCache::default_dir()),
     };
     let update_channel = updater::load_channel();
+    let grants_file = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("VisorGuBIMGal")
+        .join("file-grants.json");
     let mut shell = Shell {
         env,
         controller,
@@ -198,6 +214,9 @@ pub fn run() -> Result<(), String> {
         update_status: UpdateStatus::idle(update_channel),
         pending_update: None,
         update_busy: false,
+        grants: logic::FileGrants::load(&grants_file),
+        grants_file,
+        approved_cloud_urls: HashSet::new(),
     };
     for path in &files {
         if let Some(tok) = shell.registry.register(path) {
@@ -257,7 +276,7 @@ fn app_dir(args: &[String]) -> Result<PathBuf, String> {
         .map(|p| logic::without_verbatim_prefix(&p))
         .unwrap_or(dir);
     if !dir.join("index.html").is_file() {
-        return Err(format!("No se encuentra la aplicación en {}", dir.display()));
+        return Err(trf(Msg::AppNotFound, &[&dir.display()]));
     }
     Ok(dir)
 }
@@ -758,15 +777,31 @@ fn handle_request(req: logic::HostRequest) {
 
     let id = req.id;
     match req.cmd.as_str() {
+        // Fire and forget: the page tells the shell its language (C18); no reply.
+        "setLocale" => {
+            if let Some(tag) = req.args.get("locale").and_then(Value::as_str) {
+                crate::i18n::set_lang_tag(tag);
+            }
+        }
         "takePendingFiles" => {
             let files = with_shell(|s| s.pending.take_all()).unwrap_or_default();
             post_to_page(&logic::reply_ok(id, json!(files)));
         }
+        // A path the user already gave the shell (picked, double-clicked, on the command line).
+        // Any other path is refused, so a page cannot read files the user never chose.
         "registerIfcPath" => {
             let path = req.args.get("path").and_then(Value::as_str).map(PathBuf::from);
-            let tok = path
-                .filter(|p| logic::is_ifc_path(p))
-                .and_then(|p| with_shell(|s| s.registry.register(&p)).flatten());
+            let any_path = register_any_path_for_tests();
+            let tok = path.filter(|p| logic::is_ifc_path(p)).and_then(|p| {
+                with_shell(|s| {
+                    if any_path || s.registry.is_granted(&p) {
+                        s.registry.register(&p)
+                    } else {
+                        None
+                    }
+                })
+                .flatten()
+            });
             post_to_page(&logic::reply_ok(id, json!(tok)));
         }
         "pickIfcFiles" => post_job(move || {
@@ -796,16 +831,22 @@ fn handle_request(req: logic::HostRequest) {
             post_job(move || {
                 let hwnd = main_hwnd();
                 let picked = pick_single_file(hwnd, title.as_deref(), filter_name.as_deref(), &extensions);
+                // The user chose this file: grant it, so a plugin may open it again later by its
+                // grant id. The page never learns the path.
                 let reply = picked.and_then(|p| {
-                    let resolved = p.to_string_lossy().into_owned();
-                    let tok = with_shell(|s| s.registry.register(&p)).flatten()?;
-                    Some(json!({
-                        "token": tok.token,
-                        "name": tok.name,
-                        "size": tok.size,
-                        "sourceKind": "local",
-                        "resolvedPath": resolved,
-                    }))
+                    with_shell(|s| {
+                        let grant_id = s.grants.grant(&p)?;
+                        let _ = s.grants.save(&s.grants_file);
+                        let tok = s.registry.register(&p)?;
+                        Some(json!({
+                            "token": tok.token,
+                            "name": tok.name,
+                            "size": tok.size,
+                            "sourceKind": "local",
+                            "grantId": grant_id,
+                        }))
+                    })
+                    .flatten()
                 });
                 post_to_page(&logic::reply_ok(id, json!(reply)));
             });
@@ -817,6 +858,7 @@ fn handle_request(req: logic::HostRequest) {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim()
+                .trim_matches('"')
                 .to_string();
             let allowed_exts: Vec<String> = req
                 .args
@@ -832,35 +874,14 @@ fn handle_request(req: logic::HostRequest) {
                 .filter(|v: &Vec<String>| !v.is_empty())
                 .unwrap_or_else(|| vec!["xlsx".to_string()]);
             if source.is_empty() {
-                post_to_page(&logic::reply_err(id, "Indica una ruta local o URL de documento."));
+                post_to_page(&logic::reply_err(id, tr(Msg::NoSourceGiven)));
                 return;
             }
-            std::thread::spawn(move || {
-                let outcome = resolve_external_file_worker(&source, &allowed_exts);
-                post_job(move || match outcome {
-                    Ok((path, kind, display_name)) => {
-                        let resolved = path.to_string_lossy().into_owned();
-                        let tok = with_shell(|s| s.registry.register(&path)).flatten();
-                        match tok {
-                            Some(t) => post_to_page(&logic::reply_ok(
-                                id,
-                                json!({
-                                    "token": t.token,
-                                    "name": display_name.unwrap_or(t.name),
-                                    "size": t.size,
-                                    "sourceKind": kind,
-                                    "resolvedPath": resolved,
-                                }),
-                            )),
-                            None => post_to_page(&logic::reply_err(
-                                id,
-                                "No se pudo registrar el archivo obtenido.",
-                            )),
-                        }
-                    }
-                    Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
-                });
-            });
+            if logic::looks_like_url(&source) {
+                fetch_cloud_document(id, source, allowed_exts);
+            } else {
+                open_granted_file(id, &source, &allowed_exts);
+            }
         }
         "updaterGetState" => {
             let status = with_shell(|s| s.update_status.clone())
@@ -894,7 +915,7 @@ fn handle_request(req: logic::HostRequest) {
         "updaterCheck" => {
             let state = with_shell(|s| {
                 if s.update_busy {
-                    return Err(s.update_status.clone());
+                    return Err(Box::new(s.update_status.clone()));
                 }
                 s.update_busy = true;
                 let checking = UpdateStatus::checking(s.update_channel);
@@ -1026,7 +1047,7 @@ fn handle_request(req: logic::HostRequest) {
                 });
             });
         }
-        other => post_to_page(&logic::reply_err(id, &format!("Orden desconocida: {other}"))),
+        other => post_to_page(&logic::reply_err(id, &trf(Msg::UnknownCommand, &[&other]))),
     }
 }
 
@@ -1213,11 +1234,11 @@ fn pick_ifc_files(owner: HWND) -> Vec<PathBuf> {
         else {
             return Vec::new();
         };
-        let name = HSTRING::from("Modelos IFC (*.ifc)");
+        let name = HSTRING::from(tr(Msg::IfcFilterName));
         let spec = HSTRING::from("*.ifc");
         let filters = [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }];
         let _ = dialog.SetFileTypes(&filters);
-        let _ = dialog.SetTitle(&HSTRING::from("Abrir modelos IFC"));
+        let _ = dialog.SetTitle(&HSTRING::from(tr(Msg::OpenIfcTitle)));
         let opts = dialog.GetOptions().unwrap_or_default();
         let _ = dialog.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
         if dialog.Show(Some(owner)).is_err() {
@@ -1241,7 +1262,7 @@ fn pick_single_file(
     unsafe {
         let dialog = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         if !extensions.is_empty() {
-            let label = HSTRING::from(filter_name.unwrap_or("Archivos"));
+            let label = HSTRING::from(filter_name.unwrap_or(tr(Msg::AnyFilesFilterName)));
             let spec = HSTRING::from(
                 extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";"),
             );
@@ -1259,35 +1280,130 @@ fn pick_single_file(
     }
 }
 
-/// Resolves a local file path or an authenticated cloud Office URL (checking local Windows
-/// OneDrive SyncEngines mounts first, else fetching a read-only Excel workbook snapshot via
-/// Windows COM using the user's existing Microsoft 365 session).
-fn resolve_external_file_worker(
-    source: &str,
+/// Opens a file the user granted earlier through `pickFile`, named by grant id or exact path.
+/// Anything else is refused without touching the disk (no probing, no UNC connection).
+fn open_granted_file(id: u64, source: &str, allowed_exts: &[String]) {
+    let reply = with_shell(|s| {
+        let Some((grant_id, path)) = s.grants.resolve(source) else {
+            return Err(
+                tr(Msg::FileNotGranted)
+                    .to_string(),
+            );
+        };
+        if !logic::has_allowed_extension(&path, allowed_exts) {
+            return Err(trf(Msg::ExtNotAllowed, &[&allowed_exts.join(", ")]));
+        }
+        let tok = s
+            .registry
+            .register(&path)
+            .ok_or_else(|| tr(Msg::ChosenFileGone).to_string())?;
+        Ok(json!({
+            "token": tok.token,
+            "name": tok.name,
+            "size": tok.size,
+            "sourceKind": "local",
+            "grantId": grant_id,
+        }))
+    })
+    .unwrap_or_else(|| Err(tr(Msg::HostUnavailable).to_string()));
+    match reply {
+        Ok(v) => post_to_page(&logic::reply_ok(id, v)),
+        Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
+    }
+}
+
+/// Fetches a Microsoft 365 / OneDrive workbook for a plugin: `https` Microsoft hosts only, and only
+/// after the user allows that URL (once per session) in a native dialog.
+fn fetch_cloud_document(id: u64, url: String, allowed_exts: Vec<String>) {
+    if !logic::is_allowed_cloud_url(&url) {
+        post_to_page(&logic::reply_err(
+            id,
+            tr(Msg::CloudUrlOnly),
+        ));
+        return;
+    }
+    // The dialog is modal: ask from the message loop, like the other dialogs.
+    post_job(move || {
+        let approved = with_shell(|s| s.approved_cloud_urls.contains(&url)).unwrap_or(false);
+        if !approved {
+            if !confirm_cloud_fetch(main_hwnd(), &url) {
+                post_to_page(&logic::reply_err(id, tr(Msg::DownloadCancelled)));
+                return;
+            }
+            with_shell(|s| s.approved_cloud_urls.insert(url.clone()));
+        }
+        std::thread::spawn(move || {
+            let outcome = run_cloud_fetch(&url, &allowed_exts);
+            post_job(move || match outcome {
+                Ok((path, kind, display_name)) => {
+                    match with_shell(|s| s.registry.register(&path)).flatten() {
+                        Some(t) => post_to_page(&logic::reply_ok(
+                            id,
+                            json!({
+                                "token": t.token,
+                                "name": display_name.unwrap_or(t.name),
+                                "size": t.size,
+                                "sourceKind": kind,
+                            }),
+                        )),
+                        None => post_to_page(&logic::reply_err(
+                            id,
+                            tr(Msg::RegisterFetchedFailed),
+                        )),
+                    }
+                }
+                Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
+            });
+        });
+    });
+}
+
+/// Asks the user whether a plugin may open this Microsoft 365 document with their session.
+fn confirm_cloud_fetch(owner: HWND, url: &str) -> bool {
+    let text = trf(Msg::ConfirmCloudFetch, &[&url]);
+    let answer = unsafe {
+        MessageBoxW(
+            Some(owner),
+            &HSTRING::from(text),
+            w!("VisorGuBIMGal"),
+            MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
+        )
+    };
+    answer == IDYES
+}
+
+/// Maximum time allowed for PowerShell / Excel COM to materialize a cloud workbook snapshot.
+const CLOUD_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Debug shell only: `GUBIM_DESKTOP_TEST_REGISTER_ANY` lets `registerIfcPath` take any `.ifc`
+/// path, so `test/e2e/desktop-check.mjs` (D3) can read a large file without opening it as a model.
+/// A release shell never does.
+fn register_any_path_for_tests() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("GUBIM_DESKTOP_TEST_REGISTER_ANY").is_some()
+}
+
+/// Ends the hidden Excel a timed-out cloud fetch started. `taskkill` only acts if that process id
+/// is still an `EXCEL.EXE`, so a reused id never ends another program.
+fn kill_excel(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string(), "/FI", "IMAGENAME eq EXCEL.EXE"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+}
+
+/// Resolves an allowed Microsoft 365 URL to a local file: a synced OneDrive / SharePoint folder,
+/// else a read-only snapshot saved by Excel. The URL travels in an environment variable and the
+/// script is fixed (`logic::CLOUD_FETCH_SCRIPT`), so no URL can run as PowerShell code.
+fn run_cloud_fetch(
+    url: &str,
     allowed_exts: &[String],
 ) -> Result<(PathBuf, &'static str, Option<String>), String> {
-    let trimmed = source.trim().trim_matches('"');
-    let is_http = trimmed.starts_with("https://") || trimmed.starts_with("http://");
-
-    if !is_http {
-        let p = PathBuf::from(trimmed);
-        let ext_ok = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| allowed_exts.iter().any(|a| a.eq_ignore_ascii_case(e)));
-        if !ext_ok {
-            return Err(format!(
-                "Extensión de archivo no permitida (admitidas: {}).",
-                allowed_exts.join(", ")
-            ));
-        }
-        if !p.is_file() {
-            return Err(format!("No se encontró el archivo: {}", p.display()));
-        }
-        return Ok((p, "local", None));
-    }
-
-    let url_no_query = trimmed.split('?').next().unwrap_or(trimmed);
+    let url_no_query = url.split(['?', '#']).next().unwrap_or(url);
     let url_name = url_no_query
         .rsplit('/')
         .next()
@@ -1295,116 +1411,129 @@ fn resolve_external_file_worker(
         .filter(|s| !s.is_empty());
 
     let mut hash: u64 = 14695981039346656037;
-    for b in trimmed.as_bytes() {
+    for b in url_no_query.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(1099511628211);
     }
-    let cache_dir = std::env::temp_dir().join("visor_gubim_ext_cache");
+    let cache_dir = external_cache_dir();
     let _ = std::fs::create_dir_all(&cache_dir);
-    let dest_path = cache_dir.join(format!("workbook_{hash:016x}.xlsx"));
+    let dest_path = cache_dir.join(format!(
+        "workbook_{hash:016x}_{}.xlsx",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
 
-    let ps_script = r#"
-param([string]$SourceUrl, [string]$DestPath)
-$ErrorActionPreference = 'Stop'
-$cleanUrl = ($SourceUrl -split '\?')[0]
-$normUrl = [System.Uri]::UnescapeDataString($cleanUrl).ToLowerInvariant()
+    use std::io::Read as _;
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut child = std::process::Command::new("powershell")
+        .args(logic::powershell_args(logic::CLOUD_FETCH_SCRIPT))
+        .env(logic::CLOUD_SRC_ENV, url)
+        .env(logic::CLOUD_DEST_ENV, &dest_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| trf(Msg::PowershellLaunchFailed, &[&e]))?;
 
-# 1. Check local Windows OneDrive / SharePoint SyncEngines mounts
-$regRoot = 'HKCU:\Software\SyncEngines\Providers\OneDrive'
-if (Test-Path $regRoot) {
-    $bestNs = ''
-    $bestMount = ''
-    foreach ($sub in Get-ChildItem $regRoot -ErrorAction SilentlyContinue) {
-        $props = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue
-        if ($props.UrlNamespace -and $props.MountPoint) {
-            $ns = ([System.Uri]::UnescapeDataString($props.UrlNamespace).TrimEnd('/').ToLowerInvariant()) + '/'
-            if ($normUrl.StartsWith($ns) -and $ns.Length -gt $bestNs.Length) {
-                $bestNs = $ns
-                $bestMount = $props.MountPoint
+    let child_out = child.stdout.take();
+    let mut child_err = child.stderr.take();
+    // The script prints Excel's process id as soon as it starts it (`EXCELPID|n`), so a timeout
+    // can end that Excel too: Excel is a COM server started by Windows, not a child of PowerShell,
+    // and would otherwise stay open, hidden, after PowerShell is killed.
+    let excel_pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let excel_pid_seen = Arc::clone(&excel_pid);
+    let out_reader = std::thread::spawn(move || {
+        use std::io::BufRead as _;
+        let mut buf = Vec::new();
+        if let Some(s) = child_out {
+            let mut reader = std::io::BufReader::new(s);
+            let mut line = Vec::new();
+            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                if let Some(pid) = logic::parse_excel_pid(&String::from_utf8_lossy(&line)) {
+                    excel_pid_seen.store(pid, std::sync::atomic::Ordering::Relaxed);
+                }
+                buf.extend_from_slice(&line);
+                line.clear();
+            }
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut s) = child_err {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if started.elapsed() >= CLOUD_FETCH_TIMEOUT {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    kill_excel(excel_pid.load(std::sync::atomic::Ordering::Relaxed));
+                    let _ = std::fs::remove_file(&dest_path);
+                    return Err(tr(Msg::CloudTimeout).into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                kill_excel(excel_pid.load(std::sync::atomic::Ordering::Relaxed));
+                let _ = std::fs::remove_file(&dest_path);
+                return Err(trf(Msg::PowershellWaitFailed, &[&e]));
+            }
+        }
+    };
+
+    let stdout_bytes = out_reader.join().unwrap_or_default();
+    let stderr_bytes = err_reader.join().unwrap_or_default();
+
+    if !status.success() {
+        let _ = std::fs::remove_file(&dest_path);
+        let err = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+        let out = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
+        let detail = if !err.is_empty() { err } else { out };
+        return Err(trf(Msg::CloudFetchFailed, &[&detail]));
+    }
+
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let last_line = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+    if let Some(rest) = last_line.strip_prefix("ONEDRIVE|") {
+        if let Some((mount_raw, file_raw)) = rest.split_once('|') {
+            let mount = PathBuf::from(mount_raw.trim());
+            let local = PathBuf::from(file_raw.trim());
+            if logic::is_within_dir(&local, &mount) {
+                if !logic::has_allowed_extension(&local, allowed_exts) {
+                    return Err(trf(Msg::ExtNotAllowed, &[&allowed_exts.join(", ")]));
+                }
+                return Ok((local, "onedrive", url_name));
             }
         }
     }
-    if ($bestNs -ne '') {
-        $rel = [System.Uri]::UnescapeDataString($cleanUrl).Substring($bestNs.Length).TrimStart('/')
-        $localCandidate = Join-Path $bestMount ($rel -replace '/', '\')
-        if (Test-Path -LiteralPath $localCandidate -PathType Leaf) {
-            Write-Output ("ONEDRIVE|" + $localCandidate)
-            exit 0
+    if logic::is_within_dir(&dest_path, &cache_dir) {
+        if !logic::has_allowed_extension(&dest_path, allowed_exts) {
+            let _ = std::fs::remove_file(&dest_path);
+            return Err(trf(Msg::ExtNotAllowed, &[&allowed_exts.join(", ")]));
         }
-    }
-}
-
-# 2. Pull a read-only workbook snapshot via Windows Excel COM (uses active M365 session)
-if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
-$excel = $null
-$wb = $null
-try {
-    $excel = New-Object -ComObject Excel.Application
-    $excel.Visible = $false
-    $excel.DisplayAlerts = $false
-    $excel.AskToUpdateLinks = $false
-    $wb = $excel.Workbooks.Open($SourceUrl, 0, $true)
-    $wb.SaveCopyAs($DestPath)
-    Write-Output ("CLOUD|" + $DestPath)
-}
-finally {
-    if ($wb -ne $null) {
-        try { $wb.Close($false) } catch {}
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb)
-    }
-    if ($excel -ne $null) {
-        try { $excel.Quit() } catch {}
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
-    }
-    [GC]::Collect()
-    [GC]::WaitForPendingFinalizers()
-}
-"#;
-
-    let escaped_url = trimmed.replace('\'', "''");
-    let escaped_dest = dest_path.to_string_lossy().replace('\'', "''");
-    let command = format!("& {{ {ps_script} }} -SourceUrl '{escaped_url}' -DestPath '{escaped_dest}'");
-
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("No se pudo lanzar PowerShell para obtener el documento: {e}"))?;
-
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if !err.is_empty() { err } else { out };
-        return Err(format!("No se pudo obtener el libro remoto: {detail}"));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let last_line = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
-    if let Some(p) = last_line.strip_prefix("ONEDRIVE|") {
-        let local = PathBuf::from(p.trim());
-        if local.is_file() {
-            return Ok((local, "onedrive", url_name));
-        }
-    }
-    if let Some(p) = last_line.strip_prefix("CLOUD|") {
-        let snap = PathBuf::from(p.trim());
-        if snap.is_file() {
-            return Ok((snap, "cloud_office", url_name));
-        }
-    }
-    if dest_path.is_file() {
         return Ok((dest_path, "cloud_office", url_name));
     }
-    Err("No se recibió ninguna instantánea del documento remoto.".into())
+    let _ = std::fs::remove_file(&dest_path);
+    Err(tr(Msg::NoSnapshot).into())
 }
 
 /// Shows the save dialog and writes the file. `Ok(false)` when the user cancels.
 fn save_file(owner: HWND, req: &logic::SaveRequest, bytes: &[u8]) -> Result<bool, String> {
     let target = save_target(owner, req);
     let Some(target) = target else { return Ok(false) };
-    std::fs::write(&target, bytes).map_err(|e| format!("No se pudo escribir {}: {e}", target.display()))?;
+    std::fs::write(&target, bytes).map_err(|e| trf(Msg::WriteFailed, &[&target.display(), &e]))?;
     Ok(true)
 }
 

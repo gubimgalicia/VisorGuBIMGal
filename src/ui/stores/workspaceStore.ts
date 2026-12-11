@@ -1,9 +1,9 @@
 import { createStore } from './createStore';
 import { getLocale, setLocale as applyI18nLocale, subscribeLocale, t, type LocaleId } from '../i18n';
 import type { WalkStorey } from '../viewer/storeyWalk';
+export type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
 
-export type LeftTabId = 'models' | 'tree' | 'search' | 'compare' | 'clash';
-export type RightTabId = 'props' | 'qto' | 'schedule4d' | 'dxf' | 'ids' | 'bcf' | `plugin:${string}`;
 export type DockToolId = 'display' | 'section' | 'measure' | 'color' | 'views' | null;
 export type ActiveBackend = 'webgpu' | 'webgl2' | null;
 
@@ -41,6 +41,22 @@ function clampDrawerWidth(width: number): number {
 function clampGisHeight(height: number): number {
   if (!Number.isFinite(height)) return DEFAULT_GIS_HEIGHT;
   return Math.max(MIN_GIS_HEIGHT, Math.min(MAX_GIS_HEIGHT, Math.round(height)));
+}
+
+/** Height the 3D view keeps above the GIS map, in px. */
+export const MIN_3D_VIEW_HEIGHT = 100;
+
+/**
+ * GIS map height that fits a centre area `viewportHeight` px tall (the 3D view plus the map),
+ * leaving the 3D view at least `MIN_3D_VIEW_HEIGHT`. A short area gets a smaller limit, never a
+ * larger one; the map never goes below its minimum. `viewportHeight` 0 (not laid out yet):
+ * the store's own limits only.
+ */
+export function clampGisHeightToViewport(height: number, viewportHeight: number): number {
+  const limited = clampGisHeight(height);
+  if (!(viewportHeight > 0)) return limited;
+  const maxAllowed = Math.max(MIN_GIS_HEIGHT, Math.round(viewportHeight) - MIN_3D_VIEW_HEIGHT);
+  return Math.min(limited, maxAllowed);
 }
 
 function initialWorkspaceState(): WorkspaceState {

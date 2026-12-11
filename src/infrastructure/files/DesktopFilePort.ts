@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n';
 import type {
   ExternalFileSource,
   FilePort,
@@ -15,7 +16,8 @@ export interface DesktopFileToken {
 
 export interface DesktopExternalFileToken extends DesktopFileToken {
   sourceKind: 'local' | 'onedrive' | 'cloud_office';
-  resolvedPath?: string;
+  /** Local files the user picked: opaque id `fetchExternalFile` accepts later (no path). */
+  grantId?: string;
 }
 
 /** The WebView2 bridge the shell (E9) listens on: `window.chrome.webview`. */
@@ -31,6 +33,13 @@ function bridgeOf(win: unknown): WebViewBridge | null {
   return webview && typeof webview.postMessage === 'function' && typeof webview.addEventListener === 'function'
     ? (webview as WebViewBridge)
     : null;
+}
+
+/** The shell's bridge, or `null` outside the desktop shell. */
+export function desktopBridge(
+  win: unknown = typeof window !== 'undefined' ? window : undefined
+): { postMessage(message: unknown): void } | null {
+  return bridgeOf(win);
 }
 
 /** True only inside the VisorGuBIMGal desktop shell (a WebView2 host). */
@@ -68,7 +77,7 @@ export async function readDesktopFile(
     }
     const part = new Uint8Array(await response.arrayBuffer());
     if (part.length !== end - start) {
-      throw new Error('El archivo local cambió mientras se leía.');
+      throw new Error(t('infra.localFileChanged'));
     }
     out.set(part, start);
   }
@@ -131,11 +140,11 @@ export class DesktopFilePort implements FilePort {
     if (!pending) return;
     this.waiting.delete(msg.id);
     if (msg.ok) pending.resolve(msg.result);
-    else pending.reject(new Error(msg.error ?? 'Error del anfitrión de escritorio.'));
+    else pending.reject(new Error(msg.error ?? t('infra.desktopHostError')));
   }
 
   private call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-    if (!this.host) return Promise.reject(new Error('No hay anfitrión de escritorio.'));
+    if (!this.host) return Promise.reject(new Error(t('infra.noDesktopHost')));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
@@ -189,7 +198,7 @@ export class DesktopFilePort implements FilePort {
     return {
       ...toOpenedFileSource(meta, this.fetchImpl),
       sourceKind: meta.sourceKind ?? 'local',
-      resolvedPath: meta.resolvedPath
+      grantId: meta.grantId
     };
   }
 
@@ -205,7 +214,7 @@ export class DesktopFilePort implements FilePort {
     return {
       ...toOpenedFileSource(meta, this.fetchImpl),
       sourceKind: meta.sourceKind,
-      resolvedPath: meta.resolvedPath
+      grantId: meta.grantId
     };
   }
 }

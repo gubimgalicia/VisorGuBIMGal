@@ -40,7 +40,7 @@ registerHooks({
 });
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const { readZip } = await import(pathToFileURL(path.join(REPO, 'src/ui/viewer/zipArchive.ts')).href);
+const { readZip } = await import(pathToFileURL(path.join(REPO, 'src/domain/archive/zipArchive.ts')).href);
 const wasm = await import(pathToFileURL(path.join(REPO, 'src/infrastructure/kernel/pkg/wasm_api.js')).href);
 await wasm.default({
   module_or_path: readFileSync(path.join(REPO, 'src/infrastructure/kernel/pkg/wasm_api_bg.wasm'))
