@@ -63,10 +63,15 @@ FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR"
-  ; During a silent self-update (/S /RELAUNCH), wait briefly for the exiting app to release the .exe lock.
+  ; Close any running instance gracefully (WM_CLOSE), then force-close if still locking the .exe
+  ; (e.g. when a user runs the installer manually while VisorGuBIMGal is open, or an older version).
   ${If} ${FileExists} "$INSTDIR\${EXE}"
+    FindWindow $R1 "VisorGuBIMGalWindow" ""
+    ${If} $R1 != 0
+      SendMessage $R1 0x0010 0 0 /TIMEOUT=3000
+    ${EndIf}
     StrCpy $R0 0
-    ${DoWhile} $R0 < 40
+    ${DoWhile} $R0 < 12
       ClearErrors
       Delete "$INSTDIR\${EXE}"
       ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
@@ -75,6 +80,21 @@ Section "Install"
       Sleep 250
       IntOp $R0 $R0 + 1
     ${Loop}
+    ${If} ${FileExists} "$INSTDIR\${EXE}"
+      nsExec::ExecToStack 'taskkill /F /IM "${EXE}"'
+      Pop $R1
+      Pop $R2
+      StrCpy $R0 0
+      ${DoWhile} $R0 < 12
+        ClearErrors
+        Delete "$INSTDIR\${EXE}"
+        ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+          ${ExitDo}
+        ${EndIf}
+        Sleep 250
+        IntOp $R0 $R0 + 1
+      ${Loop}
+    ${EndIf}
   ${EndIf}
   ; A previous version's web files must not linger next to the new ones.
   RMDir /r "$INSTDIR\app"
@@ -113,6 +133,13 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  FindWindow $R1 "VisorGuBIMGalWindow" ""
+  ${If} $R1 != 0
+    SendMessage $R1 0x0010 0 0 /TIMEOUT=3000
+  ${EndIf}
+  nsExec::ExecToStack 'taskkill /F /IM "${EXE}"'
+  Pop $R1
+  Pop $R2
   Delete "$SMPROGRAMS\${APP}.lnk"
   RMDir /r "$INSTDIR\app"
   Delete "$INSTDIR\${EXE}"
