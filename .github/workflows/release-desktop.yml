@@ -61,6 +61,9 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis -y --no-progress }
+          if (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe') {
+            'C:\Program Files (x86)\NSIS' >> $env:GITHUB_PATH
+          }
 
       - name: Build Windows installer (NSIS)
         env:

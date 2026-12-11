@@ -38,8 +38,8 @@ function findMakensis() {
   const candidates = [
     process.env.MAKENSIS,
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'tauri', 'NSIS', 'makensis.exe'),
-    'C:\Program Files (x86)\NSIS\makensis.exe',
-    'C:\Program Files\NSIS\makensis.exe'
+    'C:\\Program Files (x86)\\NSIS\\makensis.exe',
+    'C:\\Program Files\\NSIS\\makensis.exe'
   ].filter(Boolean);
   for (const c of candidates) if (existsSync(c)) return c;
   const where = spawnSync('where', ['makensis'], { encoding: 'utf8', shell: true });
