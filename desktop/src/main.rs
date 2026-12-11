@@ -18,11 +18,15 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 mod disk_cache;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod ed25519;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod kernel_bridge;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod kernel_runtime;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod logic;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod updater;
 
 #[cfg(windows)]
 mod host;

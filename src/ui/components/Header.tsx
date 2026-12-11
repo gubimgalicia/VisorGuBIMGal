@@ -19,6 +19,7 @@ import type { ViewPreset } from '../../domain/kernel/RendererPort';
 import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
 import { SessionStorageControl } from './SessionStorageControl';
+import { UpdateControl, UpdateHeaderBadge } from './UpdateControl';
 import { getLocale, isLocaleId, setLocale, t, type LocaleId } from '../i18n';
 
 interface HeaderProps {
@@ -274,6 +275,9 @@ export const Header: Component<HeaderProps> = (props) => {
           </select>
         </label>
 
+        {/* Desktop update badge (E6) */}
+        <UpdateHeaderBadge onOpenAbout={() => setShowAbout(true)} />
+
         {/* Acerca de Button */}
         <button
           class="btn btn-ghost btn-sm"
@@ -385,6 +389,7 @@ export const Header: Component<HeaderProps> = (props) => {
                   {noticeText}
                 </pre>
               </div>
+              <UpdateControl />
               <div
                 style={{
                   padding: '10px 16px',

@@ -1140,5 +1140,25 @@ export const es = {
     phaseSlicingSection: 'Cortando sección {index}/{total} (PK {pk})',
     phaseGeneratingMasterDxf: 'Generando DXF maestro combinado',
     phaseDxfReady: 'Planos DXF listos'
+  },
+  updater: {
+    sectionTitle: 'Actualizaciones',
+    versionLabel: 'Versión {version}',
+    channelLabel: 'Canal',
+    channelStable: 'Estable (gubimgalicia)',
+    channelBeta: 'Beta (NickNunes26)',
+    channelAriaLabel: 'Seleccionar canal de actualizaciones',
+    checkNow: 'Comprobar',
+    checking: 'Comprobando…',
+    upToDate: 'Estás en la última versión',
+    availableBadge: 'Actualizar a v{version}',
+    availableBadgeBeta: 'Beta v{version}',
+    availableTitle: 'Nueva versión v{version} disponible ({channel})',
+    availableSummary: 'Nueva versión v{version} disponible',
+    installNow: 'Actualizar ahora',
+    downloading: 'Descargando {percent}%…',
+    installing: 'Instalando y reiniciando…',
+    signingKeyMissing: 'Clave pública de firma no configurada para este canal.',
+    errorPrefix: 'Error al comprobar actualizaciones: {message}'
   }
 } as const;

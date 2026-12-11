@@ -24,6 +24,9 @@ fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-env-changed=RC");
+    println!("cargo:rerun-if-env-changed=GUBIM_APP_VERSION");
+    println!("cargo:rerun-if-env-changed=GUBIM_UPDATER_STABLE_PUBKEY");
+    println!("cargo:rerun-if-env-changed=GUBIM_UPDATER_BETA_PUBKEY");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

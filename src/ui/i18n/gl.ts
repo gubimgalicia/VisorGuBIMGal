@@ -1140,5 +1140,25 @@ export const gl: I18nCatalogue = {
     phaseSlicingSection: 'Cortando sección {index}/{total} (PK {pk})',
     phaseGeneratingMasterDxf: 'Xerando DXF mestre combinado',
     phaseDxfReady: 'Planos DXF listos'
+  },
+  updater: {
+    sectionTitle: 'Actualizacións',
+    versionLabel: 'Versión {version}',
+    channelLabel: 'Canle',
+    channelStable: 'Estable (gubimgalicia)',
+    channelBeta: 'Beta (NickNunes26)',
+    channelAriaLabel: 'Seleccionar canle de actualizacións',
+    checkNow: 'Comprobar',
+    checking: 'Comprobando…',
+    upToDate: 'Estás na última versión',
+    availableBadge: 'Actualizar a v{version}',
+    availableBadgeBeta: 'Beta v{version}',
+    availableTitle: 'Nova versión v{version} dispoñible ({channel})',
+    availableSummary: 'Nova versión v{version} dispoñible',
+    installNow: 'Actualizar agora',
+    downloading: 'Descargando {percent}%…',
+    installing: 'Instalando e reiniciando…',
+    signingKeyMissing: 'Clave pública de sinatura non configurada para esta canle.',
+    errorPrefix: 'Erro ao comprobar actualizacións: {message}'
   }
 };

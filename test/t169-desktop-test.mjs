@@ -70,7 +70,8 @@ await test('no desktop host branches leak outside composition.ts, DesktopFilePor
   const allowed = new Set([
     path.join(root, 'infrastructure', 'composition.ts'),
     path.join(root, 'infrastructure', 'files', 'DesktopFilePort.ts'),
-    path.join(root, 'infrastructure', 'kernel', 'NativeKernelAdapter.ts')
+    path.join(root, 'infrastructure', 'kernel', 'NativeKernelAdapter.ts'),
+    path.join(root, 'infrastructure', 'updater', 'DesktopUpdatePort.ts')
   ]);
   const violations = [];
   function walk(dir) {

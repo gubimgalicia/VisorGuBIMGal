@@ -5,9 +5,13 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !ifndef VERSION
   !error "VERSION is required"
+!endif
+!ifndef VI_VERSION
+  !define VI_VERSION "${VERSION}.0"
 !endif
 !ifndef STAGE
   !error "STAGE is required"
@@ -28,7 +32,7 @@ InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "Software\${APP}" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VI_VERSION}"
 VIAddVersionKey /LANG=1034 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1034 "FileDescription" "Instalador de ${APP}"
 VIAddVersionKey /LANG=1034 "FileVersion" "${VERSION}"
@@ -59,6 +63,19 @@ FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR"
+  ; During a silent self-update (/S /RELAUNCH), wait briefly for the exiting app to release the .exe lock.
+  ${If} ${FileExists} "$INSTDIR\${EXE}"
+    StrCpy $R0 0
+    ${DoWhile} $R0 < 40
+      ClearErrors
+      Delete "$INSTDIR\${EXE}"
+      ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+        ${ExitDo}
+      ${EndIf}
+      Sleep 250
+      IntOp $R0 $R0 + 1
+    ${Loop}
+  ${EndIf}
   ; A previous version's web files must not linger next to the new ones.
   RMDir /r "$INSTDIR\app"
   File "${STAGE}\${EXE}"
@@ -85,6 +102,14 @@ Section "Install"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+
+  ; Silent self-update passes /RELAUNCH to restart the updated app automatically.
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RELAUNCH" $R1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\${EXE}"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

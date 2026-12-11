@@ -1140,5 +1140,25 @@ export const en: I18nCatalogue = {
     phaseSlicingSection: 'Slicing section {index}/{total} (STA {pk})',
     phaseGeneratingMasterDxf: 'Generating combined master DXF',
     phaseDxfReady: 'DXF drawings ready'
+  },
+  updater: {
+    sectionTitle: 'Updates',
+    versionLabel: 'Version {version}',
+    channelLabel: 'Channel',
+    channelStable: 'Stable (gubimgalicia)',
+    channelBeta: 'Beta (NickNunes26)',
+    channelAriaLabel: 'Select update channel',
+    checkNow: 'Check',
+    checking: 'Checking…',
+    upToDate: 'You are up to date',
+    availableBadge: 'Update to v{version}',
+    availableBadgeBeta: 'Beta v{version}',
+    availableTitle: 'New version v{version} available ({channel})',
+    availableSummary: 'New version v{version} available',
+    installNow: 'Update now',
+    downloading: 'Downloading {percent}%…',
+    installing: 'Installing and restarting…',
+    signingKeyMissing: 'Signing public key is not configured for this channel.',
+    errorPrefix: 'Update check failed: {message}'
   }
 };

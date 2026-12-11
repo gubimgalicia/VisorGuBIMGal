@@ -36,6 +36,7 @@ use crate::disk_cache::DiskCache;
 use crate::kernel_bridge::{self, BridgeHooks, UploadStore};
 use crate::kernel_runtime::KernelRuntime;
 use crate::logic::{self, FileRegistry, FileToken, PendingFiles};
+use crate::updater::{self, UpdateChannel, UpdateManifest, UpdateStatus};
 
 const CLASS_NAME: PCWSTR = w!("VisorGuBIMGalWindow");
 const WINDOW_TITLE: &str = "VisorGuBIMGal — Visor BIM/GIS";
@@ -63,6 +64,11 @@ struct Shell {
     /// Fallback binary replies when `ICoreWebView2Environment12`/`ICoreWebView2_17` is unavailable.
     bin_fallback: HashMap<u64, Vec<u8>>,
     next_buf_id: u64,
+    /// Dual-channel signed updater state (E6).
+    update_channel: UpdateChannel,
+    update_status: UpdateStatus,
+    pending_update: Option<UpdateManifest>,
+    update_busy: bool,
 }
 
 thread_local! {
@@ -174,6 +180,7 @@ pub fn run() -> Result<(), String> {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
         _ => Some(DiskCache::default_dir()),
     };
+    let update_channel = updater::load_channel();
     let mut shell = Shell {
         env,
         controller,
@@ -188,6 +195,10 @@ pub fn run() -> Result<(), String> {
         shared_buffers: HashMap::new(),
         bin_fallback: HashMap::new(),
         next_buf_id: 1,
+        update_channel,
+        update_status: UpdateStatus::idle(update_channel),
+        pending_update: None,
+        update_busy: false,
     };
     for path in &files {
         if let Some(tok) = shell.registry.register(path) {
@@ -565,6 +576,10 @@ fn post_to_page(json: &str) {
     }
 }
 
+fn emit_updater_status(status: &UpdateStatus) {
+    post_to_page(&json!({ "event": "updater-status", "status": status }).to_string());
+}
+
 /// Posts a binary payload to JS via `WebView2 SharedBuffer` (`ICoreWebView2_17`), falling back
 /// to an ephemeral `https://gubim-file.localhost/__kernel_bin/<id>` response on older runtimes.
 fn post_binary_on_ui(id: u64, meta: Value, bytes: Vec<u8>) {
@@ -844,6 +859,170 @@ fn handle_request(req: logic::HostRequest) {
                         }
                     }
                     Err(msg) => post_to_page(&logic::reply_err(id, &msg)),
+                });
+            });
+        }
+        "updaterGetState" => {
+            let status = with_shell(|s| s.update_status.clone())
+                .unwrap_or_else(|| UpdateStatus::idle(UpdateChannel::Stable));
+            post_to_page(&logic::reply_ok(id, json!(status)));
+        }
+        "updaterSetChannel" => {
+            let raw = req.args.get("channel").and_then(Value::as_str).unwrap_or("");
+            let Some(channel) = UpdateChannel::parse(raw) else {
+                post_to_page(&logic::reply_err(id, "Canal de actualización no válido."));
+                return;
+            };
+            let busy = with_shell(|s| s.update_busy).unwrap_or(false);
+            if busy {
+                post_to_page(&logic::reply_err(id, "Hay una actualización en curso."));
+                return;
+            }
+            if let Err(err) = updater::save_channel(channel) {
+                post_to_page(&logic::reply_err(id, &err));
+                return;
+            }
+            let status = UpdateStatus::idle(channel);
+            with_shell(|s| {
+                s.update_channel = channel;
+                s.pending_update = None;
+                s.update_status = status.clone();
+            });
+            emit_updater_status(&status);
+            post_to_page(&logic::reply_ok(id, json!(status)));
+        }
+        "updaterCheck" => {
+            let state = with_shell(|s| {
+                if s.update_busy {
+                    return Err(s.update_status.clone());
+                }
+                s.update_busy = true;
+                let checking = UpdateStatus::checking(s.update_channel);
+                s.update_status = checking.clone();
+                Ok((s.update_channel, checking))
+            });
+            let (channel, checking) = match state {
+                Some(Ok(v)) => v,
+                Some(Err(existing)) => {
+                    post_to_page(&logic::reply_ok(id, json!(existing)));
+                    return;
+                }
+                None => {
+                    post_to_page(&logic::reply_err(id, "Carcasa no disponible."));
+                    return;
+                }
+            };
+            emit_updater_status(&checking);
+            std::thread::spawn(move || {
+                let outcome = updater::check_channel(channel);
+                post_job(move || {
+                    let status = with_shell(|s| {
+                        s.update_busy = false;
+                        // Ignore stale result if channel changed while checking.
+                        if s.update_channel != channel {
+                            return s.update_status.clone();
+                        }
+                        let next = match outcome {
+                            Ok(Some(manifest)) => {
+                                let st = UpdateStatus::available(channel, &manifest);
+                                s.pending_update = Some(manifest);
+                                st
+                            }
+                            Ok(None) => {
+                                s.pending_update = None;
+                                UpdateStatus::up_to_date(channel)
+                            }
+                            Err(ref err) if err == "no-release" => {
+                                s.pending_update = None;
+                                UpdateStatus::up_to_date(channel)
+                            }
+                            Err(msg) => {
+                                s.pending_update = None;
+                                UpdateStatus::error(channel, msg)
+                            }
+                        };
+                        s.update_status = next.clone();
+                        next
+                    })
+                    .unwrap_or_else(|| UpdateStatus::idle(channel));
+                    emit_updater_status(&status);
+                    post_to_page(&logic::reply_ok(id, json!(status)));
+                });
+            });
+        }
+        "updaterInstall" => {
+            let start = with_shell(|s| {
+                if s.update_busy {
+                    return Err("Hay una actualización en curso.".to_string());
+                }
+                let Some(manifest) = s.pending_update.clone() else {
+                    return Err("No hay ninguna actualización verificada pendiente.".to_string());
+                };
+                let channel = s.update_channel;
+                s.update_busy = true;
+                let st = UpdateStatus::downloading(channel, &manifest, 0, manifest.size);
+                s.update_status = st.clone();
+                Ok((channel, manifest, st))
+            });
+            let (channel, manifest, initial) = match start {
+                Some(Ok(v)) => v,
+                Some(Err(msg)) => {
+                    post_to_page(&logic::reply_err(id, &msg));
+                    return;
+                }
+                None => {
+                    post_to_page(&logic::reply_err(id, "Carcasa no disponible."));
+                    return;
+                }
+            };
+            emit_updater_status(&initial);
+            post_to_page(&logic::reply_ok(id, json!(true)));
+
+            std::thread::spawn(move || {
+                let manifest_for_progress = manifest.clone();
+                let downloaded = updater::download_and_verify_installer(
+                    channel,
+                    &manifest,
+                    |done, total| {
+                        let st = UpdateStatus::downloading(channel, &manifest_for_progress, done, total);
+                        post_job(move || {
+                            with_shell(|s| s.update_status = st.clone());
+                            emit_updater_status(&st);
+                        });
+                    },
+                );
+                post_job(move || match downloaded {
+                    Ok(installer_path) => {
+                        let installing = UpdateStatus::installing(channel, &manifest);
+                        with_shell(|s| s.update_status = installing.clone());
+                        emit_updater_status(&installing);
+                        match updater::launch_silent_installer(&installer_path) {
+                            Ok(()) => {
+                                let hwnd = main_hwnd();
+                                if !hwnd.0.is_null() {
+                                    unsafe {
+                                        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                                    }
+                                }
+                            }
+                            Err(msg) => {
+                                let err_st = UpdateStatus::error(channel, msg);
+                                with_shell(|s| {
+                                    s.update_busy = false;
+                                    s.update_status = err_st.clone();
+                                });
+                                emit_updater_status(&err_st);
+                            }
+                        }
+                    }
+                    Err(msg) => {
+                        let err_st = UpdateStatus::error(channel, msg);
+                        with_shell(|s| {
+                            s.update_busy = false;
+                            s.update_status = err_st.clone();
+                        });
+                        emit_updater_status(&err_st);
+                    }
                 });
             });
         }
