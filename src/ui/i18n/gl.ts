@@ -1144,6 +1144,7 @@ export const gl: I18nCatalogue = {
   updater: {
     sectionTitle: 'Actualizacións',
     versionLabel: 'Versión {version}',
+    versionShort: 'v{version}',
     channelLabel: 'Canle',
     channelStable: 'Estable (gubimgalicia)',
     channelBeta: 'Beta (NickNunes26)',

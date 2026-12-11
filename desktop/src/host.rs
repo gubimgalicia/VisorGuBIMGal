@@ -39,7 +39,6 @@ use crate::logic::{self, FileRegistry, FileToken, PendingFiles};
 use crate::updater::{self, UpdateChannel, UpdateManifest, UpdateStatus};
 
 const CLASS_NAME: PCWSTR = w!("VisorGuBIMGalWindow");
-const WINDOW_TITLE: &str = "VisorGuBIMGal — Visor BIM/GIS";
 const MUTEX_NAME: PCWSTR = w!("Local\\VisorGuBIMGal.Instance");
 const WM_APP_RUN_JOBS: u32 = WM_APP + 1;
 /// Background of the window and of the WebView before the page paints (#0f172a).
@@ -359,10 +358,11 @@ fn create_window() -> Result<HWND, String> {
             return Err("RegisterClassExW".into());
         }
         let scale = |v: i32| v * GetDpiForSystem() as i32 / 96;
+        let title = format!("VisorGuBIMGal v{} — Visor BIM/GIS", updater::current_version());
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             CLASS_NAME,
-            &HSTRING::from(WINDOW_TITLE),
+            &HSTRING::from(title),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

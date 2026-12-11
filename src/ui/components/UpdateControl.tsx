@@ -51,6 +51,30 @@ interface UpdateBadgeProps {
 }
 
 /**
+ * Subtle version tag displayed next to the brand title in the desktop header bar.
+ */
+export const AppVersionTag: Component = () => {
+  ensureInitialized();
+  return (
+    <Show when={status().supported && status().currentVersion}>
+      <span
+        data-testid="app-version-tag"
+        title={t('updater.versionLabel', { version: status().currentVersion })}
+        style={{
+          'font-size': '11px',
+          'font-family': 'var(--font-mono)',
+          color: 'var(--text-muted)',
+          'padding-left': '2px',
+          'user-select': 'none'
+        }}
+      >
+        {t('updater.versionShort', { version: status().currentVersion })}
+      </span>
+    </Show>
+  );
+};
+
+/**
  * Compact header notification pill shown only on desktop when a signed update is available,
  * downloading, or installing. Clicking opens the About dialog with release notes and the install action.
  */

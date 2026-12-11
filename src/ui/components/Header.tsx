@@ -19,7 +19,7 @@ import type { ViewPreset } from '../../domain/kernel/RendererPort';
 import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
 import { SessionStorageControl } from './SessionStorageControl';
-import { UpdateControl, UpdateHeaderBadge } from './UpdateControl';
+import { AppVersionTag, UpdateControl, UpdateHeaderBadge } from './UpdateControl';
 import { getLocale, isLocaleId, setLocale, t, type LocaleId } from '../i18n';
 
 interface HeaderProps {
@@ -108,6 +108,7 @@ export const Header: Component<HeaderProps> = (props) => {
           <Layers size={15} />
         </div>
         <span class="brand-title">VisorGuBIMGal</span>
+        <AppVersionTag />
         <Show when={(props.modelCount ?? 0) > 0}>
           <span class="brand-badge tabular-nums">{props.modelCount}</span>
         </Show>

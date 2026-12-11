@@ -1144,6 +1144,7 @@ export const es = {
   updater: {
     sectionTitle: 'Actualizaciones',
     versionLabel: 'Versión {version}',
+    versionShort: 'v{version}',
     channelLabel: 'Canal',
     channelStable: 'Estable (gubimgalicia)',
     channelBeta: 'Beta (NickNunes26)',
