@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(windows)]
 use crate::disk_cache::Sha256;
 use crate::ed25519;
 

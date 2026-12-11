@@ -1,5 +1,3 @@
-import { createSignal } from 'solid-js';
-
 export type LocaleId = 'es' | 'gl' | 'en';
 
 export const SUPPORTED_LOCALES: readonly LocaleId[] = ['es', 'gl', 'en'];
@@ -16,11 +14,24 @@ export function isLocaleId(value: unknown): value is LocaleId {
   return value === 'es' || value === 'gl' || value === 'en';
 }
 
-const [activeLocaleSignal, setActiveLocaleSignal] = createSignal<LocaleId>(DEFAULT_LOCALE);
+let activeLocale: LocaleId = DEFAULT_LOCALE;
+let readLocaleHook: (() => LocaleId) | null = null;
+let writeLocaleHook: ((locale: LocaleId) => void) | null = null;
 const listeners = new Set<() => void>();
 
+/**
+ * Connects a reactive signal (for example from SolidJS in `src/ui/i18n`) without making
+ * `src/shared/i18n` depend on any UI framework, so Workers and standalone Node scripts stay
+ * dependency-free.
+ */
+export function bindLocaleSignal(read: () => LocaleId, write: (locale: LocaleId) => void): void {
+  readLocaleHook = read;
+  writeLocaleHook = write;
+  write(activeLocale);
+}
+
 export function getLocale(): LocaleId {
-  return activeLocaleSignal();
+  return readLocaleHook ? readLocaleHook() : activeLocale;
 }
 
 export function getIntlLocale(locale: LocaleId = getLocale()): string {
@@ -38,7 +49,8 @@ export function notifyLocaleChange(): void {
 
 export function applyActiveLocale(locale: LocaleId, documentTitle?: string): void {
   const next: LocaleId = isLocaleId(locale) ? locale : DEFAULT_LOCALE;
-  setActiveLocaleSignal(next);
+  activeLocale = next;
+  writeLocaleHook?.(next);
   if (typeof document !== 'undefined') {
     document.documentElement.lang = next;
     if (documentTitle) {
