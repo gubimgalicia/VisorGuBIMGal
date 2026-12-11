@@ -1,4 +1,3 @@
-import type { ElementDetails } from '../../domain/kernel/KernelPort';
 import type {
   AttributeValue,
   MaterialInfo,
@@ -9,27 +8,16 @@ import { getIntlLocale, t } from '../i18n';
 
 export type ColorByMode = 'none' | 'class' | 'storey' | 'material' | 'property';
 
-export interface ColorableElement {
-  modelId: ModelId;
-  modelName: string;
-  expressId: number;
-  ifcClass: string;
-  name: string;
-  storey: string;
-  details?: ElementDetails | null;
-}
-
-export interface ColorLegendItem {
-  label: string;
-  hex: string;
-  rgba: number;
-  count: number;
-}
-
-export interface ColorSchemeResult {
-  legend: ColorLegendItem[];
-  colorsByModel: Map<ModelId, Map<number, number>>;
-}
+export type {
+  ColorableElement,
+  ColorLegendItem,
+  ColorSchemeResult
+} from '../../domain/display/displayTypes';
+import type {
+  ColorableElement,
+  ColorLegendItem,
+  ColorSchemeResult
+} from '../../domain/display/displayTypes';
 
 export const CATEGORY_PALETTE: readonly string[] = [
   '#38bdf8', // sky

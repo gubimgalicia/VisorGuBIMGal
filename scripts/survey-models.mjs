@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { takeBatch } from './lib/take-batch.mjs';
+import { registerTsResolve } from './lib/ts-resolve.mjs';
+
+registerTsResolve();
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 const HERE = path.dirname(THIS_FILE);

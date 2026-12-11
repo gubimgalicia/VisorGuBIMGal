@@ -1,0 +1,236 @@
+import { createStore } from './createStore';
+import { getLocale, setLocale as applyI18nLocale, subscribeLocale, t, type LocaleId } from '../i18n';
+import type { WalkStorey } from '../viewer/storeyWalk';
+export type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+
+export type DockToolId = 'display' | 'section' | 'measure' | 'color' | 'views' | null;
+export type ActiveBackend = 'webgpu' | 'webgl2' | null;
+
+export interface WorkspaceState {
+  leftTab: LeftTabId;
+  leftDrawerOpen: boolean;
+  leftDrawerWidth: number;
+  rightTab: RightTabId;
+  rightDrawerOpen: boolean;
+  rightDrawerWidth: number;
+  activeDockTool: DockToolId;
+  isGisExpanded: boolean;
+  gisHeight: number;
+  showMinimap: boolean;
+  walkStorey: WalkStorey | null;
+  statusText: string;
+  isWorking: boolean;
+  rendererError: string | null;
+  activeBackend: ActiveBackend;
+  locale: LocaleId;
+}
+
+const DEFAULT_DRAWER_WIDTH = 300;
+const MIN_DRAWER_WIDTH = 240;
+const MAX_DRAWER_WIDTH = 440;
+const DEFAULT_GIS_HEIGHT = 260;
+const MIN_GIS_HEIGHT = 140;
+const MAX_GIS_HEIGHT = 1200;
+
+function clampDrawerWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_DRAWER_WIDTH;
+  return Math.max(MIN_DRAWER_WIDTH, Math.min(MAX_DRAWER_WIDTH, Math.round(width)));
+}
+
+function clampGisHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_GIS_HEIGHT;
+  return Math.max(MIN_GIS_HEIGHT, Math.min(MAX_GIS_HEIGHT, Math.round(height)));
+}
+
+/** Height the 3D view keeps above the GIS map, in px. */
+export const MIN_3D_VIEW_HEIGHT = 100;
+
+/**
+ * GIS map height that fits a centre area `viewportHeight` px tall (the 3D view plus the map),
+ * leaving the 3D view at least `MIN_3D_VIEW_HEIGHT`. A short area gets a smaller limit, never a
+ * larger one; the map never goes below its minimum. `viewportHeight` 0 (not laid out yet):
+ * the store's own limits only.
+ */
+export function clampGisHeightToViewport(height: number, viewportHeight: number): number {
+  const limited = clampGisHeight(height);
+  if (!(viewportHeight > 0)) return limited;
+  const maxAllowed = Math.max(MIN_GIS_HEIGHT, Math.round(viewportHeight) - MIN_3D_VIEW_HEIGHT);
+  return Math.min(limited, maxAllowed);
+}
+
+function initialWorkspaceState(): WorkspaceState {
+  return {
+    leftTab: 'models',
+    leftDrawerOpen: true,
+    leftDrawerWidth: DEFAULT_DRAWER_WIDTH,
+    rightTab: 'props',
+    rightDrawerOpen: true,
+    rightDrawerWidth: DEFAULT_DRAWER_WIDTH,
+    activeDockTool: null,
+    isGisExpanded: false,
+    gisHeight: DEFAULT_GIS_HEIGHT,
+    showMinimap: false,
+    walkStorey: null,
+    statusText: t('app.statusReady'),
+    isWorking: false,
+    rendererError: null,
+    activeBackend: null,
+    locale: getLocale()
+  };
+}
+
+export function createWorkspaceStore() {
+  const store = createStore<WorkspaceState>(initialWorkspaceState);
+
+  return {
+    ...store,
+
+    setLeftTab(tab: LeftTabId): void {
+      store.setState({ leftTab: tab, leftDrawerOpen: true });
+    },
+
+    toggleLeftRailTab(tab: LeftTabId): void {
+      const { leftTab, leftDrawerOpen } = store.getState();
+      if (leftTab === tab && leftDrawerOpen) {
+        store.setState({ leftDrawerOpen: false });
+      } else {
+        store.setState({ leftTab: tab, leftDrawerOpen: true });
+      }
+    },
+
+    setLeftDrawerOpen(open: boolean): void {
+      store.setState({ leftDrawerOpen: open });
+    },
+
+    setLeftDrawerWidth(width: number): void {
+      store.setState({ leftDrawerWidth: clampDrawerWidth(width) });
+    },
+
+    setRightTab(tab: RightTabId): void {
+      store.setState({ rightTab: tab, rightDrawerOpen: true });
+    },
+
+    toggleRightDrawer(open?: boolean): void {
+      const next = open ?? !store.getState().rightDrawerOpen;
+      store.setState({ rightDrawerOpen: next });
+    },
+
+    setRightDrawerWidth(width: number): void {
+      store.setState({ rightDrawerWidth: clampDrawerWidth(width) });
+    },
+
+    toggleDockTool(tool: Exclude<DockToolId, null>): void {
+      const current = store.getState().activeDockTool;
+      store.setState({ activeDockTool: current === tool ? null : tool });
+    },
+
+    closeDockTool(): void {
+      if (store.getState().activeDockTool !== null) {
+        store.setState({ activeDockTool: null });
+      }
+    },
+
+    setGisExpanded(expanded: boolean): void {
+      store.setState({ isGisExpanded: expanded });
+    },
+
+    toggleGis(): void {
+      store.setState((prev) => ({ ...prev, isGisExpanded: !prev.isGisExpanded }));
+    },
+
+    setGisHeight(height: number): void {
+      store.setState({ gisHeight: clampGisHeight(height) });
+    },
+
+    setShowMinimap(show: boolean): void {
+      store.setState({ showMinimap: show });
+    },
+
+    toggleMinimap(): void {
+      store.setState((prev) => ({ ...prev, showMinimap: !prev.showMinimap }));
+    },
+
+    setWalkStorey(storey: WalkStorey | null): void {
+      store.setState((prev) => ({
+        ...prev,
+        walkStorey: storey,
+        showMinimap: storey ? true : prev.showMinimap
+      }));
+    },
+
+    setStatusText(statusText: string): void {
+      store.setState({ statusText });
+    },
+
+    setIsWorking(isWorking: boolean): void {
+      store.setState({ isWorking });
+    },
+
+    setRendererError(rendererError: string | null): void {
+      store.setState({ rendererError });
+    },
+
+    setActiveBackend(activeBackend: ActiveBackend): void {
+      store.setState({ activeBackend });
+    },
+
+    setLocale(locale: LocaleId): void {
+      const prevReady = t('app.statusReady');
+      const wasReady = store.getState().statusText === prevReady;
+      applyI18nLocale(locale);
+      store.setState({
+        locale: getLocale(),
+        ...(wasReady ? { statusText: t('app.statusReady') } : {})
+      });
+    },
+
+    hydratePrefs(prefs: {
+      leftDrawerOpen: boolean;
+      leftDrawerWidth: number;
+      rightDrawerOpen: boolean;
+      rightDrawerWidth: number;
+      leftTab: LeftTabId;
+      rightTab: RightTabId;
+      locale: LocaleId;
+    }): void {
+      const prevReady = t('app.statusReady');
+      const wasReady = store.getState().statusText === prevReady;
+      applyI18nLocale(prefs.locale);
+      store.setState({
+        leftDrawerOpen: prefs.leftDrawerOpen,
+        leftDrawerWidth: clampDrawerWidth(prefs.leftDrawerWidth),
+        rightDrawerOpen: prefs.rightDrawerOpen,
+        rightDrawerWidth: clampDrawerWidth(prefs.rightDrawerWidth),
+        leftTab: prefs.leftTab,
+        rightTab: prefs.rightTab,
+        locale: getLocale(),
+        ...(wasReady ? { statusText: t('app.statusReady') } : {})
+      });
+    },
+
+    resetLayoutPrefs(): void {
+      store.setState({
+        leftDrawerOpen: true,
+        leftDrawerWidth: DEFAULT_DRAWER_WIDTH,
+        rightDrawerOpen: true,
+        rightDrawerWidth: DEFAULT_DRAWER_WIDTH,
+        leftTab: 'models',
+        rightTab: 'props',
+        gisHeight: DEFAULT_GIS_HEIGHT
+      });
+    }
+  };
+}
+
+export type WorkspaceStore = ReturnType<typeof createWorkspaceStore>;
+
+export const workspaceStore = createWorkspaceStore();
+
+// Keep singleton store in sync if `setLocale` is called directly elsewhere.
+subscribeLocale(() => {
+  const locale = getLocale();
+  if (workspaceStore.getState().locale !== locale) {
+    workspaceStore.setState({ locale });
+  }
+});

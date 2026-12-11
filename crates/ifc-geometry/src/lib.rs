@@ -10,4 +10,7 @@ mod solids;
 
 pub use csg::{CsgError, intersect, seal, subtract, subtract_all, union};
 pub use mesh::Mesh;
-pub use model::{Diagnostic, ElementGeometry, ElementMesh, InstanceOf, ModelEvaluator, UnsupportedSchema};
+pub use model::{
+    Diagnostic, ElementGeometry, ElementMesh, EvalTemplate, InstanceOf, ModelEvaluator,
+    UnsupportedSchema,
+};

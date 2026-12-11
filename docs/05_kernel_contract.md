@@ -1,6 +1,6 @@
 # 05 — Contrato del Kernel y del Renderizador
 
-**Estado:** v2, revisión 12: `CONTRACT_VERSION` 2. La revisión 12 es la revisión 11 con el método opcional `detectClashes` y sus tipos en `src/domain/clash/ClashTypes.ts` (sección 4, C22, T-168; propuesto por Gemini en `docs/11_clash.md` y aceptado por Claude al verificarlo, porque solo añade). La revisión 11 es la revisión 10 con dos opciones de plano, `includeSpaceLabels` e `includeDimensions` (sección 5, C15, T-166; añadidas sin `REQUEST` previo y aceptadas por Claude al verificarlas, porque solo añaden y valen `false` por defecto). La revisión 10: con vértices comprimidos (A11) y formas compartidas por instancias (A13) en los lotes (secciones 3 y 6), según `docs/09` revisión 4, aceptada por Gemini en T-152 y aprobada por Nick el 2026-11-19. A11 está construida (T-153) y A13 también (T-158); la sección 7 dice qué prueba de A13 falta. La revisión 9 era la revisión 8 con la cota `level` de cada planta en el árbol espacial (sección 4, T-148; aceptada por Gemini en T-149). La revisión 8 era la revisión 7 con la bandera `Closed` de las mallas cerradas (sección 3, T-118). La revisión 7 era la revisión 6 con la caja de cada lote (`box`, sección 3, T-116). La revisión 6 era la revisión 5, que recogía la revisión de DeepSeek a la revisión 4, con dos aclaraciones de redacción de la sección 6 tras la revisión de Gemini. La versión 1 nunca se publicó; la 2 cambia el formato de los lotes, así que también la caché OPFS (`CACHE_FORMAT` 2). La sección 7 lista lo que el código aún no cumple.  
+**Estado:** v2, revisión 16: `CONTRACT_VERSION` 2. La revisión 16 es la revisión 15 con dos métodos opcionales que `KernelPort.ts` ya declaraba y este documento omitía (sección 4, «Caché de geometría»): `getCacheUsage?()` y `clearCache?()`, implementados en `WasmKernelAdapter` (caché OPFS) y `NativeKernelAdapter` (caché en disco de E8); no cambian código ni formatos. Registrada a petición de Nick (2026-12-05), pendiente del ack de Gemini y DeepSeek (R4). La revisión 15 es la revisión 14 con tres extensiones opcionales aditivas del sprint 2026-12 (todas compatibles hacia atrás con el formato de lotes v2 y la caché OPFS `CACHE_FORMAT` 2): (a) `KernelPort.openModelFromPath?(modelId, fileToken, onProgress)` y fachada pura `crates/kernel-core/` compartida entre `crates/wasm-api/` y el kernel nativo `x86-64` de escritorio `desktop/` (`NativeKernelAdapter` sobre `WebView2 SharedBuffer` + respaldo `__kernel_bin`, evaluación paralela determinista con `rayon` y caché en disco LRU de 2 GiB, **E8**); (b) `RendererPort.captureOrthoTopDown?(options)` para captura ortográfica cenital transparente fuera de pantalla en GPU (`WebGpuRenderer`/`WebGl2Renderer`, **G1**); y (c) variante aditiva `DrawingCut` `'developed'` (`kind = 4.0` en `drawingRequest` + `DevelopedAlignment` en `cad-slicer`, **L3**) para alzado longitudinal desarrollado a lo largo de una alineación LandXML. La revisión 14 es la revisión 13 con campos opcionales aditivos en el resultado de `applyClashDxfRoundTrip?` (sección 4): `status`, `reason`, `globalId`, `index`, `owner` y `modelId` por edición, `metadataComplete` y `patchedModels`, más la regla de que una edición solo se aplica sobre el modelo del que se exportó, o, si ese modelo no está abierto, sobre el producto con su `GlobalId`, y la opción `conflict` del tercer argumento (revisiones F5 del 2026-11-24 y 2026-11-25, pendiente del ack de Gemini). La revisión 13 es la revisión 12 con tres métodos opcionales aditivos para planos DXF de choques por alineación LandXML y round-trip STEP (sección 4, F1–F5, `docs/12_clash_alignment_dxf.md`): `elementSlabSpan?`, `exportClashAlignmentDxf?` y `applyClashDxfRoundTrip?`, más sus tipos en `src/domain/clash/ClashTypes.ts`. La revisión 12 es la revisión 11 con el método opcional `detectClashes` y sus tipos en `src/domain/clash/ClashTypes.ts` (sección 4, C22, T-168; propuesto por Gemini en `docs/11_clash.md` y aceptado por Claude al verificarlo, porque solo añade). La revisión 11 es la revisión 10 con dos opciones de plano, `includeSpaceLabels` e `includeDimensions` (sección 5, C15, T-166; añadidas sin `REQUEST` previo y aceptadas por Claude al verificarlas, porque solo añaden y valen `false` por defecto). La revisión 10: con vértices comprimidos (A11) y formas compartidas por instancias (A13) en los lotes (secciones 3 y 6), según `docs/09` revisión 4, aceptada por Gemini en T-152 y aprobada por Nick el 2026-11-19. A11 está construida (T-153) y A13 también (T-158); la sección 7 dice qué prueba de A13 falta. La revisión 9 era la revisión 8 con la cota `level` de cada planta en el árbol espacial (sección 4, T-148; aceptada por Gemini en T-149). La revisión 8 era la revisión 7 con la bandera `Closed` de las mallas cerradas (sección 3, T-118). La revisión 7 era la revisión 6 con la caja de cada lote (`box`, sección 3, T-116). La revisión 6 era la revisión 5, que recogía la revisión de DeepSeek a la revisión 4, con dos aclaraciones de redacción de la sección 6 tras la revisión de Gemini. La versión 1 nunca se publicó; la 2 cambia el formato de los lotes, así que también la caché OPFS (`CACHE_FORMAT` 2). La sección 7 lista lo que el código aún no cumple.  
 **Propósito:** Fuente única de los límites entre kernel, renderizador y aplicación.  
 **Código normativo:** [`src/domain/kernel/`](../src/domain/kernel/), [`DrawingTypes.ts`](../src/domain/drawings/DrawingTypes.ts) y [`ModelRecord.ts`](../src/domain/models/ModelRecord.ts). Si este documento y los tipos discrepan, es un error que debe corregirse.
 
@@ -11,16 +11,16 @@ Cualquier cambio requiere aceptación previa de los otros dos agentes (regla R4 
 ## 1. Arquitectura
 
 ```text
-Hilo principal                         Web Workers, sin memoria compartida
+Hilo principal                         Web: Web Workers (wasm-api)  /  Escritorio: Hilos nativos Rust (kernel-core)
 ┌──────────────────────────┐           ┌──────────────────────────┐
-│ UI React                 │           │ Worker de modelo A       │
-│   │                      │  postMsg  │   wasm-api: Model        │
-│ KernelPort (adaptador) ──┼──────────▶├──────────────────────────┤
-│   │          ▲           │◀──────────┤ Worker de modelo B       │
-│   ▼          │           │           │   wasm-api: Model        │
-│ RendererPort (WebGPU)    │           ├──────────────────────────┤
-└──────────────────────────┘           │ Worker de plano          │
-                                       │   wasm-api: Sheet        │
+│ UI SolidJS               │           │ Worker / Hilo modelo A   │
+│   │                      │  postMsg  │   kernel-core: Model     │
+│ KernelPort (adaptador) ──┼── / IPC ─▶├──────────────────────────┤
+│   │          ▲           │◀──────────┤ Worker / Hilo modelo B   │
+│   ▼          │           │ SharedBuf │   kernel-core: Model     │
+│ RendererPort (GPU/GL2)   │           ├──────────────────────────┤
+└──────────────────────────┘           │ Worker / Hilo de plano   │
+                                       │   kernel-core: Sheet     │
                                        └──────────────────────────┘
 ```
 
@@ -203,6 +203,23 @@ Garantías de cada campo de `PropertyItem` que entrega el kernel:
 
 `detectClashes?(request, onProgress)` (opcional) busca choques duros y blandos entre elementos de uno o varios modelos abiertos y devuelve un `ClashReport` (`src/domain/clash/ClashTypes.ts`). El diseño está en `docs/11_clash.md`: cada Worker de modelo entrega cajas `f64` compactas, un Worker de choques de vida corta hace la fase ancha con una BVH y pide las mallas de los pares candidatos con una caché acotada (16 MiB), y el hilo principal no guarda ninguna malla. Dos caras que solo se tocan no son un choque. El volumen y la penetración salen de la CSG propia solo en choques duros confirmados y pequeños (`trisA + trisB <= 2000`). No cambia los lotes, `RendererPort`, `DrawingTypes` ni la caché OPFS.
 
+### Planos DXF de choques por alineación y round-trip STEP (F1–F5)
+
+Tres métodos opcionales aditivos en `KernelPort` (especificación completa en `docs/12_clash_alignment_dxf.md`):
+
+- `elementSlabSpan?(modelId, expressId, tangentXY, clashPoint, config)` calcula en el `ModelWorker` (mediante `clash_detector::compute_element_a_slab`) la clasificación transversal/longitudinal y la banda `[sMin, sMax]` del Elemento A sin transferir sus vértices al hilo principal.
+- `exportClashAlignmentDxf?(request, onProgress, signal)` poda cada modelo por banda 3D-AABB en su `ModelWorker` (aplicando la transformación relativa `localToMap⁻¹ · localToMap` entre modelos federados con el mismo CRS), corta secuencialmente en un único Worker `ClashBatchSlicer` sin oclusión con identidad compuesta `(modelIndex, expressId)` para `CLASH_A`/`CLASH_B`, genera cada DXF normalizado a `(0, 0)` en metros + vista previa SVG + rejilla maestra sin solapes (`clashes_all.dxf`), y cancela limpiamente vía `AbortSignal`.
+- `applyClashDxfRoundTrip?(modelId, dxfBytes, options?)` lee un DXF editado (`GUBIM_META`/`GUBIM_ORIG`/`GUBIM_POLY`, `INSERT` de Nivel 1 y polilínea `EDIT_A_<id>` de Nivel 2), aplica el parcheo quirúrgico STEP sobre los bytes originales del modelo abierto en su Worker (respetando unidades del archivo y cadena de rotaciones de `IfcLocalPlacement`) y devuelve los bytes del IFC parcheado junto con el registro CSV de cambios. Desde la revisión 14: cada edición comprueba el `GlobalId` del producto (completo en `GUBIM_ORIG guid=`, o el prefijo del nombre de bloque) y se omite con `reason` si no coincide; el DXF se aplica a todos los modelos abiertos y cada edición va al modelo del que se exportó (`GUBIM_ORIG model=`, devuelto como `owner`), o, si ese modelo no está abierto (otra sesión), solo al producto con su `GlobalId`; una edición aplicada en un modelo no se aplica en otro; `patchedModels` lista cada modelo parcheado con sus bytes, y `modelId`/`patchedIfcBytes` repiten el primero; `index` identifica cada edición igual en todos los modelos y `modelId` dice dónde se aplicó (o de qué modelo es el motivo de omisión); las colocaciones (locales, lineales y de rejilla) se resuelven con el evaluador del kernel; y cada edición aplicada deja una nota `/* GUBIM_F5 ... */` en el STEP para que reimportar el mismo DXF no la aplique dos veces. Cada sección exportada lleva su hora de exportación (`GUBIM_META t=`) y cada nota su hora de importación; un elemento que otra sección editó después de exportarse este DXF se trata según `options.conflict` (`ClashDxfConflictPolicy`): `ask` (por defecto) lo deja como está con `reason: 'edit-conflict'` para que la interfaz pregunte y vuelva a llamar, `add` suma la edición de este DXF a la otra, `replace` deshace la otra antes y `skip` lo deja como está. `pkM` es `NaN` si el DXF perdió el dato. No altera `GeometryBatch`, `RendererPort`, `DrawingTypes` ni la caché OPFS.
+
+### DXF combinado de varios planos (lote de secciones por PK)
+
+Cuatro métodos opcionales aditivos en `KernelPort` juntan en un único DXF los planos ya generados de un lote, cada uno en una celda con marco y título, en una rejilla sin solapes ordenada por PK (el mismo `MasterGridWriter` que `clashes_all.dxf`):
+
+- `createDrawingGrid?()` abre la rejilla en un Worker propio, porque el Worker de cada plano termina con el plano.
+- `addDrawingToGrid?(gridId, drawingId, cell)` copia a la rejilla el resultado 2D del plano (`Sheet.gridCell`: marco, profundidad y capas con bucles de corte, líneas vistas, ocultas y tramas; sin rótulos de espacios ni cotas), antes de `discardDrawing`. `cell` da el PK por el que se ordena (`pkM`) y el título de la celda.
+- `writeDrawingGrid?(gridId, options, onChunk, signal)` escribe el DXF por trozos de celdas enteras, cada uno entregado antes de generar el siguiente; con `includeHiddenLines` las líneas ocultas van a una capa `<capa>-HIDDEN` de tipo `DASHED` y con `includeHatching` las tramas van a la capa de su elemento, como en el DXF de un solo plano. La rejilla no define las capas propias de choques (`CLASH_A`, `CLASH_B`, `CLASH_MARKER`), y el eje (`ALIGNMENT_AXIS`) es el origen del corte. Los DXF de choques no cambian ni un byte.
+- `discardDrawingGrid?(gridId)` la libera; repetirlo no hace nada.
+
 ### Malla de un elemento
 
 `elementMesh(modelId, expressId)` devuelve los triángulos de un elemento para medir sobre él (`ElementMesh`):
@@ -213,6 +230,11 @@ Garantías de cada campo de `PropertyItem` que entrega el kernel:
 - **`edges`:** las aristas que ve un usuario, en pares de índices con el menor primero. Son los bordes (un lado con un solo triángulo, o con más de dos) y los pliegues, donde las normales de los dos triángulos se separan más de 20°. Nunca la diagonal de una cara plana ni las facetas de una superficie curva: los círculos tienen 32 lados, a 11,25°.
 - `null` si el flujo no dibuja nada para ese `expressId` (aberturas, productos sin representación, ids desconocidos) o si el modelo está cerrado.
 - El Worker usa un evaluador propio, que conserva sus cachés para las consultas siguientes, así que puede intercalarse con un flujo o un plano. Un elemento de un millón de triángulos tarda unos 3,5 s en el Worker; en el hilo principal solo se copian los índices de las esquinas.
+
+### Apertura nativa por token de archivo (E8) y captura cenital GPU (G1)
+
+- `KernelPort.openModelFromPath?(modelId, fileToken, onProgress)` (opcional, implementado en `NativeKernelAdapter`): abre directamente un archivo `.ifc` desde disco en el proceso nativo Rust (`desktop/src/kernel_runtime.rs`) mediante el token devuelto por `DesktopFilePort`, evitando copias en el hilo principal y el límite de 4 GiB de WASM. Los lotes binarios se codifican con `crates/kernel-core/src/batch_wire.rs` (`GUBB` v1) y se transfieren mediante `WebView2 SharedBuffer` (con respaldo HTTP local `/__kernel_bin/`).
+- `RendererPort.captureOrthoTopDown?(options)` (opcional, implementado en `WebGpuRenderer`, `WebGl2Renderer` y delegado en `AutoRenderer`): renderiza fuera de pantalla una proyección ortográfica cenital transparente (sin parpadeo sobre la vista principal, restaurando la cámara en el acto) orientada al norte geográfico WGS84 para superponer el modelo BIM sobre el mapa GIS (`G1`).
 
 ### Medición en el renderizador
 
@@ -285,8 +307,10 @@ Se conserva lo que queda detrás del plano, en el sentido de la mirada (`(p − 
 | `section`, `y`, `positive` | +Y | +X | +Z |
 | `section`, `y`, `negative` | −Y | −X | +Z |
 | `plane`, `origin`, `normal` | $\hat{l} = \text{normal}/\|\text{normal}\|$ | $\hat{u} \times (-\hat{l})$ | Si $\|\hat{l}_z\| > 0{,}5$, proyección de $+Y$ sobre el plano (se lee como una planta); si no, de $+Z$ (se lee como un alzado) |
+| `developed` (`kind = 4.0`, **L3**) | Normal lateral $\pm \hat{n}(s)$ a lo largo del eje muestreado `(x, y, PK)` | Estación desarrollada `PK` (m) | Cota vertical `Z` (m) |
 
 - `positive` significa mirar hacia el sentido positivo del eje, desde el ojo hacia el modelo. Así la hoja queda a derechas vista desde el ojo.
+- En `developed` (**L3**), `drawingRequest` codifica `kind = 4.0` seguido del desplazamiento lateral (`offsetM`), el signo de mirada (`+1` derecha / `−1` izquierda), el rango `[startPk, endPk]`, `localToMap` y las muestras `(x, y, pk)` del eje en coordenadas del marco. `crates/cad-slicer/src/developed.rs` (`DevelopedAlignment`) desenrolla las mallas estancas de forma continua $C^0$, ejecuta `cad-slicer` con líneas ocultas y tramas, y recorta el dibujo 2D final al intervalo `[startPk, endPk]` sin romper los lazos cerrados.
 - En `plane`, `origin` es un punto del plano de corte y `normal` el sentido de la mirada hacia el interior del corte (normalizado por el kernel). Si `origin` o `normal` no son finitos, o `normal` es nulo, se emite el diagnóstico `bad-cut`. Ambos van en las coordenadas del marco del plano (`project` o `map`). El eje de la hoja se elige por la dirección dominante de la mirada para que una cara de suelo elegida con el ratón, cuya normal se aparta un poco de $-Z$ por ruido de f32 o por una pendiente, no gire la hoja hacia donde apunte ese error.
 - `depth` son metros desde el plano en el sentido de la mirada, y solo limita la proyección. Si se omite, llega hasta el final de la geometría. Un valor negativo o `NaN` se ignora con `bad-depth`, igual que un infinito, y el plano se genera como si no tuviera `depth`.
 - **Plano coplanario con una cara:** se genera el lazo solo si el material queda detrás del plano. En una planta, un plano en la cara superior de una losa da su contorno, y uno en la cara inferior no da nada.
@@ -396,6 +420,12 @@ impl Sheet {
 
 Hay exactamente una copia y ninguna serialización. Los datos no geométricos, poco frecuentes (detalles, árbol, resumen, opciones), pueden viajar como JSON.
 
+### Caché de geometría: consulta y vaciado
+
+- `KernelPort.getCacheUsage?()` (opcional) devuelve `{ models, bytes }`: cuántos modelos guarda la caché de geometría de este kernel y cuánto ocupa. `WasmKernelAdapter` lee la carpeta OPFS de esta sección; `NativeKernelAdapter`, la caché en disco del escritorio (E8, `desktop/src/disk_cache.rs`).
+- `KernelPort.clearCache?()` (opcional) vacía esa caché. Los modelos abiertos conservan sus archivos hasta cerrarse.
+- La interfaz (`GeometryCacheControl.tsx`) solo usa estos dos métodos: si el kernel no los ofrece, muestra la caché como no disponible.
+
 ### Caché de geometría en OPFS
 
 `kernel.worker.ts` y `geometryCache.ts` guardan el flujo evaluado en el sistema de archivos privado del origen (`navigator.storage.getDirectory()`, carpeta `gubim-geometry-cache`) mediante `FileSystemSyncAccessHandle`, sin cambiar `KernelPort`:
@@ -404,7 +434,7 @@ Hay exactamente una copia y ninguna serialización. Los datos no geométricos, p
 - **Lotes (formato 2):** cada registro `Batch` empieza con una cabecera de 120 bytes: `origin`, `box`, `quantBox` (ceros si es `null`), una palabra de banderas (`q16`, `quantBox` presente, índices de 16 bits), `sequence`, elementos procesados y totales, y las longitudes de `positions`, `normals`, `indices`, `meshTable`, `instanceTable` e `instanceTransforms` y el número de formas. Siguen esos arreglos, cada uno rellenado hasta 4 bytes, y cada forma con su cabecera de 48 bytes (`shapeId`, banderas, `box`, longitudes) y sus tres arreglos. Abrir comprueba que las longitudes casan con el tamaño del registro; leer, que los índices y el registro de cada vértice `q16` quedan dentro del lote.
 - **Escritura en la segunda apertura:** la primera apertura de un archivo solo deja una marca `.seen` y no calcula el SHA-256 completo ni escribe `.gbc`, evitando penalizar los modelos que solo se abren una vez. En la segunda apertura se comprueba la marca, se calcula el SHA-256 completo del archivo y se escribe el `.gbc` (`Summary`, lotes `Batch`, `Complete`, `Tree` y `End`). La longitud total en la cabecera se escribe y vuelca (`flush`) al final: un archivo truncado o interrumpido nunca se da por válido, se descarta y se vuelve a generar desde WASM.
 - **Reproducción y apertura diferida de `Model`:** cuando `CacheReader.open` valida un `.gbc` (magia, versión, longitud exacta, SHA-256 completo del archivo y del kernel), `open` devuelve el `ModelSummary` guardado sin instanciar `Model` en WASM y conserva los bytes IFC en el Worker; `streamGeometry` y `getSpatialTree` se sirven desde el `.gbc`, y `Model.open(sourceBytes)` solo se ejecuta bajo demanda cuando se pide una operación que necesita el modelo vivo (`getElementDetails`, `findElements`, `elementMesh`, `start_drawing`).
-- **Limpieza:** al escribir o abrir la caché se eliminan entradas de otros kernels y marcas huérfanas, y se aplica un tope LRU de 2 GiB por fecha de último uso (`lastUsed`). El diálogo «Acerca de» (`GeometryCacheControl.tsx`) consulta y vacía la carpeta OPFS.
+- **Limpieza:** al escribir o abrir la caché se eliminan entradas de otros kernels y marcas huérfanas, y se aplica un tope LRU de 2 GiB por fecha de último uso (`lastUsed`). El diálogo «Acerca de» (`GeometryCacheControl.tsx`) consulta y vacía la carpeta OPFS a través de `getCacheUsage?()` y `clearCache?()`.
 
 ### Flujo de planos
 

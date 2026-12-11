@@ -1,9 +1,27 @@
 import type { ElementRef, ModelId } from '../../domain/models/ModelRecord';
-import type { ClashReport, ClashRequest, ClashResultItem } from '../../domain/clash/ClashTypes';
+import type {
+  ClashAlignmentDxfBatch,
+  ClashAlignmentDxfRequest,
+  ClashAlignmentDxfSectionOutput,
+  ClashDxfEditItem,
+  ClashDxfConflictPolicy,
+  ClashDxfRoundTripResult,
+  ClashReport,
+  ClashRequest,
+  ClashResultItem
+} from '../../domain/clash/ClashTypes';
+import {
+  buildRoundTripAuditCsv,
+  extractMetaModelIdFromDxf,
+  type DxfRoundTripDiffResult
+} from '../../domain/clash/clashRoundTrip';
 import type { ElementSnapshot } from '../../domain/compare/modelDiff';
 import type { DrawingExportConfig, DrawingOptions } from '../../domain/drawings/DrawingTypes';
 import {
   KernelError,
+  type DrawingGridCell,
+  type DrawingGridId,
+  type DrawingGridOptions,
   type DrawingId,
   type ElementDetails,
   type ElementMesh,
@@ -19,9 +37,17 @@ import {
 } from '../../domain/kernel/KernelPort';
 import { mapToLatLng } from '../../domain/coordinates/Coordinates';
 import type { CoordinateReference } from '../../domain/models/ModelRecord';
-import { isFatalWorkerErrorCode } from '../../ui/viewer/modelRetry';
-import { drawingRequest, frameExcludesAll, frameModels } from './drawingRequest';
+import { isFatalWorkerErrorCode } from '../../domain/kernel/kernelErrors';
+import { cacheUsage, clearCache } from './geometryCache';
+import {
+  drawingRequest,
+  frameExcludesAll,
+  frameModels,
+  relativeModelTransform,
+  transformSlabQueryToSource
+} from './drawingRequest';
 import type { SheetDiagnostic, StreamStep, WorkerRequest, WorkerResponse } from './protocol';
+import { getLocale, subscribeLocale, t } from '../../shared/i18n';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -29,6 +55,19 @@ interface Pending {
 }
 
 const isClosed = (error: unknown) => error instanceof KernelError && error.code === 'model-not-open';
+
+/** Size the slicer Worker aims for in each piece of the streamed master grid DXF. */
+const MASTER_DXF_CHUNK_BYTES = 16 * 1024 * 1024;
+
+function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
 
 /**
  * One Worker, with its own WASM instance, per model. A crash stays inside its model, and
@@ -40,8 +79,15 @@ class ModelWorker {
   private nextRequest = 0;
   private pending = new Map<number, Pending>();
   private closed = false;
+  private readonly onFatalError?: (error: KernelError) => void;
+  private readonly stopLocaleSync: () => void;
 
-  constructor(private readonly onFatalError?: (error: KernelError) => void) {
+  constructor(onFatalError?: (error: KernelError) => void) {
+    this.onFatalError = onFatalError;
+    // The Worker has its own copy of the catalogues: it follows the page's language (C18).
+    const sendLocale = () => void this.call({ op: 'set-locale', locale: getLocale() }).catch(() => {});
+    sendLocale();
+    this.stopLocaleSync = subscribeLocale(sendLocale);
     this.worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
       const pending = this.pending.get(data.id);
       if (!pending) return;
@@ -57,7 +103,7 @@ class ModelWorker {
       }
     };
     this.worker.onerror = (event) => {
-      const error = new KernelError('internal', event.message || 'El kernel se ha detenido.');
+      const error = new KernelError('internal', event.message || t('infra.kernelStopped'));
       this.rejectAll(error);
       if (!this.closed) {
         this.onFatalError?.(error);
@@ -73,7 +119,7 @@ class ModelWorker {
   call<T>(request: WorkerRequest, transfer: Transferable[] = []): Promise<T> {
     // A terminated Worker never answers: anyone still walking a stream or a relay must hear so.
     if (this.closed) {
-      return Promise.reject(new KernelError('model-not-open', 'El modelo se ha cerrado.'));
+      return Promise.reject(new KernelError('model-not-open', t('infra.modelClosed')));
     }
     const id = this.nextRequest++;
     return new Promise<T>((resolve, reject) => {
@@ -93,8 +139,9 @@ class ModelWorker {
   /** Stops at once, even in the middle of evaluating an element. */
   terminate(): void {
     this.closed = true;
+    this.stopLocaleSync();
     this.worker.terminate();
-    this.rejectAll(new KernelError('model-not-open', 'El modelo se ha cerrado.'));
+    this.rejectAll(new KernelError('model-not-open', t('infra.modelClosed')));
   }
 }
 
@@ -109,7 +156,7 @@ function withMapPosition(reference: CoordinateReference): CoordinateReference {
 const lostModel = (modelId: ModelId): KernelDiagnostic => ({
   severity: 'warning',
   code: 'drawing-model-lost',
-  message: 'El modelo no está disponible y se omite del plano.',
+  message: t('infra.modelOmittedFromDrawing'),
   modelId
 });
 
@@ -118,6 +165,8 @@ export class WasmKernelAdapter implements KernelPort {
   private workers = new Map<ModelId, ModelWorker>();
   private references = new Map<ModelId, CoordinateReference>();
   private sheets = new Map<DrawingId, ModelWorker>();
+  private grids = new Map<DrawingGridId, ModelWorker>();
+  private nextGrid = 0;
   private crashListeners = new Set<(modelId: ModelId, error: KernelError) => void>();
   private nextDrawing = 0;
   private drawings: Promise<unknown> = Promise.resolve();
@@ -144,7 +193,7 @@ export class WasmKernelAdapter implements KernelPort {
   /** Terminates a model's Worker as if it crashed, for E2E verification of Worker crash recovery. */
   crashModelForTest(
     modelId: ModelId,
-    message = 'El kernel se ha detenido: fallo inesperado en Worker.'
+    message = t('infra.kernelStoppedWorker')
   ): void {
     const worker = this.workers.get(modelId);
     if (!worker) return;
@@ -153,7 +202,7 @@ export class WasmKernelAdapter implements KernelPort {
 
   private workerOf(modelId: ModelId): ModelWorker {
     const worker = this.workers.get(modelId);
-    if (!worker) throw new KernelError('model-not-open', `El modelo ${modelId} no está abierto.`);
+    if (!worker) throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
     return worker;
   }
 
@@ -163,18 +212,18 @@ export class WasmKernelAdapter implements KernelPort {
     onProgress?: ProgressHandler
   ): Promise<ModelSummary> {
     if (this.workers.has(modelId)) {
-      throw new KernelError('internal', `El modelo ${modelId} ya está abierto.`);
+      throw new KernelError('internal', t('infra.modelAlreadyOpen', { modelId }));
     }
     const worker: ModelWorker = new ModelWorker((error) => {
       this.handleWorkerCrash(modelId, worker, error);
     });
     this.workers.set(modelId, worker);
-    onProgress?.('Analizando IFC', 0);
+    onProgress?.(t('infra.phaseParsingIfc'), 0);
     try {
       const opened = await worker.call<ModelSummary>({ op: 'open', modelId, bytes }, [bytes]);
       const coordinateReference = withMapPosition(opened.coordinateReference);
       this.references.set(modelId, coordinateReference);
-      onProgress?.('Analizando IFC', 100);
+      onProgress?.(t('infra.phaseParsingIfc'), 100);
       return { ...opened, coordinateReference };
     } catch (error) {
       await this.closeModel(modelId);
@@ -320,7 +369,7 @@ export class WasmKernelAdapter implements KernelPort {
     }));
     const { included, crsId, diagnostics } = frameModels(options.frame, models);
     if (frameExcludesAll(models, included)) {
-      const reason = diagnostics[0]?.message ?? 'Ningún modelo encaja en el marco del plano.';
+      const reason = diagnostics[0]?.message ?? t('infra.noModelFitsFrame');
       throw new KernelError('drawing-frame-empty', reason);
     }
 
@@ -329,7 +378,7 @@ export class WasmKernelAdapter implements KernelPort {
       await sheet.call({ op: 'sheet-new', request: drawingRequest(options) });
       const kept = new Map<number, ModelId>();
       for (const [done, { index, modelId, localToMap }] of included.entries()) {
-        onProgress?.('Cortando modelos', Math.round((done / included.length) * 90));
+        onProgress?.(t('infra.phaseSlicingModels'), Math.round((done / included.length) * 90));
         const worker = this.workers.get(modelId);
         const request = drawingRequest(options, localToMap);
         const found = worker ? await this.relay(worker, sheet, index, request) : null;
@@ -349,16 +398,16 @@ export class WasmKernelAdapter implements KernelPort {
         }
       }
       if (kept.size === 0) {
-        throw new KernelError('model-not-open', 'Ningún modelo disponible para el plano.');
+        throw new KernelError('model-not-open', t('infra.noModelAvailableForDrawing'));
       }
 
-      onProgress?.('Generando plano', 95);
+      onProgress?.(t('infra.phaseGeneratingDrawing'), 95);
       const report = await sheet.call<SheetDiagnostic[]>({ op: 'sheet-generate' });
       for (const { modelIndex, ...diagnostic } of report) {
         const modelId = modelIndex === undefined ? undefined : kept.get(modelIndex);
         diagnostics.push(modelId ? { ...diagnostic, modelId } : diagnostic);
       }
-      onProgress?.('Generando plano', 100);
+      onProgress?.(t('infra.phaseGeneratingDrawing'), 100);
 
       const drawingId = `drawing-${this.nextDrawing++}`;
       this.sheets.set(drawingId, sheet);
@@ -371,7 +420,7 @@ export class WasmKernelAdapter implements KernelPort {
 
   async exportDrawing(drawingId: DrawingId, config: DrawingExportConfig): Promise<ExportedDrawing> {
     const sheet = this.sheets.get(drawingId);
-    if (!sheet) throw new KernelError('drawing-not-found', 'El plano ya no existe.');
+    if (!sheet) throw new KernelError('drawing-not-found', t('infra.drawingNotFound'));
     const svg = config.format === 'svg';
     const bytes = await sheet.call<Uint8Array>({
       op: 'sheet-export',
@@ -395,10 +444,76 @@ export class WasmKernelAdapter implements KernelPort {
     this.sheets.delete(drawingId);
   }
 
+  /** The grid has a Worker of its own, since each drawing's Worker ends with the drawing. */
+  async createDrawingGrid(): Promise<DrawingGridId> {
+    const grid = new ModelWorker();
+    try {
+      await grid.call({ op: 'grid-new' });
+    } catch (error) {
+      grid.terminate();
+      throw error;
+    }
+    const gridId = `grid-${this.nextGrid++}`;
+    this.grids.set(gridId, grid);
+    return gridId;
+  }
+
+  async addDrawingToGrid(gridId: DrawingGridId, drawingId: DrawingId, cell: DrawingGridCell): Promise<void> {
+    const grid = this.grids.get(gridId);
+    if (!grid) throw new KernelError('internal', t('infra.gridNotFound'));
+    const sheet = this.sheets.get(drawingId);
+    if (!sheet) throw new KernelError('drawing-not-found', t('infra.drawingNotFound'));
+    const bytes = await sheet.call<Uint8Array>({ op: 'sheet-grid-cell' });
+    await grid.call(
+      { op: 'grid-add', cell: bytes, pkM: cell.pkM, pkLabel: cell.pkLabel, title: cell.title },
+      [bytes.buffer as ArrayBuffer]
+    );
+  }
+
+  async writeDrawingGrid(
+    gridId: DrawingGridId,
+    options: DrawingGridOptions,
+    onChunk: (chunk: Uint8Array) => Promise<void>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const grid = this.grids.get(gridId);
+    if (!grid) throw new KernelError('internal', t('infra.gridNotFound'));
+    await grid.call({
+      op: 'grid-begin',
+      columns: options.columns ?? 0,
+      marginM: options.marginM ?? 1.0,
+      includeHidden: options.includeHiddenLines,
+      includeHatch: options.includeHatching
+    });
+    for (;;) {
+      if (signal?.aborted) throw new DOMException(t('infra.exportCancelled'), 'AbortError');
+      const chunk = await grid.call<Uint8Array | undefined>({
+        op: 'grid-next',
+        targetBytes: MASTER_DXF_CHUNK_BYTES
+      });
+      if (!chunk) break;
+      await onChunk(chunk);
+    }
+  }
+
+  async discardDrawingGrid(gridId: DrawingGridId): Promise<void> {
+    this.grids.get(gridId)?.terminate();
+    this.grids.delete(gridId);
+  }
+
   async closeModel(modelId: ModelId): Promise<void> {
     this.workers.get(modelId)?.terminate();
     this.workers.delete(modelId);
     this.references.delete(modelId);
+  }
+
+  /** The browser's geometry cache (origin private file system), shared by every model Worker. */
+  async getCacheUsage(): Promise<{ models: number; bytes: number }> {
+    return await cacheUsage();
+  }
+
+  async clearCache(): Promise<void> {
+    await clearCache();
   }
 
   async detectClashes(
@@ -425,7 +540,7 @@ export class WasmKernelAdapter implements KernelPort {
           diagnostics.push({
             severity: 'warning',
             code: 'clash-model-not-open',
-            message: 'El modelo no está disponible y se omite del análisis de interferencias.',
+            message: t('infra.modelOmittedFromClash'),
             modelId
           });
         }
@@ -458,7 +573,7 @@ export class WasmKernelAdapter implements KernelPort {
     }
 
     // Phase 1: compact f64 AABBs per open model (52 B/element).
-    onProgress?.('Calculando cajas envolventes', 5);
+    onProgress?.(t('infra.phaseComputingBounds'), 5);
     const boundsByModel = new Map<ModelId, Map<number, [number, number, number, number, number, number]>>();
     for (const [idx, modelId] of modelIds.entries()) {
       const worker = this.workers.get(modelId);
@@ -487,7 +602,7 @@ export class WasmKernelAdapter implements KernelPort {
         ]);
       }
       boundsByModel.set(modelId, map);
-      onProgress?.('Calculando cajas envolventes', 5 + Math.round(((idx + 1) / modelIds.length) * 20));
+      onProgress?.(t('infra.phaseComputingBounds'), 5 + Math.round(((idx + 1) / modelIds.length) * 20));
     }
 
     interface BroadRef {
@@ -550,7 +665,7 @@ export class WasmKernelAdapter implements KernelPort {
     const MAX_CACHE_BYTES = 16 * 1024 * 1024;
     try {
       await clashWorker.call({ op: 'clash-new', maxCacheBytes: MAX_CACHE_BYTES });
-      onProgress?.('Fase ancha (BVH)', 30);
+      onProgress?.(t('infra.phaseBroadPhase'), 30);
       const rawPairs = await clashWorker.call<Uint32Array>(
         { op: 'clash-broad', aFlat: sideA.flat, bFlat: sideB.flat, clearanceM },
         [sideA.flat.buffer, sideB.flat.buffer]
@@ -734,7 +849,7 @@ export class WasmKernelAdapter implements KernelPort {
         const pct = 30 + Math.round((donePairs / broadPhasePairs) * 69);
         if (pct > lastPct) {
           lastPct = pct;
-          onProgress?.('Comprobando interferencias', pct);
+          onProgress?.(t('infra.phaseCheckingClashes'), pct);
         }
       }
 
@@ -753,7 +868,7 @@ export class WasmKernelAdapter implements KernelPort {
         );
       });
 
-      onProgress?.('Comprobando interferencias', 100);
+      onProgress?.(t('infra.phaseCheckingClashes'), 100);
       const elapsedMs = Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
       );
@@ -768,5 +883,368 @@ export class WasmKernelAdapter implements KernelPort {
     } finally {
       clashWorker.terminate();
     }
+  }
+
+  async exportClashAlignmentDxf(
+    request: ClashAlignmentDxfRequest,
+    onProgress?: ProgressHandler,
+    signal?: AbortSignal
+  ): Promise<ClashAlignmentDxfBatch> {
+    const activeModelIds = request.modelIds.filter((id) => this.workers.has(id));
+    if (activeModelIds.length === 0 || request.sections.length === 0) {
+      return { sections: [] };
+    }
+
+    const slicerWorker = new ModelWorker();
+    const onAbort = () => slicerWorker.terminate();
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      if (signal?.aborted) {
+        throw new DOMException(t('infra.exportCancelled'), 'AbortError');
+      }
+
+      await slicerWorker.call({
+        op: 'clash-batch-new',
+        exportTimeMs: Date.now(),
+        includeSvg: request.sections.length <= 1 || request.includeMasterGrid === false
+      });
+      const outputs: ClashAlignmentDxfSectionOutput[] = [];
+      const total = request.sections.length;
+      const cullEps = 0.05;
+      const modelIndexById = new Map<ModelId, number>();
+      activeModelIds.forEach((id, idx) => modelIndexById.set(id, idx));
+
+      for (let i = 0; i < total; i++) {
+        if (signal?.aborted) {
+          throw new DOMException(t('infra.exportCancelled'), 'AbortError');
+        }
+        const sec = request.sections[i];
+        const targetRef = this.references.get(sec.modelId);
+        onProgress?.(t('infra.phaseSlicingSection', { index: i + 1, total, pk: sec.pkLabel }), Math.round((i / total) * 90));
+
+        for (let mIdx = 0; mIdx < activeModelIds.length; mIdx++) {
+          const modelId = activeModelIds[mIdx];
+          const modelWorker = this.workers.get(modelId);
+          if (!modelWorker) continue;
+
+          const relTransform =
+            modelId === sec.modelId
+              ? undefined
+              : relativeModelTransform(this.references.get(modelId), targetRef);
+          const cullQuery = relTransform
+            ? transformSlabQueryToSource(
+                sec.normal[0],
+                sec.normal[1],
+                sec.sMin,
+                sec.sMax,
+                cullEps,
+                relTransform
+              )
+            : {
+                tx: sec.normal[0],
+                ty: sec.normal[1],
+                sMin: sec.sMin,
+                sMax: sec.sMax,
+                eps: cullEps
+              };
+
+          let culledIds: Uint32Array;
+          try {
+            culledIds = await modelWorker.call<Uint32Array>({
+              op: 'clash-cull-slab',
+              tx: cullQuery.tx,
+              ty: cullQuery.ty,
+              sMin: cullQuery.sMin,
+              sMax: cullQuery.sMax,
+              eps: cullQuery.eps
+            });
+          } catch (err) {
+            if (isClosed(err)) continue;
+            throw err;
+          }
+          if (culledIds.length === 0) continue;
+
+          let chunk: ArrayBuffer;
+          try {
+            chunk = await modelWorker.call<ArrayBuffer>(
+              { op: 'clash-slab-chunk', expressIds: culledIds, transform: relTransform },
+              [culledIds.buffer as ArrayBuffer]
+            );
+          } catch (err) {
+            if (isClosed(err)) continue;
+            throw err;
+          }
+          if (chunk.byteLength === 0) continue;
+
+          await slicerWorker.call(
+            { op: 'clash-batch-add', modelIndex: mIdx, chunk },
+            [chunk]
+          );
+        }
+
+        const defaultModelIdx = modelIndexById.get(sec.modelId) ?? 0;
+        const clashAModelIndices = new Uint32Array(
+          sec.clashAIds.map((_, idx) => {
+            const mid = sec.clashAModelIds?.[idx] ?? sec.modelId;
+            return modelIndexById.get(mid) ?? defaultModelIdx;
+          })
+        );
+        const clashAIds = new Uint32Array(sec.clashAIds);
+        const clashBModelIndices = new Uint32Array(
+          sec.clashBIds.map((_, idx) => {
+            const mid = sec.clashBModelIds?.[idx] ?? sec.modelId;
+            return modelIndexById.get(mid) ?? defaultModelIdx;
+          })
+        );
+        const clashBIds = new Uint32Array(sec.clashBIds);
+        const clashPointsFlat = new Float64Array(sec.clashPoints.length * 3);
+        for (let p = 0; p < sec.clashPoints.length; p++) {
+          clashPointsFlat[p * 3] = sec.clashPoints[p][0];
+          clashPointsFlat[p * 3 + 1] = sec.clashPoints[p][1];
+          clashPointsFlat[p * 3 + 2] = sec.clashPoints[p][2];
+        }
+
+        const res = await slicerWorker.call<{
+          dxfBytes: Uint8Array;
+          svg: string;
+          widthM: number;
+          heightM: number;
+        }>(
+          {
+            op: 'clash-batch-finish',
+            origin: sec.origin,
+            normal: sec.normal,
+            depthM: sec.depthM,
+            clashAModelIndices,
+            clashAIds,
+            clashAGuids: [...sec.clashAGuids],
+            clashAOwners: sec.clashAIds.map((_, idx) => sec.clashAModelIds?.[idx] ?? sec.modelId),
+            clashBModelIndices,
+            clashBIds,
+            clashPointsFlat,
+            alignmentPoint: sec.alignmentPoint,
+            modelId: sec.modelId,
+            pkM: sec.pkM,
+            pkLabel: sec.pkLabel,
+            sMin: sec.sMin,
+            sMax: sec.sMax,
+            annotations: [...sec.annotations]
+          },
+          [
+            clashAModelIndices.buffer as ArrayBuffer,
+            clashAIds.buffer as ArrayBuffer,
+            clashBModelIndices.buffer as ArrayBuffer,
+            clashBIds.buffer as ArrayBuffer,
+            clashPointsFlat.buffer as ArrayBuffer
+          ]
+        );
+
+        outputs.push({
+          fileName: sec.fileName,
+          pkM: sec.pkM,
+          pkLabel: sec.pkLabel,
+          dxfBytes: res.dxfBytes,
+          svg: res.svg,
+          widthM: res.widthM,
+          heightM: res.heightM
+        });
+      }
+
+      let masterDxfBytes: Uint8Array | undefined;
+      if (request.includeMasterGrid !== false && outputs.length > 0) {
+        if (signal?.aborted) {
+          throw new DOMException(t('infra.exportCancelled'), 'AbortError');
+        }
+        onProgress?.(t('infra.phaseGeneratingMasterDxf'), 94);
+        // Streamed out in pieces: the master grid of a long bridge outgrows any single wasm32
+        // buffer, and is better never held whole on this side either.
+        await slicerWorker.call({
+          op: 'clash-batch-merge-begin',
+          columns: request.gridColumns ?? 0,
+          marginM: request.gridMarginM ?? 1.0
+        });
+        const collected: Uint8Array[] = [];
+        for (;;) {
+          if (signal?.aborted) {
+            throw new DOMException(t('infra.exportCancelled'), 'AbortError');
+          }
+          const chunk = await slicerWorker.call<Uint8Array | undefined>({
+            op: 'clash-batch-merge-next',
+            targetBytes: MASTER_DXF_CHUNK_BYTES
+          });
+          if (!chunk) break;
+          if (request.onMasterDxfChunk) {
+            await request.onMasterDxfChunk(chunk);
+          } else {
+            collected.push(chunk);
+          }
+        }
+        if (!request.onMasterDxfChunk) {
+          masterDxfBytes = concatBytes(collected);
+        }
+      }
+
+      onProgress?.(t('infra.phaseDxfReady'), 100);
+      return { sections: outputs, masterDxfBytes };
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      slicerWorker.terminate();
+    }
+  }
+
+  async applyClashDxfRoundTrip(
+    modelId: ModelId,
+    dxfBytes: Uint8Array,
+    options?: { conflict?: ClashDxfConflictPolicy }
+  ): Promise<ClashDxfRoundTripResult> {
+    const conflict = options?.conflict ?? 'ask';
+    const nowMs = Date.now();
+    // The DXF goes to every open model. Each model takes only its own edits: an element
+    // exported from an open model goes back to that model, and one exported in an earlier
+    // session (model ids are per session) only to the product carrying its GlobalId. The
+    // model the section names goes first, and an edit applied there is excluded elsewhere.
+    const open = [...this.workers.keys()];
+    if (open.length === 0) {
+      throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
+    }
+    const metaModelId = extractMetaModelIdFromDxf(dxfBytes);
+    const first =
+      metaModelId !== null && this.workers.has(metaModelId)
+        ? metaModelId
+        : this.workers.has(modelId)
+          ? modelId
+          : open[0];
+    const order = [first, ...open.filter((id) => id !== first)];
+
+    type Parsed = DxfRoundTripDiffResult & { metadataComplete?: boolean };
+    const appliedIndices = new Set<number>();
+    const best = new Map<number, { edit: ClashDxfEditItem; rank: number }>();
+    const patchedModels: { modelId: ModelId; patchedIfcBytes: Uint8Array; applied: number }[] = [];
+    let head: Parsed | null = null;
+    let firstBytes: Uint8Array | null = null;
+    for (const target of order) {
+      const worker = this.workerOf(target);
+      const payload = new Uint8Array(dxfBytes);
+      const exclude = Uint32Array.from(appliedIndices);
+      const res = await worker.call<{ patchedIfcBytes: Uint8Array; diffJson: string }>(
+        {
+          op: 'clash-roundtrip-apply',
+          dxfBytes: payload,
+          selfModelId: target,
+          openModelIds: open,
+          exclude,
+          conflict,
+          nowMs
+        },
+        [payload.buffer as ArrayBuffer, exclude.buffer as ArrayBuffer]
+      );
+      const parsed = JSON.parse(res.diffJson) as Parsed;
+      head ??= parsed;
+      firstBytes ??= res.patchedIfcBytes;
+      let appliedHere = 0;
+      parsed.edits.forEach((edit, position) => {
+        const index = typeof edit.index === 'number' ? edit.index : position;
+        if (edit.status === 'applied') {
+          appliedIndices.add(index);
+          appliedHere++;
+        }
+        const rank = roundTripOutcomeRank(edit);
+        const prev = best.get(index);
+        if (!prev || rank < prev.rank) best.set(index, { edit: { ...edit, modelId: target }, rank });
+      });
+      if (appliedHere > 0) {
+        patchedModels.push({ modelId: target, patchedIfcBytes: res.patchedIfcBytes, applied: appliedHere });
+      }
+    }
+    if (!head) throw new KernelError('model-not-open', t('infra.modelNotOpen', { modelId }));
+
+    const edits = [...best.entries()].sort((x, y) => x[0] - y[0]).map(([, v]) => v.edit);
+    const applied = edits.filter((e) => e.status === 'applied').length;
+    const skipped = edits.length - applied;
+    const primary = patchedModels[0];
+    const targetModelId = primary?.modelId ?? first;
+    const pkM = typeof head.pkM === 'number' ? head.pkM : Number.NaN;
+    const resolvedDiff: DxfRoundTripDiffResult = { ...head, pkM, modelId: targetModelId, edits };
+    const auditCsv = buildRoundTripAuditCsv(resolvedDiff);
+    return {
+      modelId: targetModelId,
+      pkM,
+      applied,
+      skipped,
+      edits,
+      patchedIfcBytes: primary?.patchedIfcBytes ?? firstBytes ?? new Uint8Array(),
+      auditCsv,
+      metadataComplete: head.metadataComplete,
+      patchedModels
+    };
+  }
+
+  async elementSlabSpan(
+    modelId: ModelId,
+    expressId: number,
+    tangentXY: readonly [number, number],
+    clashPoint: readonly [number, number, number],
+    config?: {
+      longitudinalMinExtentM?: number;
+      longitudinalAspectRatio?: number;
+      maxTransverseSlabM?: number;
+    }
+  ) {
+    const worker = this.workers.get(modelId);
+    if (!worker) return null;
+    try {
+      const arr = await worker.call<Float64Array | null>({
+        op: 'clash-element-slab',
+        expressId,
+        tx: tangentXY[0],
+        ty: tangentXY[1],
+        px: clashPoint[0],
+        py: clashPoint[1],
+        pz: clashPoint[2],
+        longMinExtentM: config?.longitudinalMinExtentM ?? 0.15,
+        longAspectRatio: config?.longitudinalAspectRatio ?? 2.5,
+        maxTransverseSlabM: config?.maxTransverseSlabM ?? 0.25
+      });
+      if (!arr || arr.length < 7) return null;
+      return {
+        orientation: (arr[0] === 1 ? 'longitudinal' : 'transverse') as 'transverse' | 'longitudinal',
+        sMin: arr[1],
+        sMax: arr[2],
+        sClash: arr[3],
+        depthM: Math.max(0, arr[2] - arr[1]),
+        deltaSA: arr[4],
+        widthPerpM: arr[5],
+        heightPerpM: arr[6]
+      };
+    } catch (err) {
+      if (isClosed(err)) return null;
+      throw err;
+    }
+  }
+}
+
+/**
+ * Which model's answer to report for an edit no model applied: an applied edit first, then a
+ * reason given by the model the edit belongs to (`already-applied`, `invalid-points`, ...),
+ * then GlobalId and lookup misses, then models that were never meant to take it.
+ */
+function roundTripOutcomeRank(edit: ClashDxfEditItem): number {
+  if (edit.status === 'applied') return 0;
+  switch (edit.reason) {
+    case 'guid-mismatch':
+    case 'guid-missing':
+      return 2;
+    case 'not-found':
+    case 'not-a-product':
+      return 3;
+    case 'other-model':
+      return 4;
+    case null:
+    case undefined:
+    case 'internal':
+      return 5;
+    default:
+      return 1;
   }
 }

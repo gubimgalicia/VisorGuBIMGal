@@ -24,6 +24,7 @@ import type {
   CameraProjection,
   ElementDisplay,
   NavigationMode,
+  OrthoCaptureOptions,
   PointerMode,
   RendererEventHandlers,
   RendererPort,
@@ -32,7 +33,7 @@ import type {
 } from '../../domain/kernel/RendererPort';
 import type { Ray, Vec3 } from '../../domain/measure/geometry';
 import { Camera, resolveOrbitPivot, type SurfacePickSample } from './Camera';
-import { attachCanvasInput } from './canvasInput';
+import { attachCanvasInput, PICKER_CURSOR } from './canvasInput';
 import { canvasPoint, canvasRay } from './canvasView';
 import { boxMayShow, markBatchesInView, rectWindow } from './frustum';
 import { groupIndices } from './indexGroups';
@@ -1832,7 +1833,7 @@ export class WebGpuRenderer implements RendererPort {
   }
 
   private idleCursor(): string {
-    return this.pointerMode === 'measure' ? 'crosshair' : 'grab';
+    return this.pointerMode === 'measure' ? 'crosshair' : PICKER_CURSOR;
   }
 
   rayAt(x: number, y: number): Ray | null {
@@ -1841,6 +1842,212 @@ export class WebGpuRenderer implements RendererPort {
 
   project(point: Vec3): { x: number; y: number } | null {
     return this.canvas && this.device ? canvasPoint(this.camera, this.canvas, point) : null;
+  }
+
+  /**
+   * Renders an offscreen transparent-background orthographic top-down PNG (`data:image/png;base64,...`)
+   * without touching the visible swapchain or camera pose (G1 GIS zenithal overlay).
+   */
+  captureOrthoTopDown(options: OrthoCaptureOptions): Promise<string | null> {
+    const task = this.pickQueue.then(() => this.captureOrthoTopDownOnce(options));
+    this.pickQueue = task.catch(() => null);
+    return task;
+  }
+
+  private async captureOrthoTopDownOnce(options: OrthoCaptureOptions): Promise<string | null> {
+    if (
+      this.isDestroyed ||
+      !this.device ||
+      !this.pipelines ||
+      !this.sceneBindGroup ||
+      typeof document === 'undefined'
+    ) {
+      return null;
+    }
+    const width = Math.max(16, Math.min(2048, Math.round(options.width)));
+    const height = Math.max(16, Math.min(2048, Math.round(options.height)));
+    const targetModelId = options.modelId;
+    if (targetModelId && !this.models.has(targetModelId)) return null;
+
+    const prevPose = this.camera.getPose();
+    const prevEyeLock = this.camera.getEyeLock();
+    const prevEye = prevEyeLock !== null ? this.camera.getEye() : null;
+    const prevAspect = this.canvas ? this.canvas.width / Math.max(1, this.canvas.height) : 1;
+    const prevSectionPlanes = this.sectionPlanes;
+    let restored = false;
+    const restoreCameraAndTables = () => {
+      if (restored) return;
+      restored = true;
+      this.camera.setPose(prevPose);
+      this.camera.setAspect(prevAspect);
+      if (prevEyeLock !== null && prevEye) {
+        this.camera.walkAt(prevEye[0], prevEye[1], prevEyeLock);
+      }
+      this.sectionPlanes = prevSectionPlanes;
+      if (!this.isDestroyed && this.device) {
+        this.updateGpuSceneTables();
+      }
+    };
+
+    const colorTex = this.device.createTexture({
+      label: 'gubim-gis-ortho-color',
+      size: { width, height },
+      format: this.canvasFormat,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
+    });
+    const depthTex = this.device.createTexture({
+      label: 'gubim-gis-ortho-depth',
+      size: { width, height },
+      format: 'depth32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT
+    });
+    const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+    const readBuffer = this.device.createBuffer({
+      label: 'gubim-gis-ortho-readback',
+      size: bytesPerRow * height,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+    });
+
+    try {
+      this.camera.setOrthoTopDown(
+        options.target,
+        options.halfWidthM,
+        options.halfHeightM,
+        options.azimuthRad
+      );
+      this.sectionPlanes = [];
+      this.uploadQueuedBatches();
+      this.updateGpuSceneTables();
+      const eye = this.camera.getEye();
+      markBatchesInView(this.models.values(), this.camera.frustum(), eye);
+      const lodPixelScale = this.camera.lodPixelScale(height);
+
+      const pipelines = this.pipelines;
+      const colorView = colorTex.createView();
+      const depthView = depthTex.createView();
+      const encoder = this.device.createCommandEncoder();
+
+      const pass = encoder.beginRenderPass({
+        label: 'gubim-gis-ortho-pass',
+        colorAttachments: [
+          {
+            view: colorView,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: 'clear',
+            storeOp: 'store'
+          }
+        ],
+        depthStencilAttachment: {
+          view: depthView,
+          depthClearValue: 0.0,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store'
+        }
+      });
+      pass.setBindGroup(0, this.sceneBindGroup);
+
+      const shouldDrawModel = (m: ModelEntry) =>
+        targetModelId ? m.modelId === targetModelId : m.visible;
+
+      let batchIdx = 0;
+      let hasTransparent = false;
+      for (const model of this.models.values()) {
+        if (!shouldDrawModel(model)) {
+          batchIdx += model.batches.length;
+          continue;
+        }
+        for (const batch of model.batches) {
+          if (!batch.inView) {
+            batchIdx++;
+            continue;
+          }
+          for (let i = 0; i < batch.instanceRanges.length; i++) {
+            const shape = model.shapes.get(batch.instanceRanges[i].shapeId);
+            batch.rangeLodLevels[i] =
+              shape && shape.lods.length > 0
+                ? chooseLodLevel(shape.lods, batch.rangeLodBounds[i], eye, lodPixelScale, 0)
+                : 0;
+          }
+          if (batch.transparentIndexCount > 0 || batch.instanceRanges.some((range) => range.transparent)) {
+            hasTransparent = true;
+          }
+          if (batch.opaqueIndexCount > 0 && batch.opaqueIndexBuffer) {
+            const set = pipelines[batch.vertexFormat];
+            setVertexBuffers(pass, batch);
+            this.drawOpaque(pass, batch, batchIdx, set.closed, set.opaque);
+          }
+          this.drawInstances(pass, model, batch, 'opaque');
+          batchIdx++;
+        }
+      }
+
+      if (hasTransparent) {
+        batchIdx = 0;
+        for (const model of this.models.values()) {
+          if (!shouldDrawModel(model)) {
+            batchIdx += model.batches.length;
+            continue;
+          }
+          for (const batch of model.batches) {
+            if (batch.inView && batch.transparentIndexCount > 0 && batch.transparentIndexBuffer) {
+              pass.setPipeline(pipelines[batch.vertexFormat].transparent);
+              setVertexBuffers(pass, batch);
+              pass.setIndexBuffer(batch.transparentIndexBuffer, batch.indexFormat);
+              pass.drawIndexed(batch.transparentIndexCount, 1, 0, 0, batchIdx);
+            }
+            if (batch.inView) this.drawInstances(pass, model, batch, 'transparent');
+            batchIdx++;
+          }
+        }
+      }
+
+      pass.end();
+      encoder.copyTextureToBuffer(
+        { texture: colorTex },
+        { buffer: readBuffer, bytesPerRow, rowsPerImage: height },
+        { width, height, depthOrArrayLayers: 1 }
+      );
+      this.device.queue.submit([encoder.finish()]);
+      // Restore camera synchronously before awaiting GPU readback so user input never sees the scratch pose.
+      restoreCameraAndTables();
+
+      await readBuffer.mapAsync(GPUMapMode.READ);
+      const mapped = new Uint8Array(readBuffer.getMappedRange());
+      const rgba = new Uint8ClampedArray(width * height * 4);
+      const isBgra = this.canvasFormat.startsWith('bgra');
+      for (let y = 0; y < height; y++) {
+        const srcOff = y * bytesPerRow;
+        const dstOff = y * width * 4;
+        if (isBgra) {
+          for (let x = 0; x < width; x++) {
+            const s = srcOff + x * 4;
+            const d = dstOff + x * 4;
+            rgba[d] = mapped[s + 2];
+            rgba[d + 1] = mapped[s + 1];
+            rgba[d + 2] = mapped[s];
+            rgba[d + 3] = mapped[s + 3];
+          }
+        } else {
+          rgba.set(mapped.subarray(srcOff, srcOff + width * 4), dstOff);
+        }
+      }
+      readBuffer.unmap();
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
+      return outCanvas.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      restoreCameraAndTables();
+      colorTex.destroy();
+      depthTex.destroy();
+      readBuffer.destroy();
+    }
   }
 
   /**

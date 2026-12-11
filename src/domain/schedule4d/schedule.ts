@@ -1,0 +1,825 @@
+import { t } from '../../shared/i18n';
+import type { KernelPort, SpatialNode, SpatialTree } from '../kernel/KernelPort';
+import type { ElementDisplay } from '../kernel/RendererPort';
+import type { ModelId, ModelRecord } from '../models/ModelRecord';
+import {
+  evaluateSelectionSet,
+  hexToPackedRgba,
+  type SelectionSet
+} from '../selection/selectionSets';
+import type { HorizontalAlignment } from '../alignment/landXml';
+import {
+  isValidIsoDate,
+  SCHEDULE_4D_VERSION,
+  STEP_COLORS,
+  type ConstructionSchedule,
+  type PhaseAnchorGroup,
+  type ScheduleStep,
+  type StepMatchesMap,
+  type StepState
+} from './types';
+
+const MS_PER_DAY = 86_400_000;
+
+export function parseIsoDateUtc(iso: string): number {
+  if (!isValidIsoDate(iso)) return Date.UTC(2026, 0, 1);
+  return Date.parse(`${iso}T00:00:00Z`);
+}
+
+export function formatIsoDateUtc(utcMs: number): string {
+  const d = new Date(utcMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function addDaysIso(iso: string, days: number): string {
+  return formatIsoDateUtc(parseIsoDateUtc(iso) + Math.round(days) * MS_PER_DAY);
+}
+
+export function diffDaysIso(fromIso: string, toIso: string): number {
+  return Math.round((parseIsoDateUtc(toIso) - parseIsoDateUtc(fromIso)) / MS_PER_DAY);
+}
+
+export function todayIsoUtc(): string {
+  return formatIsoDateUtc(Date.now());
+}
+
+export interface ResolvedScheduleResult {
+  schedule: ConstructionSchedule;
+  minDate: string;
+  maxDate: string;
+  totalDays: number;
+  cyclicStepIds: string[];
+  phaseGroups: PhaseAnchorGroup[];
+}
+
+/**
+ * Resolves Finish-to-Start (`depends_on` + `lag_days`) dates in topological order,
+ * detects cycles safely, and computes phase `{ anchor_id, terminal_id }` summary groups.
+ */
+export function resolveScheduleDates(input: ConstructionSchedule): ResolvedScheduleResult {
+  const baseStart = isValidIsoDate(input.start_date) ? input.start_date : todayIsoUtc();
+  const byId = new Map<string, ScheduleStep>();
+  const cloned = input.steps.map((s) => {
+    // A repeated id would replace the earlier step in `byId` and lose its dates: suffix it.
+    let id = s.id;
+    for (let n = 2; byId.has(id); n++) id = `${s.id}~${n}`;
+    const copy: ScheduleStep = {
+      ...s,
+      id,
+      // Zero days is a milestone.
+      duration_days: Math.max(0, Math.round(Number.isFinite(s.duration_days) ? s.duration_days : 1)),
+      lag_days: Math.round(Number.isFinite(s.lag_days) ? s.lag_days : 0),
+      depends_on: [...new Set(s.depends_on.filter((d) => d && d !== s.id))],
+      ifc_guids: [...s.ifc_guids]
+    };
+    byId.set(copy.id, copy);
+    return copy;
+  });
+
+  // Kahn's topological sort over valid predecessor links.
+  const inDegree = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  for (const step of cloned) {
+    let deg = 0;
+    for (const dep of step.depends_on) {
+      if (!byId.has(dep)) continue;
+      deg++;
+      let list = dependents.get(dep);
+      if (!list) {
+        list = [];
+        dependents.set(dep, list);
+      }
+      list.push(step.id);
+    }
+    inDegree.set(step.id, deg);
+  }
+
+  const queue: string[] = [];
+  for (const step of cloned) {
+    if ((inDegree.get(step.id) ?? 0) === 0) queue.push(step.id);
+  }
+
+  const order: ScheduleStep[] = [];
+  let head = 0;
+  while (head < queue.length) {
+    const id = queue[head++];
+    const step = byId.get(id)!;
+    order.push(step);
+    for (const nextId of dependents.get(id) ?? []) {
+      const nextDeg = (inDegree.get(nextId) ?? 1) - 1;
+      inDegree.set(nextId, nextDeg);
+      if (nextDeg === 0) queue.push(nextId);
+    }
+  }
+
+  const cyclicStepIds: string[] = [];
+  if (order.length < cloned.length) {
+    const visited = new Set(order.map((s) => s.id));
+    for (const step of cloned) {
+      if (!visited.has(step.id)) {
+        cyclicStepIds.push(step.id);
+        order.push(step);
+      }
+    }
+  }
+
+  const endMsById = new Map<string, number>();
+  for (const step of order) {
+    const validPreds = step.depends_on.filter((d) => endMsById.has(d));
+    let startMs: number;
+    if (validPreds.length > 0) {
+      let latestEnd = -Infinity;
+      for (const predId of validPreds) {
+        const end = endMsById.get(predId)!;
+        if (end > latestEnd) latestEnd = end;
+      }
+      startMs = latestEnd + step.lag_days * MS_PER_DAY;
+    } else if (isValidIsoDate(step.start_date)) {
+      startMs = parseIsoDateUtc(step.start_date);
+    } else {
+      startMs = parseIsoDateUtc(baseStart) + step.lag_days * MS_PER_DAY;
+    }
+    const endMs = startMs + step.duration_days * MS_PER_DAY;
+    step.start_date = formatIsoDateUtc(startMs);
+    step.end_date = formatIsoDateUtc(endMs);
+    endMsById.set(step.id, endMs);
+  }
+
+  let minMs = Infinity;
+  let maxMs = -Infinity;
+  for (const step of cloned) {
+    const s = parseIsoDateUtc(step.start_date);
+    const e = parseIsoDateUtc(step.end_date);
+    if (s < minMs) minMs = s;
+    if (e > maxMs) maxMs = e;
+  }
+  const minDate = Number.isFinite(minMs) ? formatIsoDateUtc(minMs) : baseStart;
+  const maxDate = Number.isFinite(maxMs) ? formatIsoDateUtc(maxMs) : addDaysIso(baseStart, 1);
+  const totalDays = Math.max(1, diffDaysIso(minDate, maxDate));
+
+  // Build phase summary anchor/terminal groups (for MS Project XML summary tasks & UI grouping).
+  const phaseOrder: string[] = [];
+  const phaseMap = new Map<string, ScheduleStep[]>();
+  for (const step of cloned) {
+    const p = step.phase.trim() || t('schedule4d.defaultPhase');
+    let list = phaseMap.get(p);
+    if (!list) {
+      list = [];
+      phaseMap.set(p, list);
+      phaseOrder.push(p);
+    }
+    list.push(step);
+  }
+
+  const phaseGroups: PhaseAnchorGroup[] = phaseOrder.map((phase) => {
+    const steps = phaseMap.get(phase)!;
+    let earliest = steps[0];
+    let latest = steps[0];
+    for (const st of steps) {
+      if (parseIsoDateUtc(st.start_date) < parseIsoDateUtc(earliest.start_date)) earliest = st;
+      if (parseIsoDateUtc(st.end_date) > parseIsoDateUtc(latest.end_date)) latest = st;
+    }
+    return {
+      phase,
+      anchor_id: earliest.id,
+      terminal_id: latest.id,
+      step_ids: steps.map((s) => s.id),
+      start_date: earliest.start_date,
+      end_date: latest.end_date
+    };
+  });
+
+  return {
+    schedule: {
+      version: input.version || SCHEDULE_4D_VERSION,
+      project_name: input.project_name || t('schedule4d.defaultProjectName'),
+      start_date: baseStart,
+      steps: cloned
+    },
+    minDate,
+    maxDate,
+    totalDays,
+    cyclicStepIds,
+    phaseGroups
+  };
+}
+
+/** Evaluates a step's lifecycle state at `currentDate` (ISO YYYY-MM-DD). */
+export function evaluateStepState(step: Pick<ScheduleStep, 'kind' | 'start_date' | 'end_date'>, currentDate: string): StepState {
+  const cur = parseIsoDateUtc(currentDate);
+  const start = parseIsoDateUtc(step.start_date);
+  const end = parseIsoDateUtc(step.end_date);
+
+  if (step.kind === 'demolish') {
+    if (cur < start) return 'completed';
+    if (cur < end) return 'active';
+    return 'removed';
+  }
+  if (step.kind === 'temporary') {
+    if (cur < start) return 'pending';
+    if (cur < end) return 'active';
+    return 'removed';
+  }
+  // 'construct'
+  if (cur < start) return 'pending';
+  if (cur < end) return 'active';
+  return 'completed';
+}
+
+export interface ResolveStepMatchesContext {
+  models: readonly ModelRecord[];
+  spatialTrees: Readonly<Record<ModelId, SpatialTree | undefined>>;
+  kernel: Pick<KernelPort, 'findElements' | 'getElementDetails' | 'elementMesh'>;
+  selectionSets?: readonly SelectionSet[];
+  alignments?: readonly HorizontalAlignment[];
+  activeAlignmentName?: string;
+}
+
+function collectAllModelElements(tree: SpatialTree | undefined): Array<{
+  expressId: number;
+  type: string;
+  name: string;
+  storey: string;
+}> {
+  if (!tree) return [];
+  const out: Array<{ expressId: number; type: string; name: string; storey: string }> = [];
+  const seen = new Set<number>();
+  const visit = (node: SpatialNode, curStorey: string) => {
+    const nextStorey =
+      node.type === 'IfcBuildingStorey' ? (node.name?.trim() || `#${node.expressId}`) : curStorey;
+    for (const el of node.elements) {
+      if (el.type === 'IfcSpace' || seen.has(el.expressId)) continue;
+      seen.add(el.expressId);
+      out.push({ expressId: el.expressId, type: el.type, name: el.name ?? '', storey: nextStorey });
+    }
+    for (const ch of node.children) visit(ch, nextStorey);
+  };
+  visit(tree.root, '');
+  for (const el of tree.unassigned) {
+    if (el.type === 'IfcSpace' || seen.has(el.expressId)) continue;
+    seen.add(el.expressId);
+    out.push({ expressId: el.expressId, type: el.type, name: el.name ?? '', storey: '' });
+  }
+  return out;
+}
+
+/**
+ * Resolves every schedule step to matching IFC elements across all ready models using:
+ * 1) `selection_set_id` (F6 Smart Selection Sets),
+ * 2) explicit `ifc_guids`,
+ * 3) `pset_filter` (`{ pset?, property, value }`),
+ * 4) `ifc_classes` and/or `storey`.
+ */
+export async function resolveScheduleElementMatches(
+  schedule: ConstructionSchedule,
+  ctx: ResolveStepMatchesContext
+): Promise<StepMatchesMap> {
+  const readyModels = ctx.models.filter((m) => m.status === 'ready');
+  const setById = new Map((ctx.selectionSets ?? []).map((s) => [s.id, s]));
+  const result: StepMatchesMap = {};
+  if (readyModels.length === 0) return result;
+
+  // Build fast GlobalId -> ElementRef map only if any step lists explicit `ifc_guids`.
+  const needsGuids = schedule.steps.some((s) => s.ifc_guids.length > 0);
+  const needsPsets = schedule.steps.some((s) => Boolean(s.pset_filter?.property));
+  const elementsByModel = new Map<ModelId, ReturnType<typeof collectAllModelElements>>();
+  for (const m of readyModels) {
+    elementsByModel.set(m.id, collectAllModelElements(ctx.spatialTrees[m.id]));
+  }
+
+  const guidIndex = new Map<string, { modelId: ModelId; expressId: number }>();
+  const detailsByModel = new Map<ModelId, Map<number, Awaited<ReturnType<KernelPort['getElementDetails']>>>>();
+
+  if (needsGuids || needsPsets) {
+    for (const m of readyModels) {
+      const mDetails = new Map<number, Awaited<ReturnType<KernelPort['getElementDetails']>>>();
+      detailsByModel.set(m.id, mDetails);
+      const elems = elementsByModel.get(m.id) ?? [];
+      for (const el of elems) {
+        const d = await ctx.kernel.getElementDetails({ modelId: m.id, expressId: el.expressId });
+        mDetails.set(el.expressId, d);
+        if (d?.globalId) {
+          guidIndex.set(d.globalId.trim(), { modelId: m.id, expressId: el.expressId });
+        }
+      }
+    }
+  }
+
+  for (const step of schedule.steps) {
+    const byModel = new Map<ModelId, Set<number>>();
+    const addMatch = (modelId: ModelId, expressId: number) => {
+      let s = byModel.get(modelId);
+      if (!s) {
+        s = new Set<number>();
+        byModel.set(modelId, s);
+      }
+      s.add(expressId);
+    };
+
+    // 1) F6 Selection Set link
+    if (step.selection_set_id) {
+      const selSet = setById.get(step.selection_set_id);
+      if (selSet) {
+        const evalRes = await evaluateSelectionSet(selSet, {
+          models: readyModels,
+          spatialTrees: ctx.spatialTrees,
+          kernel: ctx.kernel,
+          alignments: ctx.alignments,
+          activeAlignmentName: ctx.activeAlignmentName
+        });
+        for (const [mid, ids] of Object.entries(evalRes.matches)) {
+          for (const id of ids) addMatch(mid, id);
+        }
+      }
+    }
+
+    // 2) Explicit GlobalIds
+    for (const rawGuid of step.ifc_guids) {
+      const hit = guidIndex.get(rawGuid.trim());
+      if (hit) addMatch(hit.modelId, hit.expressId);
+    }
+
+    // 3) Generic Pset mapping (`pset_filter`)
+    if (step.pset_filter?.property?.trim()) {
+      const targetPset = step.pset_filter.pset?.trim().toLowerCase() ?? '';
+      const targetProp = step.pset_filter.property.trim().toLowerCase();
+      const targetVal = step.pset_filter.value.trim().toLowerCase();
+      for (const m of readyModels) {
+        const mDetails = detailsByModel.get(m.id);
+        if (!mDetails) continue;
+        for (const [expressId, d] of mDetails.entries()) {
+          if (!d) continue;
+          let matched = false;
+          for (const ps of d.propertySets ?? []) {
+            if (targetPset && !ps.name.toLowerCase().includes(targetPset)) continue;
+            for (const prop of ps.properties) {
+              if (prop.name.trim().toLowerCase() !== targetProp) continue;
+              if (prop.value === null || prop.value === undefined) continue;
+              const strVal = String(prop.value).trim().toLowerCase();
+              if (!targetVal || strVal === targetVal || strVal.includes(targetVal)) {
+                matched = true;
+                break;
+              }
+            }
+            if (matched) break;
+          }
+          if (matched) addMatch(m.id, expressId);
+        }
+      }
+    }
+
+    // 4) Class and/or storey filter
+    const hasClasses = Boolean(step.ifc_classes && step.ifc_classes.length > 0);
+    const hasStorey = Boolean(step.storey && step.storey.trim().length > 0);
+    if (hasClasses || hasStorey) {
+      const classSet = new Set((step.ifc_classes ?? []).map((c) => c.trim().toLowerCase()));
+      const storeyNeedle = step.storey?.trim().toLowerCase() ?? '';
+      for (const m of readyModels) {
+        for (const el of elementsByModel.get(m.id) ?? []) {
+          const classOk = !hasClasses || classSet.has(el.type.toLowerCase());
+          const storeyOk = !hasStorey || el.storey.toLowerCase() === storeyNeedle;
+          if (classOk && storeyOk) addMatch(m.id, el.expressId);
+        }
+      }
+    }
+
+    const stepRecord: Record<ModelId, number[]> = {};
+    for (const [mid, set] of byModel.entries()) {
+      stepRecord[mid] = [...set].sort((a, b) => a - b);
+    }
+    result[step.id] = stepRecord;
+  }
+
+  return result;
+}
+
+export interface Visual4dOptions {
+  ghostPending?: boolean;
+  colorCompletedOriginal?: boolean;
+  unscheduledMode?: 'show' | 'ghost' | 'hide';
+  labels?: {
+    active: string;
+    demolishing: string;
+    completed: string;
+    pending: string;
+  };
+}
+
+export interface Visual4dSnapshot {
+  displayByModel: Map<ModelId, { others: ElementDisplay; entries: Map<number, ElementDisplay> }>;
+  colorsByModel: Map<ModelId, Map<number, number>>;
+  legend: { label: string; hex: string; rgba: number; count: number }[];
+  /** Elements physically on site at `currentDate` (active or completed) — for date-filtered clash detection! */
+  presentMatches: Record<ModelId, number[]>;
+  counts: {
+    pending: number;
+    active: number;
+    completed: number;
+    removed: number;
+  };
+  stepStates: Map<string, StepState>;
+  activeSteps: ScheduleStep[];
+}
+
+const COLOR_ACTIVE_HEX = '#f59e0b';
+const COLOR_DEMOLISH_HEX = '#ef4444';
+const COLOR_COMPLETED_HEX = '#22c55e';
+const COLOR_PENDING_HEX = '#64748b';
+
+interface ElementStepState {
+  step: ScheduleStep;
+  state: StepState;
+}
+
+interface ResolvedElementState {
+  state: StepState;
+  isDemolish: boolean;
+  colorHex?: string;
+}
+
+/**
+ * An element's state from every step that touches it, read as a lifecycle in time order:
+ * - a step in progress wins (demolition over construction when both run);
+ * - otherwise the most recently started step decides (built → completed, demolished or
+ *   temporary-and-over → removed), so an element built and later demolished is pending before
+ *   it is built, and one demolished and later rebuilt shows again;
+ * - before any step starts, the first step decides: pending if it builds the element, already
+ *   there (completed) if it demolishes it.
+ */
+function resolveElementState(entries: readonly ElementStepState[]): ResolvedElementState {
+  const active = entries.filter((e) => e.state === 'active');
+  if (active.length > 0) {
+    const pick = active.find((e) => e.step.kind === 'demolish') ?? active[active.length - 1];
+    return { state: 'active', isDemolish: pick.step.kind === 'demolish', colorHex: pick.step.color };
+  }
+  let latest: ElementStepState | null = null;
+  let latestStart = -Infinity;
+  for (const e of entries) {
+    const startMs = parseIsoDateUtc(e.step.start_date);
+    // Started steps are 'completed' or 'removed' here; 'completed' on a demolish step means
+    // "not started yet" (the element still stands), so it does not count as started.
+    const started = e.state === 'removed' || (e.state === 'completed' && e.step.kind !== 'demolish');
+    if (started && startMs >= latestStart) {
+      latest = e;
+      latestStart = startMs;
+    }
+  }
+  if (latest) {
+    return {
+      state: latest.state,
+      isDemolish: latest.step.kind === 'demolish',
+      colorHex: latest.step.color
+    };
+  }
+  // Nothing has started: the first step decides. A demolition first means the element stands now.
+  let first: ElementStepState | null = null;
+  for (const e of entries) {
+    if (!first || parseIsoDateUtc(e.step.start_date) < parseIsoDateUtc(first.step.start_date)) first = e;
+  }
+  if (first && first.step.kind !== 'demolish') {
+    return { state: 'pending', isDemolish: false, colorHex: first.step.color };
+  }
+  return { state: 'completed', isDemolish: true, colorHex: first?.step.color };
+}
+
+/** True when no step matched any element yet (the matches were never resolved for these models). */
+export function stepMatchesAreEmpty(stepMatches: StepMatchesMap): boolean {
+  return Object.values(stepMatches).every(
+    (perModel) => !perModel || Object.values(perModel).every((ids) => !ids || ids.length === 0)
+  );
+}
+
+/**
+ * Keeps, in each clash set, only elements on site at the 4D date: scheduled elements that are in
+ * progress or done. Elements no step touches are kept when the 4D view shows them
+ * (`keepUnscheduled`), so site and context elements still take part. An empty `expressIds` means
+ * the whole model, expanded with `allElementIds`.
+ */
+export function filterClashSetsBy4d(
+  specs: readonly { modelId: ModelId; expressIds: readonly number[] }[],
+  snap: Pick<Visual4dSnapshot, 'presentMatches' | 'displayByModel'>,
+  options: { keepUnscheduled: boolean; allElementIds: (modelId: ModelId) => readonly number[] }
+): { modelId: ModelId; expressIds: number[] }[] {
+  const out: { modelId: ModelId; expressIds: number[] }[] = [];
+  for (const spec of specs) {
+    const present = new Set(snap.presentMatches[spec.modelId] ?? []);
+    const scheduled = snap.displayByModel.get(spec.modelId)?.entries;
+    const keep = (id: number) =>
+      present.has(id) || (options.keepUnscheduled && !(scheduled?.has(id) ?? false));
+    const base =
+      spec.expressIds.length > 0
+        ? spec.expressIds
+        : options.keepUnscheduled
+          ? options.allElementIds(spec.modelId)
+          : [...present].sort((a, b) => a - b);
+    const expressIds = base.filter(keep);
+    if (expressIds.length > 0) out.push({ modelId: spec.modelId, expressIds });
+  }
+  return out;
+}
+
+/**
+ * Computes per-model 3D visibility/ghost rules, status colors, legend, and on-site elements
+ * for `currentDate` so both the 3D viewport and ClashPanel stay synchronized with the timeline.
+ */
+export function build4dVisualSnapshot(
+  schedule: ConstructionSchedule,
+  currentDate: string,
+  stepMatches: StepMatchesMap,
+  modelIds: readonly ModelId[],
+  options: Visual4dOptions = {}
+): Visual4dSnapshot {
+  const ghostPending = options.ghostPending ?? true;
+  const colorCompletedOriginal = options.colorCompletedOriginal ?? false;
+  const unscheduledMode = options.unscheduledMode ?? 'ghost';
+  const labels = options.labels ?? {
+    active: t('schedule4d.stateActive'),
+    demolishing: t('schedule4d.stateDemolishing'),
+    completed: t('schedule4d.stateCompleted'),
+    pending: t('schedule4d.statePending')
+  };
+
+  const stepStates = new Map<string, StepState>();
+  const activeSteps: ScheduleStep[] = [];
+  for (const step of schedule.steps) {
+    const st = evaluateStepState(step, currentDate);
+    stepStates.set(step.id, st);
+    if (st === 'active') activeSteps.push(step);
+  }
+
+  // Every step touching each (modelId, expressId), then one lifecycle state per element.
+  const stepsByModel = new Map<ModelId, Map<number, ElementStepState[]>>();
+  for (const step of schedule.steps) {
+    const st = stepStates.get(step.id)!;
+    const perModel = stepMatches[step.id];
+    if (!perModel) continue;
+    for (const [modelId, ids] of Object.entries(perModel)) {
+      let map = stepsByModel.get(modelId);
+      if (!map) {
+        map = new Map();
+        stepsByModel.set(modelId, map);
+      }
+      for (const id of ids) {
+        let list = map.get(id);
+        if (!list) {
+          list = [];
+          map.set(id, list);
+        }
+        list.push({ step, state: st });
+      }
+    }
+  }
+  const elemStateByModel = new Map<ModelId, Map<number, ResolvedElementState>>();
+  for (const [modelId, map] of stepsByModel) {
+    const resolved = new Map<number, ResolvedElementState>();
+    for (const [id, list] of map) resolved.set(id, resolveElementState(list));
+    elemStateByModel.set(modelId, resolved);
+  }
+
+  const othersDisplay: ElementDisplay =
+    unscheduledMode === 'show' ? 'default' : unscheduledMode === 'ghost' ? 'ghost' : 'hidden';
+
+  const displayByModel = new Map<ModelId, { others: ElementDisplay; entries: Map<number, ElementDisplay> }>();
+  const colorsByModel = new Map<ModelId, Map<number, number>>();
+  const presentMatches: Record<ModelId, number[]> = {};
+  const counts = { pending: 0, active: 0, completed: 0, removed: 0 };
+  const legendCounts = { active: 0, demolishing: 0, completed: 0, pending: 0 };
+
+  const activeRgba = hexToPackedRgba(COLOR_ACTIVE_HEX);
+  const demolishRgba = hexToPackedRgba(COLOR_DEMOLISH_HEX);
+  const completedRgba = hexToPackedRgba(COLOR_COMPLETED_HEX);
+  const pendingRgba = hexToPackedRgba(COLOR_PENDING_HEX);
+
+  for (const modelId of modelIds) {
+    const entries = new Map<number, ElementDisplay>();
+    const colorMap = new Map<number, number>();
+    const present: number[] = [];
+
+    const stateMap = elemStateByModel.get(modelId);
+    if (stateMap) {
+      for (const [expressId, info] of stateMap.entries()) {
+        counts[info.state]++;
+        switch (info.state) {
+          case 'pending':
+            entries.set(expressId, ghostPending ? 'ghost' : 'hidden');
+            if (ghostPending) {
+              colorMap.set(expressId, pendingRgba);
+              legendCounts.pending++;
+            }
+            break;
+          case 'active':
+            entries.set(expressId, 'visible');
+            present.push(expressId);
+            if (info.isDemolish) {
+              colorMap.set(expressId, demolishRgba);
+              legendCounts.demolishing++;
+            } else {
+              colorMap.set(expressId, activeRgba);
+              legendCounts.active++;
+            }
+            break;
+          case 'completed':
+            entries.set(expressId, 'visible');
+            present.push(expressId);
+            if (!colorCompletedOriginal) {
+              colorMap.set(expressId, completedRgba);
+              legendCounts.completed++;
+            }
+            break;
+          case 'removed':
+            entries.set(expressId, 'hidden');
+            break;
+        }
+      }
+    }
+
+    present.sort((a, b) => a - b);
+    if (present.length > 0) presentMatches[modelId] = present;
+    displayByModel.set(modelId, { others: othersDisplay, entries });
+    colorsByModel.set(modelId, colorMap);
+  }
+
+  const legend: Visual4dSnapshot['legend'] = [];
+  if (legendCounts.active > 0) {
+    legend.push({ label: labels.active, hex: COLOR_ACTIVE_HEX, rgba: activeRgba, count: legendCounts.active });
+  }
+  if (legendCounts.demolishing > 0) {
+    legend.push({
+      label: labels.demolishing,
+      hex: COLOR_DEMOLISH_HEX,
+      rgba: demolishRgba,
+      count: legendCounts.demolishing
+    });
+  }
+  if (legendCounts.completed > 0) {
+    legend.push({
+      label: labels.completed,
+      hex: COLOR_COMPLETED_HEX,
+      rgba: completedRgba,
+      count: legendCounts.completed
+    });
+  }
+  if (legendCounts.pending > 0) {
+    legend.push({
+      label: labels.pending,
+      hex: COLOR_PENDING_HEX,
+      rgba: pendingRgba,
+      count: legendCounts.pending
+    });
+  }
+
+  return {
+    displayByModel,
+    colorsByModel,
+    legend,
+    presentMatches,
+    counts,
+    stepStates,
+    activeSteps
+  };
+}
+
+/** Typical civil/building construction sequence order for automatic schedule generation. */
+const CLASS_CONSTRUCTION_ORDER: readonly string[] = [
+  'IfcFooting',
+  'IfcPile',
+  'IfcDeepFoundation',
+  'IfcFoundation',
+  'IfcColumn',
+  'IfcWall',
+  'IfcWallStandardCase',
+  'IfcBeam',
+  'IfcSlab',
+  'IfcBridgePart',
+  'IfcStair',
+  'IfcRoof',
+  'IfcCurtainWall',
+  'IfcWindow',
+  'IfcDoor',
+  'IfcRailing',
+  'IfcPipeSegment',
+  'IfcDuctSegment',
+  'IfcCableCarrierSegment'
+];
+
+export type AutoScheduleStrategy = 'storey' | 'class' | 'selectionSets';
+
+/**
+ * Generates an initial sequential FS 4D schedule automatically from the loaded IFC models
+ * (by Storey, by IFC construction class order, or from saved F6 Selection Sets).
+ */
+export function generateScheduleFromModel(
+  models: readonly ModelRecord[],
+  spatialTrees: Readonly<Record<ModelId, SpatialTree | undefined>>,
+  strategy: AutoScheduleStrategy,
+  options: {
+    startDate?: string;
+    defaultDurationDays?: number;
+    selectionSets?: readonly SelectionSet[];
+    projectName?: string;
+  } = {}
+): ConstructionSchedule {
+  const startDate = isValidIsoDate(options.startDate) ? options.startDate : todayIsoUtc();
+  const dur = Math.max(1, Math.round(options.defaultDurationDays ?? 14));
+  const ready = models.filter((m) => m.status === 'ready');
+  const projectName = options.projectName ?? (ready[0]?.fileName.replace(/\.ifc$/i, '') || 'Obra 4D');
+  const steps: ScheduleStep[] = [];
+
+  if (strategy === 'selectionSets') {
+    const sets = options.selectionSets ?? [];
+    sets.forEach((set, idx) => {
+      const id = `S${idx + 1}`;
+      steps.push({
+        id,
+        name: set.name,
+        phase: 'Conjuntos',
+        kind: 'construct',
+        duration_days: dur,
+        start_date: startDate,
+        end_date: addDaysIso(startDate, dur),
+        depends_on: idx > 0 ? [`S${idx}`] : [],
+        lag_days: 0,
+        color: set.colorHex,
+        ifc_guids: [],
+        selection_set_id: set.id
+      });
+    });
+  } else if (strategy === 'storey') {
+    const storeyOrder: Array<{ name: string; elevation: number }> = [];
+    const seen = new Set<string>();
+    const visit = (node: SpatialNode) => {
+      if (node.type === 'IfcBuildingStorey') {
+        const name = node.name?.trim() || `#${node.expressId}`;
+        if (!seen.has(name.toLowerCase())) {
+          seen.add(name.toLowerCase());
+          storeyOrder.push({ name, elevation: node.level ?? 0 });
+        }
+      }
+      for (const ch of node.children) visit(ch);
+    };
+    for (const m of ready) {
+      const tree = spatialTrees[m.id];
+      if (tree) visit(tree.root);
+    }
+    storeyOrder.sort((a, b) => a.elevation - b.elevation || a.name.localeCompare(b.name));
+    storeyOrder.forEach((st, idx) => {
+      const id = `P${idx + 1}`;
+      steps.push({
+        id,
+        name: st.name,
+        phase: 'Estructura por plantas',
+        kind: 'construct',
+        duration_days: dur,
+        start_date: startDate,
+        end_date: addDaysIso(startDate, dur),
+        depends_on: idx > 0 ? [`P${idx}`] : [],
+        lag_days: 0,
+        color: STEP_COLORS[idx % STEP_COLORS.length],
+        ifc_guids: [],
+        storey: st.name
+      });
+    });
+  } else {
+    const classesPresent = new Set<string>();
+    for (const m of ready) {
+      for (const el of collectAllModelElements(spatialTrees[m.id])) {
+        classesPresent.add(el.type);
+      }
+    }
+    const ordered = [...classesPresent].sort((a, b) => {
+      const ia = CLASS_CONSTRUCTION_ORDER.indexOf(a);
+      const ib = CLASS_CONSTRUCTION_ORDER.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b);
+    });
+    ordered.forEach((cls, idx) => {
+      const id = `C${idx + 1}`;
+      steps.push({
+        id,
+        name: cls,
+        phase: 'Fases por clase IFC',
+        kind: 'construct',
+        duration_days: dur,
+        start_date: startDate,
+        end_date: addDaysIso(startDate, dur),
+        depends_on: idx > 0 ? [`C${idx}`] : [],
+        lag_days: 0,
+        color: STEP_COLORS[idx % STEP_COLORS.length],
+        ifc_guids: [],
+        ifc_classes: [cls]
+      });
+    });
+  }
+
+  return resolveScheduleDates({
+    version: SCHEDULE_4D_VERSION,
+    project_name: projectName,
+    start_date: startDate,
+    steps
+  }).schedule;
+}

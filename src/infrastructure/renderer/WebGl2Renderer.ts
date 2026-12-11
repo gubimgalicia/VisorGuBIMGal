@@ -25,6 +25,7 @@ import {
   type CameraProjection,
   type ElementDisplay,
   type NavigationMode,
+  type OrthoCaptureOptions,
   type PointerMode,
   type RendererEventHandlers,
   type RendererPort,
@@ -33,7 +34,7 @@ import {
 } from '../../domain/kernel/RendererPort';
 import type { Ray, Vec3 } from '../../domain/measure/geometry';
 import { Camera, resolveOrbitPivot, type SurfacePickSample } from './Camera';
-import { attachCanvasInput } from './canvasInput';
+import { attachCanvasInput, PICKER_CURSOR } from './canvasInput';
 import { canvasPoint, canvasRay } from './canvasView';
 import { boxMayShow, markBatchesInView, rectWindow } from './frustum';
 import { chooseDepthMode, withDepthMode, type DepthMode } from './glDepth';
@@ -1825,7 +1826,7 @@ export class WebGl2Renderer implements RendererPort {
   }
 
   private idleCursor(): string {
-    return this.pointerMode === 'measure' ? 'crosshair' : 'grab';
+    return this.pointerMode === 'measure' ? 'crosshair' : PICKER_CURSOR;
   }
 
   rayAt(x: number, y: number): Ray | null {
@@ -1834,6 +1835,173 @@ export class WebGl2Renderer implements RendererPort {
 
   project(point: Vec3): { x: number; y: number } | null {
     return this.canvas && this.gl ? canvasPoint(this.camera, this.canvas, point) : null;
+  }
+
+  /**
+   * Renders an offscreen transparent-background orthographic top-down PNG (`data:image/png;base64,...`)
+   * without touching the visible canvas or camera pose (G1 GIS zenithal overlay).
+   */
+  captureOrthoTopDown(options: OrthoCaptureOptions): Promise<string | null> {
+    const task = this.pickQueue.then(() => this.captureOrthoTopDownOnce(options));
+    this.pickQueue = task.catch(() => null);
+    return task;
+  }
+
+  private async captureOrthoTopDownOnce(options: OrthoCaptureOptions): Promise<string | null> {
+    if (
+      this.isDestroyed ||
+      !this.gl ||
+      !this.mainProgram ||
+      typeof document === 'undefined'
+    ) {
+      return null;
+    }
+    const width = Math.max(16, Math.min(2048, Math.round(options.width)));
+    const height = Math.max(16, Math.min(2048, Math.round(options.height)));
+    const targetModelId = options.modelId;
+    if (targetModelId && !this.models.has(targetModelId)) return null;
+
+    const gl = this.gl;
+    const prevPose = this.camera.getPose();
+    const prevEyeLock = this.camera.getEyeLock();
+    const prevEye = prevEyeLock !== null ? this.camera.getEye() : null;
+    const prevAspect = this.canvas ? this.canvas.width / Math.max(1, this.canvas.height) : 1;
+    const prevSectionPlanes = this.sectionPlanes;
+
+    const fbo = gl.createFramebuffer();
+    const colorTex = gl.createTexture();
+    const depthRb = gl.createRenderbuffer();
+    if (!fbo || !colorTex || !depthRb) {
+      if (fbo) gl.deleteFramebuffer(fbo);
+      if (colorTex) gl.deleteTexture(colorTex);
+      if (depthRb) gl.deleteRenderbuffer(depthRb);
+      return null;
+    }
+
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, colorTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depthRb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, width, height);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colorTex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthRb);
+
+      this.camera.setOrthoTopDown(
+        options.target,
+        options.halfWidthM,
+        options.halfHeightM,
+        options.azimuthRad
+      );
+      this.sectionPlanes = [];
+      this.uploadQueuedBatches();
+      this.updateGpuSceneTables();
+      const eye = this.camera.getEye();
+      markBatchesInView(this.models.values(), this.camera.frustum(), eye);
+      const lodPixelScale = this.camera.lodPixelScale(height);
+
+      gl.viewport(0, 0, width, height);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clearDepth(0.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.GREATER);
+      gl.disable(gl.CULL_FACE);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.recordTexture);
+      const mainPrograms = this.programs('main');
+      for (const info of mainPrograms) this.setFrameUniforms(gl, info, 0);
+
+      const shouldDrawModel = (m: ModelEntry) =>
+        targetModelId ? m.modelId === targetModelId : m.visible;
+
+      let hasTransparent = false;
+      for (const model of this.models.values()) {
+        if (!shouldDrawModel(model)) continue;
+        for (const batch of model.batches) {
+          if (!batch.inView) continue;
+          for (let i = 0; i < batch.instanceRanges.length; i++) {
+            const shape = model.shapes.get(batch.instanceRanges[i].shapeId);
+            batch.rangeLodLevels[i] =
+              shape && shape.lods.length > 0
+                ? chooseLodLevel(shape.lods, batch.rangeLodBounds[i], eye, lodPixelScale, 0)
+                : 0;
+          }
+          if (batch.transparentIndexCount > 0 || batch.instanceRanges.some((range) => range.transparent)) {
+            hasTransparent = true;
+          }
+          if (batch.opaqueIndexCount > 0 && batch.opaqueIndexBuffer) {
+            this.bindBatch(gl, model, batch, eye, 'main');
+            this.drawOpaque(gl, batch);
+          }
+          this.drawInstances(gl, model, batch, eye, 'opaque');
+        }
+      }
+
+      if (hasTransparent) {
+        gl.enable(gl.BLEND);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        for (const model of this.models.values()) {
+          if (!shouldDrawModel(model)) continue;
+          for (const batch of model.batches) {
+            if (batch.inView && batch.transparentIndexCount > 0 && batch.transparentIndexBuffer) {
+              this.bindBatch(gl, model, batch, eye, 'main');
+              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, batch.transparentIndexBuffer);
+              gl.drawElements(gl.TRIANGLES, batch.transparentIndexCount, batch.indexType, 0);
+            }
+            if (batch.inView) this.drawInstances(gl, model, batch, eye, 'transparent');
+          }
+        }
+      }
+
+      const raw = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+      // Flip rows vertically (WebGL origin is bottom-left; Canvas 2D is top-left).
+      const flipped = new Uint8ClampedArray(width * height * 4);
+      const rowBytes = width * 4;
+      for (let y = 0; y < height; y++) {
+        const src = (height - 1 - y) * rowBytes;
+        flipped.set(raw.subarray(src, src + rowBytes), y * rowBytes);
+      }
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.putImageData(new ImageData(flipped, width, height), 0, 0);
+      return outCanvas.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      this.camera.setPose(prevPose);
+      this.camera.setAspect(prevAspect);
+      if (prevEyeLock !== null && prevEye) {
+        this.camera.walkAt(prevEye[0], prevEye[1], prevEyeLock);
+      }
+      this.sectionPlanes = prevSectionPlanes;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(colorTex);
+      gl.deleteRenderbuffer(depthRb);
+      if (!this.isDestroyed) {
+        this.updateGpuSceneTables();
+      }
+    }
   }
 
   /** The f32 and q16 programs of a kind: main draws, pick picks. */

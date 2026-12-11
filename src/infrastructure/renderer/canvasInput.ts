@@ -1,6 +1,14 @@
 import type { NavigationMode } from '../../domain/kernel/RendererPort';
 import type { Vec3 } from '../../domain/measure/geometry';
 import type { Camera } from './Camera';
+import { WalkMotion, walkInput, walkKey, walkSpeed, type WalkKey } from './walkMotion';
+
+/**
+ * Default 3D viewport picker cursor: crisp pointer arrow with a subtle Galicia-blue CAD selection
+ * box, hotspot at the arrow tip `(3, 2)`. Falls back to the OS default arrow.
+ */
+export const PICKER_CURSOR =
+  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 2L3 18.5L7.6 14.3L10.8 21L13.2 19.8L10 13.2L16.2 13.2Z' fill='%23f8fafc' stroke='%230f172a' stroke-width='1.5' stroke-linejoin='round'/%3E%3Crect x='14.5' y='14.5' width='7' height='7' rx='1' fill='none' stroke='%230099cc' stroke-width='1.5'/%3E%3Ccircle cx='18' cy='18' r='1.1' fill='%23f8fafc' stroke='%230f172a' stroke-width='0.6'/%3E%3C/svg%3E") 3 2, default`;
 
 /** Travel in CSS pixels, from where the pointer went down, under which a release still picks. */
 const CLICK_SLOP = 3;
@@ -12,7 +20,7 @@ export interface CanvasInputHandlers {
   onClick(cssX: number, cssY: number): void;
   /** A mouse moving with no button down, in CSS pixels; null once it leaves the canvas. */
   onHover?(at: { x: number; y: number } | null): void;
-  /** The mouse cursor while no button is down; 'grab' if not given. */
+  /** The mouse cursor while no button is down; `PICKER_CURSOR` if not given. */
   idleCursor?(): string;
   /** Returns the 3D world point under `(cssX, cssY)` to use as the orbit pivot on pointer down. */
   getOrbitPivot?(cssX: number, cssY: number): Vec3 | null | Promise<Vec3 | null>;
@@ -150,7 +158,7 @@ export function attachCanvasInput(
       } else {
         activeOrbit = null;
       }
-      if (e.pointerType === 'mouse') canvas.style.cursor = panning ? 'move' : 'grabbing';
+      if (e.pointerType === 'mouse' && panning) canvas.style.cursor = 'move';
     } else {
       settlePair(true);
       multi = true;
@@ -165,7 +173,7 @@ export function attachCanvasInput(
     }
   };
 
-  const idleCursor = () => handlers.idleCursor?.() ?? 'grab';
+  const idleCursor = () => handlers.idleCursor?.() ?? PICKER_CURSOR;
 
   const onPointerMove = (e: PointerEvent) => {
     const pointer = pointers.get(e.pointerId);
@@ -176,7 +184,10 @@ export function attachCanvasInput(
       }
       return;
     }
-    if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > CLICK_SLOP) moved = true;
+    if (!moved && Math.hypot(e.clientX - pressX, e.clientY - pressY) > CLICK_SLOP) {
+      moved = true;
+      if (e.pointerType === 'mouse' && !panning) canvas.style.cursor = 'grabbing';
+    }
 
     if (pointers.size >= 2) {
       pointer.x = e.clientX;
@@ -239,48 +250,90 @@ export function attachCanvasInput(
     handlers.onViewChange();
   };
 
+  // First-person keyboard: held keys move the camera every frame, easing in and out (walkMotion.ts),
+  // rather than one step per keydown, which waits on the system's key repeat.
+  /** The keys held, by event code (or key), and the movement each stands for. */
+  const heldKeys = new Map<string, WalkKey>();
+  /** Keys pressed since the last frame: a tap shorter than a frame still nudges the camera. */
+  const freshKeys = new Set<string>();
+  /** Keys released before any frame saw them: dropped after the next one. */
+  const releasedKeys = new Set<string>();
+  const motion = new WalkMotion();
+  let running = false;
+  let walkFrame = 0;
+  let lastFrameTime: number | null = null;
+
+  const stopWalking = () => {
+    heldKeys.clear();
+    freshKeys.clear();
+    releasedKeys.clear();
+    motion.stop();
+    if (walkFrame) cancelAnimationFrame(walkFrame);
+    walkFrame = 0;
+    lastFrameTime = null;
+  };
+
+  const walkTick = (time: number) => {
+    walkFrame = 0;
+    if (!isFirstPerson()) {
+      stopWalking();
+      return;
+    }
+    // The first frame of a walk has no previous one: take a 60 Hz frame so a press moves at once.
+    const dt = lastFrameTime === null ? 1 / 60 : (time - lastFrameTime) / 1000;
+    lastFrameTime = time;
+    const input = walkInput(heldKeys.values(), running);
+    const [forward, right, up] = motion.step(input, dt, walkSpeed(camera.getDistance(), running));
+    freshKeys.clear();
+    for (const id of releasedKeys) heldKeys.delete(id);
+    releasedKeys.clear();
+    if (forward !== 0 || right !== 0 || up !== 0) {
+      camera.walk(forward, right, up);
+      handlers.onViewChange();
+    }
+    if (heldKeys.size > 0 || motion.moving) {
+      walkFrame = requestAnimationFrame(walkTick);
+    } else {
+      lastFrameTime = null;
+    }
+  };
+
+  const keyId = (e: KeyboardEvent) => e.code || e.key.toLowerCase();
+
   const onKeyDown = (e: KeyboardEvent) => {
+    running = e.shiftKey;
     if (!isFirstPerson()) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) {
       return;
     }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    const baseStep = Math.max(0.35, Math.min(25, camera.getDistance() * 0.06));
-    const step = e.shiftKey ? baseStep * 2.5 : baseStep;
-    let handled = true;
-    switch (e.key.toLowerCase()) {
-      case 'w':
-      case 'arrowup':
-        camera.walk(step, 0, 0);
-        break;
-      case 's':
-      case 'arrowdown':
-        camera.walk(-step, 0, 0);
-        break;
-      case 'd':
-      case 'arrowright':
-        camera.walk(0, step, 0);
-        break;
-      case 'a':
-      case 'arrowleft':
-        camera.walk(0, -step, 0);
-        break;
-      case 'e':
-      case 'pageup':
-        camera.walk(0, 0, step);
-        break;
-      case 'q':
-      case 'pagedown':
-        camera.walk(0, 0, -step);
-        break;
-      default:
-        handled = false;
-    }
-    if (handled) {
-      e.preventDefault();
-      handlers.onViewChange();
-    }
+    const key = walkKey(e);
+    if (!key) return;
+    e.preventDefault();
+    const id = keyId(e);
+    releasedKeys.delete(id);
+    if (!heldKeys.has(id)) freshKeys.add(id);
+    heldKeys.set(id, key);
+    if (!walkFrame && typeof requestAnimationFrame === 'function') walkFrame = requestAnimationFrame(walkTick);
+  };
+
+  const onKeyUp = (e: KeyboardEvent) => {
+    running = e.shiftKey;
+    const id = keyId(e);
+    if (!heldKeys.has(id)) return;
+    if (freshKeys.has(id)) releasedKeys.add(id);
+    else heldKeys.delete(id);
+  };
+
+  /** A key let go while the window is not focused never reports its keyup: stop rather than run on. */
+  const onFocusLost = () => {
+    heldKeys.clear();
+    freshKeys.clear();
+    releasedKeys.clear();
+  };
+  const onVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.hidden) stopWalking();
   };
 
   const onContextMenu = (e: MouseEvent) => {
@@ -301,12 +354,16 @@ export function attachCanvasInput(
   canvas.addEventListener('pointerleave', onPointerLeave);
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onFocusLost);
   }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
   // The browser must not scroll or zoom the page under a finger on the canvas.
   canvas.style.touchAction = 'none';
   canvas.style.cursor = idleCursor();
 
   return () => {
+    stopWalking();
     settlePair(false);
     cancelActiveOrbit();
     canvas.removeEventListener('pointerdown', onPointerDown);
@@ -319,6 +376,9 @@ export function attachCanvasInput(
     canvas.removeEventListener('pointerleave', onPointerLeave);
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onFocusLost);
     }
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
   };
 }

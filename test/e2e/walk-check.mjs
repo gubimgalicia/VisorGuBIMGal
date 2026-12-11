@@ -68,7 +68,13 @@ const EYE_HEIGHT = 1.6;
 const pose = () => ev(`(() => { const p = window.__gubim_dev__.renderer.getCameraPose(); const R = window.__gubim_dev__.renderer; return { eye: [p.target[0] + p.distance * Math.cos(p.elevation) * Math.cos(p.azimuth), p.target[1] + p.distance * Math.cos(p.elevation) * Math.sin(p.azimuth), p.target[2] + p.distance * Math.sin(p.elevation)], lock: R.getEyeLock(), mode: R.getNavigationMode() }; })()`);
 const select = `document.querySelector('select.nav-storey-select')`;
 const choose = (value) => ev(`(() => { const s = ${select}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
-const key = async (k, times = 1) => { for (let i = 0; i < times; i++) await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)} })); true`); await frames(2); };
+// Holds a key for `times` x 8 frames, then lets go and waits for the glide to end: keys walk while held.
+const key = async (k, times = 1) => {
+  await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)} })); true`);
+  await frames(8 * times);
+  await ev(`window.dispatchEvent(new KeyboardEvent('keyup', { key: ${JSON.stringify(k)} })); true`);
+  await frames(30);
+};
 
 try {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });

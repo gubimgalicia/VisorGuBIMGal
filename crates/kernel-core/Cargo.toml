@@ -1,0 +1,24 @@
+[package]
+name = "kernel-core"
+description = "Pure Rust orchestration facade of the BIM/CAD kernel (shared by WASM and native desktop)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+parallel = ["dep:rayon"]
+
+[dependencies]
+step-parser.workspace = true
+ifc-schema.workspace = true
+spatial-tree.workspace = true
+ifc-geometry.workspace = true
+cad-slicer.workspace = true
+clash-detector.workspace = true
+glam.workspace = true
+rayon = { workspace = true, optional = true }
+
+[lints]
+workspace = true

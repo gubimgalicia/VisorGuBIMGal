@@ -31,6 +31,17 @@ export function mapToLatLng(crsId: string, eastings: number, northings: number):
   }
 }
 
+/** `[eastings, northings]` in `crsId`, or null when proj4 does not know the CRS. */
+export function latLngToMap(crsId: string, lat: number, lng: number): [number, number] | null {
+  if (!proj4.defs(crsId)) return null;
+  try {
+    const [eastings, northings] = proj4('EPSG:4326', crsId, [lng, lat]);
+    return Number.isFinite(eastings) && Number.isFinite(northings) ? [eastings, northings] : null;
+  } catch {
+    return null;
+  }
+}
+
 export function utm29NToLatLng(eastings: number, northings: number): GeoLocation {
   try {
     const [lng, lat] = proj4('EPSG:25829', 'EPSG:4326', [eastings, northings]);

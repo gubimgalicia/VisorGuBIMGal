@@ -6,6 +6,7 @@ import type {
   CameraProjection,
   ElementDisplay,
   NavigationMode,
+  OrthoCaptureOptions,
   PointerMode,
   RendererEventHandlers,
   RendererPort,
@@ -14,6 +15,7 @@ import type {
 } from '../../domain/kernel/RendererPort';
 import { WebGpuRenderer, type RendererDebugStats } from './WebGpuRenderer';
 import { WebGl2Renderer } from './WebGl2Renderer';
+import { t } from '../../shared/i18n';
 
 export type BackendType = 'webgpu' | 'webgl2';
 
@@ -118,9 +120,7 @@ export class AutoRenderer implements RendererPort {
       }
       if (!chosenRenderer) {
         this.notifyBackendChange(null);
-        throw new Error(
-          'Ni WebGPU ni WebGL2 están disponibles en este navegador o equipo. Por favor, utiliza un navegador compatible (Chrome o Edge) con aceleración gráfica habilitada.'
-        );
+        throw new Error(t('infra.noGraphicsBackend'));
       }
       chosenBackend = 'webgl2';
     }
@@ -332,6 +332,12 @@ export class AutoRenderer implements RendererPort {
 
   project(point: Vec3): { x: number; y: number } | null {
     return this.activeRenderer?.project(point) ?? null;
+  }
+
+  captureOrthoTopDown(options: OrthoCaptureOptions): Promise<string | null> {
+    return this.activeRenderer?.captureOrthoTopDown
+      ? this.activeRenderer.captureOrthoTopDown(options)
+      : Promise.resolve(null);
   }
 
   destroy(): void {

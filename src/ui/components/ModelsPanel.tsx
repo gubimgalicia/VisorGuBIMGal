@@ -1,9 +1,11 @@
-import React from 'react';
-import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, RotateCcw } from 'lucide-react';
+import { For, Show, type Component } from 'solid-js';
+import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, RotateCcw, Navigation } from './icons';
 import type { ElementRef, ModelRecord, ModelId } from '../../domain/models/ModelRecord';
+import { formatStationPk } from '../../domain/alignment/landXml';
+import type { LoadedAlignmentEntry } from '../stores/alignmentStore';
 import { canRetryModel } from '../viewer/modelRetry';
 import { ModelDiagnostics } from './ModelDiagnostics';
-import { formatBytes, t } from '../i18n';
+import { formatBytes, formatFixed, formatLength, t } from '../i18n';
 
 interface ModelsPanelProps {
   models: ModelRecord[];
@@ -13,134 +15,225 @@ interface ModelsPanelProps {
   onSelectElement: (ref: ElementRef) => void;
   onRetryModel?: (id: ModelId) => void;
   retryableModelIds?: ReadonlySet<ModelId>;
+  alignments?: LoadedAlignmentEntry[];
+  activeAlignmentId?: string | null;
+  onSelectAlignment?: (id: string) => void;
+  onToggleAlignmentVisibility?: (id: string) => void;
+  onRemoveAlignment?: (id: string) => void;
 }
 
-export const ModelsPanel: React.FC<ModelsPanelProps> = ({
-  models,
-  onToggleVisibility,
-  onRemoveModel,
-  onLocateOnGis,
-  onSelectElement,
-  onRetryModel,
-  retryableModelIds
-}) => {
-  if (models.length === 0) {
-    return (
-      <div style={{ padding: '24px 12px', textAlign: 'center', color: '#64748b' }}>
-        <Layers size={36} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
-        <p style={{ fontSize: '13px', fontWeight: 500 }}>{t('models.emptyTitle')}</p>
-        <p style={{ fontSize: '11px', marginTop: '4px' }}>
-          {t('models.emptyHint')}
-        </p>
-      </div>
-    );
-  }
+export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
+  const alignments = () => props.alignments ?? [];
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-        <span style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 600 }}>
-          {t('models.federatedHeading', { count: models.length })}
-        </span>
-      </div>
-
-      {models.map((model) => {
-        const hasSource = retryableModelIds ? retryableModelIds.has(model.id) : true;
-        const retryAvailable = Boolean(onRetryModel) && canRetryModel(model, hasSource);
-
-        return (
-          <div key={model.id} className="model-card" data-status={model.status}>
-            <div className="model-card-header">
-              <span className="model-card-name" title={model.fileName}>
-                {model.fileName}
-              </span>
-              <div style={{ display: 'flex', gap: '4px' }}>
-                <button
-                  className="btn btn-ghost btn-icon"
-                  onClick={() => onToggleVisibility(model.id)}
-                  title={model.visible ? t('models.hideModelTitle') : t('models.showModelTitle')}
-                >
-                  {model.visible ? <Eye size={14} color="#38bdf8" /> : <EyeOff size={14} color="#64748b" />}
-                </button>
-                <button
-                  className="btn btn-ghost btn-icon"
-                  onClick={() => onRemoveModel(model.id)}
-                  title={t('models.removeModelTitle')}
-                >
-                  <Trash2 size={14} color="#f87171" />
-                </button>
-              </div>
-            </div>
-
-            <div className="model-card-meta">
-              <span className="meta-chip">{model.schema || t('models.schemaFallback')}</span>
-              <span className="meta-chip">{formatBytes(model.fileSize)}</span>
-              <span>{t('common.elementsAbbrev', { count: model.elementCount })}</span>
-            </div>
-
-            {model.coordinateReference?.crsId && (
-              <div
-                style={{
-                  marginTop: '6px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '11px',
-                  color: '#38bdf8',
-                  cursor: 'pointer'
-                }}
-                onClick={() => onLocateOnGis(model)}
-                title={t('models.locateOnGisTitle')}
-              >
-                <Globe size={12} />
-                <span>{t('models.viewOnMap', { crsId: model.coordinateReference.crsId })}</span>
-              </div>
-            )}
-
-            {(model.errorMessage || model.status === 'error') && (
-              <div
-                className="model-card-error"
-                style={{
-                  marginTop: '6px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '6px',
-                  color: '#f87171',
-                  fontSize: '11px'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0, flex: 1 }}>
-                  <AlertCircle size={12} style={{ flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {model.errorMessage || t('models.kernelStoppedFallback')}
-                  </span>
-                </div>
-                {retryAvailable && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm model-retry-btn"
-                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-                    onClick={() => onRetryModel?.(model.id)}
-                    title={t('models.retryModelTitle')}
-                  >
-                    <RotateCcw size={12} />
-                    <span>{t('common.retry')}</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {model.diagnostics && (
-              <ModelDiagnostics
-                modelId={model.id}
-                diagnostics={model.diagnostics}
-                onSelectElement={onSelectElement}
-              />
-            )}
+    <Show
+      when={props.models.length > 0 || alignments().length > 0}
+      fallback={
+        <div style={{ padding: '24px 12px', 'text-align': 'center', color: 'var(--text-muted)' }}>
+          <Layers size={36} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
+          <p style={{ 'font-size': '13px', 'font-weight': 500 }}>{t('models.emptyTitle')}</p>
+          <p style={{ 'font-size': '11px', 'margin-top': '4px' }}>
+            {t('models.emptyHint')}
+          </p>
+        </div>
+      }
+    >
+      <div>
+        <Show when={props.models.length > 0}>
+          <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '10px' }}>
+            <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'text-transform': 'uppercase', 'font-weight': 600 }}>
+              {t('models.federatedHeading', { count: props.models.length })}
+            </span>
           </div>
-        );
-      })}
-    </div>
+        </Show>
+
+        <For each={props.models}>
+          {(model) => {
+            const retryAvailable = () => {
+              const hasSource = props.retryableModelIds ? props.retryableModelIds.has(model.id) : true;
+              return Boolean(props.onRetryModel) && canRetryModel(model, hasSource);
+            };
+
+            return (
+              <div class="model-card" data-status={model.status}>
+                <div class="model-card-header">
+                  <span class="model-card-name" title={model.fileName}>
+                    {model.fileName}
+                  </span>
+                  <div style={{ display: 'flex', gap: '4px' }}>
+                    <button
+                      class="btn btn-ghost btn-icon"
+                      onClick={() => props.onToggleVisibility(model.id)}
+                      title={model.visible ? t('models.hideModelTitle') : t('models.showModelTitle')}
+                    >
+                      <Show when={model.visible} fallback={<EyeOff size={14} color="var(--text-muted)" />}>
+                        <Eye size={14} color="var(--accent-text)" />
+                      </Show>
+                    </button>
+                    <button
+                      class="btn btn-ghost btn-icon"
+                      onClick={() => props.onRemoveModel(model.id)}
+                      title={t('models.removeModelTitle')}
+                    >
+                      <Trash2 size={14} color="#f87171" />
+                    </button>
+                  </div>
+                </div>
+
+                <div class="model-card-meta">
+                  <span class="meta-chip">{model.schema || t('models.schemaFallback')}</span>
+                  <span class="meta-chip">{formatBytes(model.fileSize)}</span>
+                  <span>{t('common.elementsAbbrev', { count: model.elementCount })}</span>
+                </div>
+
+                <Show when={model.coordinateReference?.crsId}>
+                  <div
+                    style={{
+                      'margin-top': '6px',
+                      display: 'flex',
+                      'align-items': 'center',
+                      gap: '4px',
+                      'font-size': '11px',
+                      color: 'var(--accent)',
+                      cursor: 'pointer'
+                    }}
+                    onClick={() => props.onLocateOnGis(model)}
+                    title={t('models.locateOnGisTitle')}
+                  >
+                    <Globe size={12} />
+                    <span>{t('models.viewOnMap', { crsId: model.coordinateReference!.crsId! })}</span>
+                  </div>
+                </Show>
+
+                <Show when={model.errorMessage || model.status === 'error'}>
+                  <div
+                    class="model-card-error"
+                    style={{
+                      'margin-top': '6px',
+                      display: 'flex',
+                      'align-items': 'center',
+                      'justify-content': 'space-between',
+                      gap: '6px',
+                      color: '#f87171',
+                      'font-size': '11px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', 'align-items': 'center', gap: '4px', 'min-width': 0, flex: 1 }}>
+                      <AlertCircle size={12} style={{ 'flex-shrink': 0 }} />
+                      <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis' }}>
+                        {model.errorMessage || t('models.kernelStoppedFallback')}
+                      </span>
+                    </div>
+                    <Show when={retryAvailable()}>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm model-retry-btn"
+                        style={{ 'white-space': 'nowrap', 'flex-shrink': 0 }}
+                        onClick={() => props.onRetryModel?.(model.id)}
+                        title={t('models.retryModelTitle')}
+                      >
+                        <RotateCcw size={12} />
+                        <span>{t('common.retry')}</span>
+                      </button>
+                    </Show>
+                  </div>
+                </Show>
+
+                <Show when={model.diagnostics}>
+                  <ModelDiagnostics
+                    modelId={model.id}
+                    diagnostics={model.diagnostics!}
+                    onSelectElement={props.onSelectElement}
+                  />
+                </Show>
+              </div>
+            );
+          }}
+        </For>
+
+        <Show when={alignments().length > 0}>
+          <div style={{ 'margin-top': props.models.length > 0 ? '14px' : '0' }}>
+            <div style={{ display: 'flex', 'justify-content': 'space-between', 'margin-bottom': '8px' }}>
+              <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'text-transform': 'uppercase', 'font-weight': 600 }}>
+                {t('alignments.heading', { count: alignments().length })}
+              </span>
+            </div>
+            <For each={alignments()}>
+              {(entry) => {
+                const isActive = () => entry.id === props.activeAlignmentId;
+                return (
+                  <div
+                    class={`alignment-card ${isActive() ? 'active' : ''}`}
+                    data-testid="alignment-card"
+                    data-alignment-name={entry.alignment.name}
+                    onClick={() => props.onSelectAlignment?.(entry.id)}
+                    title={t('alignments.selectTitle')}
+                  >
+                    <div class="model-card-header">
+                      <span class="model-card-name" style={{ display: 'flex', 'align-items': 'center', gap: '5px' }} title={entry.fileName}>
+                        <Navigation size={12} color="var(--accent-text)" />
+                        <span>{entry.alignment.name}</span>
+                      </span>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            props.onToggleAlignmentVisibility?.(entry.id);
+                          }}
+                          title={entry.visible ? t('alignments.hideTitle') : t('alignments.showTitle')}
+                          aria-label={entry.visible ? t('alignments.hideTitle') : t('alignments.showTitle')}
+                        >
+                          <Show when={entry.visible} fallback={<EyeOff size={14} color="var(--text-muted)" />}>
+                            <Eye size={14} color="var(--accent-text)" />
+                          </Show>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            props.onRemoveAlignment?.(entry.id);
+                          }}
+                          title={t('alignments.removeTitle')}
+                          aria-label={t('alignments.removeTitle')}
+                        >
+                          <Trash2 size={14} color="#f87171" />
+                        </button>
+                      </div>
+                    </div>
+                    <div class="model-card-meta tabular-nums">
+                      <span class="meta-chip">
+                        {t('alignments.pkRange', {
+                          start: formatStationPk(entry.alignment.staStart, 0),
+                          end: formatStationPk(entry.alignment.staEnd, 0)
+                        })}
+                      </span>
+                      <span class="meta-chip">{formatLength(entry.alignment.length)}</span>
+                      <Show when={entry.alignment.profile}>
+                        {(prof) => (
+                          <span class="meta-chip">
+                            {t('alignments.profileBadge', {
+                              min: formatFixed(prof().minElevation, 1),
+                              max: formatFixed(prof().maxElevation, 1)
+                            })}
+                          </span>
+                        )}
+                      </Show>
+                    </div>
+                    <Show when={entry.warnings.length > 0}>
+                      <div style={{ 'margin-top': '5px', 'font-size': '11px', color: 'var(--status-warn)' }}>
+                        {entry.warnings[0].message}
+                      </div>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+      </div>
+    </Show>
   );
 };

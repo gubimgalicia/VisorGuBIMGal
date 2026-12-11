@@ -1,3 +1,4 @@
+import { isLocaleId, setLocale, t } from '../../shared/i18n';
 import type { ModelId } from '../../domain/models/ModelRecord';
 import type { GeometryBatch } from '../../domain/kernel/GeometryBatch';
 import type {
@@ -8,7 +9,7 @@ import type {
 } from '../../domain/kernel/KernelPort';
 import type { StreamStep, WorkerRequest, WorkerResponse } from './protocol';
 import { batchTransfer, readBatchView } from './batchView';
-import init, { allocationFailed, ClashSession, Model, Sheet } from './pkg/wasm_api';
+import init, { allocationFailed, ClashBatchSlicer, ClashSession, Model, SectionGrid, Sheet } from './pkg/wasm_api';
 import {
   CACHE_FORMAT,
   CacheCorrupt,
@@ -69,6 +70,8 @@ const ready = (async () => {
 let open: { modelId: ModelId; model: Model | null; bytes: Uint8Array | null } | null = null;
 let sheet: Sheet | null = null;
 let clashSession: ClashSession | null = null;
+let clashBatch: ClashBatchSlicer | null = null;
+let sectionGrid: SectionGrid | null = null;
 let sequence = 0;
 /** The cache being replayed, until its stream ends. */
 let replay: { reader: CacheReader; handle: SyncAccessHandle; folder: FileSystemDirectoryHandle; name: string } | null =
@@ -89,7 +92,7 @@ let writing: {
 let tree: string | null | undefined;
 
 function current(): { modelId: ModelId; model: Model } {
-  if (!open) throw new RequestError('model-not-open', 'El modelo no está abierto.');
+  if (!open) throw new RequestError('model-not-open', t('infra.modelNotOpenPlain'));
   if (!open.model) {
     open.model = new Model(open.bytes ?? new Uint8Array());
     open.bytes = null;
@@ -193,8 +196,9 @@ function toRequestError(error: unknown): RequestError {
     open = null;
     sheet = null;
     clashSession = null;
+    clashBatch = null;
     return allocationFailed()
-      ? new RequestError('out-of-memory', 'El modelo no cabe en la memoria disponible.')
+      ? new RequestError('out-of-memory', t('infra.outOfMemory'))
       : new RequestError('internal', `El kernel se ha detenido: ${text}`);
   }
   const [code, offset, ...message] = text.split('|');
@@ -244,7 +248,7 @@ function replayStep(modelId: ModelId, cache: NonNullable<typeof replay>): { valu
     replay = null;
     abandon(cache);
     if (error instanceof CacheCorrupt) {
-      throw new RequestError('internal', 'La caché de geometría de este modelo estaba dañada y se ha borrado: vuelve a abrirlo.');
+      throw new RequestError('internal', t('infra.cacheCorrupt'));
     }
     throw error;
   }
@@ -338,13 +342,23 @@ function elementMesh(expressId: number): { value: ElementMesh | null; transfer: 
 }
 
 function currentSheet(): Sheet {
-  if (!sheet) throw new RequestError('drawing-not-found', 'El plano no existe.');
+  if (!sheet) throw new RequestError('drawing-not-found', t('infra.drawingMissing'));
   return sheet;
 }
 
+function currentSectionGrid(): SectionGrid {
+  if (!sectionGrid) throw new RequestError('internal', t('infra.sectionGridMissing'));
+  return sectionGrid;
+}
+
 function currentClash(): ClashSession {
-  if (!clashSession) throw new RequestError('internal', 'La sesión de interferencias no existe.');
+  if (!clashSession) throw new RequestError('internal', t('infra.clashSessionMissing'));
   return clashSession;
+}
+
+function currentClashBatch(): ClashBatchSlicer {
+  if (!clashBatch) throw new RequestError('internal', t('infra.clashSheetMissing'));
+  return clashBatch;
 }
 
 function rawElementMesh(expressId: number): { value: { positions: Float64Array; indices: Uint32Array } | null; transfer: Transferable[] } {
@@ -374,12 +388,16 @@ function exportSheet(
 ): { value: unknown; transfer: Transferable[] } {
   const { svg, scale, showHidden, showHatching, comment } = request;
   const bytes = currentSheet().export(svg, scale, showHidden, showHatching, comment);
-  if (!bytes) throw new RequestError('drawing-not-found', 'El plano aún no está generado.');
+  if (!bytes) throw new RequestError('drawing-not-found', t('infra.drawingNotReady'));
   return { value: bytes, transfer: [bytes.buffer as ArrayBuffer] };
 }
 
 async function handle(request: WorkerRequest): Promise<{ value: unknown; transfer: Transferable[] }> {
   switch (request.op) {
+    case 'set-locale':
+      // The page's language, for the messages this Worker builds (C18).
+      if (isLocaleId(request.locale)) setLocale(request.locale);
+      return { value: undefined, transfer: [] };
     case 'draw-start':
       current().model.startDrawing(new Float64Array(request.request));
       return { value: undefined, transfer: [] };
@@ -400,6 +418,30 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       return { value: JSON.parse(currentSheet().generate()), transfer: [] };
     case 'sheet-export':
       return exportSheet(request);
+    case 'sheet-grid-cell': {
+      const cell = currentSheet().gridCell();
+      if (!cell) throw new RequestError('drawing-not-found', t('infra.drawingNotReady'));
+      return { value: cell, transfer: [cell.buffer as ArrayBuffer] };
+    }
+    case 'grid-new':
+      sectionGrid?.free();
+      sectionGrid = new SectionGrid();
+      return { value: undefined, transfer: [] };
+    case 'grid-add':
+      if (!currentSectionGrid().addCell(request.cell, request.pkM, request.pkLabel, request.title)) {
+        throw new RequestError('internal', t('infra.gridAddFailed'));
+      }
+      return { value: undefined, transfer: [] };
+    case 'grid-begin':
+      currentSectionGrid().begin(request.columns, request.marginM, request.includeHidden, request.includeHatch);
+      return { value: undefined, transfer: [] };
+    case 'grid-next': {
+      // `undefined` once the combined DXF is complete.
+      const chunk = currentSectionGrid().nextChunk(request.targetBytes);
+      return chunk
+        ? { value: chunk, transfer: [chunk.buffer as ArrayBuffer] }
+        : { value: undefined, transfer: [] };
+    }
     case 'open':
       return { value: await openModel(request.modelId, request.bytes), transfer: [] };
     case 'start-stream':
@@ -484,6 +526,121 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       );
       if (!hit) return { value: { status: 'none' as const }, transfer: [] };
       return { value: { status: 'hit' as const, data: hit }, transfer: [hit.buffer as ArrayBuffer] };
+    }
+    case 'clash-cull-slab': {
+      const ids = current().model.cullElementsBySlab(
+        request.tx,
+        request.ty,
+        request.sMin,
+        request.sMax,
+        request.eps
+      );
+      return { value: ids, transfer: [ids.buffer as ArrayBuffer] };
+    }
+    case 'clash-slab-chunk': {
+      const xf = request.transform ? new Float64Array(request.transform) : undefined;
+      const chunk = current().model.slabChunkForElements(request.expressIds, xf);
+      return { value: chunk.buffer, transfer: [chunk.buffer as ArrayBuffer] };
+    }
+    case 'clash-batch-new':
+      clashBatch?.free();
+      clashBatch = new ClashBatchSlicer();
+      clashBatch.setExportTime(request.exportTimeMs);
+      if (typeof request.includeSvg === 'boolean') {
+        clashBatch.setIncludeSvg(request.includeSvg);
+      }
+      return { value: undefined, transfer: [] };
+    case 'clash-batch-add': {
+      const ok = currentClashBatch().addSectionChunk(request.modelIndex, new Uint8Array(request.chunk));
+      return { value: ok, transfer: [] };
+    }
+    case 'clash-batch-finish': {
+      const out = currentClashBatch().finishSection(
+        request.origin[0],
+        request.origin[1],
+        request.origin[2],
+        request.normal[0],
+        request.normal[1],
+        request.normal[2],
+        request.depthM,
+        request.clashAModelIndices,
+        request.clashAIds,
+        request.clashAGuids,
+        request.clashAOwners,
+        request.clashBModelIndices,
+        request.clashBIds,
+        request.clashPointsFlat,
+        request.alignmentPoint[0],
+        request.alignmentPoint[1],
+        request.alignmentPoint[2],
+        request.modelId,
+        request.pkM,
+        request.pkLabel,
+        request.sMin,
+        request.sMax,
+        request.annotations
+      );
+      try {
+        const dxfBytes = out.dxfBytes();
+        const svg = out.svg();
+        const widthM = out.widthM();
+        const heightM = out.heightM();
+        return {
+          value: { dxfBytes, svg, widthM, heightM },
+          transfer: [dxfBytes.buffer as ArrayBuffer]
+        };
+      } finally {
+        out.free();
+      }
+    }
+    case 'clash-batch-merge': {
+      const dxfBytes = currentClashBatch().mergeMasterDxf(request.columns, request.marginM);
+      return { value: dxfBytes, transfer: [dxfBytes.buffer as ArrayBuffer] };
+    }
+    case 'clash-batch-merge-begin':
+      currentClashBatch().beginMasterDxf(request.columns, request.marginM);
+      return { value: undefined, transfer: [] };
+    case 'clash-batch-merge-next': {
+      // `undefined` once the master grid DXF is complete.
+      const chunk = currentClashBatch().nextMasterDxfChunk(request.targetBytes);
+      return chunk
+        ? { value: chunk, transfer: [chunk.buffer as ArrayBuffer] }
+        : { value: undefined, transfer: [] };
+    }
+    case 'clash-roundtrip-apply': {
+      const out = current().model.applyClashDxf(
+        request.dxfBytes,
+        request.selfModelId,
+        request.openModelIds,
+        request.exclude,
+        request.conflict,
+        request.nowMs
+      );
+      try {
+        const patchedIfcBytes = out.patchedIfcBytes();
+        const diffJson = out.diffJson();
+        return {
+          value: { patchedIfcBytes, diffJson },
+          transfer: [patchedIfcBytes.buffer as ArrayBuffer]
+        };
+      } finally {
+        out.free();
+      }
+    }
+    case 'clash-element-slab': {
+      const span = current().model.elementSlabSpan(
+        request.expressId,
+        request.tx,
+        request.ty,
+        request.px,
+        request.py,
+        request.pz,
+        request.longMinExtentM,
+        request.longAspectRatio,
+        request.maxTransverseSlabM
+      );
+      if (!span) return { value: null, transfer: [] };
+      return { value: span, transfer: [span.buffer as ArrayBuffer] };
     }
   }
 }

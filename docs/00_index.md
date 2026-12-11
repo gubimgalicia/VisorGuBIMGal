@@ -1,6 +1,6 @@
 # Índice de Documentación Técnica — VisorGuBIMGal
 
-**Sistema:** Visor BIM/GIS Web de código abierto y cliente puro (WebAssembly + WebGPU + Leaflet).  
+**Sistema:** Visor BIM/GIS Web y de Escritorio (Windows) de código abierto y cliente puro (Rust/WASM + kernel nativo `x86-64` + WebGPU/WebGL2 + SolidJS + Leaflet).  
 **Propósito del índice:** Punto de entrada para descubrimiento progresivo de documentación (AI-ready).
 
 ---
@@ -17,14 +17,22 @@
 | [`06_mejoras.md`](./06_mejoras.md) | Lista de optimizaciones y nuevas funciones, con evidencia en el código y orden de trabajo. | Al terminar el visor básico, o al elegir la siguiente mejora. |
 | [`07_revision_spec_ifclite.md`](./07_revision_spec_ifclite.md) | Revisión crítica de la especificación IFC-Lite. **Histórico:** la arquitectura se abandonó en favor del kernel propio. | Solo para entender por qué se descartó IFC-Lite. |
 | [`08_model_survey.md`](./08_model_survey.md) | Estudio de calidad, diagnósticos, rendimiento, memoria y repetición de `IfcMappedItem` del kernel sobre los 285 modelos públicos de buildingSMART. | Al priorizar mejoras del kernel, analizar compatibilidad IFC o evaluar el impacto de instanciado GPU (A13). |
-| [`09_propuesta_instancias_compresion.md`](./09_propuesta_instancias_compresion.md) | Propuesta de cambio de contrato para A13 (instancias en GPU) y A11 (vértices comprimidos), con las mediciones que la justifican. Revisión 4, con ACK de Gemini (T-152): pendiente de la aprobación de Nick. | Antes de tocar `GeometryBatch` o los renderizadores por A11 o A13. |
+| [`09_propuesta_instancias_compresion.md`](./09_propuesta_instancias_compresion.md) | Propuesta de cambio de contrato para A13 (instancias en GPU) y A11 (vértices comprimidos), con las mediciones que la justifican. Revisión 4 (implementada en T-153 y T-158). | Antes de tocar `GeometryBatch` o los renderizadores por A11 o A13. |
+| [`10_lod.md`](./10_lod.md) | Niveles de detalle adaptativos (A14) por agrupación de vértices para formas densas en el renderizador. | Al modificar simplificación LoD o presupuestos de fotograma. |
+| [`11_clash.md`](./11_clash.md) | Diseño de detección de interferencias 3D (C22): fase ancha BVH, fase estrecha `f64`, CSG y presupuesto de memoria entre Workers. | Al trabajar en `crates/clash-detector` o el panel de choques. |
+| [`12_clash_alignment_dxf.md`](./12_clash_alignment_dxf.md) | Especificación de planos DXF de choques perpendiculares a alineación LandXML (F1–F5): banda por Elemento A, corte sin oclusión, DXF maestro sin solapes y round-trip DXF → IFC. | Al implementar el parser LandXML, el exportador DXF de choques o el parcheador STEP. |
+| [`13_ui_redesign_solidjs.md`](./13_ui_redesign_solidjs.md) | Propuesta de rediseño UI/UX CAD/BIM, extracción de almacenes desde `App.tsx` y migración de React 18 a SolidJS (U0–U2). | Antes de abordar el rediseño del frontend o la migración de framework. |
+| [`14_next_sprint_backlog.md`](./14_next_sprint_backlog.md) | Backlog priorizado del sprint 2026-12 (`E8`, `F6`, `Q1`, `G1`, `L3`, `S4D`, `C18` — completado) e iteraciones siguientes (`T1`, `P2`). | Al planificar tareas de sprint y revisar el estado del backlog. |
+| [`15_sprint_2026_12_audit_log.md`](./15_sprint_2026_12_audit_log.md) | Registro detallado de auditoría del sprint 2026-12 (`E8`, `F6`, `Q1`, `G1`, `L3`, `S4D`, `C18`): archivos tocados, arquitectura, contratos, pruebas y lista de verificación para auditoría externa. | Al auditar los cambios del sprint 2026-12 o verificar trazabilidad de código y pruebas. |
+| [`plugins.md`](./plugins.md) | API pública de extensiones (*plugins*) locales y puntos de montaje en la interfaz. | Al crear o auditar extensiones del visor. |
 
 ---
 
 ## 2. Resumen Técnico Rápido
 
-- **Hosting:** Vercel (estático / SPA) con cabeceras `COOP: same-origin` y `COEP: credentialless`.
-- **Motor BIM:** Kernel soberano propio en Rust/WASM (`crates/`) + renderizador WebGPU propio (`WebGpuRenderer`).
-- **GIS 2D:** Leaflet + Proj4js (ETRS89 / UTM 29N `EPSG:25829` a WGS84 `EPSG:4326`) + WMS PNOA IGN.
-- **Exportación 2D:** Generación nativa con `cad-slicer` en Rust/WASM (secciones y plantas arquitectónicas a SVG y DXF R12).
+- **Despliegue web y escritorio:** GitHub Pages (SPA estática) + aplicación de escritorio Windows propia en Rust puro (`desktop/`, Win32 + WebView2 sin Tauri ni MPL-2.0) con kernel nativo `x86-64` (`rayon` + `SharedBuffer` + caché local en disco de 2 GiB LRU).
+- **Motor BIM:** Kernel soberano propio en Rust (`crates/kernel-core/` compartido entre `crates/wasm-api/` y `desktop/`) + renderizador propio `WebGpuRenderer` con respaldo automático `WebGl2Renderer` (`AutoRenderer`).
+- **Frontend e i18n:** SolidJS + TypeScript + Vite 7, persistencia local en IndexedDB (`P1`), accesibilidad WCAG 2.1 AA (`A1`) e interfaz multilingüe reactiva en vivo (`es`, `gl`, `en`, `C18`).
+- **GIS 2D:** Leaflet + Proj4js (ETRS89 / UTM `EPSG:25829`/`EPSG:25830` a WGS84 `EPSG:4326`) + PNOA IGN / OSM, con proyección real de contornos vectoriales y vista cenital GPU (`G1`).
+- **Exportación 2D y coordinación:** `cad-slicer` en Rust (plantas, secciones, corte por cara y alzado longitudinal desarrollado LandXML `L3` a DXF R12, SVG y PDF a escala), detección de choques (`clash-detector`, `F1–F5`, `K1`), conjuntos inteligentes (`F6`), mediciones QTO + QA volumétrico `f64` + Excel `.xlsx` (`Q1`), planificación 4D (`S4D`), BCF 3.0 y IDS 1.0.
 - **Estructura de código:** Arquitectura hexagonal en `src/` (`domain/`, `infrastructure/`, `ui/`).

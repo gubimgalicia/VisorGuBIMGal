@@ -1,14 +1,18 @@
 import type { KernelPort } from '../../domain/kernel/KernelPort';
 import type { RendererPort, SectionPlane } from '../../domain/kernel/RendererPort';
 import type { ElementRef, ModelId } from '../../domain/models/ModelRecord';
-import { snap, snapMesh, VERTEX_RADIUS, type Snap, type SnapMesh } from '../../domain/measure/snap';
+import { EdgeGraph, traceEdgeChain } from '../../domain/measure/edgeChain';
+import type { Vec3 } from '../../domain/measure/geometry';
+import { snap, snapEdge, snapMesh, VERTEX_RADIUS, type Snap, type SnapMesh } from '../../domain/measure/snap';
 import {
   addPoint,
+  addSourcedPoint,
   canClose,
   closeArea,
   startMeasurement,
   type MeasureKind,
-  type Measurement
+  type Measurement,
+  type PointSource
 } from './measure';
 
 export interface MeasureState {
@@ -19,6 +23,27 @@ export interface MeasureState {
   measurements: readonly Measurement[];
   /** Where a click would put the next point. */
   hover: Snap | null;
+  /** The edge a click would follow, in the chain tool. */
+  hoverEdge: [Vec3, Vec3] | null;
+  /** A chain is being followed: neighbouring elements may still be loading. */
+  tracing: boolean;
+}
+
+/**
+ * Elements of the same model that may carry on an edge at `point`: what the chain tool loads
+ * when a line reaches the end of the elements it has. The app answers from the boxes it gathered
+ * while the model streamed in.
+ */
+export type NeighbourLookup = (ref: ElementRef, point: Vec3) => ElementRef[];
+
+/** Most elements one chain may load, so a click never loads a whole model. */
+export const MAX_CHAIN_ELEMENTS = 200;
+
+const keyOf = ({ modelId, expressId }: ElementRef): string => `${modelId}#${expressId}`;
+
+function refOfKey(key: string): ElementRef {
+  const at = key.lastIndexOf('#');
+  return { modelId: key.slice(0, at), expressId: Number(key.slice(at + 1)) };
 }
 
 /** Element meshes kept for snapping, most recent last. */
@@ -42,7 +67,15 @@ type Position = { x: number; y: number };
 export class MeasureController {
   private readonly renderer: RendererPort;
   private readonly kernel: KernelPort;
-  private state: MeasureState = { kind: null, draft: null, measurements: [], hover: null };
+  private readonly neighbours?: NeighbourLookup;
+  private state: MeasureState = {
+    kind: null,
+    draft: null,
+    measurements: [],
+    hover: null,
+    hoverEdge: null,
+    tracing: false
+  };
   private readonly listeners = new Set<() => void>();
   private readonly frameListeners = new Set<() => void>();
   private readonly meshes = new Map<string, Promise<SnapMesh | null>>();
@@ -56,9 +89,10 @@ export class MeasureController {
   /** Clicks in order: a second must not land before the first. */
   private clicks: Promise<void> = Promise.resolve();
 
-  constructor(renderer: RendererPort, kernel: KernelPort) {
+  constructor(renderer: RendererPort, kernel: KernelPort, neighbours?: NeighbourLookup) {
     this.renderer = renderer;
     this.kernel = kernel;
+    this.neighbours = neighbours;
   }
 
   getState = (): MeasureState => this.state;
@@ -86,7 +120,13 @@ export class MeasureController {
   setKind(kind: MeasureKind | null): void {
     this.generation += 1;
     this.renderer.setPointerMode(kind ? 'measure' : 'select');
-    this.set({ kind, draft: kind ? startMeasurement(kind, this.nextId++) : null, hover: null });
+    this.set({
+      kind,
+      draft: kind ? startMeasurement(kind, this.nextId++) : null,
+      hover: null,
+      hoverEdge: null,
+      tracing: false
+    });
   }
 
   setPlanes(planes: readonly SectionPlane[]): void {
@@ -107,7 +147,13 @@ export class MeasureController {
   clear(): void {
     this.generation += 1;
     const { kind } = this.state;
-    this.set({ measurements: [], draft: kind ? startMeasurement(kind, this.nextId++) : null, hover: null });
+    this.set({
+      measurements: [],
+      draft: kind ? startMeasurement(kind, this.nextId++) : null,
+      hover: null,
+      hoverEdge: null,
+      tracing: false
+    });
   }
 
   /** Starts the measurement in hand again, keeping the tool. */
@@ -146,11 +192,18 @@ export class MeasureController {
         return;
       }
     }
+    if (draft.kind === 'chain') {
+      await this.addChain(x, y, draft);
+      return;
+    }
     const generation = this.generation;
     const found = await this.resolve(x, y);
     const current = this.state.draft;
     if (!found || generation !== this.generation || !current || current.id !== draft.id) return;
-    const step = addPoint(current, found.point);
+    const step =
+      current.kind === 'coordinate'
+        ? addSourcedPoint(current, found.snap.point, { snap: found.snap.kind, ref: found.ref })
+        : addPoint(current, found.snap.point);
     if (step.done) {
       this.set({
         measurements: [...this.state.measurements, step.done],
@@ -177,8 +230,20 @@ export class MeasureController {
       while (next !== undefined) {
         this.pendingHover = undefined;
         const generation = this.generation;
-        const found = next ? await this.resolve(next.x, next.y) : null;
-        if (generation === this.generation && this.state.kind) this.set({ hover: found });
+        if (this.state.kind === 'chain') {
+          const edge = next ? await this.resolveEdge(next.x, next.y) : null;
+          if (generation === this.generation && this.state.kind) {
+            this.set({
+              hover: edge ? { kind: 'edge', point: edge.point } : null,
+              hoverEdge: edge ? [edge.pa, edge.pb] : null
+            });
+          }
+        } else {
+          const found = next ? await this.resolve(next.x, next.y) : null;
+          if (generation === this.generation && this.state.kind) {
+            this.set({ hover: found?.snap ?? null, hoverEdge: null });
+          }
+        }
         next = this.pendingHover;
       }
     } catch (error) {
@@ -188,7 +253,8 @@ export class MeasureController {
     }
   }
 
-  private async resolve(x: number, y: number): Promise<Snap | null> {
+  /** The element drawn under the pointer, or near it. */
+  private async pickRef(x: number, y: number): Promise<ElementRef | null> {
     let ref: ElementRef | null = null;
     if (this.renderer.pickFirst) {
       // One pick pass for every probe (A15).
@@ -199,14 +265,81 @@ export class MeasureController {
         if (ref) break;
       }
     }
-    if (!ref) return null;
-    const mesh = await this.mesh(ref);
-    if (!mesh) return null;
-    const viewport = {
+    return ref;
+  }
+
+  private viewport() {
+    return {
       project: (point: Snap['point']) => this.renderer.project(point),
       rayAt: (px: number, py: number) => this.renderer.rayAt(px, py)
     };
-    return snap(mesh, viewport, { x, y }, this.planes);
+  }
+
+  private async resolve(x: number, y: number): Promise<{ snap: Snap; ref: ElementRef } | null> {
+    const ref = await this.pickRef(x, y);
+    if (!ref) return null;
+    const mesh = await this.mesh(ref);
+    if (!mesh) return null;
+    const found = snap(mesh, this.viewport(), { x, y }, this.planes);
+    return found && { snap: found, ref };
+  }
+
+  /** The visible edge under the pointer, with the mesh it belongs to. */
+  private async resolveEdge(
+    x: number,
+    y: number
+  ): Promise<{ ref: ElementRef; mesh: SnapMesh; a: number; b: number; point: Vec3; pa: Vec3; pb: Vec3 } | null> {
+    const ref = await this.pickRef(x, y);
+    if (!ref) return null;
+    const mesh = await this.mesh(ref);
+    if (!mesh) return null;
+    const edge = snapEdge(mesh, this.viewport(), { x, y }, this.planes);
+    if (!edge) return null;
+    const corner = (i: number): Vec3 => [mesh.positions[i * 3], mesh.positions[i * 3 + 1], mesh.positions[i * 3 + 2]];
+    return { ref, mesh, ...edge, pa: corner(edge.a), pb: corner(edge.b) };
+  }
+
+  /**
+   * Follows the edge under the pointer through its element, and through neighbouring elements of
+   * the same model that carry it on, and keeps the whole line as one measurement.
+   */
+  private async addChain(x: number, y: number, draft: Measurement): Promise<void> {
+    const generation = this.generation;
+    const edge = await this.resolveEdge(x, y);
+    if (!edge || generation !== this.generation) return;
+    this.set({ tracing: true });
+    try {
+      const graph = new EdgeGraph();
+      graph.add(keyOf(edge.ref), edge.mesh);
+      const expand = async (point: Vec3): Promise<void> => {
+        if (!this.neighbours || graph.elementCount >= MAX_CHAIN_ELEMENTS) return;
+        for (const ref of this.neighbours(edge.ref, point)) {
+          const key = keyOf(ref);
+          if (graph.has(key) || graph.elementCount >= MAX_CHAIN_ELEMENTS) continue;
+          const mesh = await this.mesh(ref);
+          if (mesh) graph.add(key, mesh);
+        }
+      };
+      const key = keyOf(edge.ref);
+      const chain = await traceEdgeChain(graph, graph.pointOf(key, edge.a), graph.pointOf(key, edge.b), { expand });
+      const current = this.state.draft;
+      if (generation !== this.generation || !current || current.id !== draft.id) return;
+      const sources: PointSource[] = chain.owners.map((owner) => ({ snap: 'chain', ref: refOfKey(owner) }));
+      const done: Measurement = {
+        id: current.id,
+        kind: 'chain',
+        points: chain.points.map((p) => [p[0], p[1], p[2]]),
+        sources,
+        closed: chain.closed,
+        truncated: chain.truncated
+      };
+      this.set({
+        measurements: [...this.state.measurements, done],
+        draft: startMeasurement('chain', this.nextId++)
+      });
+    } finally {
+      if (generation === this.generation) this.set({ tracing: false });
+    }
   }
 
   private mesh({ modelId, expressId }: ElementRef): Promise<SnapMesh | null> {

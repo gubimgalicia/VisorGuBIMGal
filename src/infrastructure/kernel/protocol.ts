@@ -4,6 +4,7 @@ import type { ElementQuery, GeometryEvent, KernelErrorCode } from '../../domain/
 
 /** A Worker holds one model, opened by its first request, or one drawing's sheet. */
 export type WorkerRequest =
+  | { op: 'set-locale'; locale: string }
   | { op: 'open'; modelId: ModelId; bytes: ArrayBuffer }
   | { op: 'start-stream' }
   | { op: 'next-batch' }
@@ -27,6 +28,12 @@ export type WorkerRequest =
       showHatching: boolean;
       comment?: string;
     }
+  /** The generated drawing's 2D result, for a combined master grid in another Worker. */
+  | { op: 'sheet-grid-cell' }
+  | { op: 'grid-new' }
+  | { op: 'grid-add'; cell: Uint8Array; pkM: number; pkLabel: string; title: string }
+  | { op: 'grid-begin'; columns: number; marginM: number; includeHidden: boolean; includeHatch: boolean }
+  | { op: 'grid-next'; targetBytes: number }
   | { op: 'clash-bounds'; expressIds: Uint32Array }
   | { op: 'clash-mesh'; expressId: number }
   | { op: 'clash-new'; maxCacheBytes: number }
@@ -50,6 +57,76 @@ export type WorkerRequest =
       cachedModel: number;
       cachedId: number;
       clearanceM: number;
+    }
+  | {
+      op: 'clash-cull-slab';
+      tx: number;
+      ty: number;
+      sMin: number;
+      sMax: number;
+      eps: number;
+    }
+  | {
+      op: 'clash-slab-chunk';
+      expressIds: Uint32Array;
+      transform?: number[];
+    }
+  | {
+      op: 'clash-batch-new';
+      /** Export time (ms since the Unix epoch) each section carries in `GUBIM_META t=`. */
+      exportTimeMs: number;
+      /** When false (multi-section ZIP export), skip rendering SVG strings on each section. */
+      includeSvg?: boolean;
+    }
+  | { op: 'clash-batch-add'; modelIndex: number; chunk: ArrayBuffer }
+  | {
+      op: 'clash-batch-finish';
+      origin: readonly [number, number, number];
+      normal: readonly [number, number, number];
+      depthM: number;
+      clashAModelIndices: Uint32Array;
+      clashAIds: Uint32Array;
+      clashAGuids: string[];
+      /** Session model id of each Element A, written per element for routing re-imports. */
+      clashAOwners: string[];
+      clashBModelIndices: Uint32Array;
+      clashBIds: Uint32Array;
+      clashPointsFlat: Float64Array;
+      alignmentPoint: readonly [number, number, number];
+      modelId: string;
+      pkM: number;
+      pkLabel: string;
+      sMin: number;
+      sMax: number;
+      annotations: string[];
+    }
+  | { op: 'clash-batch-merge'; columns: number; marginM: number }
+  | { op: 'clash-batch-merge-begin'; columns: number; marginM: number }
+  | { op: 'clash-batch-merge-next'; targetBytes: number }
+  | {
+      op: 'clash-roundtrip-apply';
+      dxfBytes: Uint8Array;
+      /** This worker's model id, and every open model's: see `applyClashDxf` in wasm-api. */
+      selfModelId: string;
+      openModelIds: string[];
+      /** Edit indices already applied to another model in this import. */
+      exclude: Uint32Array;
+      /** Elements another section edited after the export: `ask`, `add`, `replace`, `skip`. */
+      conflict: string;
+      /** Import time (ms since the Unix epoch) written into the patch notes. */
+      nowMs: number;
+    }
+  | {
+      op: 'clash-element-slab';
+      expressId: number;
+      tx: number;
+      ty: number;
+      px: number;
+      py: number;
+      pz: number;
+      longMinExtentM: number;
+      longAspectRatio: number;
+      maxTransverseSlabM: number;
     };
 
 /** One pull of a geometry stream. */

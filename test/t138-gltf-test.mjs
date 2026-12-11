@@ -1,7 +1,31 @@
 // T-138 (C14): Tests for visible scene glTF 2.0 (.glb) export.
 // Usage: node test/t138-gltf-test.mjs
 import assert from 'node:assert/strict';
-import {
+import { existsSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Resolve directory imports (gltfExport imports ../../shared/i18n) under Node ESM.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (err) {
+      if (specifier.startsWith('.') && context.parentURL) {
+        const base = path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier);
+        for (const candidate of [`${base}.ts`, path.join(base, 'index.ts')]) {
+          if (existsSync(candidate)) {
+            return nextResolve(pathToFileURL(candidate).href, context);
+          }
+        }
+      }
+      throw err;
+    }
+  }
+});
+
+const {
   GLB_CHUNK_BIN,
   GLB_CHUNK_JSON,
   GLB_MAGIC,
@@ -20,7 +44,7 @@ import {
   ifcZUpToGltfYUp,
   isElementVisibleForExport,
   rgbaU32ToBaseColorFactor
-} from '../src/infrastructure/export/gltfExport.ts';
+} = await import('../src/infrastructure/export/gltfExport.ts');
 
 /**
  * Independent GLB 2.0 binary parser for test verification.

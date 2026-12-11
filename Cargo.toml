@@ -15,8 +15,10 @@ spatial-tree = { path = "crates/spatial-tree" }
 ifc-geometry = { path = "crates/ifc-geometry" }
 cad-slicer = { path = "crates/cad-slicer" }
 clash-detector = { path = "crates/clash-detector" }
+kernel-core = { path = "crates/kernel-core" }
 glam = "0.34"
 earcut = "0.4"
+rayon = "1"
 # Must match the wasm-bindgen CLI exactly (D-008).
 wasm-bindgen = "=0.2.130"
 

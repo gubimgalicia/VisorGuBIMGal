@@ -8,7 +8,14 @@ import type {
   SelectedElementDetails
 } from '../models/ModelRecord';
 import type { DrawingExportConfig, DrawingFrame, DrawingOptions } from '../drawings/DrawingTypes';
-import type { ClashReport, ClashRequest } from '../clash/ClashTypes';
+import type {
+  ClashAlignmentDxfBatch,
+  ClashAlignmentDxfRequest,
+  ClashDxfConflictPolicy,
+  ClashDxfRoundTripResult,
+  ClashReport,
+  ClashRequest
+} from '../clash/ClashTypes';
 import type { ElementSnapshot } from '../compare/modelDiff';
 import type { GeometryBatch } from './GeometryBatch';
 
@@ -44,14 +51,15 @@ export type KernelErrorCode =
 
 /** Thrown for failures of a whole operation. Per-element problems are diagnostics instead. */
 export class KernelError extends Error {
-  constructor(
-    readonly code: KernelErrorCode,
-    message: string,
-    /** Byte offset in the IFC file, for 'parse'. */
-    readonly offset?: number
-  ) {
+  readonly code: KernelErrorCode;
+  /** Byte offset in the IFC file, for 'parse'. */
+  readonly offset?: number;
+
+  constructor(code: KernelErrorCode, message: string, offset?: number) {
     super(message);
     this.name = 'KernelError';
+    this.code = code;
+    this.offset = offset;
   }
 }
 
@@ -163,6 +171,24 @@ export interface GeneratedDrawing {
   diagnostics: KernelDiagnostic[];
 }
 
+export type DrawingGridId = string;
+
+/** How one drawing is placed in a combined grid: sorted by `pkM`, titled with `title`. */
+export interface DrawingGridCell {
+  pkM: number;
+  pkLabel: string;
+  title: string;
+}
+
+export interface DrawingGridOptions {
+  includeHiddenLines: boolean;
+  includeHatching: boolean;
+  /** Fixed number of columns; omitted for an automatic, roughly square grid. */
+  columns?: number;
+  /** Gap between cell frames, metres (default 1). */
+  marginM?: number;
+}
+
 export interface ExportedDrawing {
   /** SVG is text. DXF is encoded bytes: pass them to Blob as they are. */
   content: string | Uint8Array;
@@ -179,6 +205,16 @@ export interface KernelPort {
   openModel(
     modelId: ModelId,
     bytes: ArrayBuffer,
+    onProgress?: ProgressHandler
+  ): Promise<ModelSummary>;
+
+  /**
+   * Opens an IFC directly from a host-registered file token/path inside the native desktop kernel
+   * without reading the file into JavaScript memory (E8, desktop only).
+   */
+  openModelFromPath?(
+    modelId: ModelId,
+    fileToken: string,
     onProgress?: ProgressHandler
   ): Promise<ModelSummary>;
 
@@ -221,6 +257,29 @@ export interface KernelPort {
   /** Drawings outlive the models they came from until this is called. Idempotent. */
   discardDrawing(drawingId: DrawingId): Promise<void>;
 
+  /**
+   * Starts a combined DXF of several drawings: one framed, titled cell per drawing, laid out in
+   * a grid in PK order like the clash master grid. Only the drawings' 2D results are kept.
+   */
+  createDrawingGrid?(): Promise<DrawingGridId>;
+
+  /** Copies a generated drawing's 2D result into the grid. Call it before `discardDrawing`. */
+  addDrawingToGrid?(gridId: DrawingGridId, drawingId: DrawingId, cell: DrawingGridCell): Promise<void>;
+
+  /**
+   * Writes the combined DXF to `onChunk` in pieces (a long batch outgrows any single buffer),
+   * each handed over before the next is made. The grid is spent afterwards.
+   */
+  writeDrawingGrid?(
+    gridId: DrawingGridId,
+    options: DrawingGridOptions,
+    onChunk: (chunk: Uint8Array) => Promise<void>,
+    signal?: AbortSignal
+  ): Promise<void>;
+
+  /** Frees the grid. Idempotent. */
+  discardDrawingGrid?(gridId: DrawingGridId): Promise<void>;
+
   /** Frees everything held for the model. Calling it twice is harmless. */
   closeModel(modelId: ModelId): Promise<void>;
 
@@ -232,4 +291,58 @@ export interface KernelPort {
    * holding full meshes on the main thread (C22, docs/11_clash.md).
    */
   detectClashes?(request: ClashRequest, onProgress?: ProgressHandler): Promise<ClashReport>;
+
+  /**
+   * Sequentially slices culled 3D slabs into normalized `(0,0)` clash DXF sections + SVG previews
+   * + non-overlapping master grid DXF in a single Worker (F4, docs/12_clash_alignment_dxf.md).
+   */
+  exportClashAlignmentDxf?(
+    request: ClashAlignmentDxfRequest,
+    onProgress?: ProgressHandler,
+    signal?: AbortSignal
+  ): Promise<ClashAlignmentDxfBatch>;
+
+  /**
+   * Parses an edited clash DXF (Level 1 `MOVE` and Level 2 `EDIT_A_*` polyline rebend),
+   * surgically patches the open model's STEP bytes in the Worker, and returns the patched IFC
+   * bytes plus the audit CSV log (F5, docs/12_clash_alignment_dxf.md). `conflict` handles
+   * elements another section edited after this DXF was exported (default `ask`: left alone
+   * with `edit-conflict`, so the caller can ask the user and apply again).
+   */
+  applyClashDxfRoundTrip?(
+    modelId: ModelId,
+    dxfBytes: Uint8Array,
+    options?: { conflict?: ClashDxfConflictPolicy }
+  ): Promise<ClashDxfRoundTripResult>;
+
+  /**
+   * Computes Element A's slab span inside the ModelWorker using `clash_detector::compute_element_a_slab`
+   * without transferring Element A's vertex buffer to the main thread (F2/F4).
+   */
+  elementSlabSpan?(
+    modelId: ModelId,
+    expressId: number,
+    tangentXY: readonly [number, number],
+    clashPoint: readonly [number, number, number],
+    config?: {
+      longitudinalMinExtentM?: number;
+      longitudinalAspectRatio?: number;
+      maxTransverseSlabM?: number;
+    }
+  ): Promise<{
+    orientation: 'transverse' | 'longitudinal';
+    sMin: number;
+    sMax: number;
+    sClash: number;
+    depthM: number;
+    deltaSA: number;
+    widthPerpM: number;
+    heightPerpM: number;
+  } | null>;
+
+  /** Geometry cache usage when managed by the host kernel (E8 local disk cache). */
+  getCacheUsage?(): Promise<{ models: number; bytes: number }>;
+
+  /** Clears the host-managed geometry cache (E8 local disk cache). */
+  clearCache?(): Promise<void>;
 }

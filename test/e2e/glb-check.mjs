@@ -61,6 +61,8 @@ function nodeIfcBox(g, node) {
   return { min: mn, max: mx };
 }
 async function exportGlb() {
+  await ev(`if (!document.querySelector('.gltf-export-btn')) document.querySelector('[data-testid="dock-display"]')?.click(); true`);
+  await waitFor(`!!document.querySelector('.gltf-export-btn')`);
   await ev(`window.__gubim_last_glb__ = undefined; [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Exportar GLB')).click()`);
   await waitFor(`!!window.__gubim_last_glb__`);
   const b64 = await ev(`(() => { const b = new Uint8Array(window.__gubim_last_glb__.bytes); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); })()`);

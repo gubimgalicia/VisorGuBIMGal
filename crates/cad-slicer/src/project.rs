@@ -80,7 +80,7 @@ struct Flat {
 }
 
 #[derive(Default)]
-struct FeatureScratch {
+pub(crate) struct FeatureScratch {
     pos_to_welded: Vec<u32>,
     table_slots: Vec<u32>,
     point_keys: Vec<[u64; 3]>,
@@ -848,6 +848,69 @@ pub(crate) fn project_mesh(
     occluders.scratch = scratch;
     report
 }
+
+/// Projects feature edges clipped to `[0, limit]` directly onto `visible` without building or
+/// querying an occlusion BVH (F3: slab mode with all elements visible / nothing hidden).
+pub(crate) fn project_mesh_unoccluded(
+    mesh: &Mesh,
+    frame: &Frame,
+    limit: Option<f64>,
+    scratch: &mut FeatureScratch,
+    visible: &mut Vec<Segment>,
+) -> ProjectReport {
+    let mut report = ProjectReport::default();
+    if mesh.triangles.len() > MAX_ELEMENT_TRIANGLES {
+        report.too_large = true;
+        return report;
+    }
+    let (skipped, too_many) = feature_edges_in_slab_into(mesh, frame, limit, scratch);
+    report.non_finite += skipped;
+    report.truncated = too_many;
+
+    for &(from, to) in &scratch.edges {
+        let (depth_from, depth_to) = (frame.depth(from), frame.depth(to));
+        if !depth_from.is_finite() || !depth_to.is_finite() {
+            report.non_finite += 1;
+            continue;
+        }
+        let run = depth_to - depth_from;
+        let (mut start, mut end) = (0.0_f64, 1.0_f64);
+        if run.abs() <= f64::MIN_POSITIVE {
+            if depth_from < 0.0 || limit.is_some_and(|limit| depth_from > limit) {
+                continue;
+            }
+        } else {
+            let zero = -depth_from / run;
+            if run > 0.0 {
+                start = start.max(zero);
+            } else {
+                end = end.min(zero);
+            }
+            if let Some(limit) = limit {
+                let reach = (limit - depth_from) / run;
+                if run > 0.0 {
+                    end = end.min(reach);
+                } else {
+                    start = start.max(reach);
+                }
+            }
+        }
+        if end - start <= 1e-9 {
+            continue;
+        }
+        let a = frame.project(from.lerp(to, start));
+        let b = frame.project(from.lerp(to, end));
+        if !(a.is_finite() && b.is_finite()) {
+            report.non_finite += 1;
+            continue;
+        }
+        if a.distance(b) <= SEGMENT_EPSILON {
+            continue;
+        }
+        visible.push(Segment::new(a, b));
+    }
+    report
+}
 fn push_run(
     a: DVec2,
     b: DVec2,
@@ -931,7 +994,10 @@ pub(crate) fn merge_lines(visible: &mut Vec<Segment>, hidden: &mut Vec<Segment>)
         } else {
             &hidden[first_idx - vis_len]
         };
-        let mut first_dir = (first_seg.b - first_seg.a).try_normalize().unwrap();
+        let Some(mut first_dir) = (first_seg.b - first_seg.a).try_normalize() else {
+            i += 1;
+            continue;
+        };
         if first_dir.x < -1e-12 || (first_dir.x.abs() <= 1e-12 && first_dir.y < 0.0) {
             first_dir = -first_dir;
         }
@@ -1016,6 +1082,24 @@ fn subtract_into(
 /// The edges worth drawing, welded so two triangles sharing an edge count once, the triangles
 /// skipped, and whether the element had more edges than it may contribute.
 fn feature_edges_into(mesh: &Mesh, look: DVec3, scratch: &mut FeatureScratch) -> (usize, bool) {
+    feature_edges_with_slab_into(mesh, look, None, scratch)
+}
+
+fn feature_edges_in_slab_into(
+    mesh: &Mesh,
+    frame: &Frame,
+    limit: Option<f64>,
+    scratch: &mut FeatureScratch,
+) -> (usize, bool) {
+    feature_edges_with_slab_into(mesh, frame.look, Some((frame, limit)), scratch)
+}
+
+fn feature_edges_with_slab_into(
+    mesh: &Mesh,
+    look: DVec3,
+    slab: Option<(&Frame, Option<f64>)>,
+    scratch: &mut FeatureScratch,
+) -> (usize, bool) {
     let n_pos = mesh.positions.len();
     scratch.pos_to_welded.clear();
     scratch.pos_to_welded.resize(n_pos, u32::MAX);
@@ -1041,6 +1125,23 @@ fn feature_edges_into(mesh: &Mesh, look: DVec3, scratch: &mut FeatureScratch) ->
         if !(a.is_finite() && b.is_finite() && c.is_finite()) {
             skipped += 1;
             continue;
+        }
+        // Any edge overlapping [0, limit] has min_depth <= limit and max_depth >= 0, which holds
+        // for every triangle incident to that edge. Skipping triangles strictly outside the slab
+        // preserves both incident triangles of every surviving edge while avoiding welding/sorting
+        // out-of-slab triangles on long bridge girders, decks, tendons, and rebar arrays.
+        if let Some((frame, limit)) = slab {
+            let (da, db, dc) = (frame.depth(a), frame.depth(b), frame.depth(c));
+            if da < -1e-6 && db < -1e-6 && dc < -1e-6 {
+                continue;
+            }
+            if let Some(max_d) = limit
+                && da > max_d + 1e-6
+                && db > max_d + 1e-6
+                && dc > max_d + 1e-6
+            {
+                continue;
+            }
         }
         let normal = (b - a).cross(c - a);
         if normal.length_squared() <= 1e-24 {

@@ -31,6 +31,7 @@ registerHooks({
 
 const {
   DEFAULT_LOCALE,
+  en,
   es,
   formatBytes,
   formatDate,
@@ -38,7 +39,9 @@ const {
   formatNumber,
   getIntlLocale,
   getLocale,
+  gl,
   setLocale,
+  SUPPORTED_LOCALES,
   t
 } = await import('../src/ui/i18n/index.ts');
 
@@ -241,58 +244,159 @@ check('scanner rejects deliberate literals in JSX text, JSX expressions, and che
   );
 });
 
-check('i18n catalogue leaves are valid non-empty strings or { one, other } plural entries', () => {
-  let count = 0;
-  function walk(node, prefix = '') {
+check('i18n catalogues (es, gl, en) have matching leaves, types, and placeholder tokens', () => {
+  const catalogues = { es, gl, en };
+  assert.deepEqual([...SUPPORTED_LOCALES], ['es', 'gl', 'en']);
+
+  function extractPlaceholders(str) {
+    return [...new Set([...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]))].sort();
+  }
+
+  function flatten(node, prefix = '', out = new Map()) {
     for (const [k, v] of Object.entries(node)) {
       const key = prefix ? `${prefix}.${k}` : k;
       if (typeof v === 'string') {
         assert.ok(v.length > 0, `empty string at ${key}`);
-        count++;
+        out.set(key, { kind: 'string', value: v });
       } else if (v && typeof v === 'object' && 'one' in v && 'other' in v) {
         assert.ok(typeof v.one === 'string' && v.one.length > 0, `empty plural.one at ${key}`);
         assert.ok(typeof v.other === 'string' && v.other.length > 0, `empty plural.other at ${key}`);
-        count++;
+        out.set(key, { kind: 'plural', one: v.one, other: v.other });
       } else {
         assert.ok(v && typeof v === 'object', `invalid leaf at ${key}`);
-        walk(v, key);
+        flatten(v, key, out);
+      }
+    }
+    return out;
+  }
+
+  const esMap = flatten(es);
+  assert.ok(esMap.size >= 200, `expected >= 200 catalogue entries, got ${esMap.size}`);
+
+  for (const [loc, cat] of Object.entries(catalogues)) {
+    if (loc === 'es') continue;
+    const map = flatten(cat);
+    assert.deepEqual(
+      [...map.keys()].sort(),
+      [...esMap.keys()].sort(),
+      `key mismatch between es and ${loc}`
+    );
+    for (const [key, esEntry] of esMap.entries()) {
+      const entry = map.get(key);
+      assert.equal(entry.kind, esEntry.kind, `leaf kind mismatch at ${loc}.${key}`);
+      if (esEntry.kind === 'string') {
+        assert.deepEqual(
+          extractPlaceholders(entry.value),
+          extractPlaceholders(esEntry.value),
+          `placeholder mismatch at ${loc}.${key}`
+        );
+      } else {
+        assert.deepEqual(
+          extractPlaceholders(entry.one),
+          extractPlaceholders(esEntry.one),
+          `placeholder mismatch at ${loc}.${key}.one`
+        );
+        assert.deepEqual(
+          extractPlaceholders(entry.other),
+          extractPlaceholders(esEntry.other),
+          `placeholder mismatch at ${loc}.${key}.other`
+        );
       }
     }
   }
-  walk(es);
-  assert.ok(count >= 200, `expected >= 200 catalogue entries, got ${count}`);
 });
 
-check('t() translates keys, interpolates params, and selects Spanish plurals via Intl.PluralRules', () => {
-  assert.equal(getLocale(), DEFAULT_LOCALE);
-  assert.equal(getIntlLocale(), 'es-ES');
-  assert.equal(t('header.openIfc'), 'Abrir IFC');
-  assert.equal(t('app.statusModelLoaded', { fileName: 'Muro.ifc', count: 1 }), 'Muro.ifc cargado con 1 malla.');
-  assert.equal(t('app.statusModelLoaded', { fileName: 'Muro.ifc', count: 4 }), 'Muro.ifc cargado con 4 mallas.');
-  assert.equal(t('diagnostics.severityWarning', { count: 1 }), '1 aviso');
-  assert.equal(t('diagnostics.severityWarning', { count: 3 }), '3 avisos');
-  assert.equal(t('app.statusCsvExported', { filename: 'a.csv', count: 1 }), 'Mediciones exportadas a a.csv (1 elemento).');
-  assert.equal(t('app.statusCsvExported', { filename: 'a.csv', count: 5 }), 'Mediciones exportadas a a.csv (5 elementos).');
+check('t() translates keys, interpolates params, and selects plurals across es, gl, and en', () => {
+  try {
+    setLocale('es');
+    assert.equal(getLocale(), DEFAULT_LOCALE);
+    assert.equal(getIntlLocale(), 'es-ES');
+    assert.equal(t('header.openIfc'), 'Abrir IFC');
+    assert.equal(t('app.statusModelLoaded', { fileName: 'Muro.ifc', count: 1 }), 'Muro.ifc cargado con 1 malla.');
+    assert.equal(t('app.statusModelLoaded', { fileName: 'Muro.ifc', count: 4 }), 'Muro.ifc cargado con 4 mallas.');
+    assert.equal(t('diagnostics.severityWarning', { count: 1 }), '1 aviso');
+    assert.equal(t('diagnostics.severityWarning', { count: 3 }), '3 avisos');
+    assert.equal(t('app.statusCsvExported', { filename: 'a.csv', count: 1 }), 'Mediciones exportadas a a.csv (1 elemento).');
+    assert.equal(t('app.statusCsvExported', { filename: 'a.csv', count: 5 }), 'Mediciones exportadas a a.csv (5 elementos).');
+
+    setLocale('gl');
+    assert.equal(getLocale(), 'gl');
+    assert.equal(getIntlLocale(), 'gl-ES');
+    assert.equal(t('app.tabs.tree'), 'Árbore');
+    assert.equal(t('app.statusReady'), 'Listo. Abre un ficheiro IFC para comezar.');
+    assert.equal(t('diagnostics.severityError', { count: 1 }), '1 erro');
+    assert.equal(t('diagnostics.severityError', { count: 2 }), '2 erros');
+    assert.equal(t('infra.phaseParsingIfc'), 'Analizando IFC');
+    assert.equal(t('infra.modelClosed'), 'O modelo pechouse.');
+
+    setLocale('en');
+    assert.equal(getLocale(), 'en');
+    assert.equal(getIntlLocale(), 'en-US');
+    assert.equal(t('header.openIfc'), 'Open IFC');
+    assert.equal(t('app.tabs.clash'), 'Clashes');
+    assert.equal(t('app.statusModelLoaded', { fileName: 'Wall.ifc', count: 1 }), 'Wall.ifc loaded with 1 mesh.');
+    assert.equal(t('app.statusModelLoaded', { fileName: 'Wall.ifc', count: 3 }), 'Wall.ifc loaded with 3 meshes.');
+    assert.equal(t('diagnostics.severityWarning', { count: 1 }), '1 warning');
+    assert.equal(t('diagnostics.severityWarning', { count: 4 }), '4 warnings');
+    assert.equal(t('infra.phaseParsingIfc'), 'Parsing IFC');
+    assert.equal(t('infra.modelClosed'), 'The model has been closed.');
+  } finally {
+    setLocale('es');
+  }
 });
 
-check('Intl formatters default to es-ES and preserve expected number, date, and length formats', () => {
-  assert.equal(formatNumber(1.5, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), '1,5');
-  assert.equal(formatLength(1.2, 2), '1.20 m');
-  assert.equal(formatLength(1.2, 2, { decimalStyle: 'locale' }), '1,20 m');
-  assert.equal(formatBytes(39833), '38.9 KB');
-  const formattedDate = formatDate('2026-11-20T00:00:00Z', { timeZone: 'UTC' });
-  assert.match(formattedDate, /20\/11\/2026/);
+check('Intl formatters adapt to es-ES, gl-ES, and en-US while keeping default dot CAD numbers', () => {
+  try {
+    setLocale('es');
+    assert.equal(formatNumber(1.5, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), '1,5');
+    assert.equal(formatLength(1.2, 2), '1.20 m');
+    assert.equal(formatLength(1.2, 2, { decimalStyle: 'locale' }), '1,20 m');
+    assert.equal(formatBytes(39833), '38.9 KB');
+    const formattedDate = formatDate('2026-11-20T00:00:00Z', { timeZone: 'UTC' });
+    assert.match(formattedDate, /20\/11\/2026/);
+
+    setLocale('en');
+    assert.equal(formatNumber(1.5, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), '1.5');
+    assert.equal(formatLength(1.2, 2, { decimalStyle: 'locale' }), '1.20 m');
+  } finally {
+    setLocale('es');
+  }
 });
 
-check('setLocale updates document.documentElement.lang and document.title', () => {
+check('setLocale updates document.documentElement.lang and document.title for es, gl, and en', () => {
   const prevDoc = globalThis.document;
   globalThis.document = { documentElement: { lang: '' }, title: '' };
   try {
+    setLocale('gl');
+    assert.equal(globalThis.document.documentElement.lang, 'gl');
+    assert.equal(globalThis.document.title, 'VisorGuBIMGal — Visor BIM/GIS Web');
+
+    setLocale('en');
+    assert.equal(globalThis.document.documentElement.lang, 'en');
+    assert.equal(globalThis.document.title, 'VisorGuBIMGal — Web BIM/GIS Viewer');
+
     setLocale('es');
     assert.equal(globalThis.document.documentElement.lang, 'es');
     assert.equal(globalThis.document.title, 'VisorGuBIMGal — Visor BIM/GIS Web');
   } finally {
+    setLocale('es');
     globalThis.document = prevDoc;
+  }
+});
+
+check('AutoRenderer, WasmKernelAdapter, and NativeKernelAdapter route user-facing strings through t()', () => {
+  const adapterFiles = [
+    'src/infrastructure/renderer/AutoRenderer.ts',
+    'src/infrastructure/kernel/WasmKernelAdapter.ts',
+    'src/infrastructure/kernel/NativeKernelAdapter.ts'
+  ];
+  for (const rel of adapterFiles) {
+    const src = readFileSync(path.join(REPO, rel), 'utf8');
+    assert.doesNotMatch(src, /Ni WebGPU ni WebGL2/, `${rel} still hardcodes Spanish backend error`);
+    assert.doesNotMatch(src, /'Analizando IFC'/, `${rel} still hardcodes Spanish progress`);
+    assert.doesNotMatch(src, /'El modelo se ha cerrado\.'/, `${rel} still hardcodes Spanish model-closed error`);
+    assert.doesNotMatch(src, /'Exportación cancelada\.'/, `${rel} still hardcodes Spanish abort message`);
+    assert.doesNotMatch(src, /'Planos DXF listos'/, `${rel} still hardcodes Spanish DXF progress`);
   }
 });
 

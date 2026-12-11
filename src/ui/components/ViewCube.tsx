@@ -1,4 +1,4 @@
-import React from 'react';
+import type { Component, JSX } from 'solid-js';
 import type { CameraPose, ViewPreset } from '../../domain/kernel/RendererPort';
 import { computeViewCubeTransform } from '../../infrastructure/renderer/Camera';
 import { t } from '../i18n';
@@ -12,59 +12,59 @@ export interface ViewCubeProps {
 
 const CUBE_HALF = 24; // half of 48px cube size
 
-export const ViewCube: React.FC<ViewCubeProps> = ({ pose, onSelectPreset }) => {
-  const cubeTransform = computeViewCubeTransform(pose);
+const faceStyle = (transform: string, bg: string): JSX.CSSProperties => ({
+  position: 'absolute',
+  width: `${CUBE_HALF * 2}px`,
+  height: `${CUBE_HALF * 2}px`,
+  display: 'flex',
+  'align-items': 'center',
+  'justify-content': 'center',
+  'font-size': '9px',
+  'font-weight': 700,
+  'letter-spacing': '0.03em',
+  color: '#e2e8f0',
+  background: bg,
+  border: '1px solid rgba(56, 189, 248, 0.45)',
+  'backface-visibility': 'hidden',
+  cursor: 'pointer',
+  'user-select': 'none',
+  transform,
+  padding: 0
+});
 
-  const faceStyle = (transform: string, bg: string): React.CSSProperties => ({
-    position: 'absolute',
-    width: `${CUBE_HALF * 2}px`,
-    height: `${CUBE_HALF * 2}px`,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: '9px',
-    fontWeight: 700,
-    letterSpacing: '0.03em',
-    color: '#e2e8f0',
-    background: bg,
-    border: '1px solid rgba(56, 189, 248, 0.45)',
-    backfaceVisibility: 'hidden',
-    cursor: 'pointer',
-    userSelect: 'none',
-    transform,
-    padding: 0
-  });
+const pillStyle: JSX.CSSProperties = {
+  'font-size': '9px',
+  'font-weight': 600,
+  padding: '2px 5px',
+  'border-radius': '3px',
+  background: 'rgba(30, 41, 59, 0.85)',
+  border: '1px solid rgba(255, 255, 255, 0.12)',
+  color: '#cbd5e1',
+  cursor: 'pointer'
+};
 
-  const pillStyle: React.CSSProperties = {
-    fontSize: '9px',
-    fontWeight: 600,
-    padding: '2px 5px',
-    borderRadius: '3px',
-    background: 'rgba(30, 41, 59, 0.85)',
-    border: '1px solid rgba(255, 255, 255, 0.12)',
-    color: '#cbd5e1',
-    cursor: 'pointer'
-  };
+export const ViewCube: Component<ViewCubeProps> = (props) => {
+  const cubeTransform = () => computeViewCubeTransform(props.pose);
 
   return (
     <div
-      className="view-cube-widget"
+      class="view-cube-widget"
       aria-label={t('viewCube.ariaLabel')}
       style={{
         position: 'absolute',
         top: '12px',
         right: '12px',
-        zIndex: 12,
+        'z-index': 12,
         display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
+        'flex-direction': 'column',
+        'align-items': 'center',
         gap: '6px',
         padding: '8px',
-        borderRadius: '8px',
+        'border-radius': '8px',
         background: 'rgba(15, 23, 42, 0.78)',
-        backdropFilter: 'blur(8px)',
+        'backdrop-filter': 'blur(8px)',
         border: '1px solid rgba(255, 255, 255, 0.1)',
-        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)'
+        'box-shadow': '0 4px 12px rgba(0, 0, 0, 0.3)'
       }}
     >
       <div
@@ -76,66 +76,66 @@ export const ViewCube: React.FC<ViewCubeProps> = ({ pose, onSelectPreset }) => {
         }}
       >
         <div
-          className="view-cube-3d"
+          class="view-cube-3d"
           style={{
             width: '100%',
             height: '100%',
             position: 'relative',
-            transformStyle: 'preserve-3d',
-            transform: cubeTransform,
+            'transform-style': 'preserve-3d',
+            transform: cubeTransform(),
             transition: 'transform 60ms linear'
           }}
         >
           <button
             type="button"
-            className="view-cube-face view-cube-face-front"
+            class="view-cube-face view-cube-face-front"
             style={faceStyle(`translateZ(${CUBE_HALF}px)`, 'rgba(30, 58, 138, 0.82)')}
-            onClick={() => onSelectPreset('front')}
+            onClick={() => props.onSelectPreset('front')}
             title={t('viewCube.titleSouth')}
           >
             {t('viewCube.faceSouthLabel')}
           </button>
           <button
             type="button"
-            className="view-cube-face view-cube-face-back"
+            class="view-cube-face view-cube-face-back"
             style={faceStyle(`rotateY(180deg) translateZ(${CUBE_HALF}px)`, 'rgba(30, 41, 59, 0.88)')}
-            onClick={() => onSelectPreset('back')}
+            onClick={() => props.onSelectPreset('back')}
             title={t('viewCube.titleNorth')}
           >
             {t('viewCube.faceNorthLabel')}
           </button>
           <button
             type="button"
-            className="view-cube-face view-cube-face-right"
+            class="view-cube-face view-cube-face-right"
             style={faceStyle(`rotateY(90deg) translateZ(${CUBE_HALF}px)`, 'rgba(15, 118, 110, 0.82)')}
-            onClick={() => onSelectPreset('right')}
+            onClick={() => props.onSelectPreset('right')}
             title={t('viewCube.titleEast')}
           >
             {t('viewCube.faceEastLabel')}
           </button>
           <button
             type="button"
-            className="view-cube-face view-cube-face-left"
+            class="view-cube-face view-cube-face-left"
             style={faceStyle(`rotateY(-90deg) translateZ(${CUBE_HALF}px)`, 'rgba(30, 41, 59, 0.88)')}
-            onClick={() => onSelectPreset('left')}
+            onClick={() => props.onSelectPreset('left')}
             title={t('viewCube.titleWest')}
           >
             {t('viewCube.faceWestLabel')}
           </button>
           <button
             type="button"
-            className="view-cube-face view-cube-face-top"
+            class="view-cube-face view-cube-face-top"
             style={faceStyle(`rotateX(90deg) translateZ(${CUBE_HALF}px)`, 'rgba(3, 105, 161, 0.88)')}
-            onClick={() => onSelectPreset('top')}
+            onClick={() => props.onSelectPreset('top')}
             title={t('viewCube.titleTop')}
           >
             {t('viewCube.faceTopLabel')}
           </button>
           <button
             type="button"
-            className="view-cube-face view-cube-face-bottom"
+            class="view-cube-face view-cube-face-bottom"
             style={faceStyle(`rotateX(-90deg) translateZ(${CUBE_HALF}px)`, 'rgba(15, 23, 42, 0.92)')}
-            onClick={() => onSelectPreset('bottom')}
+            onClick={() => props.onSelectPreset('bottom')}
             title={t('viewCube.titleBottom')}
           >
             {t('viewCube.faceBottomLabel')}
@@ -144,32 +144,32 @@ export const ViewCube: React.FC<ViewCubeProps> = ({ pose, onSelectPreset }) => {
       </div>
 
       <div
-        className="view-cube-presets"
+        class="view-cube-presets"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(4, auto)',
+          'grid-template-columns': 'repeat(4, auto)',
           gap: '3px'
         }}
       >
-        <button type="button" className="vc-btn-iso" style={pillStyle} onClick={() => onSelectPreset('iso')} title={t('viewCube.titleIso')}>
+        <button type="button" class="vc-btn-iso" style={pillStyle} onClick={() => props.onSelectPreset('iso')} title={t('viewCube.titleIso')}>
           {t('viewCube.pillIso')}
         </button>
-        <button type="button" className="vc-btn-top" style={pillStyle} onClick={() => onSelectPreset('top')} title={t('viewCube.titleTop')}>
+        <button type="button" class="vc-btn-top" style={pillStyle} onClick={() => props.onSelectPreset('top')} title={t('viewCube.titleTop')}>
           {t('viewCube.pillTop')}
         </button>
-        <button type="button" className="vc-btn-front" style={pillStyle} onClick={() => onSelectPreset('front')} title={t('viewCube.titleSouth')}>
+        <button type="button" class="vc-btn-front" style={pillStyle} onClick={() => props.onSelectPreset('front')} title={t('viewCube.titleSouth')}>
           {t('viewCube.pillFront')}
         </button>
-        <button type="button" className="vc-btn-right" style={pillStyle} onClick={() => onSelectPreset('right')} title={t('viewCube.titleEast')}>
+        <button type="button" class="vc-btn-right" style={pillStyle} onClick={() => props.onSelectPreset('right')} title={t('viewCube.titleEast')}>
           {t('viewCube.pillRight')}
         </button>
-        <button type="button" className="vc-btn-bottom" style={pillStyle} onClick={() => onSelectPreset('bottom')} title={t('viewCube.titleBottom')}>
+        <button type="button" class="vc-btn-bottom" style={pillStyle} onClick={() => props.onSelectPreset('bottom')} title={t('viewCube.titleBottom')}>
           {t('viewCube.pillBottom')}
         </button>
-        <button type="button" className="vc-btn-back" style={pillStyle} onClick={() => onSelectPreset('back')} title={t('viewCube.titleNorth')}>
+        <button type="button" class="vc-btn-back" style={pillStyle} onClick={() => props.onSelectPreset('back')} title={t('viewCube.titleNorth')}>
           {t('viewCube.pillBack')}
         </button>
-        <button type="button" className="vc-btn-left" style={pillStyle} onClick={() => onSelectPreset('left')} title={t('viewCube.titleWest')}>
+        <button type="button" class="vc-btn-left" style={pillStyle} onClick={() => props.onSelectPreset('left')} title={t('viewCube.titleWest')}>
           {t('viewCube.pillLeft')}
         </button>
       </div>

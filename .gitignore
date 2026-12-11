@@ -5,7 +5,6 @@ node_modules/
 
 # Rust
 target/
-src-tauri/gen/
 src/infrastructure/kernel/pkg/
 
 # Production build
@@ -56,3 +55,19 @@ scratch/
 
 # Downloaded IFC models for tests and the benchmark: never committed (scripts/fetch-models.mjs)
 test/models/
+issues_images
+
+# Local/private external plugins (keep plugin/ folder tracked, ignore everything inside)
+plugin/*
+!plugin/.gitkeep
+src/plugins/local/
+public/plugins/
+
+# Private add-ons and their data: never committed (plugins install into plugin/ above)
+*[Ss][Dd][Oo]*
+![Pp][Ss][Ee][Uu][Dd][Oo]*
+*.gubim-link.json
+
+# Private Allplan bridge models (box girder, precast girders) for local tests: never committed.
+# t184 and the e2e suite "bridges" use them; GUBIM_REQUIRE_MODELS=1 fails when they are missing.
+test/models/bridges/
