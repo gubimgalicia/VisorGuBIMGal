@@ -136,6 +136,9 @@ struct SharedTables {
     plain: PlainTypes,
     openings: HashMap<u32, Vec<u32>>,
     item_colors: HashMap<u32, u32>,
+    /// `IfcTessellatedFaceSet` -> `IfcIndexedColourMap` when the map assigns more than one
+    /// colour across the set's faces. Uniform maps go straight into `item_colors`.
+    face_colour_maps: HashMap<u32, u32>,
     /// The placement of the grid each grid axis belongs to.
     grid_axes: HashMap<u32, u32>,
 }
@@ -777,6 +780,7 @@ impl<'a> ModelEvaluator<'a> {
             plain: PlainTypes::new(file),
             openings: HashMap::new(),
             item_colors: HashMap::new(),
+            face_colour_maps: HashMap::new(),
             grid_axes: HashMap::new(),
         });
         let mut evaluator = Self {
@@ -868,6 +872,7 @@ impl<'a> ModelEvaluator<'a> {
     fn index_colors(&mut self) {
         let ids: Vec<u32> = self.file.ids_by_type("IFCSTYLEDITEM").collect();
         let mut item_colors: HashMap<u32, u32> = HashMap::new();
+        let mut face_colour_maps: HashMap<u32, u32> = HashMap::new();
         for id in ids {
             let Some((entity, def)) = self.lookup(id) else { continue };
             let Some(item) = attribute(&entity, &def, "Item").and_then(reference) else {
@@ -881,7 +886,64 @@ impl<'a> ModelEvaluator<'a> {
                 item_colors.insert(item, color);
             }
         }
-        Arc::get_mut(&mut self.shared).expect("unique during init").item_colors = item_colors;
+        let map_ids: Vec<u32> = self.file.ids_by_type("IFCINDEXEDCOLOURMAP").collect();
+        for id in map_ids {
+            let Some((entity, def)) = self.lookup(id) else { continue };
+            let Some(mapped_to) = attribute(&entity, &def, "MappedTo").and_then(reference) else {
+                continue;
+            };
+            let Some(palette) = self.indexed_colour_palette(&entity, &def) else {
+                continue;
+            };
+            let mut uniform: Option<u32> = None;
+            let mut mixed = false;
+            for value in list(attribute(&entity, &def, "ColourIndex")) {
+                let Some(rgba) = colour_from_palette(&palette, value) else {
+                    mixed = true;
+                    continue;
+                };
+                match uniform {
+                    None => uniform = Some(rgba),
+                    Some(first) if first == rgba => {}
+                    Some(_) => {
+                        mixed = true;
+                        break;
+                    }
+                }
+            }
+            if let Some(rgba) = uniform {
+                if mixed {
+                    face_colour_maps.insert(mapped_to, id);
+                } else {
+                    face_colour_maps.remove(&mapped_to);
+                    item_colors.insert(mapped_to, rgba);
+                }
+            }
+        }
+        let shared = Arc::get_mut(&mut self.shared).expect("unique during init");
+        shared.item_colors = item_colors;
+        shared.face_colour_maps = face_colour_maps;
+    }
+
+    fn indexed_colour_palette(&self, entity: &Entity, def: &EntityDef) -> Option<Vec<Option<u32>>> {
+        let colours_id = attribute(entity, def, "Colours").and_then(reference)?;
+        let (colours, colours_def) = self.lookup(colours_id)?;
+        let opacity = attribute(entity, def, "Opacity")
+            .and_then(number)
+            .unwrap_or(1.0);
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let palette: Vec<Option<u32>> = list(attribute(&colours, &colours_def, "ColourList"))
+            .iter()
+            .map(|entry| {
+                let rgb = list(Some(entry));
+                let channel = |index: usize| {
+                    let value = rgb.get(index).and_then(number)?;
+                    Some((value.clamp(0.0, 1.0) * 255.0).round() as u32)
+                };
+                Some(channel(0)? << 24 | channel(1)? << 16 | channel(2)? << 8 | alpha)
+            })
+            .collect();
+        (!palette.is_empty()).then_some(palette)
     }
 
     /// Grid placements before IFC 4.3 have no parent of their own: their grid places them.
@@ -1076,6 +1138,19 @@ impl<'a> ModelEvaluator<'a> {
 
         if def.is_a("IfcMappedItem") {
             self.mapped_item(&entity, &def, transform, color, depth, out);
+            return;
+        }
+        if let Some(&map_id) = self.shared.face_colour_maps.get(&id)
+            && let Some(parts) = self.coloured_face_set(&entity, &def, map_id, color)
+        {
+            for (mesh, rgba) in parts {
+                out.push(ElementMesh {
+                    mesh: transformed(mesh, transform),
+                    rgba,
+                    closed: None,
+                    instance: None,
+                });
+            }
             return;
         }
         let local = self.instance_of(id, &entity, &def, depth);
@@ -3047,6 +3122,130 @@ impl<'a> ModelEvaluator<'a> {
         builder.mesh.orient_shell();
         (!builder.mesh.is_empty()).then_some(builder.mesh)
     }
+
+    /// Evaluates a tessellated face set whose `IfcIndexedColourMap` assigns more than one colour
+    /// across its faces, orienting the whole shell before splitting triangles by colour.
+    fn coloured_face_set(
+        &mut self,
+        entity: &Entity,
+        def: &EntityDef,
+        map_id: u32,
+        fallback: u32,
+    ) -> Option<Vec<(Mesh, u32)>> {
+        if !def.is_a("IfcTriangulatedFaceSet") && !def.is_a("IfcPolygonalFaceSet") {
+            return None;
+        }
+        let (map_entity, map_def) = self.lookup(map_id)?;
+        let palette = self.indexed_colour_palette(&map_entity, &map_def)?;
+        let face_colors: Vec<u32> = list(attribute(&map_entity, &map_def, "ColourIndex"))
+            .iter()
+            .map(|value| colour_from_palette(&palette, value).unwrap_or(fallback))
+            .collect();
+
+        let (mesh, tri_colors) = if def.is_a("IfcTriangulatedFaceSet") {
+            let positions = self.coordinate_list(entity, def)?;
+            let lookup = pn_index(entity, def);
+            let mut triangles = Vec::new();
+            let mut tri_colors = Vec::new();
+            for (face_idx, triangle) in list(attribute(entity, def, "CoordIndex")).iter().enumerate() {
+                let triangle = list(Some(triangle));
+                let corner = |index: usize| {
+                    resolve_index(number(triangle.get(index)?)?, &lookup, positions.len())
+                };
+                if let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) {
+                    triangles.push([a, b, c]);
+                    tri_colors.push(face_colors.get(face_idx).copied().unwrap_or(fallback));
+                }
+            }
+            let mut mesh = Mesh { positions, triangles };
+            mesh.orient_shell();
+            (mesh, tri_colors)
+        } else {
+            let positions = self.coordinate_list(entity, def)?;
+            let lookup = pn_index(entity, def);
+            let ring = |values: &[Value]| -> Vec<u32> {
+                values
+                    .iter()
+                    .filter_map(|value| resolve_index(number(value)?, &lookup, positions.len()))
+                    .collect()
+            };
+            let mut builder = FaceBuilder {
+                mesh: Mesh {
+                    positions: positions.clone(),
+                    triangles: Vec::new(),
+                },
+                ..FaceBuilder::default()
+            };
+            let mut tri_colors = Vec::new();
+            for (face_idx, face_value) in list(attribute(entity, def, "Faces")).iter().enumerate() {
+                let Some(face) = reference(face_value) else { continue };
+                let Some((face, face_def)) = self.lookup(face) else { continue };
+                let outer = ring(list(attribute(&face, &face_def, "CoordIndex")));
+                let holes: Vec<Vec<u32>> = list(attribute(&face, &face_def, "InnerCoordIndices"))
+                    .iter()
+                    .map(|hole| ring(list(Some(hole))))
+                    .collect();
+                builder.face(&outer, &holes);
+                let rgba = face_colors.get(face_idx).copied().unwrap_or(fallback);
+                tri_colors.resize(builder.mesh.triangles.len(), rgba);
+            }
+            builder.mesh.orient_shell();
+            (builder.mesh, tri_colors)
+        };
+
+        if mesh.is_empty() {
+            return Some(Vec::new());
+        }
+        Some(split_mesh_by_color(&mesh, &tri_colors))
+    }
+}
+
+fn colour_from_palette(palette: &[Option<u32>], value: &Value) -> Option<u32> {
+    let raw = number(value)?;
+    if !raw.is_finite() || raw < 1.0 || raw > palette.len() as f64 {
+        return None;
+    }
+    let idx = raw as usize;
+    if idx as f64 != raw {
+        return None;
+    }
+    *palette.get(idx - 1)?
+}
+
+fn split_mesh_by_color(mesh: &Mesh, tri_colors: &[u32]) -> Vec<(Mesh, u32)> {
+    let mut groups: Vec<(u32, Vec<[u32; 3]>)> = Vec::new();
+    let mut group_index: HashMap<u32, usize> = HashMap::new();
+    for (tri, &rgba) in mesh.triangles.iter().zip(tri_colors) {
+        let idx = *group_index.entry(rgba).or_insert_with(|| {
+            let next = groups.len();
+            groups.push((rgba, Vec::new()));
+            next
+        });
+        groups[idx].1.push(*tri);
+    }
+    if groups.len() == 1 {
+        let (rgba, _) = groups.pop().unwrap();
+        return vec![(mesh.clone(), rgba)];
+    }
+    groups
+        .into_iter()
+        .map(|(rgba, tris)| {
+            let mut remap: HashMap<u32, u32> = HashMap::new();
+            let mut positions = Vec::new();
+            let mut triangles = Vec::with_capacity(tris.len());
+            for tri in tris {
+                let remapped = tri.map(|v| {
+                    *remap.entry(v).or_insert_with(|| {
+                        let next = positions.len() as u32;
+                        positions.push(mesh.positions[v as usize]);
+                        next
+                    })
+                });
+                triangles.push(remapped);
+            }
+            (Mesh { positions, triangles }, rgba)
+        })
+        .collect()
 }
 
 fn attribute<'e>(entity: &'e Entity, def: &EntityDef, name: &str) -> Option<&'e Value> {
