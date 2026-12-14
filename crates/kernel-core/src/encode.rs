@@ -4,9 +4,10 @@ use crate::json::{Object, ToJson, to_json};
 use ifc_geometry::Diagnostic as GeometryDiagnostic;
 use std::collections::BTreeMap;
 use spatial_tree::{
-    AttributeValue, CoordinateReference, Diagnostic, ElementDetails, MaterialConstituent,
-    MaterialInfo, MaterialLayer, MaterialProfile, ModelSummary, PropertyItem, PropertySet,
-    PropertyValue, SpatialElement, SpatialNode, SpatialTree, TypeObjectRef,
+    AlignmentData, AlignmentHorizontalSegmentData, AlignmentVerticalData,
+    AlignmentVerticalSegmentData, AttributeValue, CoordinateReference, Diagnostic, ElementDetails,
+    MaterialConstituent, MaterialInfo, MaterialLayer, MaterialProfile, ModelSummary, PropertyItem,
+    PropertySet, PropertyValue, SpatialElement, SpatialNode, SpatialTree, TypeObjectRef,
 };
 
 /// Notes that change nothing the user sees. Everything else is worth a warning.
@@ -57,8 +58,60 @@ impl ToJson for CoordinateReference {
     }
 }
 
+impl ToJson for AlignmentHorizontalSegmentData {
+    fn write_json(&self, out: &mut String) {
+        Object::new(out)
+            .field("kind", &self.kind)
+            .field("start", &self.start)
+            .field("startDirection", &self.start_direction)
+            .field("startRadius", &self.start_radius)
+            .field("endRadius", &self.end_radius)
+            .field("length", &self.length)
+            .end();
+    }
+}
+
+impl ToJson for AlignmentVerticalSegmentData {
+    fn write_json(&self, out: &mut String) {
+        Object::new(out)
+            .field("kind", &self.kind)
+            .field("startDistAlong", &self.start_dist_along)
+            .field("horizontalLength", &self.horizontal_length)
+            .field("startHeight", &self.start_height)
+            .field("startGradient", &self.start_gradient)
+            .field("endGradient", &self.end_gradient)
+            .some("radiusOfCurvature", &self.radius_of_curvature)
+            .end();
+    }
+}
+
+impl ToJson for AlignmentVerticalData {
+    fn write_json(&self, out: &mut String) {
+        Object::new(out)
+            .field("expressId", &self.express_id)
+            .some("name", &self.name)
+            .some("description", &self.description)
+            .field("segments", &self.segments)
+            .end();
+    }
+}
+
+impl ToJson for AlignmentData {
+    fn write_json(&self, out: &mut String) {
+        Object::new(out)
+            .field("expressId", &self.express_id)
+            .field("name", &self.name)
+            .some("description", &self.description)
+            .field("staStart", &self.sta_start)
+            .field("horizontalSegments", &self.horizontal_segments)
+            .field("verticalProfiles", &self.vertical_profiles)
+            .end();
+    }
+}
+
 impl ToJson for ModelSummary {
     fn write_json(&self, out: &mut String) {
+        let alignments = (!self.alignments.is_empty()).then_some(&self.alignments);
         Object::new(out)
             .field("schema", self.schema)
             .field("schemaIdentifier", &self.schema_identifier)
@@ -68,6 +121,7 @@ impl ToJson for ModelSummary {
             .field("lengthUnitSource", if self.length_declared { "ifc" } else { "default" })
             .field("coordinateReference", &self.coordinate_reference)
             .field("diagnostics", &self.diagnostics)
+            .some("alignments", &alignments)
             .end();
     }
 }

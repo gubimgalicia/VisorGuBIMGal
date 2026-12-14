@@ -64,7 +64,20 @@ export const AlignmentOverlay: Component<AlignmentOverlayProps> = (props) => {
 
     for (const entry of list) {
       const active = entry.id === props.activeId;
-      const bound = bindAlignmentToModel(entry.alignment, pm?.coordinateReference, pm?.bounds);
+      const entryModel = entry.modelId ? props.models.find((m) => m.id === entry.modelId) ?? pm : pm;
+      const entryFallbackZ = entryModel?.bounds ? entryModel.bounds.min.z : fallbackZ;
+      const rawMat = entryModel?.coordinateReference?.localToMap;
+      const shiftZ = rawMat && rawMat.length === 16 && Number.isFinite(rawMat[14]) ? rawMat[14] : 0;
+      const scaleZ =
+        rawMat && rawMat.length === 16 && Number.isFinite(rawMat[10]) && rawMat[10] !== 0
+          ? rawMat[10]
+          : 1;
+      const toLocalZ = (mapZ: number) => (mapZ - shiftZ) / scaleZ;
+      const bound = bindAlignmentToModel(
+        entry.alignment,
+        entryModel?.coordinateReference,
+        entryModel?.bounds
+      );
       const step = Math.max(1, Math.min(10, entry.alignment.length / 40));
       const samples = sampleAlignmentPolyline(entry.alignment, step).map((s) =>
         bound.evaluateLocal(s.station)
@@ -73,8 +86,8 @@ export const AlignmentOverlay: Component<AlignmentOverlayProps> = (props) => {
       let prevPt: { x: number; y: number } | null = null;
       for (const sample of samples) {
         const z = entry.alignment.profile
-          ? evaluateVerticalProfile(entry.alignment.profile, sample.station).elevation
-          : fallbackZ;
+          ? toLocalZ(evaluateVerticalProfile(entry.alignment.profile, sample.station).elevation)
+          : entryFallbackZ;
         const proj = props.renderer.project([sample.point[0], sample.point[1], z]);
         if (proj && prevPt) {
           segments.push({ x1: prevPt.x, y1: prevPt.y, x2: proj.x, y2: proj.y, active });
@@ -87,8 +100,8 @@ export const AlignmentOverlay: Component<AlignmentOverlayProps> = (props) => {
       for (const sta of pkStations) {
         const sample = bound.evaluateLocal(sta);
         const z = entry.alignment.profile
-          ? evaluateVerticalProfile(entry.alignment.profile, sta).elevation
-          : fallbackZ;
+          ? toLocalZ(evaluateVerticalProfile(entry.alignment.profile, sta).elevation)
+          : entryFallbackZ;
         const proj = props.renderer.project([sample.point[0], sample.point[1], z]);
         if (proj) {
           labels.push({

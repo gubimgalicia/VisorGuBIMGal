@@ -170,7 +170,9 @@ export const gl: I18nCatalogue = {
     clearLabel: 'Limpar sesión'
   },
   alignments: {
-    heading: 'Aliñacións LandXML ({count})',
+    heading: 'Aliñacións ({count})',
+    sourceIfc: 'IFC',
+    sourceLandXml: 'LandXML',
     pkRange: 'PK {start} → {end}',
     profileBadge: 'Rasante {min}–{max} m',
     showTitle: 'Mostrar eixe en 3D e GIS',
@@ -183,8 +185,8 @@ export const gl: I18nCatalogue = {
     },
     loadError: 'Erro ao importar LandXML ({fileName}): {message}',
     emptyError: 'Non se atopou ningunha aliñación válida en {fileName}.',
-    presetAlignment: 'Aliñación LandXML (PK / Perfil)',
-    noAlignmentHint: 'Importa un ficheiro LandXML desde a barra superior ou arrástrao ao visor para xerar seccións por PK, planta con PKs ou perfil lonxitudinal.',
+    presetAlignment: 'Aliñación (PK / Perfil)',
+    noAlignmentHint: 'Abre un modelo IFC 4.3 con IfcAlignment ou importa un ficheiro LandXML para xerar seccións por PK, planta con PKs ou perfil lonxitudinal.',
     activeLabel: 'Aliñación activa',
     modeLabel: 'Tipo de plano de eixe',
     modeCrossSection: 'Sección transversal en PK',

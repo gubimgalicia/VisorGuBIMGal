@@ -717,6 +717,16 @@ export default function App() {
       };
 
       modelsStore.upsertModel(newModel);
+      if (summary.alignments && summary.alignments.length > 0) {
+        alignmentStore.registerIfcAlignments(
+          modelId,
+          fileInput.name,
+          summary.alignments,
+          summary.coordinateReference
+        );
+      } else if (existingModelId) {
+        alignmentStore.forgetModel(modelId);
+      }
       selectionSetsStore.clearCachedMatches();
       schedule4dStore.clearMatches();
       workspaceStore.setStatusText(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
@@ -931,6 +941,7 @@ export default function App() {
     renderer.removeModel(id);
     void kernel.closeModel(id);
     modelsStore.removeModel(id);
+    alignmentStore.forgetModel(id);
     if (selectionStore.forgetModel(id)) {
       renderer.setSelection(null);
     }

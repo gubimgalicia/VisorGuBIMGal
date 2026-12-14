@@ -170,7 +170,9 @@ export const es = {
     clearLabel: 'Limpiar sesión'
   },
   alignments: {
-    heading: 'Alineaciones LandXML ({count})',
+    heading: 'Alineaciones ({count})',
+    sourceIfc: 'IFC',
+    sourceLandXml: 'LandXML',
     pkRange: 'PK {start} → {end}',
     profileBadge: 'Rasante {min}–{max} m',
     showTitle: 'Mostrar eje en 3D y GIS',
@@ -183,8 +185,8 @@ export const es = {
     },
     loadError: 'Error al importar LandXML ({fileName}): {message}',
     emptyError: 'No se encontró ninguna alineación válida en {fileName}.',
-    presetAlignment: 'Alineación LandXML (PK / Perfil)',
-    noAlignmentHint: 'Importa un archivo LandXML desde la barra superior o arrástralo al visor para generar secciones por PK, planta con PKs o perfil longitudinal.',
+    presetAlignment: 'Alineación (PK / Perfil)',
+    noAlignmentHint: 'Abre un modelo IFC 4.3 con IfcAlignment o importa un archivo LandXML para generar secciones por PK, planta con PKs o perfil longitudinal.',
     activeLabel: 'Alineación activa',
     modeLabel: 'Tipo de plano de eje',
     modeCrossSection: 'Sección transversal en PK',

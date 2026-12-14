@@ -63,6 +63,55 @@ export class KernelError extends Error {
   }
 }
 
+export interface IfcAlignmentHorizontalSegmentData {
+  /** IFC 4.3 PredefinedType: 'LINE', 'CIRCULARARC', 'CLOTHOID', etc. */
+  kind: string;
+  /** Model-local start point [x, y] in metres. */
+  start: [number, number];
+  /** Model-local start tangent angle in radians CCW from +X. */
+  startDirection: number;
+  /** Signed start radius in metres (0 = straight; >0 CCW, <0 CW). */
+  startRadius: number;
+  /** Signed end radius in metres (0 = straight; >0 CCW, <0 CW). */
+  endRadius: number;
+  /** Segment arc length in metres (> 0). */
+  length: number;
+}
+
+export interface IfcAlignmentVerticalSegmentData {
+  /** IFC 4.3 PredefinedType: 'CONSTANTGRADIENT', 'PARABOLICARC', 'CIRCULARARC', 'CLOTHOID'. */
+  kind: string;
+  /** Distance along the horizontal alignment from start of layout (metres). */
+  startDistAlong: number;
+  /** Horizontal length of the vertical segment (metres, > 0). */
+  horizontalLength: number;
+  /** Model-local start elevation Z in metres. */
+  startHeight: number;
+  /** Start longitudinal grade dz/ds (dimensionless). */
+  startGradient: number;
+  /** End longitudinal grade dz/ds (dimensionless). */
+  endGradient: number;
+  /** Optional signed vertical radius of curvature in metres. */
+  radiusOfCurvature?: number;
+}
+
+export interface IfcAlignmentVerticalData {
+  expressId: number;
+  name?: string;
+  description?: string;
+  segments: IfcAlignmentVerticalSegmentData[];
+}
+
+export interface IfcAlignmentData {
+  expressId: number;
+  name: string;
+  description?: string;
+  /** Start station (PK) in metres resolved from nested IfcReferent (Pset_Stationing). */
+  staStart: number;
+  horizontalSegments: IfcAlignmentHorizontalSegmentData[];
+  verticalProfiles: IfcAlignmentVerticalData[];
+}
+
 export interface ModelSummary {
   schema: SchemaId;
   /** The FILE_SCHEMA text as written, e.g. 'IFC4X3_ADD2'. */
@@ -77,6 +126,8 @@ export interface ModelSummary {
   lengthUnitSource: 'ifc' | 'default';
   coordinateReference: CoordinateReference;
   diagnostics: KernelDiagnostic[];
+  /** Extracted IFC 4.3 IfcAlignment axes, when present in the model. */
+  alignments?: IfcAlignmentData[];
 }
 
 export type GeometryEvent =

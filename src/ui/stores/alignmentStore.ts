@@ -1,9 +1,14 @@
 import { createStore } from './createStore';
+import type { IfcAlignmentData } from '../../domain/kernel/KernelPort';
+import type { CoordinateReference, ModelId } from '../../domain/models/ModelRecord';
+import { convertIfcAlignments } from '../../domain/alignment/ifcAlignment';
 import {
   parseLandXml,
   type AlignmentWarning,
   type HorizontalAlignment
 } from '../../domain/alignment/landXml';
+
+export type AlignmentSource = 'landxml' | 'ifc';
 
 export interface LoadedAlignmentEntry {
   id: string;
@@ -11,6 +16,12 @@ export interface LoadedAlignmentEntry {
   alignment: HorizontalAlignment;
   visible: boolean;
   warnings: AlignmentWarning[];
+  /** Origin of the alignment: external LandXML file or embedded IFC 4.3 `IfcAlignment`. */
+  source?: AlignmentSource;
+  /** Owning model ID when `source === 'ifc'`. */
+  modelId?: ModelId;
+  /** IFC `IfcAlignment` expressId when `source === 'ifc'`. */
+  expressId?: number;
 }
 
 export interface AlignmentStoreState {
@@ -56,6 +67,7 @@ export function createAlignmentStore() {
           fileName,
           alignment,
           visible: true,
+          source: 'landxml',
           warnings: doc.warnings.filter(
             (w) => !w.alignmentName || w.alignmentName === alignment.name
           )
@@ -71,6 +83,56 @@ export function createAlignmentStore() {
         store.setState({ lastError: msg });
         return { added: [], warnings: [], error: msg };
       }
+    },
+
+    registerIfcAlignments(
+      modelId: ModelId,
+      fileName: string,
+      rawAlignments: readonly IfcAlignmentData[],
+      coordinateReference?: CoordinateReference
+    ): { added: LoadedAlignmentEntry[]; warnings: AlignmentWarning[] } {
+      const converted = convertIfcAlignments(rawAlignments, coordinateReference);
+      const added: LoadedAlignmentEntry[] = converted.alignments.map((alignment, idx) => ({
+        id: `align-ifc-${++alignmentSeq}-${Date.now().toString(36)}`,
+        fileName,
+        alignment,
+        visible: true,
+        source: 'ifc',
+        modelId,
+        expressId: converted.expressIds[idx],
+        warnings: converted.warnings.filter(
+          (w) => !w.alignmentName || w.alignmentName === alignment.name
+        )
+      }));
+      store.setState((prev) => {
+        const remaining = prev.entries.filter((e) => e.modelId !== modelId);
+        const entries = [...remaining, ...added];
+        const prevActiveStillExists =
+          prev.activeId !== null && remaining.some((e) => e.id === prev.activeId);
+        const activeId = prevActiveStillExists
+          ? prev.activeId
+          : (added[0]?.id ?? entries[0]?.id ?? null);
+        return {
+          ...prev,
+          entries,
+          activeId
+        };
+      });
+      return { added, warnings: converted.warnings };
+    },
+
+    forgetModel(modelId: ModelId): void {
+      store.setState((prev) => {
+        const entries = prev.entries.filter((e) => e.modelId !== modelId);
+        if (entries.length === prev.entries.length) return prev;
+        const activeStillExists =
+          prev.activeId !== null && entries.some((e) => e.id === prev.activeId);
+        return {
+          ...prev,
+          entries,
+          activeId: activeStillExists ? prev.activeId : (entries[0]?.id ?? null)
+        };
+      });
     },
 
     setActiveId(activeId: string | null): void {

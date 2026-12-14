@@ -172,7 +172,11 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
                     <div class="model-card-header">
                       <span class="model-card-name" style={{ display: 'flex', 'align-items': 'center', gap: '5px' }} title={entry.fileName}>
                         <Navigation size={12} color="var(--accent-text)" />
-                        <span>{entry.alignment.name}</span>
+                        <span>
+                          {entry.alignment.desc && entry.alignment.desc !== entry.alignment.name
+                            ? `${entry.alignment.name} — ${entry.alignment.desc}`
+                            : entry.alignment.name}
+                        </span>
                       </span>
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <button
@@ -204,6 +208,9 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
                       </div>
                     </div>
                     <div class="model-card-meta tabular-nums">
+                      <span class="meta-chip">
+                        {entry.source === 'ifc' ? t('alignments.sourceIfc') : t('alignments.sourceLandXml')}
+                      </span>
                       <span class="meta-chip">
                         {t('alignments.pkRange', {
                           start: formatStationPk(entry.alignment.staStart, 0),

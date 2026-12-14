@@ -170,7 +170,9 @@ export const en: I18nCatalogue = {
     clearLabel: 'Clear session'
   },
   alignments: {
-    heading: 'LandXML Alignments ({count})',
+    heading: 'Alignments ({count})',
+    sourceIfc: 'IFC',
+    sourceLandXml: 'LandXML',
     pkRange: 'STA {start} → {end}',
     profileBadge: 'Grade {min}–{max} m',
     showTitle: 'Show alignment in 3D and GIS',
@@ -183,8 +185,8 @@ export const en: I18nCatalogue = {
     },
     loadError: 'Error importing LandXML ({fileName}): {message}',
     emptyError: 'No valid alignment found in {fileName}.',
-    presetAlignment: 'LandXML Alignment (STA / Profile)',
-    noAlignmentHint: 'Import a LandXML file from the top bar or drop it onto the viewer to generate cross-sections by station, plan with stations, or longitudinal profile.',
+    presetAlignment: 'Alignment (STA / Profile)',
+    noAlignmentHint: 'Open an IFC 4.3 model with IfcAlignment or import a LandXML file to generate cross-sections by station, plan with stations, or longitudinal profile.',
     activeLabel: 'Active alignment',
     modeLabel: 'Alignment drawing type',
     modeCrossSection: 'Cross-section at station',

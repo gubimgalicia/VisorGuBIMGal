@@ -105,6 +105,17 @@ export interface VerticalProfileVertex {
   radius?: number;
 }
 
+export interface VerticalProfileSegment {
+  kind: 'constantGradient' | 'parabolicArc' | 'circularArc' | 'clothoid';
+  staStart: number;
+  staEnd: number;
+  length: number;
+  startHeight: number;
+  startGradient: number;
+  endGradient: number;
+  radius?: number;
+}
+
 export interface VerticalProfile {
   name: string;
   desc?: string;
@@ -113,6 +124,12 @@ export interface VerticalProfile {
   minElevation: number;
   maxElevation: number;
   vertices: VerticalProfileVertex[];
+  /**
+   * Optional explicit piecewise vertical segments (used by IFC 4.3 `IfcAlignmentVertical`).
+   * When present, `evaluateVerticalProfile` evaluates these directly for exact C0/C1 continuity
+   * including asymmetric curves, while `vertices` carries breakpoint markers for profile sheets.
+   */
+  segments?: VerticalProfileSegment[];
 }
 
 export interface VerticalProfileSample {
@@ -317,7 +334,7 @@ function parseTurnDirection(raw: string | undefined): TurnDirection {
   return norm === 'cw' || norm === 'clockwise' ? 'cw' : 'ccw';
 }
 
-function emptyBounds(): Bounds2D {
+export function emptyBounds(): Bounds2D {
   return { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
 }
 
@@ -333,7 +350,7 @@ function expandBounds(b: Bounds2D, p: Vec2): void {
  * using composite 8-point Gauss-Legendre quadrature for full f64 accuracy across all deflection
  * angles and compound (ovoid) spirals.
  */
-function integrateClothoidLocal(k0: number, k1: number, length: number, u: number): Vec2 {
+export function integrateClothoidLocal(k0: number, k1: number, length: number, u: number): Vec2 {
   if (u <= 0 || length <= 0) return [0, 0];
   const dk = (k1 - k0) / length;
   const maxTurn = Math.abs(k0 * u) + 0.5 * Math.abs(dk) * u * u;
@@ -670,7 +687,7 @@ function parseSpiralNode(node: XmlNode, staStart: number, linearToMeters: number
   };
 }
 
-function computeSegmentBounds(seg: AlignmentSegment, out: Bounds2D): void {
+export function computeSegmentBounds(seg: AlignmentSegment, out: Bounds2D): void {
   expandBounds(out, seg.start);
   expandBounds(out, seg.end);
   if (seg.kind === 'curve') {
@@ -1142,15 +1159,90 @@ export function formatStationPk(stationMeters: number, decimals = 2): string {
   return `${sign}${km}+${String(wholeMeters).padStart(3, '0')}${fracStr}`;
 }
 
+function evaluateVerticalSegment(
+  seg: VerticalProfileSegment,
+  station: number
+): VerticalProfileSample {
+  const L = seg.length;
+  const x = Math.max(0, Math.min(L, station - seg.staStart));
+  const g0 = seg.startGradient;
+  const g1 = seg.endGradient;
+  if (seg.kind === 'constantGradient' || L <= 1e-12) {
+    return {
+      station: seg.staStart + x,
+      elevation: seg.startHeight + g0 * x,
+      grade: g0,
+      inCurve: false
+    };
+  }
+  if (seg.kind === 'circularArc' && seg.radius !== undefined && Math.abs(seg.radius) > 1e-9) {
+    // IFC 4.3 vertical circular arc: positive radius = sag (concave up), negative = crest (concave down).
+    const R = seg.radius;
+    const absR = Math.abs(R);
+    const sign = R >= 0 ? 1 : -1;
+    const theta0 = Math.atan(g0);
+    const xc = -R * Math.sin(theta0);
+    const zc = seg.startHeight + R * Math.cos(theta0);
+    const dx = x - xc;
+    const under = absR * absR - dx * dx;
+    if (under > 1e-12) {
+      const root = Math.sqrt(under);
+      const elevation = zc - sign * root;
+      const grade = (sign * dx) / root;
+      return { station: seg.staStart + x, elevation, grade, inCurve: true };
+    }
+  }
+  // Exact quadratic parabola for `parabolicArc` (and smooth fallback for `clothoid` / degenerate arc).
+  const elevation = seg.startHeight + g0 * x + ((g1 - g0) / (2 * L)) * x * x;
+  const grade = g0 + ((g1 - g0) / L) * x;
+  return {
+    station: seg.staStart + x,
+    elevation,
+    grade,
+    inCurve: true
+  };
+}
+
 /**
- * Evaluates a vertical alignment (`<Profile><ProfAlign>`) at `station` (meters) in `f64`,
- * preserving C0 elevation and C1 grade continuity across symmetric parabolic vertical curves
- * (`<ParaCurve>` / `<CircCurve>`).
+ * Evaluates a vertical alignment (`<Profile><ProfAlign>` or IFC 4.3 `IfcAlignmentVertical`)
+ * at `station` (meters) in `f64`, preserving C0 elevation and C1 grade continuity.
  */
 export function evaluateVerticalProfile(
   profile: VerticalProfile,
   station: number
 ): VerticalProfileSample {
+  if (profile.segments && profile.segments.length > 0) {
+    const segs = profile.segments;
+    const clamped = Math.max(segs[0].staStart, Math.min(segs[segs.length - 1].staEnd, station));
+    let lo = 0;
+    let hi = segs.length - 1;
+    let idx = 0;
+    let found = false;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const s = segs[mid];
+      if (clamped < s.staStart) {
+        hi = mid - 1;
+      } else if (clamped > s.staEnd) {
+        lo = mid + 1;
+      } else {
+        idx = mid;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      if (hi >= 0 && lo < segs.length) {
+        const dHi = Math.abs(clamped - segs[hi].staEnd);
+        const dLo = Math.abs(segs[lo].staStart - clamped);
+        idx = dHi <= dLo ? hi : lo;
+      } else {
+        idx = Math.max(0, Math.min(segs.length - 1, hi >= 0 ? hi : lo));
+      }
+    }
+    return evaluateVerticalSegment(segs[idx], clamped);
+  }
+
   const verts = profile.vertices;
   if (verts.length === 0) {
     return { station, elevation: 0, grade: 0, inCurve: false };

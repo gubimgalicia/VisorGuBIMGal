@@ -3,6 +3,12 @@
 //! Plain data for `wasm-api`, shaped after `src/domain/kernel/KernelPort.ts`. See
 //! `docs/05_kernel_contract.md`. Started as DeepSeek's T-022, implemented by Claude.
 
+mod alignment;
+pub use alignment::{
+    AlignmentData, AlignmentHorizontalSegmentData, AlignmentVerticalData,
+    AlignmentVerticalSegmentData,
+};
+
 use ifc_schema::units::{ProjectUnits, named_unit, project_units};
 use ifc_schema::{EntityDef, Schema, SchemaId, schema};
 use std::collections::{HashMap, HashSet};
@@ -50,6 +56,7 @@ pub struct ModelSummary {
     pub length_declared: bool,
     pub coordinate_reference: CoordinateReference,
     pub diagnostics: Vec<Diagnostic>,
+    pub alignments: Vec<AlignmentData>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -309,6 +316,8 @@ fn property_matches(item: &PropertyItem, needle: &Needle, named: bool) -> bool {
 struct Relations {
     /// Whole to parts, from `IfcRelAggregates`.
     parts: HashMap<u32, Vec<u32>>,
+    /// Ordered nested children, from `IfcRelNests` (used by IFC 4.3 `IfcAlignment`).
+    nests: HashMap<u32, Vec<u32>>,
     contained: HashMap<u32, Vec<u32>>,
     referenced: HashMap<u32, Vec<u32>>,
     property_sets: HashMap<u32, Vec<u32>>,
@@ -514,6 +523,15 @@ impl<'a> ModelData<'a> {
                     .extend(refs(attribute(entity, def, "RelatedObjects")));
             }
         });
+        self.each("IFCRELNESTS", |entity, def| {
+            if let Some(whole) = reference(attribute(entity, def, "RelatingObject")) {
+                relations
+                    .nests
+                    .entry(whole)
+                    .or_default()
+                    .extend(refs(attribute(entity, def, "RelatedObjects")));
+            }
+        });
         self.each("IFCRELCONTAINEDINSPATIALSTRUCTURE", |entity, def| {
             if let Some(space) = reference(attribute(entity, def, "RelatingStructure")) {
                 relations
@@ -625,6 +643,7 @@ impl<'a> ModelData<'a> {
             });
         }
         let coordinate_reference = self.coordinate_reference(&mut diagnostics);
+        let alignments = self.alignments();
         ModelSummary {
             schema: self.schema_id.canonical_name(),
             schema_identifier: self.file.schema_identifiers().join(", "),
@@ -634,6 +653,7 @@ impl<'a> ModelData<'a> {
             length_declared: self.units.length_declared,
             coordinate_reference,
             diagnostics,
+            alignments,
         }
     }
 

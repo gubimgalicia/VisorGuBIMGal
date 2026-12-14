@@ -132,8 +132,10 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   const boundAlignment = createMemo(() => {
     const entry = activeAlignmentEntry();
     if (!entry) return null;
-    const pm = primaryModel();
-    return bindAlignmentToModel(entry.alignment, pm?.coordinateReference, pm?.bounds);
+    const ownerModel = entry.modelId
+      ? props.models.find((m) => m.id === entry.modelId) ?? primaryModel()
+      : primaryModel();
+    return bindAlignmentToModel(entry.alignment, ownerModel?.coordinateReference, ownerModel?.bounds);
   });
   const [alignMode, setAlignMode] = createSignal<AlignmentDrawingMode>('cross-section');
   const [alignPk, setAlignPk] = createSignal<number>(0);
@@ -765,7 +767,13 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
                       onChange={(e) => alignmentStore.setActiveId(e.currentTarget.value)}
                     >
                       <For each={alignmentEntries()}>
-                        {(item) => <option value={item.id}>{item.alignment.name}</option>}
+                        {(item) => (
+                          <option value={item.id}>
+                            {item.alignment.desc && item.alignment.desc !== item.alignment.name
+                              ? `${item.alignment.name} — ${item.alignment.desc}`
+                              : item.alignment.name}
+                          </option>
+                        )}
                       </For>
                     </select>
                   </div>
