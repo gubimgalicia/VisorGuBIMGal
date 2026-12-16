@@ -119,7 +119,8 @@ try {
   };
   await waitFor(`document.querySelectorAll('.model-card[data-status="ready"]').length === 1`);
   const pids1 = shellPids();
-  const i2 = await cdp.evaluate(`({ badge: document.querySelector('.status-badge')?.textContent.trim(), card: document.querySelector('.model-card')?.textContent })`);
+  // The backend badge is in «Acerca de» since the header clean-up.
+  const i2 = await cdp.evaluate(`({ badge: (() => { document.querySelector('[data-testid="about-btn"]')?.click(); const b = document.querySelector('.status-badge')?.textContent?.trim() ?? null; document.querySelector('[data-testid="about-close"]')?.click(); return b; })(), card: document.querySelector('.model-card')?.textContent })`);
   check(
     'I2 double-click opens the .ifc in the installed app',
     pids1.length === 1 && exePathOf(pids1[0]).toLowerCase() === path.join(INSTALL, 'VisorGuBIMGal.exe').toLowerCase() && /WebGPU/.test(i2.badge) && i2.card.includes('doble clic ñ.ifc'),

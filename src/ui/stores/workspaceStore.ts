@@ -24,6 +24,10 @@ export interface WorkspaceState {
   rendererError: string | null;
   activeBackend: ActiveBackend;
   locale: LocaleId;
+  /** C17 edges and outlines; on by default, remembered between sessions. */
+  edges: boolean;
+  /** C25 antialiasing; on by default, remembered between sessions. */
+  antialias: boolean;
 }
 
 const DEFAULT_DRAWER_WIDTH = 300;
@@ -76,7 +80,9 @@ function initialWorkspaceState(): WorkspaceState {
     isWorking: false,
     rendererError: null,
     activeBackend: null,
-    locale: getLocale()
+    locale: getLocale(),
+    edges: true,
+    antialias: true
   };
 }
 
@@ -175,6 +181,14 @@ export function createWorkspaceStore() {
       store.setState({ activeBackend });
     },
 
+    setEdges(edges: boolean): void {
+      store.setState({ edges });
+    },
+
+    setAntialias(antialias: boolean): void {
+      store.setState({ antialias });
+    },
+
     setLocale(locale: LocaleId): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -193,6 +207,9 @@ export function createWorkspaceStore() {
       leftTab: LeftTabId;
       rightTab: RightTabId;
       locale: LocaleId;
+      /** Absent in sessions saved before they were remembered: left as they are. */
+      edges?: boolean;
+      antialias?: boolean;
     }): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -205,6 +222,8 @@ export function createWorkspaceStore() {
         leftTab: prefs.leftTab,
         rightTab: prefs.rightTab,
         locale: getLocale(),
+        ...(prefs.edges !== undefined ? { edges: prefs.edges } : {}),
+        ...(prefs.antialias !== undefined ? { antialias: prefs.antialias } : {}),
         ...(wasReady ? { statusText: t('app.statusReady') } : {})
       });
     },
@@ -217,7 +236,9 @@ export function createWorkspaceStore() {
         rightDrawerWidth: DEFAULT_DRAWER_WIDTH,
         leftTab: 'models',
         rightTab: 'props',
-        gisHeight: DEFAULT_GIS_HEIGHT
+        gisHeight: DEFAULT_GIS_HEIGHT,
+        edges: true,
+        antialias: true
       });
     }
   };
