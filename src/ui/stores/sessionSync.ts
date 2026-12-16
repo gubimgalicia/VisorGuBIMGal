@@ -40,7 +40,9 @@ function extractUiPrefs(ws: WorkspaceStore): PersistedUiPrefs {
     rightDrawerWidth: s.rightDrawerWidth,
     leftTab: s.leftTab,
     rightTab: s.rightTab,
-    locale: s.locale
+    locale: s.locale,
+    edges: s.edges,
+    antialias: s.antialias
   };
 }
 
@@ -52,7 +54,9 @@ function sameUiPrefs(a: PersistedUiPrefs, b: PersistedUiPrefs): boolean {
     a.rightDrawerWidth === b.rightDrawerWidth &&
     a.leftTab === b.leftTab &&
     a.rightTab === b.rightTab &&
-    a.locale === b.locale
+    a.locale === b.locale &&
+    a.edges === b.edges &&
+    a.antialias === b.antialias
   );
 }
 

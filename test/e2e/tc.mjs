@@ -168,7 +168,8 @@ async function shot(name, selector) {
   await evaluate(`(() => { let s = document.getElementById('__e2e_hide'); if (!s) { s = document.createElement('style'); s.id = '__e2e_hide'; document.head.appendChild(s); } s.textContent = 'body * { visibility: hidden !important; transition: none !important; animation: none !important; } canvas.bim-viewport, .drawing-preview, .drawing-preview * { visibility: visible !important; }'; })()`);
   await evaluate('__t.frames(4)');
   await waitFor(AA_SETTLED, 10000, 'antialiasing settled');
-  const r = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), width: Math.round(b.width), height: Math.round(b.height) }; })()`);
+  // Scrolled fully into view first: a drawer that scrolls would otherwise clip the element's edge.
+  const r = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), width: Math.round(b.width), height: Math.round(b.height) }; })()`);
   const { data } = await send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } });
   await evaluate(`document.getElementById('__e2e_hide').textContent = ''`);
   writeFileSync(path.join(outDir, `tc-${mode}-${name}.png`), Buffer.from(data, 'base64'));
@@ -204,7 +205,8 @@ try {
   await openLocal(SIMPLE, 1);
   await fit();
   const s1 = await stats();
-  const badge = await evaluate(`[...document.querySelectorAll('header *')].map((e) => (e.childElementCount === 0 ? e.textContent : '')).find((t) => /Activo/.test(t)) ?? ''`);
+  // The backend badge is in «Acerca de» since the header clean-up: open it, read, close.
+  const badge = await evaluate(`(() => { document.querySelector('[data-testid="about-btn"]')?.click(); const b = document.querySelector('.status-badge')?.textContent?.trim() ?? ''; document.querySelector('[data-testid="about-close"]')?.click(); return b; })()`);
   const backend = await evaluate("window.__gubim_dev__.activeRenderer?.constructor?.name ?? ''");
   const wantGpu = mode === 'gpu';
   check('TC-001 local file opens and draws', s1.modelCount === 1 && s1.batchCount > 0 && s1.recordCount > 0 && (wantGpu ? /WebGPU/.test(badge) && /Gpu/.test(backend) : /WebGL2/.test(badge) && /Gl2/.test(backend)), { badge, backend, batches: s1.batchCount, records: s1.recordCount });

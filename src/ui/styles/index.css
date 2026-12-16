@@ -92,16 +92,6 @@ body {
   gap: 6px;
 }
 
-.header-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  background: var(--surface-panel);
-  padding: 2px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-}
-
 /* Buttons */
 .btn {
   display: inline-flex;
@@ -587,10 +577,17 @@ body {
 
 .panel-tabs {
   display: flex;
+  flex-wrap: wrap;
   background-color: rgba(15, 23, 42, 0.5);
   border-bottom: 1px solid var(--border-color);
   padding: 4px;
   gap: 4px;
+}
+
+/* Tabs wrap onto a second row rather than being clipped when the drawer is narrow. */
+.panel-tabs .tab-btn {
+  flex: 1 1 auto;
+  white-space: nowrap;
 }
 
 .tab-btn {
@@ -692,7 +689,119 @@ canvas.bim-viewport:focus-visible {
   align-items: center;
   gap: 4px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  z-index: 10;
+  /* Above the status pill (10), so the view settings popover is never covered by it. */
+  z-index: 11;
+}
+
+/* View settings popover: edges, antialiasing and the performance monitor (C25 follow-up) */
+.view-settings {
+  position: relative;
+  display: flex;
+}
+
+.view-settings-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 10px);
+  right: -4px;
+  width: 280px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--surface-popover);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+  z-index: var(--z-popover);
+}
+
+.view-settings-menu.open {
+  display: flex;
+}
+
+.view-settings-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.view-settings-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.view-settings-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.view-settings-icon {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.view-settings-item.active .view-settings-icon {
+  color: var(--accent-text);
+}
+
+.view-settings-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.view-settings-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.view-settings-hint {
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+/* The switch track and knob; the knob slides right and the track fills when on. */
+.view-settings-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 30px;
+  height: 17px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  transition: background-color var(--transition-fast);
+}
+
+.view-settings-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  transition: transform var(--transition-fast);
+}
+
+.view-settings-item.active .view-settings-switch {
+  background: var(--accent);
+}
+
+.view-settings-item.active .view-settings-switch::after {
+  transform: translateX(13px);
 }
 
 /* Isolate, hide and ghost controls, then the 3D section, top left of the viewport */
@@ -2681,19 +2790,7 @@ canvas.bim-viewport:focus-visible {
   background: var(--accent-text);
 }
 
-/* C18: Header language selector */
-.header-locale-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 6px;
-  border-radius: 5px;
-  background: var(--surface-panel);
-  border: 1px solid var(--border-default);
-  color: var(--text-secondary);
-}
-
+/* C18: language selector (in «Acerca de» since the header clean-up) */
 .header-locale-select {
   background: transparent;
   border: none;
@@ -2708,4 +2805,152 @@ canvas.bim-viewport:focus-visible {
 .header-locale-select option {
   background: var(--surface-base);
   color: var(--text-primary);
+}
+
+/* Header open control: IFC on the main part, more formats behind the arrow */
+.open-split {
+  position: relative;
+  display: inline-flex;
+}
+
+.open-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.open-split-toggle {
+  padding-left: 6px;
+  padding-right: 6px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.open-split-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface-popover);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+  z-index: var(--z-popover);
+}
+
+.open-split-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.open-split-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.open-split-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.open-split-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.open-split-item-hint {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+/* «Acerca de» preferences: language and graphics backend */
+.about-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--surface-panel);
+}
+
+.about-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.about-pref-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.about-prefs .header-locale-select {
+  min-width: 140px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel);
+}
+
+/* Empty viewport: how to open a first model */
+.viewport-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.viewport-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 380px;
+  padding: 28px 32px;
+  text-align: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: rgba(15, 23, 42, 0.6);
+  pointer-events: auto;
+}
+
+.viewport-empty-title {
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.viewport-empty-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.viewport-empty-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }

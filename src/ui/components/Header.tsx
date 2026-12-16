@@ -2,13 +2,11 @@ import { createEffect, createSignal, onCleanup, Show, type Component } from 'sol
 import { Portal } from 'solid-js/web';
 import {
   Upload,
+  ChevronDown,
   Layers,
   MapPin,
-  Box,
-  Eye,
-  RefreshCw,
-  Compass,
   Globe,
+  Cpu,
   Info,
   X,
   PanelRightOpen,
@@ -16,11 +14,11 @@ import {
 } from './icons';
 import type { FilePort, OpenedFileSource } from '../../domain/files/FilePort';
 import type { KernelPort } from '../../domain/kernel/KernelPort';
-import type { ViewPreset } from '../../domain/kernel/RendererPort';
 import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
 import { SessionStorageControl } from './SessionStorageControl';
 import { AppVersionTag, UpdateControl, UpdateHeaderBadge } from './UpdateControl';
+import { dismissable } from './dismissable';
 import { getLocale, isLocaleId, setLocale, t, type LocaleId } from '../i18n';
 
 interface HeaderProps {
@@ -30,9 +28,6 @@ interface HeaderProps {
   onOpenFile: (file: OpenedFileSource) => void;
   onOpenFiles?: (files: readonly OpenedFileSource[]) => void;
   onOpenLandXmlFiles?: (files: readonly File[]) => void;
-  onLoadSample: (samplePath: string, name: string) => void;
-  onSetPreset: (preset: ViewPreset) => void;
-  onFitView: () => void;
   isGisExpanded: boolean;
   onToggleGis: () => void;
   isWorking: boolean;
@@ -43,6 +38,8 @@ interface HeaderProps {
   onToggleRightDrawer?: () => void;
   locale?: LocaleId;
   onChangeLocale?: (locale: LocaleId) => void;
+  /** Hands out the IFC and LandXML pickers, for the viewport's empty state. */
+  registerOpeners?: (openers: { ifc: () => void; landXml: () => void }) => void;
 }
 
 export const Header: Component<HeaderProps> = (props) => {
@@ -89,7 +86,7 @@ export const Header: Component<HeaderProps> = (props) => {
     }
   };
 
-  const handleOpenClick = async () => {
+  const openIfc = async () => {
     const { filePort, onOpenFiles, onOpenFile } = props;
     if (filePort.usesNativePicker) {
       const picked = await filePort.pickIfcFiles();
@@ -103,6 +100,20 @@ export const Header: Component<HeaderProps> = (props) => {
     }
     fileInputRef?.click();
   };
+
+  const openLandXml = () => landXmlInputRef?.click();
+
+  // The viewport's empty state opens files through the same pickers.
+  props.registerOpeners?.({ ifc: () => void openIfc(), landXml: openLandXml });
+
+  const [openMenu, setOpenMenu] = createSignal(false);
+  let openMenuRef: HTMLDivElement | undefined;
+  dismissable(
+    openMenu,
+    () => setOpenMenu(false),
+    () => openMenuRef,
+    () => openMenuRef?.querySelector<HTMLButtonElement>('.open-split-toggle')
+  );
 
   return (
     <header class="app-header" data-testid="top-bar">
@@ -118,7 +129,9 @@ export const Header: Component<HeaderProps> = (props) => {
       </div>
 
       <div class="header-actions">
-        {/* Upload Button (Primary action first in CAD topbar) */}
+        {/* One open control: the main part opens an IFC (the native picker on the desktop, which
+            streams large models to the native kernel); the arrow also offers LandXML. Dropping
+            either kind of file on the viewport works too. */}
         <input
           ref={fileInputRef}
           type="file"
@@ -127,16 +140,6 @@ export const Header: Component<HeaderProps> = (props) => {
           style={{ display: 'none' }}
           onChange={handleFileChange}
         />
-        <button
-          class="btn btn-primary btn-sm"
-          disabled={props.isWorking}
-          onClick={() => void handleOpenClick()}
-        >
-          <Upload size={14} />
-          <span>{props.isWorking ? t('header.loadingEllipsis') : t('header.openIfc')}</span>
-        </button>
-
-        {/* Standalone LandXML Importer (L1, shared with ClashPanel & SectionDxfPanel) */}
         <input
           ref={landXmlInputRef}
           type="file"
@@ -146,85 +149,58 @@ export const Header: Component<HeaderProps> = (props) => {
           style={{ display: 'none' }}
           onChange={handleLandXmlChange}
         />
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
-          data-testid="open-landxml-btn"
-          onClick={() => landXmlInputRef?.click()}
-          title={t('header.openLandXmlTitle')}
-        >
-          <Upload size={13} />
-          <span>{t('header.openLandXml')}</span>
-        </button>
-
-        {/* Sample models */}
-        <div class="header-group">
+        <div class="open-split" ref={openMenuRef}>
           <button
-            class="btn btn-ghost btn-sm"
+            type="button"
+            class="btn btn-primary btn-sm open-split-main"
             disabled={props.isWorking}
-            onClick={() =>
-              props.onLoadSample(
-                `${import.meta.env.BASE_URL}samples/SimpleWall.ifc`,
-                t('header.sampleSimpleWallName')
-              )
-            }
-            title={t('header.sampleSimpleWallTitle')}
+            onClick={() => void openIfc()}
           >
-            <span>SimpleWall</span>
-          </button>
-          <button
-            class="btn btn-ghost btn-sm"
-            disabled={props.isWorking}
-            onClick={() =>
-              props.onLoadSample(
-                `${import.meta.env.BASE_URL}samples/ManySimpleWalls.ifc`,
-                t('header.sampleManyWallsName')
-              )
-            }
-            title={t('header.sampleManyWallsTitle')}
-          >
-            <span>ManySimpleWalls</span>
-          </button>
-        </div>
-
-        {/* View presets */}
-        <div class="header-group">
-          <button
-            type="button"
-            class="btn btn-ghost btn-icon"
-            onClick={() => props.onSetPreset('iso')}
-            title={t('header.presetIsoTitle')}
-            aria-label={t('header.presetIsoTitle')}
-          >
-            <Box size={15} />
+            <Upload size={14} />
+            <span>{props.isWorking ? t('header.loadingEllipsis') : t('header.openIfc')}</span>
           </button>
           <button
             type="button"
-            class="btn btn-ghost btn-icon"
-            onClick={() => props.onSetPreset('top')}
-            title={t('header.presetTopTitle')}
-            aria-label={t('header.presetTopTitle')}
+            class="btn btn-primary btn-sm open-split-toggle"
+            aria-haspopup="menu"
+            aria-expanded={openMenu()}
+            aria-label={t('header.openMoreLabel')}
+            title={t('header.openMoreLabel')}
+            onClick={() => setOpenMenu((open) => !open)}
           >
-            <Compass size={15} />
+            <ChevronDown size={14} />
           </button>
-          <button
-            type="button"
-            class="btn btn-ghost btn-icon"
-            onClick={() => props.onSetPreset('front')}
-            title={t('header.presetFrontTitle')}
-            aria-label={t('header.presetFrontTitle')}
-          >
-            <Eye size={15} />
-          </button>
-          <button
-            type="button"
-            class="btn btn-ghost btn-icon"
-            onClick={() => props.onFitView()}
-            title={t('header.fitAllTitle')}
-            aria-label={t('header.fitAllTitle')}
-          >
-            <RefreshCw size={14} />
-          </button>
+          <Show when={openMenu()}>
+            <div class="open-split-menu" role="menu" aria-label={t('header.openMoreLabel')}>
+              <button
+                type="button"
+                role="menuitem"
+                class="open-split-item"
+                disabled={props.isWorking}
+                onClick={() => {
+                  setOpenMenu(false);
+                  void openIfc();
+                }}
+              >
+                <span class="open-split-item-label">{t('header.openIfcItem')}</span>
+                <span class="open-split-item-hint">.ifc</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="open-split-item"
+                data-testid="open-landxml-btn"
+                title={t('header.openLandXmlTitle')}
+                onClick={() => {
+                  setOpenMenu(false);
+                  openLandXml();
+                }}
+              >
+                <span class="open-split-item-label">{t('header.openLandXmlItem')}</span>
+                <span class="open-split-item-hint">.xml, .landxml</span>
+              </button>
+            </div>
+          </Show>
         </div>
 
         {/* GIS Toggle */}
@@ -237,47 +213,7 @@ export const Header: Component<HeaderProps> = (props) => {
           <span>{t('header.gisLabel')}</span>
         </button>
 
-        {/* WebGPU / WebGL2 Status Indicator */}
-        <span
-          class={`status-badge ${backend() ? 'ready' : 'error'}`}
-          title={
-            backend() === 'webgpu'
-              ? t('header.backendTitleWebGpu')
-              : backend() === 'webgl2'
-                ? t('header.backendTitleWebGl2')
-                : t('header.backendTitleNone')
-          }
-        >
-          {backend() === 'webgpu'
-            ? t('header.backendBadgeWebGpu')
-            : backend() === 'webgl2'
-              ? t('header.backendBadgeWebGl2')
-              : t('header.backendBadgeNone')}
-        </span>
-
-        {/* Language selector (C18) */}
-        <label class="header-locale-wrap" title={t('header.languageTitle')}>
-          <Globe size={13} />
-          <select
-            class="header-locale-select"
-            data-testid="locale-select"
-            aria-label={t('header.languageAriaLabel')}
-            value={props.locale ?? getLocale()}
-            onChange={(e) => {
-              const next = e.currentTarget.value;
-              if (!isLocaleId(next)) return;
-              if (props.onChangeLocale) {
-                props.onChangeLocale(next);
-              } else {
-                setLocale(next);
-              }
-            }}
-          >
-            <option value="es">{t('header.localeEs')}</option>
-            <option value="gl">{t('header.localeGl')}</option>
-            <option value="en">{t('header.localeEn')}</option>
-          </select>
-        </label>
+        {/* The language and the graphics backend are in «Acerca de». */}
 
         {/* Desktop update badge (E6) */}
         <UpdateHeaderBadge onOpenAbout={() => setShowAbout(true)} />
@@ -285,6 +221,7 @@ export const Header: Component<HeaderProps> = (props) => {
         {/* Acerca de Button */}
         <button
           class="btn btn-ghost btn-sm"
+          data-testid="about-btn"
           onClick={() => setShowAbout(true)}
           title={t('header.aboutTitle')}
         >
@@ -365,6 +302,7 @@ export const Header: Component<HeaderProps> = (props) => {
                 <button
                   type="button"
                   class="btn btn-ghost btn-icon"
+                  data-testid="about-close"
                   onClick={() => setShowAbout(false)}
                   title={t('common.close')}
                   aria-label={t('common.close')}
@@ -372,6 +310,57 @@ export const Header: Component<HeaderProps> = (props) => {
                 >
                   <X size={18} />
                 </button>
+              </div>
+              {/* Preferences: the interface language (C18) and the graphics backend in use. */}
+              <div class="about-prefs">
+                <label class="about-pref-row">
+                  <span class="about-pref-label">
+                    <Globe size={13} />
+                    <span>{t('header.languageLabel')}</span>
+                  </span>
+                  <select
+                    class="select header-locale-select"
+                    data-testid="locale-select"
+                    aria-label={t('header.languageAriaLabel')}
+                    title={t('header.languageTitle')}
+                    value={props.locale ?? getLocale()}
+                    onChange={(e) => {
+                      const next = e.currentTarget.value;
+                      if (!isLocaleId(next)) return;
+                      if (props.onChangeLocale) {
+                        props.onChangeLocale(next);
+                      } else {
+                        setLocale(next);
+                      }
+                    }}
+                  >
+                    <option value="es">{t('header.localeEs')}</option>
+                    <option value="gl">{t('header.localeGl')}</option>
+                    <option value="en">{t('header.localeEn')}</option>
+                  </select>
+                </label>
+                <div class="about-pref-row">
+                  <span class="about-pref-label">
+                    <Cpu size={13} />
+                    <span>{t('header.backendLabel')}</span>
+                  </span>
+                  <span
+                    class={`status-badge ${backend() ? 'ready' : 'error'}`}
+                    title={
+                      backend() === 'webgpu'
+                        ? t('header.backendTitleWebGpu')
+                        : backend() === 'webgl2'
+                          ? t('header.backendTitleWebGl2')
+                          : t('header.backendTitleNone')
+                    }
+                  >
+                    {backend() === 'webgpu'
+                      ? t('header.backendBadgeWebGpu')
+                      : backend() === 'webgl2'
+                        ? t('header.backendBadgeWebGl2')
+                        : t('header.backendBadgeNone')}
+                  </span>
+                </div>
               </div>
               <div
                 style={{

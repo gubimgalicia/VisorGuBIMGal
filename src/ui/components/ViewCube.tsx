@@ -143,36 +143,16 @@ export const ViewCube: Component<ViewCubeProps> = (props) => {
         </div>
       </div>
 
-      <div
-        class="view-cube-presets"
-        style={{
-          display: 'grid',
-          'grid-template-columns': 'repeat(4, auto)',
-          gap: '3px'
-        }}
+      {/* The faces pick the six orthographic views; this returns to the isometric home view. */}
+      <button
+        type="button"
+        class="vc-btn-iso"
+        style={{ ...pillStyle, 'margin-top': '10px' }}
+        onClick={() => props.onSelectPreset('iso')}
+        title={t('viewCube.titleIso')}
       >
-        <button type="button" class="vc-btn-iso" style={pillStyle} onClick={() => props.onSelectPreset('iso')} title={t('viewCube.titleIso')}>
-          {t('viewCube.pillIso')}
-        </button>
-        <button type="button" class="vc-btn-top" style={pillStyle} onClick={() => props.onSelectPreset('top')} title={t('viewCube.titleTop')}>
-          {t('viewCube.pillTop')}
-        </button>
-        <button type="button" class="vc-btn-front" style={pillStyle} onClick={() => props.onSelectPreset('front')} title={t('viewCube.titleSouth')}>
-          {t('viewCube.pillFront')}
-        </button>
-        <button type="button" class="vc-btn-right" style={pillStyle} onClick={() => props.onSelectPreset('right')} title={t('viewCube.titleEast')}>
-          {t('viewCube.pillRight')}
-        </button>
-        <button type="button" class="vc-btn-bottom" style={pillStyle} onClick={() => props.onSelectPreset('bottom')} title={t('viewCube.titleBottom')}>
-          {t('viewCube.pillBottom')}
-        </button>
-        <button type="button" class="vc-btn-back" style={pillStyle} onClick={() => props.onSelectPreset('back')} title={t('viewCube.titleNorth')}>
-          {t('viewCube.pillBack')}
-        </button>
-        <button type="button" class="vc-btn-left" style={pillStyle} onClick={() => props.onSelectPreset('left')} title={t('viewCube.titleWest')}>
-          {t('viewCube.pillLeft')}
-        </button>
-      </div>
+        {t('viewCube.pillIso')}
+      </button>
     </div>
   );
 };

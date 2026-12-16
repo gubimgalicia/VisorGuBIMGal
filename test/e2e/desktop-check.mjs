@@ -142,7 +142,8 @@ try {
   const d1 = await cdp.evaluate(`(() => ({
     origin: location.origin,
     csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? null,
-    badge: document.querySelector('.status-badge')?.textContent?.trim() ?? null,
+    // The backend badge is in «Acerca de» since the header clean-up.
+    badge: (() => { document.querySelector('[data-testid="about-btn"]')?.click(); const b = document.querySelector('.status-badge')?.textContent?.trim() ?? null; document.querySelector('[data-testid="about-close"]')?.click(); return b; })(),
     card: document.querySelector('.model-card')?.textContent ?? '',
     kernelMode: window.__gubim_kernel_mode__ ?? null,
     file: performance.getEntriesByType('resource').filter((e) => e.name.startsWith('https://gubim-file.localhost/')).map((e) => ({ name: e.name, size: e.decodedBodySize }))
@@ -196,6 +197,8 @@ try {
 
   // D8: the shell's own messages follow the page's language (C18, desktop/src/i18n.rs). The
   // language the page had is put back, since the shell's profile keeps it.
+  // The language selector is in «Acerca de» since the header clean-up: open it for D8.
+  await cdp.evaluate(`document.querySelector('[data-testid="about-btn"]').click()`);
   const localeSel = `document.querySelector('[data-testid="locale-select"]')`;
   const prevLocale = await cdp.evaluate(`${localeSel}?.value ?? 'es'`);
   const setLang = (v) =>
@@ -206,6 +209,7 @@ try {
   const d8gl = await bridgeCall(cdp, 'deleteEverything', {});
   await setLang(prevLocale);
   const d8back = await bridgeCall(cdp, 'deleteEverything', {});
+  await cdp.evaluate(`document.querySelector('[data-testid="about-close"]')?.click()`);
   check(
     'D8 shell messages follow the page language (en, gl, then back)',
     /^Unknown command: /.test(d8en.error) && /^Orde descoñecida: /.test(d8gl.error) && d8back.error === d5.error,

@@ -61,6 +61,9 @@ export interface PersistedUiPrefs {
   leftTab: LeftTabId;
   rightTab: RightTabId;
   locale: LocaleId;
+  /** View settings (C17 edges, C25 antialiasing); both on when absent or invalid. */
+  edges: boolean;
+  antialias: boolean;
 }
 
 export interface PersistedSelectionSetsData {
@@ -343,7 +346,9 @@ export function sanitizeUiPrefsPayload(raw: unknown): PersistedUiPrefs | null {
     ),
     leftTab: VALID_LEFT_TABS.has(data.leftTab as LeftTabId) ? (data.leftTab as LeftTabId) : 'models',
     rightTab: VALID_RIGHT_TABS.has(data.rightTab as RightTabId) ? (data.rightTab as RightTabId) : 'props',
-    locale: VALID_LOCALES.has(data.locale as LocaleId) ? (data.locale as LocaleId) : 'es'
+    locale: VALID_LOCALES.has(data.locale as LocaleId) ? (data.locale as LocaleId) : 'es',
+    edges: typeof data.edges === 'boolean' ? data.edges : true,
+    antialias: typeof data.antialias === 'boolean' ? data.antialias : true
   };
 }
 

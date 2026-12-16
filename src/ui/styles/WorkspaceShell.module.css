@@ -37,6 +37,12 @@
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
+/* Rail buttons also carry the shared .tab-btn class, whose flex: 1 would stretch them down the
+   rail; two classes outrank it whichever stylesheet loads last. */
+.leftRail .railBtn {
+  flex: none;
+}
+
 .railBtn:hover {
   background: var(--surface-hover);
   color: var(--text-primary);

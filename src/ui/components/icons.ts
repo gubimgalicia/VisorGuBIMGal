@@ -1,4 +1,4 @@
-// Direct icon imports from lucide-solid/icons/* so Vite dev loads 62 files instead of 1,800+.
+// Direct icon imports from lucide-solid/icons/* so Vite dev loads 66 files instead of 1,800+.
 export { default as Activity } from 'lucide-solid/icons/activity';
 export { default as AlertCircle } from 'lucide-solid/icons/circle-exclamation-point';
 export { default as AlertTriangle } from 'lucide-solid/icons/triangle-exclamation-point';
@@ -14,6 +14,7 @@ export { default as ChevronDown } from 'lucide-solid/icons/chevron-down';
 export { default as ChevronLeft } from 'lucide-solid/icons/chevron-left';
 export { default as ChevronRight } from 'lucide-solid/icons/chevron-right';
 export { default as Compass } from 'lucide-solid/icons/compass';
+export { default as Cpu } from 'lucide-solid/icons/cpu';
 export { default as Download } from 'lucide-solid/icons/download';
 export { default as Eye } from 'lucide-solid/icons/eye';
 export { default as EyeOff } from 'lucide-solid/icons/eye-off';
@@ -53,8 +54,10 @@ export { default as RotateCcw } from 'lucide-solid/icons/rotate-ccw';
 export { default as Ruler } from 'lucide-solid/icons/ruler';
 export { default as Scissors } from 'lucide-solid/icons/scissors';
 export { default as Search } from 'lucide-solid/icons/search';
+export { default as Settings2 } from 'lucide-solid/icons/settings-2';
 export { default as ShieldCheck } from 'lucide-solid/icons/shield-check';
 export { default as Sliders } from 'lucide-solid/icons/sliders-vertical';
+export { default as Sparkles } from 'lucide-solid/icons/sparkles';
 export { default as Tag } from 'lucide-solid/icons/tag';
 export { default as Trash2 } from 'lucide-solid/icons/trash';
 export { default as Upload } from 'lucide-solid/icons/upload';

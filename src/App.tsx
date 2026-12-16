@@ -795,26 +795,6 @@ export default function App() {
     void loadIfcFile(source, modelId);
   };
 
-  const handleLoadSample = async (sampleUrl: string, sampleName: string) => {
-    try {
-      workspaceStore.setIsWorking(true);
-      workspaceStore.setStatusText(t('app.statusDownloadingSample', { sampleName }));
-      const resp = await fetch(sampleUrl);
-      if (!resp.ok) throw new Error(t('app.httpStatusError', { status: resp.status }));
-      const blob = await resp.blob();
-      const file = new File([blob], sampleName.split(' ')[0] + '.ifc', { type: 'application/octet-stream' });
-      await loadIfcFile(file);
-    } catch (err) {
-      console.error(err);
-      workspaceStore.setStatusText(
-        t('app.statusDownloadSampleError', {
-          message: err instanceof Error ? err.message : t('common.error')
-        })
-      );
-      workspaceStore.setIsWorking(false);
-    }
-  };
-
   // Load public model from ?model= or ?ifc= URL parameter once renderer is ready
   createEffect(() => {
     if (!activeBackend() || urlModelLoaded || typeof window === 'undefined') return;
@@ -1655,6 +1635,9 @@ export default function App() {
     }
   };
 
+  // The header's IFC and LandXML pickers, also offered by the viewport while it is empty.
+  let openers: { ifc: () => void; landXml: () => void } | undefined;
+
   return (
     <div class="app-container" data-testid="app-shell">
       <Header
@@ -1663,9 +1646,6 @@ export default function App() {
         onOpenFile={(file) => void loadIfcFile(file)}
         onOpenFiles={(files) => void loadIfcFiles(files)}
         onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
-        onLoadSample={(url, name) => void handleLoadSample(url, name)}
-        onSetPreset={(p) => renderer.setViewPreset(p)}
-        onFitView={() => renderer.fitToView()}
         isGisExpanded={workspaceState().isGisExpanded}
         onToggleGis={workspaceStore.toggleGis}
         isWorking={workspaceState().isWorking}
@@ -1676,6 +1656,7 @@ export default function App() {
         onToggleRightDrawer={() => workspaceStore.toggleRightDrawer()}
         locale={workspaceState().locale}
         onChangeLocale={(loc) => workspaceStore.setLocale(loc)}
+        registerOpeners={(next) => (openers = next)}
       />
 
       <div class={`workspace ${shellStyles.workspace}`} data-testid="workspace">
@@ -1868,6 +1849,13 @@ export default function App() {
             storeys={storeys()}
             walkStorey={walkIndex()}
             onWalkStorey={handleWalkStorey}
+            edges={workspaceState().edges}
+            antialias={workspaceState().antialias}
+            onChangeEdges={workspaceStore.setEdges}
+            onChangeAntialias={workspaceStore.setAntialias}
+            isEmpty={models().length === 0 && alignmentState().entries.length === 0}
+            onRequestOpenIfc={() => openers?.ifc()}
+            onRequestOpenLandXml={() => openers?.landXml()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
             <AlignmentOverlay

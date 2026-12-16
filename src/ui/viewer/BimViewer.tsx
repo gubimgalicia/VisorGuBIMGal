@@ -1,7 +1,8 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Component, type JSX } from 'solid-js';
-import { RefreshCw, Box, Compass, Eye, UploadCloud, Activity, Maximize2, Footprints, Frame } from '../components/icons';
+import { RefreshCw, Upload, UploadCloud, Activity, Maximize2, Footprints, Frame, Settings2, Sparkles } from '../components/icons';
 import { PerfMonitor } from '../components/PerfMonitor';
 import { ViewCube } from '../components/ViewCube';
+import { dismissable } from '../components/dismissable';
 import type { ElementRef } from '../../domain/models/ModelRecord';
 import type {
   CameraPose,
@@ -31,7 +32,40 @@ interface BimViewerProps {
   storeys?: ReadonlyArray<{ name: string; level: number }>;
   walkStorey?: number | null;
   onWalkStorey?: (index: number | null) => void;
+  /** View settings, kept by the workspace store so they are remembered between sessions. */
+  edges: boolean;
+  antialias: boolean;
+  onChangeEdges: (on: boolean) => void;
+  onChangeAntialias: (on: boolean) => void;
+  /** Nothing loaded yet: the viewport shows how to open a model instead of an empty canvas. */
+  isEmpty?: boolean;
+  onRequestOpenIfc?: () => void;
+  onRequestOpenLandXml?: () => void;
 }
+
+/** One labelled on/off row in the view settings popover. */
+const SettingSwitch: Component<{
+  class: string;
+  on: boolean;
+  icon: JSX.Element;
+  label: string;
+  hint: string;
+  onToggle: () => void;
+}> = (props) => (
+  <button
+    type="button"
+    class={`view-settings-item ${props.class} ${props.on ? 'active' : ''}`}
+    aria-pressed={props.on}
+    onClick={() => props.onToggle()}
+  >
+    <span class="view-settings-icon">{props.icon}</span>
+    <span class="view-settings-text">
+      <span class="view-settings-label">{props.label}</span>
+      <span class="view-settings-hint">{props.hint}</span>
+    </span>
+    <span class="view-settings-switch" aria-hidden="true" />
+  </button>
+);
 
 export const BimViewer: Component<BimViewerProps> = (props) => {
   let canvasRef: HTMLCanvasElement | undefined;
@@ -41,10 +75,20 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
   const [cameraPose, setCameraPose] = createSignal<CameraPose | null>(props.renderer.getCameraPose());
   const [projection, setProjection] = createSignal<CameraProjection>(props.renderer.getProjection());
   const [navMode, setNavMode] = createSignal<NavigationMode>(props.renderer.getNavigationMode());
-  // C17: edges and outlines over the opaque geometry, on by default (Nick, 2026-11-20).
-  const [edges, setEdges] = createSignal<boolean>(props.renderer.getEdges());
-  // C25: antialiasing, on by default; the button turns it off on GPUs it slows down.
-  const [antialias, setAntialias] = createSignal<boolean>(props.renderer.getAntialias());
+  // C17 edges (on by default, Nick, 2026-11-20) and C25 antialiasing come from the workspace
+  // store, which remembers them; the renderer follows the store.
+  const edges = () => props.edges;
+  const antialias = () => props.antialias;
+  createEffect(() => props.renderer.setEdges(props.edges));
+  createEffect(() => props.renderer.setAntialias(props.antialias));
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
+  let settingsRef: HTMLDivElement | undefined;
+  dismissable(
+    settingsOpen,
+    () => setSettingsOpen(false),
+    () => settingsRef,
+    () => settingsRef?.querySelector<HTMLButtonElement>('.view-settings-btn')
+  );
 
   const handleFrame = () => {
     const renderer = props.renderer;
@@ -98,17 +142,9 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
     setProjection(next);
   };
 
-  const handleToggleEdges = () => {
-    const next = !edges();
-    props.renderer.setEdges(next);
-    setEdges(next);
-  };
+  const handleToggleEdges = () => props.onChangeEdges(!edges());
 
-  const handleToggleAntialias = () => {
-    const next = !antialias();
-    props.renderer.setAntialias(next);
-    setAntialias(next);
-  };
+  const handleToggleAntialias = () => props.onChangeAntialias(!antialias());
 
   const handleToggleNavMode = () => {
     const next: NavigationMode = navMode() === 'orbit' ? 'first-person' : 'orbit';
@@ -158,32 +194,12 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
 
       {/* Floating viewport controls */}
       <div class="viewport-overlay-toolbar">
-        <button
-          class="btn btn-ghost btn-icon"
-          onClick={() => props.renderer.setViewPreset('iso')}
-          title={t('viewer.presetIsoTitle')}
-        >
-          <Box size={15} />
-        </button>
-        <button
-          class="btn btn-ghost btn-icon"
-          onClick={() => props.renderer.setViewPreset('top')}
-          title={t('viewer.presetTopTitle')}
-        >
-          <Compass size={15} />
-        </button>
-        <button
-          class="btn btn-ghost btn-icon"
-          onClick={() => props.renderer.setViewPreset('front')}
-          title={t('viewer.presetFrontTitle')}
-        >
-          <Eye size={15} />
-        </button>
-        <div style={{ width: '1px', height: '16px', background: 'rgba(255,255,255,0.1)' }} />
+        {/* View presets are on the view cube; this bar keeps framing, camera and display settings. */}
         <button
           class="btn btn-ghost btn-icon"
           onClick={() => props.renderer.fitToView()}
           title={t('viewer.fitTitle')}
+          aria-label={t('viewer.fitTitle')}
         >
           <RefreshCw size={14} />
         </button>
@@ -205,34 +221,15 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
         >
           {projection() === 'orthographic' ? t('common.orthoShort') : t('common.perspShort')}
         </button>
-        <button
-          class={`btn btn-ghost btn-icon nav-edges-btn ${edges() ? 'active' : ''}`}
-          aria-pressed={edges()}
-          aria-label={t('viewer.edgesLabel')}
-          onClick={handleToggleEdges}
-          title={t('viewer.edgesTitle')}
-        >
-          <Frame size={14} />
-        </button>
-        <button
-          class={`btn btn-ghost nav-aa-btn ${antialias() ? 'active' : ''}`}
-          aria-pressed={antialias()}
-          aria-label={t('viewer.antialiasLabel')}
-          onClick={handleToggleAntialias}
-          title={t('viewer.antialiasTitle')}
-          style={{ 'font-size': '11px', padding: '4px 8px', height: '26px' }}
-        >
-          {t('viewer.antialiasShort')}
-        </button>
         <Show when={(props.storeys?.length ?? 0) > 0 && props.onWalkStorey}>
           <select
-            class="nav-storey-select"
+            class="select nav-storey-select"
             value={props.walkStorey === null || props.walkStorey === undefined ? '' : String(props.walkStorey)}
             onChange={(e) =>
               props.onWalkStorey?.(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))
             }
             title={t('viewer.storeyTitle')}
-            style={{ 'font-size': '11px', height: '26px', 'max-width': '110px' }}
+            style={{ 'font-size': '11px', height: '26px', padding: '0 6px', 'max-width': '130px' }}
           >
             <option value="">{t('viewer.storeyFree')}</option>
             <For each={props.storeys ?? []}>
@@ -251,14 +248,52 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
           <span>{navMode() === 'first-person' ? t('viewer.navFirstPerson') : t('viewer.navOrbit')}</span>
         </button>
         <div style={{ width: '1px', height: '16px', background: 'rgba(255,255,255,0.1)' }} />
-        <button
-          class={`btn btn-ghost btn-icon perf-toggle-btn ${showPerfMonitor() ? 'active' : ''}`}
-          aria-pressed={showPerfMonitor()}
-          onClick={() => setShowPerfMonitor((prev) => !prev)}
-          title={t('viewer.perfMonitorTitle')}
-        >
-          <Activity size={14} />
-        </button>
+        {/* Display settings that are set once and left: one gear, labelled switches inside. */}
+        <div class="view-settings" ref={settingsRef}>
+          <button
+            type="button"
+            class={`btn btn-ghost btn-icon view-settings-btn ${settingsOpen() ? 'active' : ''}`}
+            aria-haspopup="true"
+            aria-expanded={settingsOpen()}
+            aria-controls="view-settings-menu"
+            aria-label={t('viewer.viewSettingsTitle')}
+            title={t('viewer.viewSettingsTitle')}
+            onClick={() => setSettingsOpen((open) => !open)}
+          >
+            <Settings2 size={14} />
+          </button>
+          <div
+            id="view-settings-menu"
+            class={`view-settings-menu ${settingsOpen() ? 'open' : ''}`}
+            role="group"
+            aria-label={t('viewer.viewSettingsTitle')}
+          >
+            <SettingSwitch
+              class="nav-edges-btn"
+              on={edges()}
+              icon={<Frame size={14} />}
+              label={t('viewer.edgesLabel')}
+              hint={t('viewer.edgesHint')}
+              onToggle={handleToggleEdges}
+            />
+            <SettingSwitch
+              class="nav-aa-btn"
+              on={antialias()}
+              icon={<Sparkles size={14} />}
+              label={t('viewer.antialiasLabel')}
+              hint={t('viewer.antialiasHint')}
+              onToggle={handleToggleAntialias}
+            />
+            <SettingSwitch
+              class="perf-toggle-btn"
+              on={showPerfMonitor()}
+              icon={<Activity size={14} />}
+              label={t('viewer.perfMonitorLabel')}
+              hint={t('viewer.perfMonitorHint')}
+              onToggle={() => setShowPerfMonitor((prev) => !prev)}
+            />
+          </div>
+        </div>
       </div>
 
       <ViewCube
@@ -302,6 +337,26 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
             <RefreshCw size={12} class="spin" color="var(--accent-text)" />
           </Show>
           <span>{props.statusText}</span>
+        </div>
+      </Show>
+
+      {/* Empty viewport: what to do first, instead of a black canvas */}
+      <Show when={props.isEmpty && !props.isWorking && !initError() && !isDragOver()}>
+        <div class="viewport-empty" data-testid="viewport-empty">
+          <div class="viewport-empty-card">
+            <UploadCloud size={40} color="var(--accent-text)" />
+            <h3 class="viewport-empty-title">{t('viewer.emptyTitle')}</h3>
+            <p class="viewport-empty-text">{t('viewer.emptyText')}</p>
+            <div class="viewport-empty-actions">
+              <button type="button" class="btn btn-primary" onClick={() => props.onRequestOpenIfc?.()}>
+                <Upload size={14} />
+                <span>{t('header.openIfc')}</span>
+              </button>
+              <button type="button" class="btn btn-secondary" onClick={() => props.onRequestOpenLandXml?.()}>
+                <span>{t('viewer.emptyOpenLandXml')}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </Show>
 

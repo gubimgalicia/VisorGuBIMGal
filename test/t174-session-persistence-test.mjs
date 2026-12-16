@@ -199,6 +199,8 @@ await test('workspaceStore persists and hydrates drawer state, widths, tabs, and
   ws1.setRightTab('bcf');
   ws1.toggleRightDrawer(false);
   ws1.setLocale('gl');
+  ws1.setEdges(false);
+  ws1.setAntialias(false);
 
   const s = ws1.getState();
   await persistence.saveUiPrefs({
@@ -208,7 +210,9 @@ await test('workspaceStore persists and hydrates drawer state, widths, tabs, and
     rightDrawerWidth: s.rightDrawerWidth,
     leftTab: s.leftTab,
     rightTab: s.rightTab,
-    locale: s.locale
+    locale: s.locale,
+    edges: s.edges,
+    antialias: s.antialias
   });
 
   const loaded = await persistence.loadAll();
@@ -221,6 +225,13 @@ await test('workspaceStore persists and hydrates drawer state, widths, tabs, and
   assert.equal(ws2.getState().rightTab, 'bcf');
   assert.equal(ws2.getState().rightDrawerOpen, false);
   assert.equal(ws2.getState().locale, 'gl');
+  assert.equal(ws2.getState().edges, false);
+  assert.equal(ws2.getState().antialias, false);
+  // A session saved before the view settings were remembered leaves them on.
+  const ws3 = createWorkspaceStore();
+  ws3.hydratePrefs({ ...loaded.ui, edges: undefined, antialias: undefined });
+  assert.equal(ws3.getState().edges, true);
+  assert.equal(ws3.getState().antialias, true);
   ws2.setLocale('es');
 });
 
@@ -265,6 +276,10 @@ await test('corrupt, outdated-version, and out-of-range persisted envelopes degr
   assert.equal(uiSanitized?.rightDrawerWidth, 240);
   assert.equal(uiSanitized?.leftTab, 'models');
   assert.equal(uiSanitized?.rightTab, 'props');
+  assert.equal(uiSanitized?.edges, true);
+  assert.equal(uiSanitized?.antialias, true);
+  assert.equal(sanitizeUiPrefsPayload({ version: SESSION_SCHEMA_VERSION, data: { edges: false, antialias: 'no' } })?.edges, false);
+  assert.equal(sanitizeUiPrefsPayload({ version: SESSION_SCHEMA_VERSION, data: { edges: false, antialias: 'no' } })?.antialias, true);
 });
 
 await test('getSummary reports persisted counts and clearAll wipes every stored section', async () => {
