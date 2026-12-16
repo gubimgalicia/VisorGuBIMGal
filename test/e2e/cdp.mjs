@@ -179,3 +179,11 @@ export async function connect(wsUrl) {
 }
 
 export { sleep };
+
+/**
+ * True once the view on screen is final: the camera is not moving (moving frames are drawn small),
+ * and antialiasing is off or its average of jittered frames
+ * (src/infrastructure/renderer/antialias.ts) is complete. Until then each frame still changes the
+ * image a little, so a screenshot compared with a reference must wait for this.
+ */
+export const AA_SETTLED = `(() => { const r = window.__gubim_dev__ && window.__gubim_dev__.activeRenderer; if (!r) return true; if (r.viewMoving) return false; if (!r.getAntialias || !r.getAntialias()) return true; return r.getDebugStats().antialiasSamples >= 16; })()`;

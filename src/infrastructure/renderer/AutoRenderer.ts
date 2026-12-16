@@ -30,6 +30,7 @@ export class AutoRenderer implements RendererPort {
   private pointerMode: PointerMode = 'select';
   private projection: CameraProjection = 'perspective';
   private edges = true;
+  private antialias = true;
   private navigationMode: NavigationMode = 'orbit';
   private preInitQueue: Array<(r: RendererPort) => void> = [];
   private backendListeners: Set<(backend: BackendType | null) => void> = new Set();
@@ -128,6 +129,7 @@ export class AutoRenderer implements RendererPort {
     chosenRenderer.setPointerMode(this.pointerMode);
     chosenRenderer.setProjection(this.projection);
     chosenRenderer.setEdges(this.edges);
+    chosenRenderer.setAntialias(this.antialias);
     chosenRenderer.setNavigationMode(this.navigationMode);
     this.activeRenderer = chosenRenderer;
     this.activeBackend = chosenBackend;
@@ -289,6 +291,15 @@ export class AutoRenderer implements RendererPort {
 
   getEdges(): boolean {
     return this.activeRenderer?.getEdges() ?? this.edges;
+  }
+
+  setAntialias(on: boolean): void {
+    this.antialias = on;
+    this.activeRenderer?.setAntialias(on);
+  }
+
+  getAntialias(): boolean {
+    return this.activeRenderer?.getAntialias() ?? this.antialias;
   }
 
   walkAt(eye: { x: number; y: number; z: number } | null): void {

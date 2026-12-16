@@ -43,6 +43,8 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
   const [navMode, setNavMode] = createSignal<NavigationMode>(props.renderer.getNavigationMode());
   // C17: edges and outlines over the opaque geometry, on by default (Nick, 2026-11-20).
   const [edges, setEdges] = createSignal<boolean>(props.renderer.getEdges());
+  // C25: antialiasing, on by default; the button turns it off on GPUs it slows down.
+  const [antialias, setAntialias] = createSignal<boolean>(props.renderer.getAntialias());
 
   const handleFrame = () => {
     const renderer = props.renderer;
@@ -100,6 +102,12 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
     const next = !edges();
     props.renderer.setEdges(next);
     setEdges(next);
+  };
+
+  const handleToggleAntialias = () => {
+    const next = !antialias();
+    props.renderer.setAntialias(next);
+    setAntialias(next);
   };
 
   const handleToggleNavMode = () => {
@@ -205,6 +213,16 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
           title={t('viewer.edgesTitle')}
         >
           <Frame size={14} />
+        </button>
+        <button
+          class={`btn btn-ghost nav-aa-btn ${antialias() ? 'active' : ''}`}
+          aria-pressed={antialias()}
+          aria-label={t('viewer.antialiasLabel')}
+          onClick={handleToggleAntialias}
+          title={t('viewer.antialiasTitle')}
+          style={{ 'font-size': '11px', padding: '4px 8px', height: '26px' }}
+        >
+          {t('viewer.antialiasShort')}
         </button>
         <Show when={(props.storeys?.length ?? 0) > 0 && props.onWalkStorey}>
           <select
