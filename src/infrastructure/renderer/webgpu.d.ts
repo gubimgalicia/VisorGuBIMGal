@@ -6,7 +6,7 @@ type GPUSize64 = number;
 type GPUIndex32 = number;
 type GPUSignedOffset32 = number;
 
-type GPUTextureFormat = 'bgra8unorm' | 'rgba8unorm' | 'depth32float' | 'rg32uint' | 'rgba32uint';
+type GPUTextureFormat = 'bgra8unorm' | 'rgba8unorm' | 'rgba16float' | 'depth32float' | 'rg32uint' | 'rgba32uint';
 type GPUCompareFunction =
   | 'never'
   | 'less'
@@ -122,16 +122,32 @@ interface GPUBindGroupLayout {
   readonly label?: string;
 }
 
+interface GPUSamplerDescriptor {
+  label?: string;
+  magFilter?: 'nearest' | 'linear';
+  minFilter?: 'nearest' | 'linear';
+  addressModeU?: 'clamp-to-edge' | 'repeat' | 'mirror-repeat';
+  addressModeV?: 'clamp-to-edge' | 'repeat' | 'mirror-repeat';
+}
+
+interface GPUSampler {
+  readonly label?: string;
+}
+
 interface GPUBindGroupEntry {
   binding: GPUIndex32;
-  /** A buffer range, or a texture view (the C17 edge pass reads the depth texture). */
+  /**
+   * A buffer range, a texture view (the C17 edge pass reads the depth texture), or a sampler
+   * (the antialiasing resolve filters the average).
+   */
   resource:
     | {
         buffer: GPUBuffer;
         offset?: GPUSize64;
         size?: GPUSize64;
       }
-    | GPUTextureView;
+    | GPUTextureView
+    | GPUSampler;
 }
 
 interface GPUBindGroupDescriptor {
@@ -177,7 +193,9 @@ interface GPUBlendComponent {
     | 'dst'
     | 'one-minus-dst'
     | 'dst-alpha'
-    | 'one-minus-dst-alpha';
+    | 'one-minus-dst-alpha'
+    | 'constant'
+    | 'one-minus-constant';
   dstFactor?:
     | 'zero'
     | 'one'
@@ -188,7 +206,9 @@ interface GPUBlendComponent {
     | 'dst'
     | 'one-minus-dst'
     | 'dst-alpha'
-    | 'one-minus-dst-alpha';
+    | 'one-minus-dst-alpha'
+    | 'constant'
+    | 'one-minus-constant';
 }
 
 interface GPUColorTargetState {
@@ -251,6 +271,7 @@ interface GPURenderPassDescriptor {
 
 interface GPURenderPassEncoder {
   setPipeline(pipeline: GPURenderPipeline): void;
+  setBlendConstant(color: GPUColorDict): void;
   setBindGroup(index: GPUIndex32, bindGroup: GPUBindGroup): void;
   setVertexBuffer(slot: GPUIndex32, buffer: GPUBuffer, offset?: GPUSize64, size?: GPUSize64): void;
   setIndexBuffer(
@@ -325,6 +346,7 @@ interface GPUDevice {
   readonly lost: Promise<GPUDeviceLostInfo>;
   createBuffer(descriptor: GPUBufferDescriptor): GPUBuffer;
   createTexture(descriptor: GPUTextureDescriptor): GPUTexture;
+  createSampler(descriptor?: GPUSamplerDescriptor): GPUSampler;
   createShaderModule(descriptor: GPUShaderModuleDescriptor): GPUShaderModule;
   createBindGroupLayout(descriptor: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout;
   createBindGroup(descriptor: GPUBindGroupDescriptor): GPUBindGroup;

@@ -42,6 +42,8 @@ uniform highp sampler2D u_depth;
 uniform float u_limit;
 uniform int u_relative;
 uniform float u_alpha;
+// The part of the depth texture drawn this frame: all of it, or the corner a moving frame uses.
+uniform ivec2 u_extent;
 out vec4 outColor;
 
 float depthAt(ivec2 p, ivec2 size) {
@@ -49,7 +51,7 @@ float depthAt(ivec2 p, ivec2 size) {
 }
 
 void main() {
-  ivec2 size = textureSize(u_depth, 0);
+  ivec2 size = min(textureSize(u_depth, 0), u_extent);
   ivec2 p = ivec2(gl_FragCoord.xy);
   float c = depthAt(p, size);
   if (c <= 0.0) discard;

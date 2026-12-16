@@ -18,6 +18,8 @@ export interface RendererDebugStats {
   lastFrameCpuMs: number;
   drawnBatches: number;
   pickedBatches: number;
+  /** Frames in the antialiasing average on screen (antialias.ts); 0 with antialiasing off. */
+  antialiasSamples?: number;
 }
 
 export interface CameraPose {
@@ -124,6 +126,13 @@ export interface RendererPort {
   /** C17: draws the edges and outlines of the opaque geometry over it. On by default. */
   setEdges(on: boolean): void;
   getEdges(): boolean;
+
+  /**
+   * C25: smooths the stair-stepped edges of polygons and lines: FXAA while the view moves, then an
+   * average of sub-pixel shifted frames once it stops. On by default; off spares weak GPUs.
+   */
+  setAntialias(on: boolean): void;
+  getAntialias(): boolean;
 
   /**
    * C24, walking a storey: switches to first person with the eye at `eye` (model coordinates),

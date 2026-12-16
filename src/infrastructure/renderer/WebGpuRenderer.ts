@@ -1,4 +1,13 @@
 import { EDGE_ALPHA, EDGE_TANGENT, EDGE_WGSL } from './edges';
+import {
+  AA_ACCUMULATE_WGSL,
+  AA_RESOLVE_WGSL,
+  AA_SAMPLES,
+  aaFxaaStrength,
+  aaJitter,
+  aaRefineDelay,
+  jitterProjection
+} from './antialias';
 import type { ElementRef, ModelBounds, ModelId } from '../../domain/models/ModelRecord';
 import {
   MESH_RECORD_WORDS,
@@ -173,6 +182,8 @@ export interface RendererDebugStats {
   drawnBatches: number;
   /** Batches the last pick drew: those whose box reaches the pixel. */
   pickedBatches: number;
+  /** Frames in the antialiasing average on screen (antialias.ts); 0 with antialiasing off. */
+  antialiasSamples?: number;
 }
 
 export class WebGpuRenderer implements RendererPort {
@@ -203,6 +214,35 @@ export class WebGpuRenderer implements RendererPort {
   private edgeBindGroup: { view: GPUTextureView; group: GPUBindGroup } | null = null;
   private idTexture: GPUTexture | null = null;
   private idTextureView: GPUTextureView | null = null;
+  /**
+   * Antialiasing (antialias.ts). Sample n of the average draws the scene into
+   * `sceneColorTextures[n % 2]`. Sample 0, every frame while the view changes, goes from there to
+   * the canvas through FXAA, with no average to keep. Later samples are added to the running
+   * average in `aaTexture`, which goes to the canvas; sample 1 first copies in sample 0, which the
+   * other texture still holds.
+   */
+  private antialias = true;
+  private aaSamples = 0;
+  /** When the view last changed, and the wait before the next sample (see `scheduleRefine`). */
+  private aaLastChange = 0;
+  /**
+   * The camera is moving under input: frames are drawn without antialiasing (antialias.ts) until
+   * it has been still for `AA_SETTLE_MS`.
+   */
+  private viewMoving = false;
+  private aaRefineTimer: ReturnType<typeof setTimeout> | null = null;
+  private aaRefineToken = 0;
+  private sceneColorTextures: GPUTexture[] = [];
+  private sceneColorViews: GPUTextureView[] = [];
+  private aaTexture: GPUTexture | null = null;
+  private aaView: GPUTextureView | null = null;
+  private aaAccumulatePipeline: GPURenderPipeline | null = null;
+  private aaResolvePipeline: GPURenderPipeline | null = null;
+  private aaSampler: GPUSampler | null = null;
+  private aaParams: GPUBuffer | null = null;
+  /** Accumulation reading each scene texture; resolve reading sample 0, and the average. */
+  private aaAccumulateGroups: GPUBindGroup[] = [];
+  private aaResolveGroups: { first: GPUBindGroup; average: GPUBindGroup } | null = null;
 
   private readonly camera = new Camera();
   /** Projection, view, then the section planes relative to the eye. */
@@ -375,6 +415,49 @@ export class WebGpuRenderer implements RendererPort {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
     this.edgeBindGroup = null;
+
+    const accumulateModule = device.createShaderModule({ label: 'gubim-aa-accumulate-shader', code: AA_ACCUMULATE_WGSL });
+    this.aaAccumulatePipeline = device.createRenderPipeline({
+      label: 'gubim-aa-accumulate-pipeline',
+      layout: 'auto',
+      vertex: { module: accumulateModule, entryPoint: 'vs_aa' },
+      fragment: {
+        module: accumulateModule,
+        entryPoint: 'fs_accumulate',
+        targets: [
+          {
+            format: 'rgba16float',
+            // average = frame * w + average * (1 - w), w = 1 / (n + 1) set per frame
+            blend: {
+              color: { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' },
+              alpha: { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' }
+            }
+          }
+        ]
+      },
+      primitive: { topology: 'triangle-list' }
+    });
+    const resolveModule = device.createShaderModule({ label: 'gubim-aa-resolve-shader', code: AA_RESOLVE_WGSL });
+    this.aaResolvePipeline = device.createRenderPipeline({
+      label: 'gubim-aa-resolve-pipeline',
+      layout: 'auto',
+      vertex: { module: resolveModule, entryPoint: 'vs_aa' },
+      fragment: { module: resolveModule, entryPoint: 'fs_resolve', targets: [{ format: this.canvasFormat }] },
+      primitive: { topology: 'triangle-list' }
+    });
+    this.aaSampler = device.createSampler({
+      label: 'gubim-aa-sampler',
+      magFilter: 'linear',
+      minFilter: 'linear',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge'
+    });
+    this.aaParams = device.createBuffer({
+      label: 'gubim-aa-params',
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    });
+    this.aaSamples = 0;
 
     const shaderModule = device.createShaderModule({
       label: 'gubim-renderer-shader',
@@ -638,6 +721,52 @@ export class WebGpuRenderer implements RendererPort {
 
     this.depthTexture?.destroy();
     this.idTexture?.destroy();
+    for (const texture of this.sceneColorTextures) texture.destroy();
+    this.aaTexture?.destroy();
+
+    const device = this.device;
+    this.sceneColorTextures = [0, 1].map((i) =>
+      device.createTexture({
+        label: `gubim-scene-color-texture-${i}`,
+        size: { width, height, depthOrArrayLayers: 1 },
+        format: this.canvasFormat,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+      })
+    );
+    this.sceneColorViews = this.sceneColorTextures.map((texture) => texture.createView());
+    this.aaTexture = this.device.createTexture({
+      label: 'gubim-aa-average-texture',
+      size: { width, height, depthOrArrayLayers: 1 },
+      format: 'rgba16float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.aaView = this.aaTexture.createView();
+    this.aaAccumulateGroups = [];
+    this.aaResolveGroups = null;
+    const { aaAccumulatePipeline, aaResolvePipeline, aaSampler, aaParams, aaView } = this;
+    if (aaAccumulatePipeline && aaResolvePipeline && aaSampler && aaParams) {
+      this.aaAccumulateGroups = this.sceneColorViews.map((view, i) =>
+        device.createBindGroup({
+          label: `gubim-aa-accumulate-bind-group-${i}`,
+          layout: aaAccumulatePipeline.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: view }]
+        })
+      );
+      const resolveFrom = (view: GPUTextureView, label: string) =>
+        device.createBindGroup({
+          label,
+          layout: aaResolvePipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: view },
+            { binding: 1, resource: aaSampler },
+            { binding: 2, resource: { buffer: aaParams } }
+          ]
+        });
+      this.aaResolveGroups = {
+        first: resolveFrom(this.sceneColorViews[0], 'gubim-aa-resolve-first-bind-group'),
+        average: resolveFrom(aaView, 'gubim-aa-resolve-average-bind-group')
+      };
+    }
 
     this.depthTexture = this.device.createTexture({
       label: 'gubim-depth-texture',
@@ -676,7 +805,7 @@ export class WebGpuRenderer implements RendererPort {
     }
 
     const stopInput = attachCanvasInput(canvas, this.camera, {
-      onViewChange: () => this.requestRender(),
+      onViewChange: () => this.requestRender(true),
       onHover: (at) => {
         if (this.pointerMode === 'measure') this.handlers.onPointerMove?.(at);
       },
@@ -1455,12 +1584,140 @@ export class WebGpuRenderer implements RendererPort {
     if (this.canvas) this.canvas.style.cursor = this.idleCursor();
   }
 
-  private requestRender(): void {
+  /**
+   * Something changed: the next frame starts the antialiasing average again. `motion` is the
+   * camera moving under input, drawn small until it stops (antialias.ts).
+   */
+  private requestRender(motion = false): void {
+    this.noteChange(motion);
+    this.scheduleFrame();
+  }
+
+  private noteChange(motion: boolean): void {
+    this.aaSamples = 0;
+    if (motion) this.viewMoving = true;
+    this.aaLastChange = performance.now();
+    this.cancelRefine();
+  }
+
+  /** Draws on the next animation frame, then whatever the view still needs (`afterFrame`). */
+  private scheduleFrame(): void {
     if (this.isDestroyed || !this.device || this.rafId !== null) return;
     this.rafId = requestAnimationFrame(() => {
       this.rafId = null;
       this.renderFrame();
+      this.afterFrame();
     });
+  }
+
+  /** After a moving frame, the still one once the camera stops; after a still one, the next sample. */
+  private afterFrame(): void {
+    if (this.viewMoving || (this.antialias && this.aaSamples < AA_SAMPLES)) this.scheduleRefine();
+  }
+
+  /**
+   * The next frame of a still view, once it has been still for `AA_SETTLE_MS` (antialias.ts) and
+   * the GPU has drawn everything before it: the first antialiased frame after a move, or the next
+   * sample. A change in between cancels it and draws at once; while the view keeps
+   * changing, the timer is cancelled before it fires, so moving costs nothing here.
+   */
+  private scheduleRefine(): void {
+    const token = ++this.aaRefineToken;
+    const live = (): boolean => token === this.aaRefineToken && !this.isDestroyed;
+    const draw = (): void => {
+      if (live()) this.scheduleFrame();
+    };
+    const settle = (): void => {
+      this.aaRefineTimer = null;
+      const device = this.device;
+      if (!live() || !device) return;
+      const wait = aaRefineDelay(performance.now(), this.aaLastChange);
+      if (wait > 0) {
+        this.aaRefineTimer = setTimeout(settle, wait);
+        return;
+      }
+      if (this.viewMoving) {
+        this.viewMoving = false;
+        // Without antialiasing a moving frame is already the still one.
+        if (!this.antialias) return;
+      }
+      device.queue.onSubmittedWorkDone().then(draw, draw);
+    };
+    settle();
+  }
+
+  private cancelRefine(): void {
+    this.aaRefineToken++;
+    if (this.aaRefineTimer !== null) clearTimeout(this.aaRefineTimer);
+    this.aaRefineTimer = null;
+  }
+
+  /** Antialiasing on or off (on by default). Off, the scene draws straight to the canvas. */
+  setAntialias(on: boolean): void {
+    if (this.antialias === on) return;
+    this.antialias = on;
+    this.requestRender();
+  }
+
+  getAntialias(): boolean {
+    return this.antialias;
+  }
+
+  /**
+   * Frames in the antialiasing average now on screen; `AA_SAMPLES` once the view is complete.
+   * For tests and benchmarks: `restartAntialias` makes the next frame sample 0 again.
+   */
+  getAntialiasSamples(): number {
+    return this.antialias ? this.aaSamples : 0;
+  }
+
+  restartAntialias(): void {
+    this.aaSamples = 0;
+  }
+
+  /**
+   * Sample 0 goes from its scene texture to `canvasView` through full FXAA. A later sample n is
+   * added to the average with weight 1 / (n + 1) (sample 1 first copies in sample 0), and the
+   * average goes to the canvas through FXAA, fading out as samples come in.
+   */
+  private resolveAntialias(encoder: GPUCommandEncoder, canvasView: GPUTextureView, sample: number): void {
+    const groups = this.aaResolveGroups;
+    if (
+      !this.device ||
+      !this.aaView ||
+      !this.aaParams ||
+      !this.aaAccumulatePipeline ||
+      !this.aaResolvePipeline ||
+      this.aaAccumulateGroups.length !== 2 ||
+      !groups
+    ) {
+      return;
+    }
+    this.device.queue.writeBuffer(this.aaParams, 0, new Float32Array([aaFxaaStrength(sample + 1), 0, 0, 0]));
+    if (sample > 0) {
+      const accumulate = encoder.beginRenderPass({
+        label: 'gubim-aa-accumulate-pass',
+        colorAttachments: [{ view: this.aaView, loadOp: 'load', storeOp: 'store' }]
+      });
+      accumulate.setPipeline(this.aaAccumulatePipeline);
+      const add = (group: GPUBindGroup, weight: number) => {
+        accumulate.setBindGroup(0, group);
+        accumulate.setBlendConstant({ r: weight, g: weight, b: weight, a: weight });
+        accumulate.draw(3);
+      };
+      if (sample === 1) add(this.aaAccumulateGroups[0], 1);
+      add(this.aaAccumulateGroups[sample % 2], 1 / (sample + 1));
+      accumulate.end();
+    }
+
+    const resolve = encoder.beginRenderPass({
+      label: 'gubim-aa-resolve-pass',
+      colorAttachments: [{ view: canvasView, loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 1 }, storeOp: 'store' }]
+    });
+    resolve.setPipeline(this.aaResolvePipeline);
+    resolve.setBindGroup(0, sample === 0 ? groups.first : groups.average);
+    resolve.draw(3);
+    resolve.end();
   }
 
   private updateGpuSceneTables(): number {
@@ -1644,7 +1901,21 @@ export class WebGpuRenderer implements RendererPort {
       }
     }
 
-    const colorView = this.context.getCurrentTexture().createView();
+    // A moving frame draws straight to the canvas without antialiasing (antialias.ts says why at
+    // full size); a still one is this frame's place in the average, with its sub-pixel shift (none
+    // for sample 0).
+    if (this.aaSamples >= AA_SAMPLES) this.aaSamples = 0;
+    const antialias =
+      this.antialias && !this.viewMoving && this.sceneColorViews.length === 2 && !!this.aaResolveGroups;
+    const aaSample = antialias ? this.aaSamples : 0;
+    const [jx, jy] = aaJitter(aaSample);
+    if (this.canvas && this.sceneUniformBuffer && (jx !== 0 || jy !== 0)) {
+      jitterProjection(this.sceneUniformData, 0, jx, jy, this.canvas.width, this.canvas.height);
+      this.device.queue.writeBuffer(this.sceneUniformBuffer, 0, this.sceneUniformData.buffer, 0, 64);
+    }
+
+    const canvasView = this.context.getCurrentTexture().createView();
+    const colorView = antialias ? this.sceneColorViews[aaSample % 2] : canvasView;
     const encoder = this.device.createCommandEncoder();
 
     let pass = encoder.beginRenderPass({
@@ -1762,6 +2033,10 @@ export class WebGpuRenderer implements RendererPort {
     }
 
     pass.end();
+    if (antialias) {
+      this.resolveAntialias(encoder, canvasView, aaSample);
+      this.aaSamples = aaSample + 1;
+    }
     this.device.queue.submit([encoder.finish()]);
 
     this.renderCount++;
@@ -2218,7 +2493,9 @@ export class WebGpuRenderer implements RendererPort {
   /** Used by dev-only harness tests to orbit/inspect camera and GPU resource metrics. */
   orbitCamera(dx: number, dy: number): void {
     this.camera.orbit(dx, dy);
+    this.noteChange(true);
     this.renderFrame();
+    this.afterFrame();
   }
 
   async waitForGpuIdle(): Promise<void> {
@@ -2271,7 +2548,8 @@ export class WebGpuRenderer implements RendererPort {
       renderCount: this.renderCount,
       lastFrameCpuMs: this.lastFrameCpuMs,
       drawnBatches: this.drawnBatches,
-      pickedBatches: this.pickedBatches
+      pickedBatches: this.pickedBatches,
+      antialiasSamples: this.getAntialiasSamples()
     };
   }
 
@@ -2280,6 +2558,7 @@ export class WebGpuRenderer implements RendererPort {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.cancelRefine();
 
     if (this.cleanupListeners) {
       this.cleanupListeners();
@@ -2337,6 +2616,20 @@ export class WebGpuRenderer implements RendererPort {
     this.idTexture?.destroy();
     this.idTexture = null;
     this.idTextureView = null;
+
+    for (const texture of this.sceneColorTextures) texture.destroy();
+    this.sceneColorTextures = [];
+    this.sceneColorViews = [];
+    this.aaTexture?.destroy();
+    this.aaTexture = null;
+    this.aaView = null;
+    this.aaParams?.destroy();
+    this.aaParams = null;
+    this.aaAccumulatePipeline = null;
+    this.aaResolvePipeline = null;
+    this.aaSampler = null;
+    this.aaAccumulateGroups = [];
+    this.aaResolveGroups = null;
 
     try {
       this.context?.unconfigure();

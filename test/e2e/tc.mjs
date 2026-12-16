@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, connect, sleep, applyMode } from './cdp.mjs';
+import { launch, connect, sleep, applyMode, AA_SETTLED } from './cdp.mjs';
 
 const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = process.argv.slice(2);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -167,6 +167,7 @@ const fit = () => evaluate(`__t.R().fitToView(), __t.R().setViewPreset('iso'), _
 async function shot(name, selector) {
   await evaluate(`(() => { let s = document.getElementById('__e2e_hide'); if (!s) { s = document.createElement('style'); s.id = '__e2e_hide'; document.head.appendChild(s); } s.textContent = 'body * { visibility: hidden !important; transition: none !important; animation: none !important; } canvas.bim-viewport, .drawing-preview, .drawing-preview * { visibility: visible !important; }'; })()`);
   await evaluate('__t.frames(4)');
+  await waitFor(AA_SETTLED, 10000, 'antialiasing settled');
   const r = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), width: Math.round(b.width), height: Math.round(b.height) }; })()`);
   const { data } = await send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } });
   await evaluate(`document.getElementById('__e2e_hide').textContent = ''`);

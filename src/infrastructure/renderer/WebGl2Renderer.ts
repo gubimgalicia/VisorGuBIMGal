@@ -1,4 +1,15 @@
 import { EDGE_ALPHA, EDGE_FRAGMENT_GLSL, EDGE_TANGENT, EDGE_VERTEX_GLSL } from './edges';
+import {
+  AA_ACCUMULATE_GLSL,
+  AA_RESOLVE_GLSL,
+  AA_SAMPLES,
+  AA_VERTEX_GLSL,
+  aaFxaaStrength,
+  aaJitter,
+  aaRefineDelay,
+  jitterProjection,
+  movingRenderSize
+} from './antialias';
 import type { ElementRef, ModelBounds, ModelId } from '../../domain/models/ModelRecord';
 import {
   MESH_RECORD_WORDS,
@@ -514,9 +525,15 @@ export class WebGl2Renderer implements RendererPort {
   private pickColorTexture: WebGLTexture | null = null;
   private pickDepthRenderbuffer: WebGLRenderbuffer | null = null;
 
-  /** The scene draws here for its float depth buffer, then is copied to the canvas. */
+  /** The scene draws here for its float depth buffer, then goes to the canvas (antialiased). */
   private sceneFramebuffer: WebGLFramebuffer | null = null;
-  private sceneColorRenderbuffer: WebGLRenderbuffer | null = null;
+  /**
+   * The scene's colour, textures so the antialiasing passes can read them: sample n of the average
+   * draws into `sceneColorTextures[n % 2]` (see `resolveAntialias`), the one attached now is
+   * `sceneColorAttached`.
+   */
+  private sceneColorTextures: WebGLTexture[] = [];
+  private sceneColorAttached = 0;
   /** The scene's depth, a texture so the edge pass (C17) can read it. */
   private sceneDepthTexture: WebGLTexture | null = null;
   /** The scene's colour without its depth: the edge pass draws here while reading the depth. */
@@ -524,8 +541,31 @@ export class WebGl2Renderer implements RendererPort {
   private edgeProgram: WebGLProgram | null = null;
   /** No attributes: the edge triangle comes from gl_VertexID. */
   private edgeVao: WebGLVertexArrayObject | null = null;
-  private edgeUniforms: { depth: WebGLUniformLocation | null; limit: WebGLUniformLocation | null; relative: WebGLUniformLocation | null; alpha: WebGLUniformLocation | null } | null = null;
+  private edgeUniforms: { depth: WebGLUniformLocation | null; limit: WebGLUniformLocation | null; relative: WebGLUniformLocation | null; alpha: WebGLUniformLocation | null; extent: WebGLUniformLocation | null } | null = null;
   private edges = true;
+  /**
+   * Antialiasing (antialias.ts): the running average of the jittered frames, in half floats when
+   * the context can draw to them, its framebuffer, and the two full-screen programs.
+   */
+  private antialias = true;
+  private aaSamples = 0;
+  /** When the view last changed, and the wait before the next sample (see `scheduleRefine`). */
+  private aaLastChange = 0;
+  /**
+   * The camera is moving under input: frames are drawn small and without antialiasing
+   * (antialias.ts) until it has been still for `AA_SETTLE_MS`.
+   */
+  private viewMoving = false;
+  /** Device pixels per CSS pixel of the canvas (capped at 2), for the size of moving frames. */
+  private pixelRatio = 1;
+  private aaRefineTimer: ReturnType<typeof setTimeout> | null = null;
+  private aaRefineToken = 0;
+  private aaTexture: WebGLTexture | null = null;
+  private aaFramebuffer: WebGLFramebuffer | null = null;
+  private aaFloat = false;
+  private aaAccumulateProgram: WebGLProgram | null = null;
+  private aaResolveProgram: WebGLProgram | null = null;
+  private aaUniforms: { frame: WebGLUniformLocation | null; image: WebGLUniformLocation | null; strength: WebGLUniformLocation | null } | null = null;
   /** Size the framebuffers above were allocated at; a new context starts with none. */
   private framebufferSize: [number, number] = [0, 0];
   /** Kept for checks through the dev hook. */
@@ -734,7 +774,7 @@ export class WebGl2Renderer implements RendererPort {
     this.pickColorTexture = gl.createTexture();
     this.pickDepthRenderbuffer = gl.createRenderbuffer();
     this.sceneFramebuffer = gl.createFramebuffer();
-    this.sceneColorRenderbuffer = gl.createRenderbuffer();
+    this.sceneColorTextures = [0, 1].map(() => gl.createTexture());
     this.sceneDepthTexture = gl.createTexture();
     this.edgeFramebuffer = gl.createFramebuffer();
     this.edgeVao = gl.createVertexArray();
@@ -742,9 +782,22 @@ export class WebGl2Renderer implements RendererPort {
     this.edgeUniforms = {
       depth: gl.getUniformLocation(this.edgeProgram, 'u_depth'),
       limit: gl.getUniformLocation(this.edgeProgram, 'u_limit'),
+      extent: gl.getUniformLocation(this.edgeProgram, 'u_extent'),
       relative: gl.getUniformLocation(this.edgeProgram, 'u_relative'),
       alpha: gl.getUniformLocation(this.edgeProgram, 'u_alpha')
     };
+    // Half floats keep the running average exact to well under one 8-bit step over all samples.
+    this.aaFloat = gl.getExtension('EXT_color_buffer_float') !== null;
+    this.aaTexture = gl.createTexture();
+    this.aaFramebuffer = gl.createFramebuffer();
+    this.aaAccumulateProgram = createProgram(gl, AA_VERTEX_GLSL, AA_ACCUMULATE_GLSL);
+    this.aaResolveProgram = createProgram(gl, AA_VERTEX_GLSL, AA_RESOLVE_GLSL);
+    this.aaUniforms = {
+      frame: gl.getUniformLocation(this.aaAccumulateProgram, 'u_frame'),
+      image: gl.getUniformLocation(this.aaResolveProgram, 'u_image'),
+      strength: gl.getUniformLocation(this.aaResolveProgram, 'u_strength')
+    };
+    this.aaSamples = 0;
     this.framebufferSize = [0, 0];
 
     // Enable vertex attribute arrays once on the active context
@@ -759,6 +812,7 @@ export class WebGl2Renderer implements RendererPort {
     if (!this.canvas || !this.gl) return;
     const rect = this.canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.pixelRatio = dpr;
     const width = Math.max(1, Math.floor((rect.width || this.canvas.clientWidth || 800) * dpr));
     const height = Math.max(1, Math.floor((rect.height || this.canvas.clientHeight || 600) * dpr));
 
@@ -778,9 +832,10 @@ export class WebGl2Renderer implements RendererPort {
     this.framebufferSize = [width, height];
 
     const gl = this.gl;
-    if (this.sceneFramebuffer && this.sceneColorRenderbuffer && this.sceneDepthTexture && this.edgeFramebuffer) {
-      gl.bindRenderbuffer(gl.RENDERBUFFER, this.sceneColorRenderbuffer);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, width, height);
+    if (this.sceneFramebuffer && this.sceneColorTextures.length === 2 && this.sceneDepthTexture && this.edgeFramebuffer) {
+      // Linear: FXAA filters sample 0 straight from here.
+      for (const texture of this.sceneColorTextures) allocateColorTexture(gl, texture, gl.RGBA8, width, height, gl.LINEAR);
+      this.sceneColorAttached = 0;
       gl.bindTexture(gl.TEXTURE_2D, this.sceneDepthTexture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT32F, width, height, 0, gl.DEPTH_COMPONENT, gl.FLOAT, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -790,16 +845,25 @@ export class WebGl2Renderer implements RendererPort {
       gl.bindTexture(gl.TEXTURE_2D, null);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.edgeFramebuffer);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, this.sceneColorRenderbuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneColorTextures[0], 0);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFramebuffer);
-      gl.framebufferRenderbuffer(
-        gl.FRAMEBUFFER,
-        gl.COLOR_ATTACHMENT0,
-        gl.RENDERBUFFER,
-        this.sceneColorRenderbuffer
-      );
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneColorTextures[0], 0);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.sceneDepthTexture, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    if (this.aaTexture && this.aaFramebuffer) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.aaFramebuffer);
+      if (this.aaFloat) {
+        allocateColorTexture(gl, this.aaTexture, gl.RGBA16F, width, height, gl.LINEAR);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.aaTexture, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) this.aaFloat = false;
+      }
+      if (!this.aaFloat) {
+        allocateColorTexture(gl, this.aaTexture, gl.RGBA8, width, height, gl.LINEAR);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.aaTexture, 0);
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
@@ -862,7 +926,7 @@ export class WebGl2Renderer implements RendererPort {
     }
 
     const stopInput = attachCanvasInput(canvas, this.camera, {
-      onViewChange: () => this.requestRender(),
+      onViewChange: () => this.requestRender(true),
       onHover: (at) => {
         if (this.pointerMode === 'measure') this.handlers.onPointerMove?.(at);
       },
@@ -1505,7 +1569,7 @@ export class WebGl2Renderer implements RendererPort {
    * C17: darkens the creases and outlines of the opaque geometry drawn so far (edges.ts). Reads
    * the scene's depth while drawing into its colour alone, then puts the scene back as it was.
    */
-  private drawEdges(gl: WebGL2RenderingContext, height: number): void {
+  private drawEdges(gl: WebGL2RenderingContext, width: number, height: number): void {
     if (!this.edgeProgram || !this.edgeUniforms || !this.edgeFramebuffer || !this.sceneDepthTexture) return;
     const { scale, relative } = this.camera.edgeDepthScale(height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.edgeFramebuffer);
@@ -1520,6 +1584,7 @@ export class WebGl2Renderer implements RendererPort {
     gl.uniform1f(this.edgeUniforms.limit, EDGE_TANGENT * scale);
     gl.uniform1i(this.edgeUniforms.relative, relative ? 1 : 0);
     gl.uniform1f(this.edgeUniforms.alpha, EDGE_ALPHA);
+    gl.uniform2i(this.edgeUniforms.extent, width, height);
     gl.bindVertexArray(this.edgeVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
@@ -1541,12 +1606,159 @@ export class WebGl2Renderer implements RendererPort {
     if (this.canvas) this.canvas.style.cursor = this.idleCursor();
   }
 
-  private requestRender(): void {
+  /**
+   * Something changed: the next frame starts the antialiasing average again. `motion` is the
+   * camera moving under input, drawn small until it stops (antialias.ts).
+   */
+  private requestRender(motion = false): void {
+    this.noteChange(motion);
+    this.scheduleFrame();
+  }
+
+  private noteChange(motion: boolean): void {
+    this.aaSamples = 0;
+    if (motion) this.viewMoving = true;
+    this.aaLastChange = performance.now();
+    this.cancelRefine();
+  }
+
+  /** Draws on the next animation frame, then whatever the view still needs (`afterFrame`). */
+  private scheduleFrame(): void {
     if (this.isDestroyed || !this.gl || this.rafId !== null) return;
     this.rafId = requestAnimationFrame(() => {
       this.rafId = null;
       this.renderFrame();
+      this.afterFrame();
     });
+  }
+
+  /** After a moving frame, the full one once the camera stops; after a still one, the next sample. */
+  private afterFrame(): void {
+    if (this.viewMoving || (this.antialias && this.aaSamples < AA_SAMPLES)) this.scheduleRefine();
+  }
+
+  /** Moving frames differ from the still one: smaller, or without the antialiasing. */
+  private movingFrameDiffers(): boolean {
+    if (this.antialias || !this.canvas) return this.antialias;
+    const [width, height] = movingRenderSize(this.canvas.width, this.canvas.height, this.pixelRatio);
+    return width !== this.canvas.width || height !== this.canvas.height;
+  }
+
+  /**
+   * The next frame of a still view, once it has been still for `AA_SETTLE_MS` (antialias.ts) and
+   * the GPU has drawn everything before it: the full-resolution frame after a move, or the next
+   * antialiasing sample. A change in between cancels it and draws at once; while the view keeps
+   * changing, the timer is cancelled before it fires, so moving costs nothing here.
+   */
+  private scheduleRefine(): void {
+    const token = ++this.aaRefineToken;
+    const live = (): boolean => token === this.aaRefineToken && !this.isDestroyed;
+    const draw = (): void => {
+      if (live()) this.scheduleFrame();
+    };
+    const settle = (): void => {
+      this.aaRefineTimer = null;
+      const gl = this.gl;
+      if (!live() || !gl) return;
+      const wait = aaRefineDelay(performance.now(), this.aaLastChange);
+      if (wait > 0) {
+        this.aaRefineTimer = setTimeout(settle, wait);
+        return;
+      }
+      if (this.viewMoving) {
+        this.viewMoving = false;
+        // Nothing to redraw when a moving frame is already the still one (a 1x screen, no AA).
+        if (!this.movingFrameDiffers()) return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      if (sync) void waitForSync(gl, sync, 1000).then(draw);
+      else draw();
+    };
+    settle();
+  }
+
+  private cancelRefine(): void {
+    this.aaRefineToken++;
+    if (this.aaRefineTimer !== null) clearTimeout(this.aaRefineTimer);
+    this.aaRefineTimer = null;
+  }
+
+  /** Antialiasing on or off (on by default). Off, the frame is copied to the canvas as drawn. */
+  setAntialias(on: boolean): void {
+    if (this.antialias === on) return;
+    this.antialias = on;
+    this.requestRender();
+  }
+
+  getAntialias(): boolean {
+    return this.antialias;
+  }
+
+  /**
+   * Frames in the antialiasing average now on screen; `AA_SAMPLES` once the view is complete.
+   * For tests and benchmarks: `restartAntialias` makes the next frame sample 0 again.
+   */
+  getAntialiasSamples(): number {
+    return this.antialias ? this.aaSamples : 0;
+  }
+
+  restartAntialias(): void {
+    this.aaSamples = 0;
+  }
+
+  /** Points the scene's colour attachment (and the edge pass's) at scene texture `index`. */
+  private attachSceneColor(gl: WebGL2RenderingContext, index: number): void {
+    if (this.sceneColorAttached === index || this.sceneColorTextures.length !== 2) return;
+    const texture = this.sceneColorTextures[index];
+    for (const framebuffer of [this.edgeFramebuffer, this.sceneFramebuffer]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    }
+    this.sceneColorAttached = index;
+  }
+
+  /**
+   * Sample 0 goes from its scene texture to the canvas through full FXAA. A later sample n is
+   * added to the average with weight 1 / (n + 1) (sample 1 first copies in sample 0, which the
+   * other scene texture still holds), and the average goes to the canvas through FXAA, fading out
+   * as samples come in.
+   */
+  private resolveAntialias(gl: WebGL2RenderingContext, sample: number): void {
+    if (!this.aaFramebuffer || !this.aaAccumulateProgram || !this.aaResolveProgram || !this.aaUniforms) return;
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.bindVertexArray(this.edgeVao);
+    gl.activeTexture(gl.TEXTURE1);
+
+    if (sample > 0) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.aaFramebuffer);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+      this.useProgram(gl, this.aaAccumulateProgram);
+      gl.uniform1i(this.aaUniforms.frame, 1);
+      const add = (texture: WebGLTexture, weight: number) => {
+        gl.blendColor(0, 0, 0, weight);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      };
+      if (sample === 1) add(this.sceneColorTextures[0], 1);
+      add(this.sceneColorTextures[sample % 2], 1 / (sample + 1));
+      gl.disable(gl.BLEND);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.useProgram(gl, this.aaResolveProgram);
+    gl.bindTexture(gl.TEXTURE_2D, sample === 0 ? this.sceneColorTextures[0] : this.aaTexture);
+    gl.uniform1i(this.aaUniforms.image, 1);
+    gl.uniform1f(this.aaUniforms.strength, aaFxaaStrength(sample + 1));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
   }
 
   private updateGpuSceneTables(): number {
@@ -1674,8 +1886,20 @@ export class WebGl2Renderer implements RendererPort {
 
     const gl = this.gl;
     const { width, height } = this.canvas;
+    // A moving frame draws small, in the corner of the targets, and without antialiasing; a still
+    // one at full size, as this frame's place in the average with its sub-pixel shift (none for
+    // sample 0).
+    const [drawWidth, drawHeight] = this.viewMoving
+      ? movingRenderSize(width, height, this.pixelRatio)
+      : [width, height];
+    const antialias = this.antialias && !this.viewMoving;
+    if (this.aaSamples >= AA_SAMPLES) this.aaSamples = 0;
+    const aaSample = antialias ? this.aaSamples : 0;
+    const [jx, jy] = aaJitter(aaSample);
+    jitterProjection(this.sceneUniformData, 0, jx, jy, width, height);
+    this.attachSceneColor(gl, aaSample % 2);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFramebuffer);
-    gl.viewport(0, 0, width, height);
+    gl.viewport(0, 0, drawWidth, drawHeight);
     // A pick that failed half way may have left it on, and it limits clears and the copy.
     gl.disable(gl.SCISSOR_TEST);
 
@@ -1732,7 +1956,7 @@ export class WebGl2Renderer implements RendererPort {
       }
     }
 
-    if (this.edges) this.drawEdges(gl, height);
+    if (this.edges) this.drawEdges(gl, drawWidth, drawHeight);
 
     // Pass 2: Transparent geometry
     if (hasTransparent) {
@@ -1782,9 +2006,18 @@ export class WebGl2Renderer implements RendererPort {
     }
     gl.bindVertexArray(null);
 
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFramebuffer);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    if (antialias) {
+      gl.viewport(0, 0, width, height);
+      this.resolveAntialias(gl, aaSample);
+      this.aaSamples = aaSample + 1;
+    } else {
+      // The clear covered the whole texture, so a stretched edge blends in background at most.
+      const stretched = drawWidth !== width || drawHeight !== height;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFramebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, drawWidth, drawHeight, 0, 0, width, height, gl.COLOR_BUFFER_BIT, stretched ? gl.LINEAR : gl.NEAREST);
+      gl.viewport(0, 0, width, height);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     this.renderCount++;
@@ -2327,7 +2560,9 @@ export class WebGl2Renderer implements RendererPort {
 
   orbitCamera(dx: number, dy: number): void {
     this.camera.orbit(dx, dy);
+    this.noteChange(true);
     this.renderFrame();
+    this.afterFrame();
   }
 
   async waitForGpuIdle(): Promise<void> {
@@ -2365,7 +2600,8 @@ export class WebGl2Renderer implements RendererPort {
       renderCount: this.renderCount,
       lastFrameCpuMs: this.lastFrameCpuMs,
       drawnBatches: this.drawnBatches,
-      pickedBatches: this.pickedBatches
+      pickedBatches: this.pickedBatches,
+      antialiasSamples: this.getAntialiasSamples()
     };
   }
 
@@ -2374,6 +2610,7 @@ export class WebGl2Renderer implements RendererPort {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.cancelRefine();
 
     if (this.cleanupListeners) {
       this.cleanupListeners();
@@ -2447,10 +2684,25 @@ export class WebGl2Renderer implements RendererPort {
         this.gl.deleteFramebuffer(this.sceneFramebuffer);
         this.sceneFramebuffer = null;
       }
-      if (this.sceneColorRenderbuffer) {
-        this.gl.deleteRenderbuffer(this.sceneColorRenderbuffer);
-        this.sceneColorRenderbuffer = null;
+      for (const texture of this.sceneColorTextures) this.gl.deleteTexture(texture);
+      this.sceneColorTextures = [];
+      if (this.aaTexture) {
+        this.gl.deleteTexture(this.aaTexture);
+        this.aaTexture = null;
       }
+      if (this.aaFramebuffer) {
+        this.gl.deleteFramebuffer(this.aaFramebuffer);
+        this.aaFramebuffer = null;
+      }
+      if (this.aaAccumulateProgram) {
+        this.gl.deleteProgram(this.aaAccumulateProgram);
+        this.aaAccumulateProgram = null;
+      }
+      if (this.aaResolveProgram) {
+        this.gl.deleteProgram(this.aaResolveProgram);
+        this.aaResolveProgram = null;
+      }
+      this.aaUniforms = null;
       if (this.edgeFramebuffer) {
         this.gl.deleteFramebuffer(this.edgeFramebuffer);
         this.edgeFramebuffer = null;
@@ -2484,6 +2736,25 @@ export class WebGl2Renderer implements RendererPort {
     this.models.clear();
     this.numToModelId.clear();
   }
+}
+
+/** (Re)allocates `texture` as a `width` x `height` colour target of `format`, clamped, with `filter`. */
+function allocateColorTexture(
+  gl: WebGL2RenderingContext,
+  texture: WebGLTexture,
+  format: number,
+  width: number,
+  height: number,
+  filter: number
+): void {
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  const half = format === gl.RGBA16F;
+  gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, gl.RGBA, half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
 }
 
 /** Points the per-instance attributes (locations 2 to 8) at `offset` in the instance buffer. */
