@@ -250,10 +250,19 @@ impl Model {
     }
 
     /// The numbers of `DrawingRequest::decode`.
+    /// `labels` and `colours` (`0xRRGGBB`) are the colour-by-property groups, empty for a plain
+    /// drawing; `element_groups` is flat `[expressId, group, ...]` for this model.
     #[wasm_bindgen(js_name = startDrawing)]
-    pub fn start_drawing(&mut self, request: Vec<f64>) -> Result<(), JsError> {
+    pub fn start_drawing(
+        &mut self,
+        request: Vec<f64>,
+        labels: Vec<String>,
+        colours: Vec<u32>,
+        element_groups: Vec<u32>,
+    ) -> Result<(), JsError> {
         let request = DrawingRequest::decode(&request).ok_or_else(bad_request)?;
-        self.inner.start_drawing(request);
+        let colouring = wire_colouring(labels, &colours, &element_groups)?;
+        self.inner.start_drawing(request.with_colouring(colouring));
         Ok(())
     }
 
@@ -607,6 +616,20 @@ pub fn patch_ifc_step_from_dxf(
     })
 }
 
+/// No labels is a plain drawing; anything else must be a valid colouring.
+fn wire_colouring(
+    labels: Vec<String>,
+    colours: &[u32],
+    element_groups: &[u32],
+) -> Result<Option<drawing::LayerColouring>, JsError> {
+    if labels.is_empty() {
+        return Ok(None);
+    }
+    drawing::LayerColouring::from_wire(labels, colours, element_groups)
+        .map(Some)
+        .ok_or_else(bad_request)
+}
+
 /// One drawing, in a Worker of its own. See `docs/05` section 6.
 #[wasm_bindgen]
 pub struct Sheet {
@@ -615,10 +638,13 @@ pub struct Sheet {
 
 #[wasm_bindgen]
 impl Sheet {
+    /// `labels` and `colours` (`0xRRGGBB`) colour the layers by property; empty for a plain
+    /// drawing.
     #[wasm_bindgen(constructor)]
-    pub fn new(request: Vec<f64>) -> Result<Sheet, JsError> {
+    pub fn new(request: Vec<f64>, labels: Vec<String>, colours: Vec<u32>) -> Result<Sheet, JsError> {
         let request = DrawingRequest::decode(&request).ok_or_else(bad_request)?;
-        Ok(Sheet { inner: SheetStore::new(request) })
+        let colouring = wire_colouring(labels, &colours, &[])?;
+        Ok(Sheet { inner: SheetStore::new(request.with_colouring(colouring)) })
     }
 
     #[wasm_bindgen(js_name = addChunk)]

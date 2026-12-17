@@ -43,7 +43,9 @@ import {
   frameExcludesAll,
   frameModels,
   relativeModelTransform,
-  transformSlabQueryToSource
+  transformSlabQueryToSource,
+  wireColouring,
+  wireElementGroups
 } from './drawingRequest';
 import type { SheetDiagnostic } from './protocol';
 import { t } from '../../shared/i18n';
@@ -569,7 +571,8 @@ export class NativeKernelAdapter implements KernelPort {
       return {
         index,
         modelId,
-        request: drawingRequest(options, localToMap)
+        request: drawingRequest(options, localToMap),
+        elementGroups: Array.from(wireElementGroups(options.colouring, modelId))
       };
     });
 
@@ -583,7 +586,8 @@ export class NativeKernelAdapter implements KernelPort {
       'kernel:generateDrawing',
       {
         sheetRequest: drawingRequest(options),
-        models: modelInputs
+        models: modelInputs,
+        colouring: options.colouring ? wireColouring(options.colouring) : null
       },
       onProgress
     );

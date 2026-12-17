@@ -12,6 +12,7 @@ use cad_slicer::{
 use glam::{DMat4, DVec3};
 use ifc_geometry::{ElementGeometry, Mesh, ModelEvaluator};
 use spatial_tree::{Hatching, MAX_HATCH_ROWS, ModelData};
+use std::collections::HashMap;
 
 /// Words of an axial request before the optional transform.
 const AXIAL_REQUEST_WORDS: usize = 7;
@@ -21,6 +22,11 @@ const PLANE_REQUEST_WORDS: usize = 11;
 const DEVELOPED_HEADER_WORDS: usize = 10;
 /// Cap on alignment polyline samples accepted from untrusted input.
 const MAX_DEVELOPED_SAMPLES: usize = 100_000;
+
+/// Cap on colour groups accepted from untrusted input.
+const MAX_COLOUR_GROUPS: usize = 4096;
+/// Longest colour group label kept, in bytes; DXF trims layer names much further anyway.
+const MAX_COLOUR_LABEL: usize = 255;
 
 /// Sentinel `part` tag distinguishing an `IfcSpace` label record from a normal element mesh record.
 const SPACE_RECORD_PART: u32 = u32::MAX;
@@ -36,6 +42,79 @@ pub struct DrawingRequest {
     pub transform: Option<DMat4>,
     /// Present for L3 developed longitudinal elevations (`kind = 4.0`).
     pub developed: Option<DevelopedAlignment>,
+    /// Colour by property. Not part of the flat numbers: set with [`Self::with_colouring`].
+    pub colouring: Option<Box<LayerColouring>>,
+}
+
+/// Colour by property: each listed element goes on the layer named after its group's label,
+/// and the sheet gives that layer the group's colour. Elements left out keep their material
+/// layer, in black.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LayerColouring {
+    labels: Vec<String>,
+    colours: Vec<[u8; 3]>,
+    /// `expressId` to group index. The sheet's copy has none: it only colours layers.
+    elements: HashMap<u32, u32>,
+}
+
+impl LayerColouring {
+    /// `colours` packs each group as `0xRRGGBB`, one per label. `element_groups` is flat
+    /// `[expressId, group, ...]`. `None` when the lists disagree or a group is out of range, so
+    /// a bad colouring never reaches the drawing half-applied.
+    pub fn from_wire(labels: Vec<String>, colours: &[u32], element_groups: &[u32]) -> Option<Self> {
+        if labels.is_empty()
+            || labels.len() > MAX_COLOUR_GROUPS
+            || labels.len() != colours.len()
+            || !element_groups.len().is_multiple_of(2)
+        {
+            return None;
+        }
+        let labels = labels.into_iter().map(|label| clip_label(&label)).collect();
+        let colours = colours
+            .iter()
+            .map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8])
+            .collect::<Vec<_>>();
+        let mut elements = HashMap::with_capacity(element_groups.len() / 2);
+        for [express_id, group] in element_groups.as_chunks::<2>().0 {
+            if *group as usize >= colours.len() {
+                return None;
+            }
+            elements.insert(*express_id, *group);
+        }
+        Some(Self { labels, colours, elements })
+    }
+
+    /// The layer an element goes on, when it has a group.
+    pub fn label_of(&self, express_id: u32) -> Option<&str> {
+        let group = *self.elements.get(&express_id)?;
+        self.labels.get(group as usize).map(String::as_str)
+    }
+
+    /// Gives every layer named after a group that group's colour.
+    pub fn colour_layers(&self, drawing: &mut Drawing) {
+        let by_label: HashMap<&str, [u8; 3]> = self
+            .labels
+            .iter()
+            .map(String::as_str)
+            .zip(self.colours.iter().copied())
+            .collect();
+        for layer in &mut drawing.layers {
+            layer.colour = by_label.get(layer.name.as_str()).copied();
+        }
+    }
+}
+
+/// A label cut to [`MAX_COLOUR_LABEL`] bytes on a character boundary; an empty one is `-`.
+fn clip_label(label: &str) -> String {
+    let label = label.trim();
+    if label.is_empty() {
+        return "-".to_string();
+    }
+    let mut end = label.len().min(MAX_COLOUR_LABEL);
+    while !label.is_char_boundary(end) {
+        end -= 1;
+    }
+    label[..end].to_string()
 }
 
 impl DrawingRequest {
@@ -95,7 +174,14 @@ impl DrawingRequest {
             include_dimensions: (flags & 4) != 0,
             transform,
             developed: None,
+            colouring: None,
         })
+    }
+
+    /// The same request, coloured by property.
+    pub fn with_colouring(mut self, colouring: Option<LayerColouring>) -> Self {
+        self.colouring = colouring.map(Box::new);
+        self
     }
 
     fn decode_developed(words: &[f64]) -> Option<Self> {
@@ -154,6 +240,7 @@ impl DrawingRequest {
             include_dimensions: (flags & 4) != 0,
             transform,
             developed: Some(developed),
+            colouring: None,
         })
     }
 }
@@ -361,7 +448,11 @@ impl DrawingStream {
 
     fn write(&self, geometry: ElementGeometry, data: &ModelData<'_>, out: &mut Vec<u8>) -> usize {
         let Some(frame) = &self.frame else { return 0 };
-        let layer = data.layer_name(geometry.express_id, &geometry.type_name);
+        let grouped = self.request.colouring.as_ref().and_then(|c| c.label_of(geometry.express_id));
+        let layer = match grouped {
+            Some(label) => label.to_string(),
+            None => data.layer_name(geometry.express_id, &geometry.type_name),
+        };
         let hatching = data.layer_hatching(geometry.express_id);
         let mut written = 0;
         for (part, element_mesh) in geometry.meshes.into_iter().enumerate() {
@@ -539,6 +630,9 @@ impl SheetStore {
         if let Some(dev) = &self.request.developed {
             dev.clip_drawing(&mut drawing);
         }
+        if let Some(colouring) = &self.request.colouring {
+            colouring.colour_layers(&mut drawing);
+        }
         if self.request.include_dimensions {
             drawing.compute_overall_dimensions();
         }
@@ -601,5 +695,58 @@ impl SheetStore {
             };
             to_dxf_with(drawing, &dxf)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cad_slicer::Layer;
+
+    #[test]
+    fn colouring_from_wire_checks_its_lists() {
+        let labels = || vec!["IfcBeam".to_string(), "IfcColumn".to_string()];
+        let ok = LayerColouring::from_wire(labels(), &[0xf97316, 0x38bdf8], &[10, 0, 11, 1])
+            .expect("valid colouring");
+        assert_eq!(ok.label_of(10), Some("IfcBeam"));
+        assert_eq!(ok.label_of(11), Some("IfcColumn"));
+        assert_eq!(ok.label_of(12), None);
+
+        assert!(LayerColouring::from_wire(labels(), &[0xf97316], &[]).is_none());
+        assert!(LayerColouring::from_wire(labels(), &[1, 2], &[10]).is_none());
+        assert!(LayerColouring::from_wire(labels(), &[1, 2], &[10, 2]).is_none());
+        assert!(LayerColouring::from_wire(Vec::new(), &[], &[]).is_none());
+    }
+
+    #[test]
+    fn colouring_colours_the_layers_named_after_its_groups() {
+        let colouring = LayerColouring::from_wire(
+            vec!["  Hormigón HA-30  ".to_string(), String::new()],
+            &[0x14b8a6, 0x64748b],
+            &[],
+        )
+        .unwrap();
+        let mut drawing = Drawing {
+            frame: Frame::of(Cut::Plan { z: 0.0 }).unwrap(),
+            depth: None,
+            layers: ["Hormigón HA-30", "-", "Acero"]
+                .map(|name| Layer { name: name.to_string(), ..Layer::default() })
+                .to_vec(),
+            spaces: Vec::new(),
+            dimensions: None,
+            diagnostics: Vec::new(),
+        };
+        colouring.colour_layers(&mut drawing);
+        assert_eq!(drawing.layers[0].colour, Some([0x14, 0xb8, 0xa6]));
+        assert_eq!(drawing.layers[1].colour, Some([0x64, 0x74, 0x8b]));
+        assert_eq!(drawing.layers[2].colour, None);
+    }
+
+    #[test]
+    fn a_long_label_is_cut_on_a_character_boundary() {
+        let long = "é".repeat(200);
+        let clipped = clip_label(&long);
+        assert!(clipped.len() <= MAX_COLOUR_LABEL);
+        assert!(clipped.chars().all(|c| c == 'é'));
     }
 }

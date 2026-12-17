@@ -17,7 +17,7 @@ use glam::DMat4;
 use kernel_core::batch_wire::{encode_element_shape, encode_wire_batch};
 use kernel_core::clash::{ClashSessionStore, RawElementMesh};
 use kernel_core::clash_dxf::{ApplyScope, ClashBatchStore, ClashSectionResult, ConflictPolicy};
-use kernel_core::drawing::{DrawingRequest, ExportOptions, SheetStore};
+use kernel_core::drawing::{DrawingRequest, ExportOptions, LayerColouring, SheetStore};
 use kernel_core::loaded::{LoadedModel, OpenError};
 use kernel_core::section_grid::SectionGridStore;
 use kernel_core::wire;
@@ -564,6 +564,16 @@ pub struct DrawingModelInput {
     pub model_id: String,
     #[serde(deserialize_with = "f64_list_null_as_nan")]
     pub request: Vec<f64>,
+    /// Colour by property: flat `[expressId, group, ...]` into [`DrawingColouringInput`].
+    #[serde(default, rename = "elementGroups")]
+    pub element_groups: Vec<u32>,
+}
+
+/// Colour-by-property groups of a drawing: one label and one `0xRRGGBB` colour per group.
+#[derive(Debug, Default, Deserialize)]
+pub struct DrawingColouringInput {
+    pub labels: Vec<String>,
+    pub colours: Vec<u32>,
 }
 
 /// JSON encodes NaN/Infinity as `null`; read it back as NaN, which `DrawingRequest::decode`
@@ -875,11 +885,22 @@ impl KernelRuntime {
         &self,
         sheet_request: &[f64],
         models: Vec<DrawingModelInput>,
+        colouring: Option<DrawingColouringInput>,
         mut on_progress: impl FnMut(&str, u32),
     ) -> Result<GenerateDrawingOut, KernelErr> {
-        let parsed_sheet = DrawingRequest::decode(sheet_request)
-            .ok_or_else(|| KernelErr::internal("malformed drawing request"))?;
-        let mut sheet = SheetStore::new(parsed_sheet);
+        let malformed = || KernelErr::internal("malformed drawing request");
+        let colouring = colouring.filter(|c| !c.labels.is_empty());
+        let colouring_for = |element_groups: &[u32]| -> Result<Option<LayerColouring>, KernelErr> {
+            colouring
+                .as_ref()
+                .map(|c| {
+                    LayerColouring::from_wire(c.labels.clone(), &c.colours, element_groups)
+                        .ok_or_else(malformed)
+                })
+                .transpose()
+        };
+        let parsed_sheet = DrawingRequest::decode(sheet_request).ok_or_else(malformed)?;
+        let mut sheet = SheetStore::new(parsed_sheet.with_colouring(colouring_for(&[])?));
         let mut kept: Vec<(u32, String)> = Vec::new();
         let mut lost: Vec<String> = Vec::new();
         let mut model_diagnostics: Vec<(String, String)> = Vec::new();
@@ -891,6 +912,11 @@ impl KernelRuntime {
                 lost.push(item.model_id);
                 continue;
             };
+            let Ok(model_colouring) = colouring_for(&item.element_groups) else {
+                lost.push(item.model_id);
+                continue;
+            };
+            let req = req.with_colouring(model_colouring);
             let Ok(handle) = self.handle_of(&item.model_id) else {
                 lost.push(item.model_id);
                 continue;
@@ -1683,7 +1709,13 @@ mod tests {
         let out = rt
             .generate_drawing(
                 &req,
-                vec![DrawingModelInput { index: 0, model_id: "m1".into(), request: req.clone() }],
+                vec![DrawingModelInput {
+                    index: 0,
+                    model_id: "m1".into(),
+                    request: req.clone(),
+                    element_groups: Vec::new(),
+                }],
+                None,
                 |_, _| {},
             )
             .expect("generate drawing");
@@ -1740,10 +1772,57 @@ mod tests {
         assert!(models[0].request[7].is_nan());
 
         let out = rt
-            .generate_drawing(&sheet_req, models, |_, _| {})
+            .generate_drawing(&sheet_req, models, None, |_, _| {})
             .expect("generate plane drawing with unlimited depth");
         assert!(out.lost_model_ids.is_empty());
         rt.discard_drawing(&out.drawing_id);
+        rt.close_model("m1");
+    }
+
+    #[test]
+    fn colours_a_drawing_by_property_through_the_bridge_json() {
+        let rt = KernelRuntime::new(None);
+        rt.open_from_path("m1", sample_path("SimpleWall.ifc")).unwrap();
+
+        // The front end's shape: groups once, and each model's element -> group pairs.
+        let args: Value = serde_json::from_str(
+            r#"{
+                "colouring": { "labels": ["IfcWallStandardCase"], "colours": [16347926] },
+                "models": [
+                    { "index": 0, "modelId": "m1", "request": [0, 1, -1, null, 1, 1, 1],
+                      "elementGroups": [219, 0] }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let colouring: DrawingColouringInput =
+            serde_json::from_value(args["colouring"].clone()).unwrap();
+        let models: Vec<DrawingModelInput> = serde_json::from_value(args["models"].clone()).unwrap();
+        let req = vec![0.0, 1.0, -1.0, f64::NAN, 1.0, 1.0, 1.0];
+        let out = rt
+            .generate_drawing(&req, models, Some(colouring), |_, _| {})
+            .expect("coloured drawing");
+
+        let svg = rt.export_drawing(&out.drawing_id, true, 1.0, true, true, None).unwrap();
+        let svg = String::from_utf8(svg).unwrap();
+        assert!(svg.contains("stroke=\"#f97316\""), "{svg}");
+
+        let dxf = rt.export_drawing(&out.drawing_id, false, 1.0, true, true, None).unwrap();
+        let dxf = String::from_utf8_lossy(&dxf).into_owned();
+        // #f97316 is nearest to index 30, (255, 127, 0).
+        assert!(dxf.contains("2\r\nIfcWallStandardCase\r\n70\r\n0\r\n62\r\n30\r\n"), "{dxf}");
+        rt.discard_drawing(&out.drawing_id);
+
+        // A group index past the labels is refused, never half-applied.
+        let bad = vec![DrawingModelInput {
+            index: 0,
+            model_id: "m1".into(),
+            request: req.clone(),
+            element_groups: vec![219, 3],
+        }];
+        let colouring = DrawingColouringInput { labels: vec!["A".into()], colours: vec![0] };
+        let out = rt.generate_drawing(&req, bad, Some(colouring), |_, _| {});
+        assert!(out.is_err());
         rt.close_model("m1");
     }
 

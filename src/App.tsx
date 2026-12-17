@@ -40,6 +40,7 @@ import {
 } from './ui/viewer/bcfViewpoint';
 import {
   buildColorScheme,
+  buildDrawingColouring,
   collectAvailablePropertyNames,
   hexToRgbaU32,
   type ColorByMode,
@@ -601,6 +602,46 @@ export default function App() {
 
   const handleChangeColorByMode = (nextMode: ColorByMode) => {
     displayStore.changeColorByMode(nextMode);
+  };
+
+  // Element details for drawings coloured by material or property, kept between drawings.
+  // Keyed by model id and file, and pruned to the open models, so stale details never return.
+  const drawingDetails = new Map<string, Map<number, ColorableElement['details']>>();
+  const resolveDrawingColouring = async (
+    mode: ColorByMode,
+    propName: string,
+    modelIds: readonly ModelId[]
+  ) => {
+    if (mode === 'none') return undefined;
+    const trees = spatialTrees();
+    const cacheKey = (m: { id: ModelId; fileName: string }) => `${m.id}\u0000${m.fileName}`;
+    const open = new Set(models().map(cacheKey));
+    for (const key of drawingDetails.keys()) {
+      if (!open.has(key)) drawingDetails.delete(key);
+    }
+    const wanted = models().filter((m) => m.status === 'ready' && modelIds.includes(m.id));
+    const elements: ColorableElement[] = [];
+    for (const m of wanted) {
+      const modelElements: ColorableElement[] = extractSpatialElements(m.id, m.fileName, trees[m.id]);
+      if (mode === 'material' || mode === 'property') {
+        let cache = drawingDetails.get(cacheKey(m));
+        if (!cache) {
+          cache = new Map();
+          drawingDetails.set(cacheKey(m), cache);
+        }
+        for (const el of modelElements) {
+          if (!cache.has(el.expressId)) {
+            cache.set(el.expressId, await kernel.getElementDetails({ modelId: m.id, expressId: el.expressId }));
+          }
+          el.details = cache.get(el.expressId);
+        }
+      }
+      elements.push(...modelElements);
+    }
+    if (mode === 'material' || mode === 'property') {
+      displayStore.setAvailableColorProps(collectAvailablePropertyNames(elements));
+    }
+    return buildDrawingColouring(elements, mode, propName);
   };
 
   const handleApplyCompareColors = (
@@ -2106,6 +2147,10 @@ export default function App() {
                 pickingHeight={heightPick()}
                 onPickHeight={handlePickHeight}
                 pickedHeight={pickedHeight()}
+                colorByMode={displayState().colorByMode}
+                colorByPropName={displayState().colorByPropName}
+                availableColorProps={displayState().availableColorProps}
+                resolveDrawingColouring={resolveDrawingColouring}
               />
             </Show>
             <div style={{ display: workspaceState().rightTab === 'ids' ? 'block' : 'none' }}>

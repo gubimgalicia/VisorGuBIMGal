@@ -224,8 +224,11 @@ impl Writer {
             + usize::from(space_layer.is_some())
             + usize::from(dim_layer.is_some());
         self.integer(70, entries as i64);
+        // 8 is the hidden-line grey; each coloured layer gets an index of its own.
+        let mut picker = crate::aci::AciPicker::new(&[8]);
         for planned in layers {
-            self.layer_entry(&planned.name, 7, "CONTINUOUS");
+            let colour = planned.layer.colour.map_or(7, |rgb| picker.pick(rgb));
+            self.layer_entry(&planned.name, colour, "CONTINUOUS");
             if let Some(hidden) = &planned.hidden {
                 self.layer_entry(hidden, 8, "DASHED");
             }

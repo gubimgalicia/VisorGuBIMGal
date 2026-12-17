@@ -49,6 +49,11 @@ fn a_grid_cell_round_trips_frame_depth_and_every_geometry_layer() {
         assert_eq!(decoded.depth, drawing.depth);
         assert_eq!(decoded.layers, drawing.layers);
     }
+    // A layer coloured by property keeps its colour through the cell.
+    let mut coloured = section(5.0, None);
+    coloured.layers[0].colour = Some([20, 184, 166]);
+    let decoded = decode_grid_cell(&encode_grid_cell(&coloured)).expect("decodes");
+    assert_eq!(decoded.layers, coloured.layers);
     // The fixture has what the grid must carry: hatch on the cut deck, the pier hidden behind it.
     let drawing = section(5.0, None);
     assert!(drawing.layers.iter().any(|l| !l.hatch.is_empty()));
@@ -176,4 +181,22 @@ fn the_master_grid_writes_hidden_and_hatch_lines_only_when_asked() {
             assert!(apart, "{a:?} overlaps {b:?}");
         }
     }
+}
+
+#[test]
+fn the_master_grid_gives_a_coloured_layer_its_index_colour() {
+    let mut drawing = section(4.0, None);
+    for layer in &mut drawing.layers {
+        if layer.name == "IfcSlab" {
+            layer.colour = Some([255, 0, 0]);
+        }
+    }
+    let sheets = vec![section_grid_sheet(&drawing, 4.0, "0+004", "PK 0+004")];
+    let text = String::from_utf8_lossy(
+        &merge_drawings_grid(&sheets, &GridMergeOptions::default()).dxf_bytes,
+    )
+    .into_owned();
+    // Index 1 is the clash layers' red, so the red layer takes 10, the same red of its own.
+    assert!(text.contains("2\r\nIfcSlab\r\n70\r\n0\r\n62\r\n10\r\n"), "{text}");
+    assert!(text.contains("2\r\nIfcColumn\r\n70\r\n0\r\n62\r\n7\r\n"), "{text}");
 }

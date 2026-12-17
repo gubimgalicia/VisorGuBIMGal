@@ -240,8 +240,8 @@ if (process.argv[2] === '--child') {
       includeHatching: true
     };
     const reqWords = new Float64Array(drawingRequest(options));
-    model.startDrawing(reqWords);
-    const sheet = new Sheet(reqWords);
+    model.startDrawing(reqWords, [], new Uint32Array(0), new Uint32Array(0));
+    const sheet = new Sheet(reqWords, [], new Uint32Array(0));
     for (;;) {
       const chunk = model.nextDrawingChunk(MAX_TRIANGLES_PER_CHUNK);
       if (!chunk) break;

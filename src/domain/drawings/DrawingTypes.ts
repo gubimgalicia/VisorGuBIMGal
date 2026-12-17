@@ -27,6 +27,8 @@ export type DrawingCut =
       depth?: number;
     };
 
+import type { ModelId } from '../models/ModelRecord';
+
 // 'project': absolute model coordinates, taken as shared by every model, as the 3D view does.
 // 'map': each model through its localToMap. Models without one are skipped with a diagnostic.
 export type DrawingFrame = { kind: 'project' } | { kind: 'map' };
@@ -41,6 +43,20 @@ export interface DrawingOptions {
   includeSpaceLabels?: boolean;
   /** Overall bounding-box dimensions on two sides of the drawing. */
   includeDimensions?: boolean;
+  /** Colour by property. Omit for the plain black drawing. */
+  colouring?: DrawingColouring;
+}
+
+/**
+ * Colour by property: each grouped element goes on a layer named after its group's label, and
+ * the layer's cut, visible and hatch lines take the group's colour (hidden lines stay grey).
+ * In DXF the layer gets the nearest AutoCAD colour index. Elements left out keep their
+ * material layer, in black.
+ */
+export interface DrawingColouring {
+  groups: readonly { label: string; hex: string }[];
+  /** Index into `groups` per `expressId`, by model. */
+  elementGroups: ReadonlyMap<ModelId, ReadonlyMap<number, number>>;
 }
 
 export interface DrawingExportConfig {

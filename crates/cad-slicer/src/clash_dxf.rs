@@ -283,8 +283,9 @@ pub fn to_clash_dxf(sheet: &ClashSectionSheet) -> Vec<u8> {
     };
 
     let mut drawing_layers: Vec<(String, &crate::Layer)> = Vec::new();
+    let mut picker = crate::aci::AciPicker::new(&RESERVED_ACI);
     for layer in crate::used_layers(&sheet.drawing) {
-        let aci = if layer.name == "CLASH_B" { 4 } else { 7 };
+        let aci = layer_aci(layer, &mut picker);
         let name = add_layer(&layer.name, aci, false);
         drawing_layers.push((name, layer));
     }
@@ -667,9 +668,10 @@ impl MasterGridWriter {
         let axis_layer = ensure_layer("ALIGNMENT_AXIS", 3);
         let annot_layer = ensure_layer("ANNOTATION", 7);
 
+        let mut picker = crate::aci::AciPicker::new(&RESERVED_ACI);
         for s in sheets {
             for layer in crate::used_layers(&s.drawing) {
-                let aci = if layer.name == "CLASH_B" { 4 } else { 7 };
+                let aci = layer_aci(layer, &mut picker);
                 ensure_layer(&layer.name, aci);
             }
         }
@@ -904,6 +906,20 @@ fn write_layer_geometry(out: &mut DxfWriter, layer_bytes: &[u8], layer: &crate::
     }
     for seg in &layer.visible {
         out.line_bytes(layer_bytes, seg.a + offset, seg.b + offset);
+    }
+}
+
+/// Indices the sheet's own layers use: Clash A, marker, axis, Clash B, and the frame and
+/// hidden-line grey. A layer coloured by property never takes one of them.
+const RESERVED_ACI: [u8; 5] = [1, 2, 3, 4, 8];
+
+/// Clash B is cyan; a layer coloured by property gets an index of its own; the rest are
+/// white/black.
+fn layer_aci(layer: &crate::Layer, picker: &mut crate::aci::AciPicker) -> u8 {
+    if layer.name == "CLASH_B" {
+        4
+    } else {
+        layer.colour.map_or(7, |rgb| picker.pick(rgb))
     }
 }
 
