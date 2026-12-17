@@ -1714,6 +1714,40 @@ mod tests {
     }
 
     #[test]
+    fn generates_plane_cut_with_unlimited_depth_sent_as_json() {
+        let rt = KernelRuntime::new(None);
+        rt.open_from_path("m1", sample_path("SimpleWall.ifc")).unwrap();
+
+        // An alignment cross-section is a plane cut; unlimited depth arrives as JSON `null`,
+        // exactly as the front end sends it over the bridge.
+        let args: Value = serde_json::from_str(
+            r#"{
+                "sheetRequest": [3, 0, 0, 1, 1, 0, 0, null, 1, 1, 1],
+                "models": [
+                    { "index": 0, "modelId": "m1", "request": [3, 0, 0, 1, 1, 0, 0, null, 1, 1, 1] }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let sheet_req: Vec<f64> = args["sheetRequest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap_or(f64::NAN))
+            .collect();
+        let models: Vec<DrawingModelInput> =
+            serde_json::from_value(args["models"].clone()).expect("model list with null depth");
+        assert!(models[0].request[7].is_nan());
+
+        let out = rt
+            .generate_drawing(&sheet_req, models, |_, _| {})
+            .expect("generate plane drawing with unlimited depth");
+        assert!(out.lost_model_ids.is_empty());
+        rt.discard_drawing(&out.drawing_id);
+        rt.close_model("m1");
+    }
+
+    #[test]
     fn detects_clashes_in_process_across_two_open_models() {
         let rt = KernelRuntime::new(None);
         let ifc = sample_path("SimpleWall.ifc");
