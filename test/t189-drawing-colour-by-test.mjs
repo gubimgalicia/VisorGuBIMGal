@@ -33,7 +33,9 @@ const pkg = path.join(REPO, 'src/infrastructure/kernel/pkg');
 const { initSync, Model, Sheet } = await import(pathToFileURL(path.join(pkg, 'wasm_api.js')).href);
 initSync({ module: readFileSync(path.join(pkg, 'wasm_api_bg.wasm')) });
 
-const { buildColorScheme, buildDrawingColouring } = await import('../src/ui/viewer/colorByProperty.ts');
+const { buildColorScheme, buildDrawingColouring, categoryColor, CATEGORY_PALETTE, FALLBACK_HEX } = await import(
+  '../src/ui/viewer/colorByProperty.ts'
+);
 const { wireColouring, wireElementGroups, drawingRequest } = await import(
   '../src/infrastructure/kernel/drawingRequest.ts'
 );
@@ -78,6 +80,31 @@ await test('drawing colouring matches the 3D scheme, one group per label', () =>
   assert.equal(colouring.elementGroups.get('a').get(11), 1);
   assert.equal(colouring.elementGroups.get('a').get(12), 0);
   assert.equal(colouring.elementGroups.get('b').get(10), 2);
+});
+
+await test('past the 12 palette colours every category gets a new, distinct colour', () => {
+  for (let i = 0; i < CATEGORY_PALETTE.length; i++) assert.equal(categoryColor(i), CATEGORY_PALETTE[i]);
+  const colours = Array.from({ length: 300 }, (_, i) => categoryColor(i));
+  assert.equal(new Set(colours).size, 300, 'no colour repeats within 300 categories');
+  assert.ok(colours.every((hex) => /^#[0-9a-f]{6}$/.test(hex)));
+  assert.ok(!colours.includes(FALLBACK_HEX));
+  // The first 24 are as far apart as the 12 hand-picked ones are from each other.
+  const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const gap = (n) => {
+    let min = Infinity;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        min = Math.min(min, Math.hypot(...rgb(colours[i]).map((v, k) => v - rgb(colours[j])[k])));
+      }
+    }
+    return min;
+  };
+  assert.ok(gap(24) >= gap(12) - 1e-9, `first 24: ${gap(24)} vs palette ${gap(12)}`);
+  assert.equal(categoryColor(40), categoryColor(40), 'deterministic');
+
+  const many = Array.from({ length: 20 }, (_, i) => element('a', i + 1, `IfcClass${String(i).padStart(2, '0')}`));
+  const legend = buildColorScheme(many, 'class').legend;
+  assert.equal(new Set(legend.map((item) => item.hex)).size, 20, 'the 3D legend has 20 colours');
 });
 
 await test('no mode or no property name is a plain drawing', () => {

@@ -196,6 +196,7 @@ fn the_master_grid_gives_a_coloured_layer_its_index_colour() {
         &merge_drawings_grid(&sheets, &GridMergeOptions::default()).dxf_bytes,
     )
     .into_owned();
-    assert!(text.contains("2\r\nIfcSlab\r\n70\r\n0\r\n62\r\n1\r\n"), "{text}");
+    // Index 1 is the clash layers' red, so the red layer takes 10, the same red of its own.
+    assert!(text.contains("2\r\nIfcSlab\r\n70\r\n0\r\n62\r\n10\r\n"), "{text}");
     assert!(text.contains("2\r\nIfcColumn\r\n70\r\n0\r\n62\r\n7\r\n"), "{text}");
 }

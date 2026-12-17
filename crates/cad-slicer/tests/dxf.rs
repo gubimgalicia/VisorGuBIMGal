@@ -291,3 +291,22 @@ fn a_coloured_layer_takes_its_nearest_index_colour_and_hidden_stays_grey() {
     let plain = String::from_utf8_lossy(&to_dxf(&box_drawing())).into_owned();
     assert!(plain.contains("LAYER\r\n2\r\nMuros\r\n70\r\n0\r\n62\r\n7\r\n"), "{plain}");
 }
+
+#[test]
+fn two_colours_that_round_to_one_index_get_two_layers_colours() {
+    let a = DrawingMesh::new(1, 1, "Blue A", cuboid(v(0.0, 0.0, 0.0), v(1.0, 1.0, 2.0)));
+    let b = DrawingMesh::new(1, 2, "Blue B", cuboid(v(3.0, 0.0, 0.0), v(4.0, 1.0, 2.0)));
+    let mut drawing = draw(&[a, b], &DrawingOptions::cut_only(Cut::Plan { z: 1.0 }));
+    for layer in &mut drawing.layers {
+        layer.colour = Some(if layer.name == "Blue A" { [0, 0, 250] } else { [0, 0, 240] });
+    }
+    let text = String::from_utf8_lossy(&to_dxf(&drawing)).into_owned();
+    let colour_of = |name: &str| {
+        let entry = format!("LAYER\r\n2\r\n{name}\r\n70\r\n0\r\n62\r\n");
+        let at = text.find(&entry).expect("layer entry") + entry.len();
+        text[at..].split("\r\n").next().unwrap().to_string()
+    };
+    assert_eq!(colour_of("Blue_A"), "5");
+    assert_ne!(colour_of("Blue_B"), "5");
+    assert_ne!(colour_of("Blue_B"), "8", "the hidden-line grey stays reserved");
+}
