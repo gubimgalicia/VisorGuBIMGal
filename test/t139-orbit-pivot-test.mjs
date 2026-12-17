@@ -607,7 +607,7 @@ const TAN_HALF_FOV = Math.SQRT2 - 1; // tan(pi/8) = sqrt(2) - 1
     { allInside, maxAbsX, maxAbsY, fill, distance: camFit.getDistance() }
   );
 
-  // T6c: Wheel scrolling zooms in orthographic mode even when navigationMode is first-person
+  // T6c: Wheel scrolling zooms in orthographic mode even while walking a storey
   const camFp = new Camera();
   camFp.setAspect(16 / 9);
   camFp.setPose({
@@ -618,17 +618,67 @@ const TAN_HALF_FOV = Math.SQRT2 - 1; // tan(pi/8) = sqrt(2) - 1
     projection: 'orthographic'
   });
   const canvas = createMockCanvas(800, 600);
+  camFp.walkAt(0, -20, 1.5);
+  camFp.setProjection('orthographic');
+  const before = camFp.getDistance();
   const detach = attachCanvasInput(canvas, camFp, {
     onViewChange: () => {},
-    onClick: () => {},
-    getNavigationMode: () => 'first-person'
+    onClick: () => {}
   });
   canvas.dispatch('wheel', { deltaY: -100, preventDefault: () => {} });
   detach();
   check(
-    'T6c wheel zooms in orthographic mode even while in first-person navigation',
-    camFp.getDistance() < 20,
-    { distanceAfterWheel: camFp.getDistance() }
+    'T6c wheel zooms in orthographic mode even while walking a storey',
+    camFp.getDistance() < before,
+    { before, distanceAfterWheel: camFp.getDistance() }
+  );
+}
+
+// T7: zooming in never stalls in front of the orbit target: near it, each notch keeps moving the
+// eye forward a steady step and pushes the target ahead (Camera.zoomBy, DOLLY_DISTANCE_M).
+{
+  const cam = new Camera();
+  cam.setAspect(16 / 9);
+  // Looking along +Y at a target 10 m ahead.
+  cam.setPose({ target: [0, 10, 0], distance: 10, azimuth: -Math.PI / 2, elevation: 0, projection: 'perspective' });
+  const eyeY = () => cam.getEye()[1];
+  const steps = [];
+  for (let i = 0; i < 80; i++) {
+    const before = eyeY();
+    cam.zoom(-100);
+    steps.push(eyeY() - before);
+  }
+  const eye = cam.getEye();
+  check(
+    'T7 zooming in passes the old target and keeps a steady step instead of stalling',
+    eyeY() > 12 && steps.slice(-20).every((step) => step > 0.1 && step < 0.11) &&
+      Math.abs(eye[0]) < 1e-9 && Math.abs(eye[2]) < 1e-9 && cam.getDistance() >= 1 - 1e-12,
+    { eyeY: eyeY(), lastStep: steps.at(-1), distance: cam.getDistance() }
+  );
+
+  // Far from the target, zoom is the same as before: the target stays put.
+  cam.setPose({ target: [0, 10, 0], distance: 10, azimuth: -Math.PI / 2, elevation: 0, projection: 'perspective' });
+  cam.zoom(-100);
+  const t = cam.getTarget();
+  check(
+    'T7b far from the target, zooming in moves the eye towards a fixed target',
+    Math.abs(t[1] - 10) < 1e-9 && Math.abs(cam.getDistance() - 10 / 1.12) < 1e-9,
+    { target: t, distance: cam.getDistance() }
+  );
+
+  // Zooming back out after passing through moves the eye back again.
+  for (let i = 0; i < 40; i++) cam.zoom(-100);
+  const deep = eyeY();
+  for (let i = 0; i < 5; i++) cam.zoom(100);
+  check('T7c zooming out after pushing through moves back', eyeY() < deep, { deep, after: eyeY() });
+
+  // Orthographic zoom only scales the view, down to its floor.
+  cam.setPose({ target: [0, 10, 0], distance: 10, azimuth: -Math.PI / 2, elevation: 0, projection: 'orthographic' });
+  for (let i = 0; i < 200; i++) cam.zoom(-100);
+  check(
+    'T7d orthographic zoom keeps the target and scales the view',
+    Math.abs(cam.getTarget()[1] - 10) < 1e-9 && cam.getDistance() < 0.05,
+    { distance: cam.getDistance() }
   );
 }
 

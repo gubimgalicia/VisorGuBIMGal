@@ -35,7 +35,6 @@ import {
   type CameraPose,
   type CameraProjection,
   type ElementDisplay,
-  type NavigationMode,
   type OrthoCaptureOptions,
   type PointerMode,
   type RendererEventHandlers,
@@ -597,7 +596,6 @@ export class WebGl2Renderer implements RendererPort {
   private isPicking = false;
   private pickQueue: Promise<unknown> = Promise.resolve();
   private pointerMode: PointerMode = 'select';
-  private navigationMode: NavigationMode = 'orbit';
   private initGeneration = 0;
 
   // Telemetry for verification and performance checks
@@ -931,7 +929,6 @@ export class WebGl2Renderer implements RendererPort {
         if (this.pointerMode === 'measure') this.handlers.onPointerMove?.(at);
       },
       idleCursor: () => this.idleCursor(),
-      getNavigationMode: () => this.navigationMode,
       getOrbitPivot: (cssX, cssY) => this.pickOrbitPivot(cssX, cssY),
       onClick: (cssX, cssY) => {
         if (this.pointerMode === 'measure') {
@@ -1555,7 +1552,6 @@ export class WebGl2Renderer implements RendererPort {
     if (eye === null) {
       this.camera.releaseEyeLock();
     } else {
-      this.setNavigationMode('first-person');
       this.camera.walkAt(eye.x, eye.y, eye.z);
     }
     this.requestRender();
@@ -1594,16 +1590,6 @@ export class WebGl2Renderer implements RendererPort {
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFramebuffer);
-  }
-
-  getNavigationMode(): NavigationMode {
-    return this.navigationMode;
-  }
-
-  setNavigationMode(mode: NavigationMode): void {
-    if (mode !== 'orbit' && mode !== 'first-person') return;
-    this.navigationMode = mode;
-    if (this.canvas) this.canvas.style.cursor = this.idleCursor();
   }
 
   /**

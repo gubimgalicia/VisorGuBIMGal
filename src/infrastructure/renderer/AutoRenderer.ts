@@ -5,7 +5,6 @@ import type {
   CameraPose,
   CameraProjection,
   ElementDisplay,
-  NavigationMode,
   OrthoCaptureOptions,
   PointerMode,
   RendererEventHandlers,
@@ -31,7 +30,6 @@ export class AutoRenderer implements RendererPort {
   private projection: CameraProjection = 'perspective';
   private edges = true;
   private antialias = true;
-  private navigationMode: NavigationMode = 'orbit';
   private preInitQueue: Array<(r: RendererPort) => void> = [];
   private backendListeners: Set<(backend: BackendType | null) => void> = new Set();
 
@@ -130,7 +128,6 @@ export class AutoRenderer implements RendererPort {
     chosenRenderer.setProjection(this.projection);
     chosenRenderer.setEdges(this.edges);
     chosenRenderer.setAntialias(this.antialias);
-    chosenRenderer.setNavigationMode(this.navigationMode);
     this.activeRenderer = chosenRenderer;
     this.activeBackend = chosenBackend;
     this.notifyBackendChange(chosenBackend);
@@ -303,21 +300,11 @@ export class AutoRenderer implements RendererPort {
   }
 
   walkAt(eye: { x: number; y: number; z: number } | null): void {
-    if (eye !== null) this.navigationMode = 'first-person';
     this.activeRenderer?.walkAt(eye);
   }
 
   getEyeLock(): number | null {
     return this.activeRenderer?.getEyeLock() ?? null;
-  }
-
-  getNavigationMode(): NavigationMode {
-    return this.activeRenderer?.getNavigationMode() ?? this.navigationMode;
-  }
-
-  setNavigationMode(mode: NavigationMode): void {
-    this.navigationMode = mode;
-    this.activeRenderer?.setNavigationMode(mode);
   }
 
   setPointerMode(mode: PointerMode): void {

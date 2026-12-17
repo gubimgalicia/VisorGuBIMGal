@@ -781,10 +781,6 @@ export const gl: I18nCatalogue = {
     fitTitle: 'Encadrar modelo',
     zoomSelectionTitle: 'Zoom á selección',
     toggleProjectionTitle: 'Alternar proxección Perspectiva / Ortográfica',
-    toggleNavModeTitle:
-      'Modo Primeira Persoa (WASD / frechas para camiñar, arrastrar para mirar)',
-    navFirstPerson: '1.ª pers.',
-    navOrbit: 'Órbita',
     edgesLabel: 'Arestas',
     edgesHint: 'Contornos sobre a xeometría',
     antialiasLabel: 'Antialiasing',

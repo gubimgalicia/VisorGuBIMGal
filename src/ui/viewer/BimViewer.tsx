@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Component, type JSX } from 'solid-js';
-import { RefreshCw, Upload, UploadCloud, Activity, Maximize2, Footprints, Frame, Settings2, Sparkles } from '../components/icons';
+import { RefreshCw, Upload, UploadCloud, Activity, Maximize2, Frame, Settings2, Sparkles } from '../components/icons';
 import { PerfMonitor } from '../components/PerfMonitor';
 import { ViewCube } from '../components/ViewCube';
 import { dismissable } from '../components/dismissable';
@@ -7,7 +7,6 @@ import type { ElementRef } from '../../domain/models/ModelRecord';
 import type {
   CameraPose,
   CameraProjection,
-  NavigationMode,
   RendererEventHandlers,
   RendererPort
 } from '../../domain/kernel/RendererPort';
@@ -74,7 +73,6 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
   const [showPerfMonitor, setShowPerfMonitor] = createSignal(false);
   const [cameraPose, setCameraPose] = createSignal<CameraPose | null>(props.renderer.getCameraPose());
   const [projection, setProjection] = createSignal<CameraProjection>(props.renderer.getProjection());
-  const [navMode, setNavMode] = createSignal<NavigationMode>(props.renderer.getNavigationMode());
   // C17 edges (on by default, Nick, 2026-11-20) and C25 antialiasing come from the workspace
   // store, which remembers them; the renderer follows the store.
   const edges = () => props.edges;
@@ -94,7 +92,6 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
     const renderer = props.renderer;
     setCameraPose(renderer.getCameraPose());
     setProjection(renderer.getProjection());
-    setNavMode(renderer.getNavigationMode());
     // Fitting, a view preset or a saved view release the storey: the menu follows.
     if ((props.walkStorey ?? null) !== null && renderer.getEyeLock() === null) {
       props.onWalkStorey?.(null);
@@ -121,7 +118,6 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
         setInitError(null);
         setCameraPose(renderer.getCameraPose());
         setProjection(renderer.getProjection());
-        setNavMode(renderer.getNavigationMode());
         props.onInitError?.(null);
       })
       .catch((err) => {
@@ -145,13 +141,6 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
   const handleToggleEdges = () => props.onChangeEdges(!edges());
 
   const handleToggleAntialias = () => props.onChangeAntialias(!antialias());
-
-  const handleToggleNavMode = () => {
-    const next: NavigationMode = navMode() === 'orbit' ? 'first-person' : 'orbit';
-    if (next === 'orbit' && (props.walkStorey ?? null) !== null) props.onWalkStorey?.(null);
-    props.renderer.setNavigationMode(next);
-    setNavMode(next);
-  };
 
   const handleDragOver = (e: DragEvent) => {
     e.preventDefault();
@@ -225,9 +214,12 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
           <select
             class="select nav-storey-select"
             value={props.walkStorey === null || props.walkStorey === undefined ? '' : String(props.walkStorey)}
-            onChange={(e) =>
-              props.onWalkStorey?.(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))
-            }
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              props.onWalkStorey?.(value === '' ? null : Number(value));
+              // Hand the keyboard to the 3D view, so WASD walks the storey at once.
+              if (value !== '') canvasRef?.focus({ preventScroll: true });
+            }}
             title={t('viewer.storeyTitle')}
             style={{ 'font-size': '11px', height: '26px', padding: '0 6px', 'max-width': '130px' }}
           >
@@ -237,16 +229,6 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
             </For>
           </select>
         </Show>
-        <button
-          class={`btn btn-ghost nav-fp-btn ${navMode() === 'first-person' ? 'active' : ''}`}
-          aria-pressed={navMode() === 'first-person'}
-          onClick={handleToggleNavMode}
-          title={t('viewer.toggleNavModeTitle')}
-          style={{ 'font-size': '11px', padding: '4px 8px', height: '26px', gap: '4px', 'white-space': 'nowrap' }}
-        >
-          <Footprints size={13} />
-          <span>{navMode() === 'first-person' ? t('viewer.navFirstPerson') : t('viewer.navOrbit')}</span>
-        </button>
         <div style={{ width: '1px', height: '16px', background: 'rgba(255,255,255,0.1)' }} />
         {/* Display settings that are set once and left: one gear, labelled switches inside. */}
         <div class="view-settings" ref={settingsRef}>

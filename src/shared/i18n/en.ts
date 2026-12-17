@@ -781,10 +781,6 @@ export const en: I18nCatalogue = {
     fitTitle: 'Fit model',
     zoomSelectionTitle: 'Zoom to selection',
     toggleProjectionTitle: 'Toggle Perspective / Orthographic projection',
-    toggleNavModeTitle:
-      'First-Person Mode (WASD / arrows to walk, drag to look)',
-    navFirstPerson: '1st pers.',
-    navOrbit: 'Orbit',
     edgesLabel: 'Edges',
     edgesHint: 'Outlines over the geometry',
     antialiasLabel: 'Antialiasing',

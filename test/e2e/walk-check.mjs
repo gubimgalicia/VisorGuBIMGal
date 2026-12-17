@@ -66,7 +66,7 @@ async function canvasShot(file) {
 }
 
 const EYE_HEIGHT = 1.6;
-const pose = () => ev(`(() => { const p = window.__gubim_dev__.renderer.getCameraPose(); const R = window.__gubim_dev__.renderer; return { eye: [p.target[0] + p.distance * Math.cos(p.elevation) * Math.cos(p.azimuth), p.target[1] + p.distance * Math.cos(p.elevation) * Math.sin(p.azimuth), p.target[2] + p.distance * Math.sin(p.elevation)], lock: R.getEyeLock(), mode: R.getNavigationMode() }; })()`);
+const pose = () => ev(`(() => { const p = window.__gubim_dev__.renderer.getCameraPose(); const R = window.__gubim_dev__.renderer; return { eye: [p.target[0] + p.distance * Math.cos(p.elevation) * Math.cos(p.azimuth), p.target[1] + p.distance * Math.cos(p.elevation) * Math.sin(p.azimuth), p.target[2] + p.distance * Math.sin(p.elevation)], lock: R.getEyeLock() }; })()`);
 const select = `document.querySelector('select.nav-storey-select')`;
 const choose = (value) => ev(`(() => { const s = ${select}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
 // Holds a key for `times` x 8 frames, then lets go and waits for the glide to end: keys walk while held.
@@ -103,7 +103,7 @@ try {
   const minimap = await ev(`({ storey: document.querySelector('.minimap-storey')?.textContent ?? null, plan: !!document.querySelector('.minimap-plan svg'), menu: ${select}.value })`);
   await canvasShot(path.join(outDir, `walk-${mode}-standing.png`));
   check('W3 a storey stands the eye 1.6 m above it, in first person, with its minimap',
-    standing.mode === 'first-person' && Math.abs(standing.eye[2] - want) < 1e-6 && Math.abs(standing.lock - want) < 1e-9 && minimap.storey === 'Level 1' && minimap.plan && minimap.menu === '0',
+    Math.abs(standing.eye[2] - want) < 1e-6 && Math.abs(standing.lock - want) < 1e-9 && minimap.storey === 'Level 1' && minimap.plan && minimap.menu === '0',
     { standing, want, minimap });
 
   // Walk: forward, sideways, down and up keys, and look down by dragging is not needed: Q and E

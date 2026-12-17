@@ -150,19 +150,17 @@ const canvas = {
   removeEventListener() {},
   getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 })
 };
-const setup = (mode = 'first-person') => {
+const setup = () => {
   const camera = new Camera();
   camera.setAspect(16 / 9);
   // Looking along +Y from 5 m away, level: forward is +Y, right is +X.
   camera.setPose({ target: [0, 0, 0], distance: 5, azimuth: -Math.PI / 2, elevation: 0, projection: 'perspective' });
   let views = 0;
-  const state = { mode };
   const detach = attachCanvasInput(canvas, camera, {
     onViewChange: () => views++,
-    onClick: () => {},
-    getNavigationMode: () => state.mode
+    onClick: () => {}
   });
-  return { camera, detach, state, views: () => views };
+  return { camera, detach, views: () => views };
 };
 
 await check('holding W walks forward smoothly, every frame, and stops gliding after release', () => {
@@ -200,8 +198,8 @@ await check('a tap shorter than a frame still nudges the camera', () => {
   detach();
 });
 
-await check('losing focus stops a held key; leaving first person stops the walk; orbit mode ignores keys', () => {
-  const { camera, detach, state } = setup();
+await check('losing focus stops a held key; the keys walk with no mode to switch on', () => {
+  const { camera, detach } = setup();
   fire('keydown', { code: 'KeyD', key: 'd' });
   runFrames(10);
   fire('blur');
@@ -211,15 +209,22 @@ await check('losing focus stops a held key; leaving first person stops the walk;
   runFrames(60);
   assert.equal(camera.getTarget()[0], x, 'at rest after the blur');
 
-  fire('keydown', { code: 'KeyD', key: 'd' });
-  runFrames(5);
-  state.mode = 'orbit';
-  runFrames(5);
-  const stopped = camera.getTarget()[0];
-  runFrames(60);
-  assert.equal(camera.getTarget()[0], stopped, 'halted with the mode change');
-  assert.equal(fire('keydown', { code: 'KeyW', key: 'w' }), false, 'orbit mode leaves W alone');
+  // The canvas itself holding focus walks too, with no first-person mode to switch on first.
+  assert.equal(fire('keydown', { code: 'KeyW', key: 'w', target: canvas }), true, 'W is taken');
+  fire('keyup', { code: 'KeyW', key: 'w', target: canvas });
+  runFrames(120);
+  assert.ok(camera.getTarget()[1] > 0, 'walked forward');
   assert.equal(frameQueue.length, 0);
+  detach();
+});
+
+await check('a panel holding the keyboard keeps its arrows and letters', () => {
+  const { camera, detach } = setup();
+  const tab = { tagName: 'BUTTON' };
+  assert.equal(fire('keydown', { code: 'ArrowDown', key: 'ArrowDown', target: tab }), false);
+  assert.equal(fire('keydown', { code: 'KeyW', key: 'w', target: { tagName: 'DIV', isContentEditable: false } }), false);
+  runFrames(30);
+  assert.deepEqual(camera.getTarget(), [0, 0, 0]);
   detach();
 });
 
@@ -232,4 +237,4 @@ await check('typing in a field, or Ctrl+key, does not walk', () => {
   detach();
 });
 
-console.log(`\nt185-walk-motion-test: ${passed}/11 pass`);
+console.log(`\nt185-walk-motion-test: ${passed}/12 pass`);
