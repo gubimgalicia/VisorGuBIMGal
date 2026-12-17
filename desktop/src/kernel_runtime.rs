@@ -562,7 +562,18 @@ pub struct DrawingModelInput {
     pub index: u32,
     #[serde(rename = "modelId")]
     pub model_id: String,
+    #[serde(deserialize_with = "f64_list_null_as_nan")]
     pub request: Vec<f64>,
+}
+
+/// JSON encodes NaN/Infinity as `null`; read it back as NaN, which `DrawingRequest::decode`
+/// takes as unlimited depth (same rule as the bridge's `sheetRequest`).
+fn f64_list_null_as_nan<'de, D>(deserializer: D) -> Result<Vec<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Vec::<Option<f64>>::deserialize(deserializer)?;
+    Ok(raw.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect())
 }
 
 #[derive(Debug, Serialize)]
@@ -1571,6 +1582,25 @@ mod tests {
     }
 
     #[test]
+    fn drawing_model_input_reads_null_as_nan() {
+        // Unlimited depth (Auto / No limit) arrives as `null` in each model's request.
+        let models: Vec<DrawingModelInput> = serde_json::from_value(json!([
+            { "index": 0, "modelId": "m1", "request": [4, 0.0, 120.5, 0, 1, null, 1, 1, 1, 0, 0] }
+        ]))
+        .expect("a null in the request must not reject the model list");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].request.len(), 11);
+        assert!(models[0].request[5].is_nan());
+        assert_eq!(models[0].request[2], 120.5);
+
+        // A non-number is still rejected.
+        let bad: Result<Vec<DrawingModelInput>, _> = serde_json::from_value(json!([
+            { "index": 0, "modelId": "m1", "request": ["x"] }
+        ]));
+        assert!(bad.is_err());
+    }
+
+    #[test]
     fn opens_from_path_streams_batches_queries_and_caches_on_disk() {
         let dir = std::env::temp_dir().join(format!("gubim-rt-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1680,6 +1710,40 @@ mod tests {
         }
         assert!(std::str::from_utf8(&combined).unwrap().contains("AC1009"));
         rt.discard_drawing_grid(&grid_id);
+        rt.close_model("m1");
+    }
+
+    #[test]
+    fn generates_plane_cut_with_unlimited_depth_sent_as_json() {
+        let rt = KernelRuntime::new(None);
+        rt.open_from_path("m1", sample_path("SimpleWall.ifc")).unwrap();
+
+        // An alignment cross-section is a plane cut; unlimited depth arrives as JSON `null`,
+        // exactly as the front end sends it over the bridge.
+        let args: Value = serde_json::from_str(
+            r#"{
+                "sheetRequest": [3, 0, 0, 1, 1, 0, 0, null, 1, 1, 1],
+                "models": [
+                    { "index": 0, "modelId": "m1", "request": [3, 0, 0, 1, 1, 0, 0, null, 1, 1, 1] }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let sheet_req: Vec<f64> = args["sheetRequest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap_or(f64::NAN))
+            .collect();
+        let models: Vec<DrawingModelInput> =
+            serde_json::from_value(args["models"].clone()).expect("model list with null depth");
+        assert!(models[0].request[7].is_nan());
+
+        let out = rt
+            .generate_drawing(&sheet_req, models, |_, _| {})
+            .expect("generate plane drawing with unlimited depth");
+        assert!(out.lost_model_ids.is_empty());
+        rt.discard_drawing(&out.drawing_id);
         rt.close_model("m1");
     }
 
