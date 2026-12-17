@@ -216,7 +216,7 @@ Tres métodos opcionales aditivos en `KernelPort` (especificación completa en `
 Cuatro métodos opcionales aditivos en `KernelPort` juntan en un único DXF los planos ya generados de un lote, cada uno en una celda con marco y título, en una rejilla sin solapes ordenada por PK (el mismo `MasterGridWriter` que `clashes_all.dxf`):
 
 - `createDrawingGrid?()` abre la rejilla en un Worker propio, porque el Worker de cada plano termina con el plano.
-- `addDrawingToGrid?(gridId, drawingId, cell)` copia a la rejilla el resultado 2D del plano (`Sheet.gridCell`: marco, profundidad y capas con bucles de corte, líneas vistas, ocultas y tramas; sin rótulos de espacios ni cotas), antes de `discardDrawing`. `cell` da el PK por el que se ordena (`pkM`) y el título de la celda.
+- `addDrawingToGrid?(gridId, drawingId, cell)` copia a la rejilla el resultado 2D del plano (`Sheet.gridCell`: marco, profundidad y capas con bucles de corte, líneas vistas, ocultas, tramas y su color; sin rótulos de espacios ni cotas), antes de `discardDrawing`. `cell` da el PK por el que se ordena (`pkM`) y el título de la celda.
 - `writeDrawingGrid?(gridId, options, onChunk, signal)` escribe el DXF por trozos de celdas enteras, cada uno entregado antes de generar el siguiente; con `includeHiddenLines` las líneas ocultas van a una capa `<capa>-HIDDEN` de tipo `DASHED` y con `includeHatching` las tramas van a la capa de su elemento, como en el DXF de un solo plano. La rejilla no define las capas propias de choques (`CLASH_A`, `CLASH_B`, `CLASH_MARKER`), y el eje (`ALIGNMENT_AXIS`) es el origen del corte. Los DXF de choques no cambian ni un byte.
 - `discardDrawingGrid?(gridId)` la libera; repetirlo no hace nada.
 
@@ -293,6 +293,7 @@ Para medir, `RendererPort` da lo mínimo y no sabe nada de medidas:
   - Se ignoran `IfcExternallyDefinedHatchStyle`, `IfcFillAreaStyleTiles` y los estilos asignados a los ítems de geometría.
   - Una fila sin ángulo finito, sin separación positiva o sin desplazamiento finito se omite con `bad-hatch-style`. Si no queda ninguna, o el material no tiene trama, se aplica la regla del anexo A.
 - **Capas:** cada elemento va a una capa, que también decide su trama. Es el nombre del material del elemento, con la asignación del elemento por delante de la de su tipo: el nombre del material, o del conjunto de capas, perfiles o constituyentes; si no tiene, el del material de su primer miembro. Sin material, es la clase IFC, como `IfcWall`. Un muro multicapa es una sola capa y un solo estilo de trama, porque el kernel no separa su geometría por capas de material. La trama se calcula por parte de la malla: un elemento de varias partes recibe la suya en cada una, y si se solapan, sus tramas también.
+- **Color por propiedad:** con `DrawingOptions.colouring`, cada elemento agrupado va a la capa con el nombre de su grupo (el valor de la clase, planta, material o propiedad elegida), en vez de la de su material; la trama sigue siendo la de su material. Las líneas de corte, vistas y de trama de esa capa toman el color del grupo, y las ocultas siguen en gris discontinuo. En SVG el color va como `stroke="#rrggbb"` en el `path` de la capa; en DXF, la capa recibe el índice ACI más cercano (nunca el 7), y su capa `-HIDDEN` sigue con el 8. Un elemento sin grupo conserva su capa de material, en negro. Sin `colouring`, el plano no cambia ni un byte.
 - **Ciclo de vida:** un dibujo guarda sus propios datos 2D y sobrevive a `closeModel`. `discardDrawing` es idempotente. Exportar un dibujo descartado produce `drawing-not-found`.
 
 ### Corte
@@ -380,7 +381,10 @@ impl Model {
     pub fn finish_stream(&mut self) -> String;
 
     /// `[tipo, posición, mirada, depth, proyección, trama, ocultas, ...localToMap]`.
-    pub fn start_drawing(&mut self, request: Vec<f64>) -> Result<(), JsError>;
+    /// `labels` y `colours` (`0xRRGGBB`) son los grupos del color por propiedad, vacíos para
+    /// un plano sin color; `element_groups` es `[expressId, grupo, ...]` de este modelo.
+    pub fn start_drawing(&mut self, request: Vec<f64>, labels: Vec<String>, colours: Vec<u32>,
+        element_groups: Vec<u32>) -> Result<(), JsError>;
     pub fn next_drawing_chunk(&mut self, max_triangles: u32) -> Option<Vec<u8>>;
     pub fn finish_drawing(&mut self) -> String;
 }
@@ -388,7 +392,8 @@ impl Model {
 #[wasm_bindgen]
 impl Sheet {
     #[wasm_bindgen(constructor)]
-    pub fn new(request: Vec<f64>) -> Result<Sheet, JsError>;
+    /// `labels` y `colours`: los mismos grupos que en `start_drawing`, para colorear las capas.
+    pub fn new(request: Vec<f64>, labels: Vec<String>, colours: Vec<u32>) -> Result<Sheet, JsError>;
     pub fn add_chunk(&mut self, model_index: u32, chunk: Vec<u8>);
     pub fn drop_model(&mut self, model_index: u32);
     pub fn generate(&mut self) -> String;

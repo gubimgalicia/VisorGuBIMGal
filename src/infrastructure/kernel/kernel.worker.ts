@@ -399,14 +399,19 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       if (isLocaleId(request.locale)) setLocale(request.locale);
       return { value: undefined, transfer: [] };
     case 'draw-start':
-      current().model.startDrawing(new Float64Array(request.request));
+      current().model.startDrawing(
+        new Float64Array(request.request),
+        request.labels,
+        new Uint32Array(request.colours),
+        request.elementGroups
+      );
       return { value: undefined, transfer: [] };
     case 'draw-next':
       return nextChunk();
     case 'draw-finish':
       return { value: JSON.parse(current().model.finishDrawing()), transfer: [] };
     case 'sheet-new':
-      sheet = new Sheet(new Float64Array(request.request));
+      sheet = new Sheet(new Float64Array(request.request), request.labels, new Uint32Array(request.colours));
       return { value: undefined, transfer: [] };
     case 'sheet-add':
       currentSheet().addChunk(request.modelIndex, new Uint8Array(request.chunk));

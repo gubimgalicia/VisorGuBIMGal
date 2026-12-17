@@ -270,3 +270,24 @@ fn overall_dimensions_write_dxf_blocks_and_dimension_entities() {
     assert!(parsed.iter().any(|(c, v)| *c == 1 && v == "10.00 m"), "missing 10.00 m dim text");
     assert!(parsed.iter().any(|(c, v)| *c == 1 && v == "8.00 m"), "missing 8.00 m dim text");
 }
+
+#[test]
+fn a_coloured_layer_takes_its_nearest_index_colour_and_hidden_stays_grey() {
+    let slab = DrawingMesh::new(1, 1, "Slab", cuboid(v(0.0, 0.0, 1.5), v(4.0, 4.0, 2.0)));
+    let under = DrawingMesh::new(1, 2, "Slab", cuboid(v(1.0, 1.0, 0.0), v(2.0, 2.0, 1.0)));
+    let options = DrawingOptions {
+        cut: Cut::Plan { z: 2.0 },
+        depth: None,
+        include_projection: true,
+        include_hatching: false,
+    };
+    let mut drawing = draw(&[slab, under], &options);
+    drawing.layers[0].colour = Some([0, 0, 255]);
+    let text = String::from_utf8_lossy(&to_dxf(&drawing)).into_owned();
+    assert!(text.contains("LAYER\r\n2\r\nSlab\r\n70\r\n0\r\n62\r\n5\r\n"), "{text}");
+    assert!(text.contains("LAYER\r\n2\r\nSlab-HIDDEN\r\n70\r\n0\r\n62\r\n8\r\n"), "{text}");
+
+    // Without a colour the layer is white/black as before.
+    let plain = String::from_utf8_lossy(&to_dxf(&box_drawing())).into_owned();
+    assert!(plain.contains("LAYER\r\n2\r\nMuros\r\n70\r\n0\r\n62\r\n7\r\n"), "{plain}");
+}

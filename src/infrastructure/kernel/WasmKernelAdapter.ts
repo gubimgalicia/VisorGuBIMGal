@@ -44,7 +44,9 @@ import {
   frameExcludesAll,
   frameModels,
   relativeModelTransform,
-  transformSlabQueryToSource
+  transformSlabQueryToSource,
+  wireColouring,
+  wireElementGroups
 } from './drawingRequest';
 import type { SheetDiagnostic, StreamStep, WorkerRequest, WorkerResponse } from './protocol';
 import { getLocale, subscribeLocale, t } from '../../shared/i18n';
@@ -329,10 +331,11 @@ export class WasmKernelAdapter implements KernelPort {
     worker: ModelWorker,
     sheet: ModelWorker,
     index: number,
-    request: number[]
+    request: number[],
+    colouring: { labels: string[]; colours: number[]; elementGroups: Uint32Array }
   ): Promise<KernelDiagnostic[] | null> {
     try {
-      await worker.call({ op: 'draw-start', request });
+      await worker.call({ op: 'draw-start', request, ...colouring });
     } catch {
       return null;
     }
@@ -375,13 +378,15 @@ export class WasmKernelAdapter implements KernelPort {
 
     const sheet = new ModelWorker();
     try {
-      await sheet.call({ op: 'sheet-new', request: drawingRequest(options) });
+      const groups = wireColouring(options.colouring);
+      await sheet.call({ op: 'sheet-new', request: drawingRequest(options), ...groups });
       const kept = new Map<number, ModelId>();
       for (const [done, { index, modelId, localToMap }] of included.entries()) {
         onProgress?.(t('infra.phaseSlicingModels'), Math.round((done / included.length) * 90));
         const worker = this.workers.get(modelId);
         const request = drawingRequest(options, localToMap);
-        const found = worker ? await this.relay(worker, sheet, index, request) : null;
+        const colouring = { ...groups, elementGroups: wireElementGroups(options.colouring, modelId) };
+        const found = worker ? await this.relay(worker, sheet, index, request, colouring) : null;
         if (found) {
           kept.set(index, modelId);
           diagnostics.push(...found.map((diagnostic) => ({ ...diagnostic, modelId })));

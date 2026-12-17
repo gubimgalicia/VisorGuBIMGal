@@ -4,6 +4,7 @@
 //! and a layer, and never parses IFC. Every failure stays local to its element: it becomes a
 //! [`Diagnostic`] and the rest of the drawing carries on.
 
+mod aci;
 mod clash_dxf;
 mod cut;
 mod developed;
@@ -19,6 +20,7 @@ mod space;
 mod svg;
 mod text;
 
+pub use aci::nearest_aci;
 pub use clash_dxf::{
     ClashBlockA, ClashDxfMeta, ClashMarker2D, ClashSectionSheet, GridLayoutCell, GridMergeOptions,
     GridMergeResult, MasterGridWriter, build_clash_section_sheet, merge_drawings_grid, to_clash_dxf,
@@ -104,6 +106,9 @@ pub struct Layer {
     pub visible: Vec<Segment>,
     pub hidden: Vec<Segment>,
     pub hatch: Vec<Segment>,
+    /// Colour by property: cut, visible and hatch lines take this `[r, g, b]`; hidden lines
+    /// stay grey. `None` is the plain black drawing.
+    pub colour: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

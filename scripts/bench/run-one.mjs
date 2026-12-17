@@ -81,8 +81,8 @@ function runPass(workload, fileBuffers) {
         : options.cut;
     const request = drawingRequest({ ...options, cut });
     const sheet = time('drawing', () => {
-      model.startDrawing(new Float64Array(request));
-      const s = new Sheet(new Float64Array(request));
+      model.startDrawing(new Float64Array(request), [], new Uint32Array(0), new Uint32Array(0));
+      const s = new Sheet(new Float64Array(request), [], new Uint32Array(0));
       for (;;) {
         const chunk = model.nextDrawingChunk(65536);
         if (!chunk) break;

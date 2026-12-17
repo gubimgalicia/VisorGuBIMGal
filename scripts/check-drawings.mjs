@@ -649,8 +649,8 @@ for (const { name, fixture, options } of CASES) {
   ]);
   const localToMap = framed.included[0]?.localToMap;
 
-  const sheet = new Sheet(new Float64Array(drawingRequest(options)));
-  model.startDrawing(new Float64Array(drawingRequest(options, localToMap)));
+  const sheet = new Sheet(new Float64Array(drawingRequest(options)), [], new Uint32Array(0));
+  model.startDrawing(new Float64Array(drawingRequest(options, localToMap)), [], new Uint32Array(0), new Uint32Array(0));
   for (;;) {
     const chunk = model.nextDrawingChunk(MAX_TRIANGLES_PER_CHUNK);
     if (!chunk) break;
@@ -808,8 +808,8 @@ function generateAnnotatedPlan(fixture, elevation, extra = {}) {
     includeHatching: false,
     ...extra
   };
-  const sheet = new Sheet(new Float64Array(drawingRequest(options)));
-  model.startDrawing(new Float64Array(drawingRequest(options)));
+  const sheet = new Sheet(new Float64Array(drawingRequest(options)), [], new Uint32Array(0));
+  model.startDrawing(new Float64Array(drawingRequest(options)), [], new Uint32Array(0), new Uint32Array(0));
   for (;;) {
     const chunk = model.nextDrawingChunk(MAX_TRIANGLES_PER_CHUNK);
     if (!chunk) break;

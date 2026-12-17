@@ -4,6 +4,7 @@ import type {
   ModelId,
   PropertySetItem
 } from '../../domain/models/ModelRecord';
+import type { DrawingColouring } from '../../domain/drawings/DrawingTypes';
 import { getIntlLocale, t } from '../i18n';
 
 export type ColorByMode = 'none' | 'class' | 'storey' | 'material' | 'property';
@@ -147,20 +148,26 @@ export function extractElementCategory(
   }
 }
 
-/**
- * Builds the legend and per-model `expressId -> rgba` map for the active `ColorByMode`.
- */
-export function buildColorScheme(
+interface Categorized {
+  /** Fallback labels ("no value" and the like) last, the rest in locale order. */
+  labels: string[];
+  colors: Map<string, { hex: string; rgba: number }>;
+  counts: Map<string, number>;
+  elements: Array<{ modelId: ModelId; expressId: number; label: string }>;
+}
+
+/** One label and one palette colour per category, shared by the 3D view and the drawings. */
+function categorize(
   elements: readonly ColorableElement[],
   mode: ColorByMode,
   propertyName?: string
-): ColorSchemeResult {
+): Categorized | null {
   if (mode === 'none' || (mode === 'property' && !(propertyName ?? '').trim())) {
-    return { legend: [], colorsByModel: new Map() };
+    return null;
   }
 
   const counts = new Map<string, number>();
-  const elementCategories: Array<{ modelId: ModelId; expressId: number; label: string }> = [];
+  const elementCategories: Categorized['elements'] = [];
 
   for (const el of elements) {
     const label = extractElementCategory(el, mode, propertyName);
@@ -186,28 +193,71 @@ export function buildColorScheme(
     labelToColor.set(label, { hex, rgba: hexToRgbaU32(hex) });
   }
 
-  const legend: ColorLegendItem[] = sortedLabels.map((label) => {
-    const color = labelToColor.get(label)!;
+  return { labels: sortedLabels, colors: labelToColor, counts, elements: elementCategories };
+}
+
+/**
+ * Builds the legend and per-model `expressId -> rgba` map for the active `ColorByMode`.
+ */
+export function buildColorScheme(
+  elements: readonly ColorableElement[],
+  mode: ColorByMode,
+  propertyName?: string
+): ColorSchemeResult {
+  const categorized = categorize(elements, mode, propertyName);
+  if (!categorized) {
+    return { legend: [], colorsByModel: new Map() };
+  }
+
+  const legend: ColorLegendItem[] = categorized.labels.map((label) => {
+    const color = categorized.colors.get(label)!;
     return {
       label,
       hex: color.hex,
       rgba: color.rgba,
-      count: counts.get(label) ?? 0
+      count: categorized.counts.get(label) ?? 0
     };
   });
 
   const colorsByModel = new Map<ModelId, Map<number, number>>();
-  for (const item of elementCategories) {
+  for (const item of categorized.elements) {
     let modelMap = colorsByModel.get(item.modelId);
     if (!modelMap) {
       modelMap = new Map<number, number>();
       colorsByModel.set(item.modelId, modelMap);
     }
-    const color = labelToColor.get(item.label)!;
+    const color = categorized.colors.get(item.label)!;
     modelMap.set(item.expressId, color.rgba);
   }
 
   return { legend, colorsByModel };
+}
+
+/**
+ * The same categories and colours as `buildColorScheme`, as a drawing colouring: one group per
+ * label (its DXF layer), and each element's group. `undefined` when nothing is coloured.
+ */
+export function buildDrawingColouring(
+  elements: readonly ColorableElement[],
+  mode: ColorByMode,
+  propertyName?: string
+): DrawingColouring | undefined {
+  const categorized = categorize(elements, mode, propertyName);
+  if (!categorized || categorized.labels.length === 0) return undefined;
+  const indexOf = new Map(categorized.labels.map((label, index) => [label, index]));
+  const elementGroups = new Map<ModelId, Map<number, number>>();
+  for (const item of categorized.elements) {
+    let modelMap = elementGroups.get(item.modelId);
+    if (!modelMap) {
+      modelMap = new Map<number, number>();
+      elementGroups.set(item.modelId, modelMap);
+    }
+    modelMap.set(item.expressId, indexOf.get(item.label)!);
+  }
+  return {
+    groups: categorized.labels.map((label) => ({ label, hex: categorized.colors.get(label)!.hex })),
+    elementGroups
+  };
 }
 
 /**

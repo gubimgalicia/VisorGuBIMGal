@@ -2,14 +2,15 @@
 //!
 //! Each drawing is cut in a Worker of its own, so a finished drawing travels to the Worker that
 //! lays out the grid as a compact 2D "grid cell": its frame, depth and geometry layers (cut loops,
-//! visible, hidden and hatch lines). Space labels, dimensions and diagnostics stay behind, since
-//! the grid draws none of them. [`section_grid_sheet`] then places it like a clash section.
+//! visible, hidden and hatch lines, and each layer's colour). Space labels, dimensions and
+//! diagnostics stay behind, since the grid draws none of them. [`section_grid_sheet`] then
+//! places it like a clash section.
 
 use crate::clash_dxf::{ClashDxfMeta, ClashSectionSheet};
 use crate::{Drawing, Frame, Layer, Loop, Segment};
 use glam::{DVec2, DVec3};
 
-const MAGIC: &[u8; 4] = b"GSC1";
+const MAGIC: &[u8; 4] = b"GSC2";
 
 /// Encodes the drawing's frame, depth and geometry layers as a grid cell.
 pub fn encode_grid_cell(drawing: &Drawing) -> Vec<u8> {
@@ -30,6 +31,13 @@ pub fn encode_grid_cell(drawing: &Drawing) -> Vec<u8> {
     for layer in &drawing.layers {
         put_u32(&mut out, layer.name.len() as u32);
         out.extend_from_slice(layer.name.as_bytes());
+        match layer.colour {
+            Some(rgb) => {
+                out.push(1);
+                out.extend_from_slice(&rgb);
+            }
+            None => out.push(0),
+        }
         put_u32(&mut out, layer.loops.len() as u32);
         for ring in &layer.loops {
             out.push(u8::from(ring.closed));
@@ -72,6 +80,11 @@ pub fn decode_grid_cell(bytes: &[u8]) -> Option<Drawing> {
     for _ in 0..layer_count {
         let name_len = r.count(1)?;
         let name = String::from_utf8(r.take(name_len)?.to_vec()).ok()?;
+        let colour = match r.take(1)?[0] {
+            0 => None,
+            1 => Some(<[u8; 3]>::try_from(r.take(3)?).ok()?),
+            _ => return None,
+        };
         let loop_count = r.count(5)?;
         let mut loops = Vec::with_capacity(loop_count);
         for _ in 0..loop_count {
@@ -100,6 +113,7 @@ pub fn decode_grid_cell(bytes: &[u8]) -> Option<Drawing> {
             visible,
             hidden,
             hatch,
+            colour,
         });
     }
     if !r.bytes.is_empty() {

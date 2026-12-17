@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use crate::kernel_runtime::{
-    ClashSliceSectionArgs, ClashSpecInput, DrawingModelInput, KernelErr, KernelRuntime,
-    StreamStepOut, MAX_TRIANGLES_PER_BATCH,
+    ClashSliceSectionArgs, ClashSpecInput, DrawingColouringInput, DrawingModelInput, KernelErr,
+    KernelRuntime, StreamStepOut, MAX_TRIANGLES_PER_BATCH,
 };
 use crate::logic;
 
@@ -365,9 +365,24 @@ pub fn handle_kernel_command(
                     return true;
                 }
             };
+            // Absent or null is a plain drawing; anything else must parse.
+            let colouring: Option<DrawingColouringInput> = match args.get("colouring") {
+                None | Some(Value::Null) => None,
+                Some(v) => match serde_json::from_value(v.clone()) {
+                    Ok(c) => Some(c),
+                    Err(_) => {
+                        post_err(
+                            &post_json,
+                            id,
+                            &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"generateDrawing"])),
+                        );
+                        return true;
+                    }
+                },
+            };
             std::thread::spawn(move || {
                 let prog_sender = Arc::clone(&post_json);
-                match rt.generate_drawing(&sheet_req, models, move |phase, pct| {
+                match rt.generate_drawing(&sheet_req, models, colouring, move |phase, pct| {
                     prog_sender(logic::kernel_progress_event(id, phase, pct));
                 }) {
                     Ok(out) => post_json(logic::reply_ok(id, json!(out))),

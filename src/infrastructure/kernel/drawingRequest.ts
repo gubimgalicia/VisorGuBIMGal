@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n';
-import type { DrawingOptions } from '../../domain/drawings/DrawingTypes';
+import type { DrawingColouring, DrawingOptions } from '../../domain/drawings/DrawingTypes';
 import type { CoordinateReference, ModelId } from '../../domain/models/ModelRecord';
 import type { KernelDiagnostic } from '../../domain/kernel/KernelPort';
 
@@ -61,6 +61,31 @@ export function drawingRequest(options: DrawingOptions, localToMap?: readonly nu
   const position = cut.kind === 'plan' ? cut.elevation : cut.position;
   const look = cut.kind === 'section' && cut.look === 'positive' ? 1 : -1;
   return [kind, position, look, ...tail];
+}
+
+/** Colour-by-property groups as the kernel takes them: labels and `0xRRGGBB` colours. Empty for none. */
+export function wireColouring(colouring: DrawingColouring | undefined): { labels: string[]; colours: number[] } {
+  const groups = colouring?.groups ?? [];
+  return {
+    labels: groups.map((group) => group.label),
+    colours: groups.map((group) =>
+      /^#[0-9a-f]{6}$/i.test(group.hex) ? parseInt(group.hex.slice(1), 16) : 0
+    )
+  };
+}
+
+/** One model's `[expressId, group, ...]` pairs for the kernel; empty without a colouring. */
+export function wireElementGroups(colouring: DrawingColouring | undefined, modelId: ModelId): Uint32Array {
+  const groups = colouring?.elementGroups.get(modelId);
+  if (!colouring || !groups) return new Uint32Array(0);
+  const out = new Uint32Array(groups.size * 2);
+  let at = 0;
+  for (const [expressId, group] of groups) {
+    if (group < 0 || group >= colouring.groups.length) continue;
+    out[at++] = expressId;
+    out[at++] = group;
+  }
+  return out.subarray(0, at);
 }
 
 export interface FramedModels {

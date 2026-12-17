@@ -13,10 +13,11 @@ export type WorkerRequest =
   | { op: 'tree' }
   | { op: 'find'; query: ElementQuery }
   | { op: 'mesh'; expressId: number }
-  | { op: 'draw-start'; request: number[] }
+  /** `labels`/`colours` (`0xRRGGBB`) colour by property, empty for none; `elementGroups` is flat `[expressId, group, ...]`. */
+  | { op: 'draw-start'; request: number[]; labels: string[]; colours: number[]; elementGroups: Uint32Array }
   | { op: 'draw-next' }
   | { op: 'draw-finish' }
-  | { op: 'sheet-new'; request: number[] }
+  | { op: 'sheet-new'; request: number[]; labels: string[]; colours: number[] }
   | { op: 'sheet-add'; modelIndex: number; chunk: ArrayBuffer }
   | { op: 'sheet-drop'; modelIndex: number }
   | { op: 'sheet-generate' }

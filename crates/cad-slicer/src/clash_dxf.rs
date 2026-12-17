@@ -284,7 +284,7 @@ pub fn to_clash_dxf(sheet: &ClashSectionSheet) -> Vec<u8> {
 
     let mut drawing_layers: Vec<(String, &crate::Layer)> = Vec::new();
     for layer in crate::used_layers(&sheet.drawing) {
-        let aci = if layer.name == "CLASH_B" { 4 } else { 7 };
+        let aci = layer_aci(layer);
         let name = add_layer(&layer.name, aci, false);
         drawing_layers.push((name, layer));
     }
@@ -669,7 +669,7 @@ impl MasterGridWriter {
 
         for s in sheets {
             for layer in crate::used_layers(&s.drawing) {
-                let aci = if layer.name == "CLASH_B" { 4 } else { 7 };
+                let aci = layer_aci(layer);
                 ensure_layer(&layer.name, aci);
             }
         }
@@ -904,6 +904,15 @@ fn write_layer_geometry(out: &mut DxfWriter, layer_bytes: &[u8], layer: &crate::
     }
     for seg in &layer.visible {
         out.line_bytes(layer_bytes, seg.a + offset, seg.b + offset);
+    }
+}
+
+/// Clash B is cyan; a layer coloured by property keeps its colour; the rest are white/black.
+fn layer_aci(layer: &crate::Layer) -> u8 {
+    if layer.name == "CLASH_B" {
+        4
+    } else {
+        layer.colour.map_or(7, crate::aci::nearest_aci)
     }
 }
 

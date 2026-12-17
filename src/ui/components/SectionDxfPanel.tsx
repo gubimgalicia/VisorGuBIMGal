@@ -9,7 +9,9 @@ import {
   MousePointerClick,
   FlipVertical2
 } from './icons';
-import type { DrawingCut, DrawingOptions } from '../../domain/drawings/DrawingTypes';
+import type { DrawingColouring, DrawingCut, DrawingOptions } from '../../domain/drawings/DrawingTypes';
+import type { ColorByMode } from '../viewer/colorByProperty';
+import { withDrawingColouring } from '../viewer/colouredKernel';
 import type { FilePort } from '../../domain/files/FilePort';
 import type {
   ExportedDrawing,
@@ -62,6 +64,16 @@ interface SectionDxfPanelProps {
   pickingHeight?: 'top' | 'bottom' | null;
   onPickHeight?: (target: 'top' | 'bottom' | null) => void;
   pickedHeight?: { target: 'top' | 'bottom'; z: number; seq: number } | null;
+  /** The 3D view's colour-by choice: the drawing picker starts from it until changed. */
+  colorByMode?: ColorByMode;
+  colorByPropName?: string;
+  availableColorProps?: readonly string[];
+  /** Builds the colouring of a drawing of `modelIds`; `undefined` for a plain drawing. */
+  resolveDrawingColouring?: (
+    mode: ColorByMode,
+    propName: string,
+    modelIds: readonly ModelId[]
+  ) => Promise<DrawingColouring | undefined>;
 }
 
 type BottomMode = 'storey' | 'height' | 'none';
@@ -109,6 +121,23 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   const [includeHatching, setIncludeHatching] = createSignal<boolean>(true);
   const [includeSpaceLabels, setIncludeSpaceLabels] = createSignal<boolean>(false);
   const [includeDimensions, setIncludeDimensions] = createSignal<boolean>(false);
+  // Colour by property: follows the 3D view's choice until the user picks one here.
+  const [colourMode, setColourMode] = createSignal<ColorByMode>(props.colorByMode ?? 'none');
+  const [colourProp, setColourProp] = createSignal<string>(props.colorByPropName ?? '');
+  const [colourChosen, setColourChosen] = createSignal(false);
+  createEffect(() => {
+    const mode = props.colorByMode ?? 'none';
+    const prop = props.colorByPropName ?? '';
+    if (!colourChosen()) {
+      setColourMode(mode);
+      setColourProp(prop);
+    }
+  });
+  const drawingColouring = async (modelIds: readonly ModelId[]) => {
+    if (!props.resolveDrawingColouring || colourMode() === 'none') return undefined;
+    setStatusMessage(t('sectionDxf.colourResolving'));
+    return props.resolveDrawingColouring(colourMode(), colourProp(), modelIds);
+  };
   const [pdfScale, setPdfScale] = createSignal<PdfScale>(100);
   const [pdfPaper, setPdfPaper] = createSignal<PdfPaper>('A4');
   const [isGenerating, setIsGenerating] = createSignal<boolean>(false);
@@ -309,7 +338,8 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
     setBatchBusy(true);
     setStatusMessage(t('sectionDxf.statusComputing'));
     try {
-      const res = await exportAlignmentSectionsZip(modelIds, bound, props.kernel, {
+      const kernel = withDrawingColouring(props.kernel, await drawingColouring(modelIds));
+      const res = await exportAlignmentSectionsZip(modelIds, bound, kernel, {
         startStation: Math.min(alignStartPk(), alignEndPk()),
         endStation: Math.max(alignStartPk(), alignEndPk()),
         stepMeters: Math.max(MIN_STATION_STEP_M, alignStepM()),
@@ -411,7 +441,8 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
         const frame = developedElevationFrame(
           props.models.filter((m) => modelIds.includes(m.id))
         );
-        const sheet = await generateDevelopedElevationSheet(bound, modelIds, props.kernel, {
+        const kernel = withDrawingColouring(props.kernel, await drawingColouring(modelIds));
+        const sheet = await generateDevelopedElevationSheet(bound, modelIds, kernel, {
           frame,
           startStation: startSta,
           endStation: endSta,
@@ -535,6 +566,8 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
         ...(preset === 'plan' && includeSpaceLabels() ? { includeSpaceLabels: true } : {}),
         ...(preset === 'plan' && includeDimensions() ? { includeDimensions: true } : {})
       };
+      const colouring = await drawingColouring(modelIds);
+      if (colouring) options.colouring = colouring;
 
       generated = await props.kernel.generateDrawing(modelIds, options, (stage, pct) => {
         if (mounted) {
@@ -1283,6 +1316,45 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
           />
           <span>{t('sectionDxf.includeHatching')}</span>
         </label>
+        <div class="dxf-colour-by" title={t('sectionDxf.colourByTitle')}>
+          <label style={{ display: 'block', 'font-size': '11px', color: 'var(--text-muted)', 'margin-bottom': '4px', 'font-weight': 600 }}>
+            {t('sectionDxf.colourByLabel')}
+          </label>
+          <select
+            class="select"
+            data-testid="dxf-colour-mode"
+            style={{ width: '100%' }}
+            value={colourMode()}
+            onChange={(e) => {
+              setColourChosen(true);
+              setColourMode(e.currentTarget.value as ColorByMode);
+            }}
+          >
+            <option value="none">{t('colorBy.modeNone')}</option>
+            <option value="class">{t('colorBy.modeClass')}</option>
+            <option value="storey">{t('colorBy.modeStorey')}</option>
+            <option value="material">{t('colorBy.modeMaterial')}</option>
+            <option value="property">{t('colorBy.modeProperty')}</option>
+          </select>
+          <Show when={colourMode() === 'property'}>
+            <input
+              type="text"
+              class="select"
+              data-testid="dxf-colour-prop"
+              list="dxf-colour-prop-suggestions"
+              style={{ width: '100%', 'margin-top': '6px' }}
+              value={colourProp()}
+              placeholder={t('colorBy.propertyPlaceholder')}
+              onInput={(e) => {
+                setColourChosen(true);
+                setColourProp(e.currentTarget.value);
+              }}
+            />
+            <datalist id="dxf-colour-prop-suggestions">
+              <For each={props.availableColorProps ?? []}>{(prop) => <option value={prop} />}</For>
+            </datalist>
+          </Show>
+        </div>
         <Show when={cutPreset() === 'plan'}>
           <div style={{ display: 'flex', gap: '10px', 'flex-wrap': 'wrap' }}>
             <label
