@@ -202,6 +202,13 @@ export function computeElementMeshBounds(positions: Float64Array): ModelBounds |
 export const WALK_DISTANCE = 5;
 
 /**
+ * Closest the perspective camera comes to its target when zooming in. Past it the eye keeps
+ * moving forward a steady step per notch and pushes the target ahead, so zooming never stalls
+ * in front of a point it can never reach.
+ */
+export const DOLLY_DISTANCE_M = 1;
+
+/**
  * Orbit and first-person camera operating in IFC Z-up f64 world coordinates.
  * Produces a rotation-only view matrix at the camera eye (for RTC rendering)
  * and a Reverse-Z perspective or orthographic projection matrix (depth 1 at near, 0 at far).
@@ -489,9 +496,27 @@ export class Camera {
     this.zoomBy(deltaY > 0 ? 1.12 : 1 / 1.12);
   }
 
-  /** Multiplies the distance to the target: below 1 moves closer. */
+  /**
+   * Multiplies the distance to the target: below 1 moves closer. In perspective, zooming in
+   * within `DOLLY_DISTANCE_M` of the target moves the eye forward and pushes the target ahead
+   * instead, so the camera can keep going. Orthographic zoom only scales the view.
+   */
   zoomBy(factor: number): void {
     if (!Number.isFinite(factor) || factor <= 0) return;
+    if (factor < 1 && this.projection === 'perspective') {
+      const travel = Math.max(this.distance, DOLLY_DISTANCE_M) * (1 - factor);
+      const eye = this.getEye();
+      const { forward } = this.axes();
+      const distance = Math.max(DOLLY_DISTANCE_M, this.distance - travel);
+      this.target = [
+        eye[0] + forward[0] * (travel + distance),
+        eye[1] + forward[1] * (travel + distance),
+        eye[2] + forward[2] * (travel + distance)
+      ];
+      this.distance = distance;
+      this.holdEye();
+      return;
+    }
     this.distance = Math.max(0.02, Math.min(500000, this.distance * factor));
     this.holdEye();
   }

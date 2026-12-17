@@ -6,8 +6,6 @@ export type ViewPreset = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'side' | 
 
 export type CameraProjection = 'perspective' | 'orthographic';
 
-export type NavigationMode = 'orbit' | 'first-person';
-
 export interface RendererDebugStats {
   modelCount: number;
   batchCount: number;
@@ -135,15 +133,13 @@ export interface RendererPort {
   getAntialias(): boolean;
 
   /**
-   * C24, walking a storey: switches to first person with the eye at `eye` (model coordinates),
-   * looking level, and holds it at that height until fitting, a view preset, a pose or `null`
+   * C24, walking a storey: stands the eye at `eye` (model coordinates), looking level, and
+   * holds it at that height (a drag then looks around rather than orbits) until fitting, a view preset, a pose or `null`
    * releases it. `null` releases it where the camera stands.
    */
   walkAt(eye: { x: number; y: number; z: number } | null): void;
   /** C24: the height the eye is held at, or null. */
   getEyeLock(): number | null;
-  getNavigationMode(): NavigationMode;
-  setNavigationMode(mode: NavigationMode): void;
   getDebugStats(): RendererDebugStats;
 
   /** 'select' until changed. */

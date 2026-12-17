@@ -333,10 +333,10 @@ try {
     check('N5 zoom to selection', vnear(p.target, centre, 1e-6 * Math.max(1, size)) && p.distance < d0 && inside, { d0: d0.toFixed(2), d1: p.distance.toFixed(2), inside });
   }
 
-  // N7: first person, holding W walks forward along the view every frame, and glides to rest after release.
+  // N7: with no mode to switch on, holding W walks forward along the view every frame, and glides to
+  // rest after release; the toggle is gone.
   {
-    await evaluate(`document.querySelector('.nav-fp-btn').click(), __t.frames(2)`);
-    const navMode = await evaluate(`__t.R().getNavigationMode()`);
+    const toggle = await evaluate(`!!document.querySelector('.nav-fp-btn')`);
     const p0 = await pose();
     const e0 = await evaluate(`__t.eye(${JSON.stringify(p0)})`);
     await evaluate(`document.activeElement && document.activeElement.blur(), document.querySelector('canvas.bim-viewport').focus()`);
@@ -357,8 +357,7 @@ try {
     const along = moved > 0 ? d.reduce((sum, v, k) => sum + v * l[k], 0) / (moved * Math.hypot(...l)) : 0;
     const kept = Math.hypot(...eLater.map((v, k) => v - eHeld[k])) > 0;
     const rested = Math.hypot(...e2.map((v, k) => v - e1[k])) < 1e-9;
-    check('N7 first-person held W walks along the view and comes to rest', navMode === 'first-person' && moved > 0 && along > 1 - 1e-9 && kept && rested, { navMode, d, along, kept, rested });
-    await evaluate(`document.querySelector('.nav-fp-btn').click(), __t.frames(2)`);
+    check('N7 held W walks along the view and comes to rest, with no mode toggle', !toggle && moved > 0 && along > 1 - 1e-9 && kept && rested, { toggle, d, along, kept, rested });
   }
 
   // =================== T-136 BCF ===================

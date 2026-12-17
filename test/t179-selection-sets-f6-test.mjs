@@ -531,6 +531,7 @@ await test('CAD picker cursor stays active on click and only switches to grabbin
     }
   };
   const camera = {
+    getEyeLock: () => null,
     orbit() {},
     pan() {},
     zoom() {}

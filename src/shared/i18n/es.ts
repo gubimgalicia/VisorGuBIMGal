@@ -784,10 +784,6 @@ export const es = {
     fitTitle: 'Encuadrar modelo',
     zoomSelectionTitle: 'Zoom a la selección',
     toggleProjectionTitle: 'Alternar proyección Perspectiva / Ortográfica',
-    toggleNavModeTitle:
-      'Modo Primera Persona (WASD / flechas para caminar, arrastrar para mirar)',
-    navFirstPerson: '1.ª pers.',
-    navOrbit: 'Órbita',
     edgesLabel: 'Aristas',
     edgesHint: 'Contornos sobre la geometría',
     antialiasLabel: 'Antialiasing',

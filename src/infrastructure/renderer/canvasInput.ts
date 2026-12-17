@@ -1,4 +1,3 @@
-import type { NavigationMode } from '../../domain/kernel/RendererPort';
 import type { Vec3 } from '../../domain/measure/geometry';
 import type { Camera } from './Camera';
 import { WalkMotion, walkInput, walkKey, walkSpeed, type WalkKey } from './walkMotion';
@@ -24,8 +23,6 @@ export interface CanvasInputHandlers {
   idleCursor?(): string;
   /** Returns the 3D world point under `(cssX, cssY)` to use as the orbit pivot on pointer down. */
   getOrbitPivot?(cssX: number, cssY: number): Vec3 | null | Promise<Vec3 | null>;
-  /** Current navigation mode ('orbit' by default, or 'first-person'). */
-  getNavigationMode?(): NavigationMode;
 }
 
 interface Pair {
@@ -42,9 +39,10 @@ interface OrbitGesture {
 }
 
 /**
- * Mouse, pen, touch, and first-person keyboard on the canvas. One pointer orbits around the pointed
- * 3D surface (or looks around in first-person mode), or pans with the middle or right button or Shift;
- * two touches pinch to zoom and move together to pan; a press that does not move picks.
+ * Mouse, pen, touch, and walking keyboard on the canvas, all active at once. One pointer orbits
+ * around the pointed 3D surface (or looks around in place while walking a storey), or pans with the
+ * middle or right button or Shift; the wheel and two touches zoom, and two touches moving together
+ * pan; WASD, the arrows, Q/E and Page Up/Down walk; a press that does not move picks.
  * Returns a function that removes everything it added.
  */
 export function attachCanvasInput(
@@ -67,7 +65,8 @@ export function attachCanvasInput(
   let lastPair: Pair | null = null;
   let pairFrame = 0;
 
-  const isFirstPerson = (): boolean => handlers.getNavigationMode?.() === 'first-person';
+  /** C24: walking a storey holds the eye's height, so a drag looks around rather than orbits. */
+  const walkingStorey = (): boolean => camera.getEyeLock() !== null;
 
   const cancelActiveOrbit = () => {
     if (activeOrbit) {
@@ -127,7 +126,7 @@ export function attachCanvasInput(
       pressY = e.clientY;
       pressButton = e.button;
       panning = e.pointerType !== 'touch' && (e.button === 1 || e.button === 2 || e.shiftKey);
-      if (!panning && !isFirstPerson() && handlers.getOrbitPivot) {
+      if (!panning && !walkingStorey() && handlers.getOrbitPivot) {
         const rect = canvas.getBoundingClientRect();
         const gesture: OrbitGesture = {
           cancelled: false,
@@ -203,7 +202,7 @@ export function attachCanvasInput(
     if (panning) {
       camera.pan(dx, dy);
       handlers.onViewChange();
-    } else if (isFirstPerson()) {
+    } else if (walkingStorey()) {
       camera.look(dx, dy);
       handlers.onViewChange();
     } else if (activeOrbit && !activeOrbit.resolved) {
@@ -241,7 +240,8 @@ export function attachCanvasInput(
 
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    if (isFirstPerson() && camera.getPose().projection !== 'orthographic') {
+    // Walking a storey, the wheel steps along the floor; otherwise it zooms (Camera.zoomBy).
+    if (walkingStorey() && camera.getPose().projection !== 'orthographic') {
       const step = Math.max(0.3, Math.min(20, camera.getDistance() * 0.08));
       camera.walk(e.deltaY < 0 ? step : -step, 0, 0);
     } else {
@@ -250,7 +250,7 @@ export function attachCanvasInput(
     handlers.onViewChange();
   };
 
-  // First-person keyboard: held keys move the camera every frame, easing in and out (walkMotion.ts),
+  // Walking keyboard: held keys move the camera every frame, easing in and out (walkMotion.ts),
   // rather than one step per keydown, which waits on the system's key repeat.
   /** The keys held, by event code (or key), and the movement each stands for. */
   const heldKeys = new Map<string, WalkKey>();
@@ -275,10 +275,6 @@ export function attachCanvasInput(
 
   const walkTick = (time: number) => {
     walkFrame = 0;
-    if (!isFirstPerson()) {
-      stopWalking();
-      return;
-    }
     // The first frame of a walk has no previous one: take a 60 Hz frame so a press moves at once.
     const dt = lastFrameTime === null ? 1 / 60 : (time - lastFrameTime) / 1000;
     lastFrameTime = time;
@@ -300,13 +296,20 @@ export function attachCanvasInput(
 
   const keyId = (e: KeyboardEvent) => e.code || e.key.toLowerCase();
 
+  /**
+   * Keys walk only when nothing else has the keyboard: the 3D view itself, or the page with
+   * nothing focused. A field, a list or a panel's tabs keep their keys (arrows, letters).
+   */
+  const keyboardIsFree = (target: EventTarget | null): boolean => {
+    if (!target || target === canvas) return true;
+    if (typeof window !== 'undefined' && target === window) return true;
+    if (typeof document === 'undefined') return false;
+    return target === document.body || target === document.documentElement || target === document;
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     running = e.shiftKey;
-    if (!isFirstPerson()) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) {
-      return;
-    }
+    if (!keyboardIsFree(e.target)) return;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     const key = walkKey(e);
     if (!key) return;
