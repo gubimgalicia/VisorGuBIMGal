@@ -104,7 +104,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
 
   const readyModels = createMemo(() => props.models.filter((m) => m.status === 'ready'));
   const modelSig = createMemo(() => readyModels().map((m) => `${m.id}:${m.meshCount}`).join('|'));
-  const savedSets = () => setsState().sets;
+  const savedSets = createMemo(() => setsState().sets);
+  const activeSchedule = createMemo(() => s4dState().schedule);
 
   const [autoStrategy, setAutoStrategy] = createSignal<AutoScheduleStrategy>('storey');
   const [playing, setPlaying] = createSignal(false);
@@ -117,7 +118,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
   const [editorTarget, setEditorTarget] = createSignal<{ stepId: string | null } | null>(null);
 
   const resolved = createMemo(() => {
-    const sched = s4dState().schedule;
+    const sched = activeSchedule();
     return sched ? resolveScheduleDates(sched) : null;
   });
 
@@ -147,10 +148,12 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
   });
 
   // Automatically resolve IFC element matches whenever schedule, models, or F6 sets change.
+  // Track memoized accessors (`activeSchedule`, `modelSig`, `savedSets`) so `setStepMatches()`
+  // updating `s4dState()` without changing `schedule` never re-triggers resolution in a loop.
   let resolveTicket = 0;
   createEffect(
     on(
-      [() => s4dState().schedule, modelSig, () => setsState().sets],
+      [activeSchedule, modelSig, savedSets],
       ([sched]) => {
         if (!sched || readyModels().length === 0) return;
         const ticket = ++resolveTicket;
