@@ -15,7 +15,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CoTaskMemPWSTR, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
+    NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
 };
 use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -40,6 +41,7 @@ use crate::logic::{self, FileRegistry, FileToken, PendingFiles};
 use crate::updater::{self, UpdateChannel, UpdateManifest, UpdateStatus};
 
 const CLASS_NAME: PCWSTR = w!("VisorGuBIMGalWindow");
+const POPUP_CLASS_NAME: PCWSTR = w!("VisorGuBIMGalPopupWindow");
 const MUTEX_NAME: PCWSTR = w!("Local\\VisorGuBIMGal.Instance");
 const WM_APP_RUN_JOBS: u32 = WM_APP + 1;
 /// Background of the window and of the WebView before the page paints (#0f172a).
@@ -52,6 +54,10 @@ struct Shell {
     registry: FileRegistry,
     pending: PendingFiles,
     dev_url: Option<String>,
+    /// Packaged frontend directory (`Some` when serving via `app.gubim.localhost`).
+    app_dir: Option<PathBuf>,
+    /// Open secondary WebView2 windows (e.g. detached 4D Gantt planner), keyed by HWND.
+    child_windows: HashMap<isize, ICoreWebView2Controller>,
     /// Origin allowed to read `gubim-file.localhost` (the app, or the dev server).
     allow_origin: String,
     /// Native x86-64 BIM/CAD kernel runtime (E8).
@@ -174,6 +180,10 @@ pub fn run() -> Result<(), String> {
     }
 
     let dev_url = logic::flag_value(&args, "dev-url");
+    let resolved_app_dir = match &dev_url {
+        Some(_) => None,
+        None => Some(app_dir(&args)?),
+    };
     let hwnd = create_window()?;
     MAIN_HWND.store(hwnd.0 as isize, Ordering::Release);
 
@@ -203,6 +213,8 @@ pub fn run() -> Result<(), String> {
         registry: FileRegistry::default(),
         pending: PendingFiles::default(),
         dev_url: dev_url.clone(),
+        app_dir: resolved_app_dir.clone(),
+        child_windows: HashMap::new(),
         allow_origin,
         kernel: Arc::new(KernelRuntime::new(cache_dir)),
         uploads: Arc::new(Mutex::new(HashMap::new())),
@@ -228,10 +240,9 @@ pub fn run() -> Result<(), String> {
     add_handlers(&webview).map_err(|e| e.to_string())?;
     resize_webview(hwnd);
 
-    let start_url = match &dev_url {
-        Some(dev) => dev.clone(),
-        None => {
-            let dir = app_dir(&args)?;
+    let start_url = match (&dev_url, &resolved_app_dir) {
+        (Some(dev), _) => dev.clone(),
+        (None, Some(dir)) => {
             let wv3: ICoreWebView2_3 = webview.cast().map_err(|e| e.to_string())?;
             unsafe {
                 wv3.SetVirtualHostNameToFolderMapping(
@@ -243,6 +254,7 @@ pub fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
             format!("{}/index.html", logic::app_origin())
         }
+        (None, None) => unreachable!(),
     };
     unsafe {
         webview.Navigate(&HSTRING::from(start_url)).map_err(|e| e.to_string())?;
@@ -485,10 +497,24 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             LRESULT(0)
         }
         WM_DESTROY => {
+            let open_children: Vec<isize> = with_shell(|s| {
+                s.child_windows.keys().copied().collect()
+            })
+            .unwrap_or_default();
+            for raw_hwnd in open_children {
+                unsafe {
+                    let _ = DestroyWindow(HWND(raw_hwnd as *mut c_void));
+                }
+            }
             SHELL.with(|s| {
                 if let Ok(mut s) = s.try_borrow_mut() {
                     if let Some(mut shell) = s.take() {
                         release_all_buffers(&mut shell);
+                        for (_, ctrl) in shell.child_windows.drain() {
+                            unsafe {
+                                let _ = ctrl.Close();
+                            }
+                        }
                         unsafe {
                             let _ = shell.controller.Close();
                         }
@@ -500,6 +526,254 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+static POPUP_CLASS_READY: OnceLock<bool> = OnceLock::new();
+
+fn create_popup_window(title: &str) -> Result<HWND, String> {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None).map_err(|e| e.to_string())?.into();
+        let ready = *POPUP_CLASS_READY.get_or_init(|| {
+            let class = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(popup_window_proc),
+                hInstance: instance,
+                hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                hbrBackground: HBRUSH(CreateSolidBrush(COLORREF(
+                    (BG.2 as u32) << 16 | (BG.1 as u32) << 8 | BG.0 as u32,
+                ))
+                .0),
+                lpszClassName: POPUP_CLASS_NAME,
+                ..Default::default()
+            };
+            RegisterClassExW(&class) != 0
+        });
+        if !ready {
+            return Err("RegisterClassExW(popup)".into());
+        }
+        let scale = |v: i32| v * GetDpiForSystem() as i32 / 96;
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            POPUP_CLASS_NAME,
+            &HSTRING::from(title),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            scale(1280),
+            scale(720),
+            None,
+            None,
+            Some(instance),
+            None,
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+fn resize_child_webview(hwnd: HWND) {
+    let mut rect = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut rect);
+    }
+    let key = hwnd.0 as isize;
+    with_shell(|s| {
+        if let Some(ctrl) = s.child_windows.get(&key) {
+            unsafe {
+                let _ = ctrl.SetBounds(rect);
+            }
+        }
+    });
+}
+
+extern "system" fn popup_window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let key = hwnd.0 as isize;
+    match msg {
+        WM_SIZE => {
+            let minimized = wparam.0 as u32 == SIZE_MINIMIZED;
+            with_shell(|s| {
+                if let Some(ctrl) = s.child_windows.get(&key) {
+                    unsafe {
+                        let _ = ctrl.SetIsVisible(!minimized);
+                    }
+                }
+            });
+            if !minimized {
+                resize_child_webview(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_MOVE | WM_MOVING => {
+            with_shell(|s| {
+                if let Some(ctrl) = s.child_windows.get(&key) {
+                    unsafe {
+                        let _ = ctrl.NotifyParentWindowPositionChanged();
+                    }
+                }
+            });
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_ACTIVATE | WM_SETFOCUS => {
+            with_shell(|s| {
+                if let Some(ctrl) = s.child_windows.get(&key) {
+                    unsafe {
+                        let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                    }
+                }
+            });
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_GETMINMAXINFO => {
+            let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as i32;
+            let info = lparam.0 as *mut MINMAXINFO;
+            if !info.is_null() {
+                unsafe {
+                    (*info).ptMinTrackSize = POINT { x: 720 * dpi / 96, y: 440 * dpi / 96 };
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let r = lparam.0 as *const RECT;
+            if !r.is_null() {
+                unsafe {
+                    let r = *r;
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            with_shell(|s| {
+                if let Some(ctrl) = s.child_windows.remove(&key) {
+                    unsafe {
+                        let _ = ctrl.Close();
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+fn open_internal_popup_window(args: ICoreWebView2NewWindowRequestedEventArgs) {
+    let Ok(deferral) = (unsafe { args.GetDeferral() }) else {
+        return;
+    };
+    let Some((env, app_dir_opt)) = with_shell(|s| (s.env.clone(), s.app_dir.clone())) else {
+        unsafe {
+            let _ = deferral.Complete();
+        }
+        return;
+    };
+    let title = format!("VisorGuBIMGal v{} — Gantt 4D", updater::current_version());
+    let Ok(popup_hwnd) = create_popup_window(&title) else {
+        unsafe {
+            let _ = args.SetHandled(true);
+            let _ = deferral.Complete();
+        }
+        return;
+    };
+
+    let raw_popup_hwnd = popup_hwnd.0 as isize;
+    let args_cb = args.clone();
+    let deferral_cb = deferral.clone();
+
+    let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+        move |code, controller_opt| {
+            let hwnd = HWND(raw_popup_hwnd as *mut c_void);
+            let finish = || -> windows::core::Result<()> {
+                code?;
+                let controller = controller_opt.ok_or_else(|| windows::core::Error::from(E_POINTER))?;
+                let child_wv = unsafe { controller.CoreWebView2()? };
+                configure(&controller, &child_wv)?;
+                if let Some(dir) = &app_dir_opt {
+                    if let Ok(wv3) = child_wv.cast::<ICoreWebView2_3>() {
+                        unsafe {
+                            let _ = wv3.SetVirtualHostNameToFolderMapping(
+                                &HSTRING::from(logic::APP_HOST),
+                                &HSTRING::from(dir.as_os_str()),
+                                COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS,
+                            );
+                        }
+                    }
+                }
+                let mut tok = 0i64;
+                unsafe {
+                    child_wv.add_NavigationStarting(
+                        &NavigationStartingEventHandler::create(Box::new(|_, nav_args| {
+                            let Some(nav_args) = nav_args else { return Ok(()) };
+                            let uri = read_pwstr(|p| nav_args.Uri(p)).unwrap_or_default();
+                            let dev = with_shell(|s| s.dev_url.clone()).flatten();
+                            if !logic::is_app_url(&uri, dev.as_deref()) {
+                                nav_args.SetCancel(true)?;
+                                open_external(&uri);
+                            }
+                            Ok(())
+                        })),
+                        &mut tok,
+                    )?;
+                    child_wv.add_NewWindowRequested(
+                        &NewWindowRequestedEventHandler::create(Box::new(|_, nw_args| {
+                            let Some(nw_args) = nw_args else { return Ok(()) };
+                            let uri = read_pwstr(|p| nw_args.Uri(p)).unwrap_or_default();
+                            nw_args.SetHandled(true)?;
+                            open_external(&uri);
+                            Ok(())
+                        })),
+                        &mut tok,
+                    )?;
+                    child_wv.add_WindowCloseRequested(
+                        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                            let _ = DestroyWindow(HWND(raw_popup_hwnd as *mut c_void));
+                            Ok(())
+                        })),
+                        &mut tok,
+                    )?;
+                }
+                with_shell(|s| {
+                    s.child_windows.insert(raw_popup_hwnd, controller);
+                });
+                resize_child_webview(hwnd);
+                unsafe {
+                    args_cb.SetNewWindow(&child_wv)?;
+                    args_cb.SetHandled(true)?;
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = UpdateWindow(hwnd);
+                }
+                Ok(())
+            };
+            if finish().is_err() {
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                    let _ = args_cb.SetHandled(true);
+                }
+            }
+            unsafe {
+                let _ = deferral_cb.Complete();
+            }
+            Ok(())
+        },
+    ));
+
+    let res = unsafe { env.CreateCoreWebView2Controller(popup_hwnd, &handler) };
+    if res.is_err() {
+        unsafe {
+            let _ = DestroyWindow(popup_hwnd);
+            let _ = args.SetHandled(true);
+            let _ = deferral.Complete();
+        }
     }
 }
 
@@ -701,8 +975,13 @@ fn add_handlers(webview: &ICoreWebView2) -> windows::core::Result<()> {
             &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let uri = read_pwstr(|p| args.Uri(p)).unwrap_or_default();
-                args.SetHandled(true)?;
-                open_external(&uri);
+                let dev = with_shell(|s| s.dev_url.clone()).flatten();
+                if logic::is_internal_popup_url(&uri, dev.as_deref()) {
+                    open_internal_popup_window(args);
+                } else {
+                    args.SetHandled(true)?;
+                    open_external(&uri);
+                }
                 Ok(())
             })),
             &mut token,
