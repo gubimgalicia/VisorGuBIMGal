@@ -6,9 +6,14 @@ import {
 } from '../../domain/schedule4d/schedule';
 import {
   isValidIsoDate,
+  isValidVisual4dPreset,
+  normalizeStepLinks,
   type ConstructionSchedule,
   type ScheduleStep,
-  type StepMatchesMap
+  type StepDependency,
+  type StepMatchesMap,
+  type Visual4dPreset,
+  type WorkCalendar
 } from '../../domain/schedule4d/types';
 
 export type Unscheduled4dMode = 'show' | 'ghost' | 'hide';
@@ -18,12 +23,53 @@ export interface Schedule4dState {
   activeDate: string;
   /** When true, 4D visual states override 3D element display & colors. */
   enabled: boolean;
+  visualPreset: Visual4dPreset;
   ghostPending: boolean;
   colorCompletedOriginal: boolean;
+  useTaskColors: boolean;
   unscheduledMode: Unscheduled4dMode;
+  showCriticalPath: boolean;
+  selectedStepId: string | null;
+  detachedOpen: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
   /** Transient resolved element matches for the active schedule (not persisted to IndexedDB). */
   stepMatches: StepMatchesMap;
   matchesVersion: number;
+}
+
+const MAX_HISTORY = 50;
+
+function presetVisualFlags(preset: Visual4dPreset): Pick<
+  Schedule4dState,
+  'visualPreset' | 'ghostPending' | 'colorCompletedOriginal' | 'useTaskColors' | 'unscheduledMode'
+> {
+  switch (preset) {
+    case 'as-built':
+      return {
+        visualPreset: 'as-built',
+        ghostPending: false,
+        colorCompletedOriginal: true,
+        useTaskColors: false,
+        unscheduledMode: 'show'
+      };
+    case 'task-colors':
+      return {
+        visualPreset: 'task-colors',
+        ghostPending: false,
+        colorCompletedOriginal: false,
+        useTaskColors: true,
+        unscheduledMode: 'ghost'
+      };
+    default:
+      return {
+        visualPreset: 'status',
+        ghostPending: true,
+        colorCompletedOriginal: false,
+        useTaskColors: false,
+        unscheduledMode: 'ghost'
+      };
+  }
 }
 
 function initialSchedule4dState(): Schedule4dState {
@@ -31,44 +77,91 @@ function initialSchedule4dState(): Schedule4dState {
     schedule: null,
     activeDate: todayIsoUtc(),
     enabled: false,
-    ghostPending: true,
-    colorCompletedOriginal: false,
-    unscheduledMode: 'ghost',
+    ...presetVisualFlags('status'),
+    showCriticalPath: true,
+    selectedStepId: null,
+    detachedOpen: false,
+    canUndo: false,
+    canRedo: false,
     stepMatches: {},
     matchesVersion: 0
   };
 }
 
+function cloneScheduleSnapshot(schedule: ConstructionSchedule | null): ConstructionSchedule | null {
+  if (!schedule) return null;
+  return structuredClone(schedule);
+}
+
 /**
- * Persistent 4D construction schedule store (S4D).
- * Persisted to IndexedDB via P1 `sessionSync.ts`, drives live 3D 4D visualization
- * and date-based clash detection filtering in `ClashPanel`.
+ * Persistent 4D construction schedule store (S4D + interactive Gantt planner).
+ * Persisted to IndexedDB via P1 `sessionSync.ts`, drives live 3D 4D visualization,
+ * detached 2nd-monitor Gantt sync, and date-based clash detection filtering in `ClashPanel`.
  */
 export function createSchedule4dStore() {
   const store = createStore<Schedule4dState>(initialSchedule4dState);
+  let undoStack: Array<ConstructionSchedule | null> = [];
+  let redoStack: Array<ConstructionSchedule | null> = [];
+
+  const pushUndo = (prevSchedule: ConstructionSchedule | null): void => {
+    undoStack.push(cloneScheduleSnapshot(prevSchedule));
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack = [];
+  };
+
+  const resetHistory = (): void => {
+    undoStack = [];
+    redoStack = [];
+  };
+
+  const commitSchedule = (
+    nextRaw: ConstructionSchedule,
+    opts?: { resetActiveDate?: boolean; enable?: boolean; recordUndo?: boolean }
+  ): void => {
+    const prev = store.getState();
+    if (opts?.recordUndo !== false) {
+      pushUndo(prev.schedule);
+    }
+    const resolved = resolveScheduleDates(nextRaw);
+    const nextSelected =
+      prev.selectedStepId && resolved.schedule.steps.some((s) => s.id === prev.selectedStepId)
+        ? prev.selectedStepId
+        : null;
+    store.setState((cur) => ({
+      ...cur,
+      schedule: resolved.schedule,
+      activeDate:
+        opts?.resetActiveDate || !isValidIsoDate(cur.activeDate)
+          ? resolved.minDate
+          : cur.activeDate,
+      enabled: opts?.enable ?? cur.enabled,
+      selectedStepId: nextSelected,
+      canUndo: undoStack.length > 0,
+      canRedo: redoStack.length > 0,
+      stepMatches: {},
+      matchesVersion: cur.matchesVersion + 1
+    }));
+  };
 
   return {
     ...store,
 
     setSchedule(raw: ConstructionSchedule | null, options?: { enable?: boolean }): void {
+      const prev = store.getState();
       if (!raw) {
+        if (prev.schedule !== null) pushUndo(prev.schedule);
         store.setState({
           schedule: null,
           enabled: false,
+          selectedStepId: null,
+          canUndo: undoStack.length > 0,
+          canRedo: redoStack.length > 0,
           stepMatches: {},
-          matchesVersion: store.getState().matchesVersion + 1
+          matchesVersion: prev.matchesVersion + 1
         });
         return;
       }
-      const resolved = resolveScheduleDates(raw);
-      store.setState((prev) => ({
-        ...prev,
-        schedule: resolved.schedule,
-        activeDate: resolved.minDate,
-        enabled: options?.enable ?? prev.enabled,
-        stepMatches: {},
-        matchesVersion: prev.matchesVersion + 1
-      }));
+      commitSchedule(raw, { resetActiveDate: true, enable: options?.enable, recordUndo: true });
     },
 
     upsertStep(step: ScheduleStep): void {
@@ -83,13 +176,18 @@ export function createSchedule4dStore() {
       const nextSteps = exists
         ? base.steps.map((s) => (s.id === step.id ? { ...step } : s))
         : [...base.steps, { ...step }];
-      const resolved = resolveScheduleDates({ ...base, steps: nextSteps });
-      store.setState({
-        schedule: resolved.schedule,
-        activeDate: isValidIsoDate(prev.activeDate) ? prev.activeDate : resolved.minDate,
-        stepMatches: {},
-        matchesVersion: prev.matchesVersion + 1
-      });
+      commitSchedule({ ...base, steps: nextSteps });
+    },
+
+    batchUpdateSteps(steps: ScheduleStep[]): void {
+      const prev = store.getState();
+      const base: ConstructionSchedule = prev.schedule ?? {
+        version: '1.0',
+        project_name: t('schedule4d.defaultProjectName'),
+        start_date: steps[0]?.start_date || todayIsoUtc(),
+        steps: []
+      };
+      commitSchedule({ ...base, steps: steps.map((s) => ({ ...s })) });
     },
 
     removeStep(stepId: string): void {
@@ -97,16 +195,140 @@ export function createSchedule4dStore() {
       if (!prev.schedule) return;
       const remaining = prev.schedule.steps
         .filter((s) => s.id !== stepId)
-        .map((s) => ({
+        .map((s) => {
+          const nextLinks = s.links?.filter((l) => l.pred_id !== stepId);
+          return {
+            ...s,
+            depends_on: s.depends_on.filter((d) => d !== stepId),
+            ...(nextLinks !== undefined ? { links: nextLinks } : {})
+          };
+        });
+      commitSchedule({ ...prev.schedule, steps: remaining });
+    },
+
+    addStepLink(targetStepId: string, link: StepDependency): void {
+      const prev = store.getState();
+      if (!prev.schedule || !link.pred_id || link.pred_id === targetStepId) return;
+      const nextSteps = prev.schedule.steps.map((s) => {
+        if (s.id !== targetStepId) return s;
+        const current = normalizeStepLinks(s).filter((l) => l.pred_id !== link.pred_id);
+        const nextLinks: StepDependency[] = [
+          ...current,
+          { pred_id: link.pred_id, type: link.type, lag_days: Math.round(link.lag_days) }
+        ];
+        return {
           ...s,
-          depends_on: s.depends_on.filter((d) => d !== stepId)
-        }));
-      const resolved = resolveScheduleDates({ ...prev.schedule, steps: remaining });
-      store.setState({
-        schedule: resolved.schedule,
-        stepMatches: {},
-        matchesVersion: prev.matchesVersion + 1
+          links: nextLinks,
+          depends_on: nextLinks.map((l) => l.pred_id),
+          lag_days: nextLinks[0]?.lag_days ?? 0
+        };
       });
+      commitSchedule({ ...prev.schedule, steps: nextSteps });
+    },
+
+    removeStepLink(targetStepId: string, predId: string): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const nextSteps = prev.schedule.steps.map((s) => {
+        if (s.id !== targetStepId) return s;
+        const nextLinks = normalizeStepLinks(s).filter((l) => l.pred_id !== predId);
+        return {
+          ...s,
+          links: nextLinks,
+          depends_on: nextLinks.map((l) => l.pred_id),
+          lag_days: nextLinks[0]?.lag_days ?? 0
+        };
+      });
+      commitSchedule({ ...prev.schedule, steps: nextSteps });
+    },
+
+    linkGuidsToStep(stepId: string, guids: readonly string[]): void {
+      const prev = store.getState();
+      if (!prev.schedule || guids.length === 0) return;
+      const clean = guids.map((g) => g.trim()).filter(Boolean);
+      if (clean.length === 0) return;
+      let changed = false;
+      const nextSteps = prev.schedule.steps.map((s) => {
+        if (s.id !== stepId) return s;
+        const merged = [...new Set([...s.ifc_guids, ...clean])];
+        if (merged.length !== s.ifc_guids.length) changed = true;
+        return { ...s, ifc_guids: merged };
+      });
+      if (!changed) return;
+      commitSchedule({ ...prev.schedule, steps: nextSteps });
+    },
+
+    unlinkGuidsFromStep(stepId: string, guids: readonly string[]): void {
+      const prev = store.getState();
+      if (!prev.schedule || guids.length === 0) return;
+      const removeSet = new Set(guids.map((g) => g.trim()).filter(Boolean));
+      if (removeSet.size === 0) return;
+      let changed = false;
+      const nextSteps = prev.schedule.steps.map((s) => {
+        if (s.id !== stepId) return s;
+        const kept = s.ifc_guids.filter((g) => !removeSet.has(g.trim()));
+        if (kept.length !== s.ifc_guids.length) changed = true;
+        return { ...s, ifc_guids: kept };
+      });
+      if (!changed) return;
+      commitSchedule({ ...prev.schedule, steps: nextSteps });
+    },
+
+    setCalendar(calendar: WorkCalendar): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      commitSchedule({
+        ...prev.schedule,
+        calendar: {
+          mode: calendar.mode,
+          ...(calendar.workdays ? { workdays: [...calendar.workdays] } : {}),
+          ...(calendar.holidays ? { holidays: [...calendar.holidays] } : {})
+        }
+      });
+    },
+
+    undo(): boolean {
+      if (undoStack.length === 0) return false;
+      const prev = store.getState();
+      redoStack.push(cloneScheduleSnapshot(prev.schedule));
+      if (redoStack.length > MAX_HISTORY) redoStack.shift();
+      const restored = undoStack.pop() ?? null;
+      if (!restored) {
+        store.setState((cur) => ({
+          ...cur,
+          schedule: null,
+          selectedStepId: null,
+          canUndo: undoStack.length > 0,
+          canRedo: redoStack.length > 0,
+          stepMatches: {},
+          matchesVersion: cur.matchesVersion + 1
+        }));
+        return true;
+      }
+      commitSchedule(restored, { recordUndo: false });
+      return true;
+    },
+
+    redo(): boolean {
+      if (redoStack.length === 0) return false;
+      const prev = store.getState();
+      undoStack.push(cloneScheduleSnapshot(prev.schedule));
+      if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      const restored = redoStack.pop() ?? null;
+      if (!restored) {
+        store.setState((cur) => ({
+          ...cur,
+          schedule: null,
+          selectedStepId: null,
+          canUndo: undoStack.length > 0,
+          canRedo: redoStack.length > 0,
+          stepMatches: {},
+          matchesVersion: cur.matchesVersion + 1
+        }));
+        return true;
+      }
+      commitSchedule(restored, { recordUndo: false });
+      return true;
     },
 
     setActiveDate(dateIso: string): void {
@@ -120,6 +342,11 @@ export function createSchedule4dStore() {
       store.setState({ enabled });
     },
 
+    setVisualPreset(preset: Visual4dPreset): void {
+      if (!isValidVisual4dPreset(preset)) return;
+      store.setState(presetVisualFlags(preset));
+    },
+
     setGhostPending(ghostPending: boolean): void {
       store.setState({ ghostPending });
     },
@@ -128,8 +355,26 @@ export function createSchedule4dStore() {
       store.setState({ colorCompletedOriginal });
     },
 
+    setUseTaskColors(useTaskColors: boolean): void {
+      store.setState({ useTaskColors });
+    },
+
     setUnscheduledMode(unscheduledMode: Unscheduled4dMode): void {
       store.setState({ unscheduledMode });
+    },
+
+    setShowCriticalPath(showCriticalPath: boolean): void {
+      store.setState({ showCriticalPath });
+    },
+
+    setSelectedStepId(selectedStepId: string | null): void {
+      if (store.getState().selectedStepId === selectedStepId) return;
+      store.setState({ selectedStepId });
+    },
+
+    setDetachedOpen(detachedOpen: boolean): void {
+      if (store.getState().detachedOpen === detachedOpen) return;
+      store.setState({ detachedOpen });
     },
 
     setStepMatches(stepMatches: StepMatchesMap): void {
@@ -148,23 +393,37 @@ export function createSchedule4dStore() {
       }));
     },
 
-    hydrate(schedule: ConstructionSchedule | null, activeDate?: string): void {
+    hydrate(
+      schedule: ConstructionSchedule | null,
+      activeDate?: string,
+      visualPreset?: Visual4dPreset
+    ): void {
+      resetHistory();
       if (!schedule) {
         store.setState(initialSchedule4dState());
         return;
       }
       const resolved = resolveScheduleDates(schedule);
+      const presetFlags =
+        visualPreset && isValidVisual4dPreset(visualPreset)
+          ? presetVisualFlags(visualPreset)
+          : {};
       store.setState((prev) => ({
         ...prev,
+        ...presetFlags,
         schedule: resolved.schedule,
         activeDate: activeDate && isValidIsoDate(activeDate) ? activeDate : resolved.minDate,
         enabled: false,
+        selectedStepId: null,
+        canUndo: false,
+        canRedo: false,
         stepMatches: {},
         matchesVersion: prev.matchesVersion + 1
       }));
     },
 
     clearAll(): void {
+      resetHistory();
       store.setState(initialSchedule4dState());
     }
   };

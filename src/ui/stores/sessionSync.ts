@@ -83,6 +83,7 @@ export function startSessionSync(
   let lastUiPrefs = extractUiPrefs(stores.workspace);
   let lastScheduleRef = stores.schedule4d?.getState().schedule ?? null;
   let lastScheduleDate = stores.schedule4d?.getState().activeDate ?? '';
+  let lastSchedulePreset = stores.schedule4d?.getState().visualPreset ?? 'status';
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancelTimer = () => {
@@ -128,7 +129,11 @@ export function startSessionSync(
     if (pending.schedule4d && stores.schedule4d) {
       pending.schedule4d = false;
       const st = stores.schedule4d.getState();
-      void persistence.saveSchedule4d({ schedule: st.schedule, activeDate: st.activeDate });
+      void persistence.saveSchedule4d({
+        schedule: st.schedule,
+        activeDate: st.activeDate,
+        visualPreset: st.visualPreset
+      });
     }
   };
 
@@ -149,9 +154,16 @@ export function startSessionSync(
   const unsubSelectionSets = stores.selectionSets?.subscribe(() => schedule('selectionSets'));
   const unsubSchedule4d = stores.schedule4d?.subscribe(() => {
     const st = stores.schedule4d!.getState();
-    if (st.schedule === lastScheduleRef && st.activeDate === lastScheduleDate) return;
+    if (
+      st.schedule === lastScheduleRef &&
+      st.activeDate === lastScheduleDate &&
+      st.visualPreset === lastSchedulePreset
+    ) {
+      return;
+    }
     lastScheduleRef = st.schedule;
     lastScheduleDate = st.activeDate;
+    lastSchedulePreset = st.visualPreset;
     schedule('schedule4d');
   });
   const unsubWs = stores.workspace.subscribe(() => {
@@ -195,9 +207,14 @@ export function startSessionSync(
         stores.selectionSets.hydrate(loaded.selectionSets.sets);
       }
       if (loaded.schedule4d && !dirty.schedule4d && stores.schedule4d) {
-        stores.schedule4d.hydrate(loaded.schedule4d.schedule, loaded.schedule4d.activeDate);
+        stores.schedule4d.hydrate(
+          loaded.schedule4d.schedule,
+          loaded.schedule4d.activeDate,
+          loaded.schedule4d.visualPreset
+        );
         lastScheduleRef = stores.schedule4d.getState().schedule;
         lastScheduleDate = stores.schedule4d.getState().activeDate;
+        lastSchedulePreset = stores.schedule4d.getState().visualPreset;
       }
     } finally {
       hydrating = false;

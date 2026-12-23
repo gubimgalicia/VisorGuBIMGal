@@ -13,6 +13,7 @@ import {
   SCHEDULE_4D_VERSION,
   STEP_COLORS,
   type ConstructionSchedule,
+  type CpmStepMetrics,
   type PhaseAnchorGroup,
   type ScheduleStep,
   type StepMatchesMap,
@@ -53,6 +54,10 @@ export interface ResolvedScheduleResult {
   totalDays: number;
   cyclicStepIds: string[];
   phaseGroups: PhaseAnchorGroup[];
+  /** Critical Path Method (CPM) metrics per step ID (populated by Track A). */
+  cpmByStepId?: Record<string, CpmStepMetrics>;
+  /** Step IDs lying on the critical path (totalFloatDays <= 0). */
+  criticalStepIds?: string[];
 }
 
 /**
@@ -399,6 +404,7 @@ export async function resolveScheduleElementMatches(
 export interface Visual4dOptions {
   ghostPending?: boolean;
   colorCompletedOriginal?: boolean;
+  useTaskColors?: boolean;
   unscheduledMode?: 'show' | 'ghost' | 'hide';
   labels?: {
     active: string;
