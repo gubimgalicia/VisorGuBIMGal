@@ -5,6 +5,7 @@ import { SpatialTreePanel } from './ui/components/SpatialTreePanel';
 import { PropertiesPanel } from './ui/components/PropertiesPanel';
 import { QtoPanel } from './ui/components/QtoPanel';
 import { Schedule4dPanel } from './ui/components/Schedule4dPanel';
+import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
 import { SearchPanel } from './ui/components/SearchPanel';
@@ -103,7 +104,25 @@ import {
   type LeftTabId,
   type RightTabId
 } from './ui/stores';
-import { build4dVisualSnapshot } from './domain/schedule4d/schedule';
+import {
+  build4dVisualSnapshot,
+  findUnlinkedElements,
+  generateScheduleFromModel
+} from './domain/schedule4d/schedule';
+import {
+  exportMsProjectXml,
+  exportScheduleCsv,
+  serializeScheduleJson
+} from './domain/schedule4d/exchange';
+import {
+  buildDetachedGanttUrl,
+  createGanttBridgeTransport,
+  type DetachedModelSummary,
+  type DetachedSelectionSummary,
+  type GanttHostSnapshot,
+  type GanttPlannerToHostMsg,
+  type ScheduleExportFormat
+} from './domain/schedule4d/ganttBridge';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { startSessionSync } from './ui/stores/sessionSync';
 import type {
@@ -147,7 +166,13 @@ export default function App() {
   const workspaceState = useStore(workspaceStore);
   const alignmentState = useStore(alignmentStore);
   const schedule4dState = useStore(schedule4dStore);
+  const selectionSetsState = useStore(selectionSetsStore);
   const pluginState = useStore(pluginRegistry);
+
+  const [ganttModalOpen, setGanttModalOpen] = createSignal(false);
+  const [ganttPopupBlocked, setGanttPopupBlocked] = createSignal(false);
+  const ganttChannelId = `s4d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  let ganttPopupRef: Window | null = null;
 
   const [isExportingCsv, setIsExportingCsv] = createSignal(false);
   const [isExportingGlb, setIsExportingGlb] = createSignal(false);
@@ -239,6 +264,7 @@ export default function App() {
     return build4dVisualSnapshot(s4d.schedule, s4d.activeDate, s4d.stepMatches, readyIds, {
       ghostPending: s4d.ghostPending,
       colorCompletedOriginal: s4d.colorCompletedOriginal,
+      useTaskColors: s4d.useTaskColors,
       unscheduledMode: s4d.unscheduledMode,
       labels: {
         active: t('schedule4d.stateActive'),
@@ -247,6 +273,321 @@ export default function App() {
         pending: t('schedule4d.statePending')
       }
     });
+  });
+
+  const ganttModelSummary = createMemo<DetachedModelSummary>(() => {
+    const curModels = models();
+    const trees = spatialTrees();
+    const ready = curModels.filter((m) => m.status === 'ready');
+    const unlinked = findUnlinkedElements(ready, trees, schedule4dState().stepMatches);
+    const storeySet = new Set<string>();
+    const classSet = new Set<string>();
+    const visit = (node: SpatialTree['root']) => {
+      if (node.type === 'IfcBuildingStorey' && node.name?.trim()) {
+        storeySet.add(node.name.trim());
+      }
+      for (const el of node.elements) {
+        if (el.type && el.type !== 'IfcSpace') classSet.add(el.type);
+      }
+      for (const ch of node.children) visit(ch);
+    };
+    for (const m of ready) {
+      const tree = trees[m.id];
+      if (!tree) continue;
+      visit(tree.root);
+      for (const el of tree.unassigned) {
+        if (el.type && el.type !== 'IfcSpace') classSet.add(el.type);
+      }
+    }
+    return {
+      readyCount: ready.length,
+      totalElements: unlinked.totalElements,
+      unlinkedCount: unlinked.unlinkedCount,
+      storeys: [...storeySet].sort((a, b) => a.localeCompare(b)),
+      classes: [...classSet].sort((a, b) => a.localeCompare(b)),
+      selectionSets: selectionSetsState().sets.map((s) => ({
+        id: s.id,
+        name: s.name,
+        colorHex: s.colorHex
+      }))
+    };
+  });
+
+  const ganttSelectedSummary = createMemo<DetachedSelectionSummary | null>(() => {
+    const ref = selectedRef();
+    if (!ref) return null;
+    const det = selectedElement();
+    const cachedGuid = selectionStore.getCachedGuid(ref);
+    return {
+      modelId: ref.modelId,
+      expressId: ref.expressId,
+      globalId: det?.globalId ?? ref.globalId ?? cachedGuid,
+      type: det?.type,
+      name: det?.name
+    };
+  });
+
+  const ganttHostSnapshot = createMemo<GanttHostSnapshot>(() => {
+    const s4d = schedule4dState();
+    const stepMatchCounts: Record<string, number> = {};
+    for (const [stepId, perModel] of Object.entries(s4d.stepMatches)) {
+      stepMatchCounts[stepId] = Object.values(perModel ?? {}).reduce((sum, ids) => sum + ids.length, 0);
+    }
+    return {
+      schedule: s4d.schedule,
+      activeDate: s4d.activeDate,
+      enabled: s4d.enabled,
+      visualPreset: s4d.visualPreset,
+      ghostPending: s4d.ghostPending,
+      colorCompletedOriginal: s4d.colorCompletedOriginal,
+      useTaskColors: s4d.useTaskColors,
+      unscheduledMode: s4d.unscheduledMode,
+      showCriticalPath: s4d.showCriticalPath,
+      selectedStepId: s4d.selectedStepId,
+      canUndo: s4d.canUndo,
+      canRedo: s4d.canRedo,
+      stepMatchCounts,
+      modelSummary: ganttModelSummary(),
+      selectedElement: ganttSelectedSummary(),
+      locale: workspaceState().locale
+    };
+  });
+
+  const handleFrameMatches = async (matches: Record<ModelId, number[]>): Promise<void> => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    let any = false;
+    let firstRef: ElementRef | null = null;
+
+    for (const [modelId, ids] of Object.entries(matches)) {
+      if (!ids || ids.length === 0) continue;
+      if (!firstRef) firstRef = { modelId, expressId: ids[0] };
+      const boxes = modelsStore.getElementBoxes(modelId);
+      if (!boxes) continue;
+      for (const id of ids) {
+        const box = boxes.get(id);
+        if (!box) continue;
+        any = true;
+        if (box[0] < minX) minX = box[0];
+        if (box[1] < minY) minY = box[1];
+        if (box[2] < minZ) minZ = box[2];
+        if (box[3] > maxX) maxX = box[3];
+        if (box[4] > maxY) maxY = box[4];
+        if (box[5] > maxZ) maxZ = box[5];
+      }
+    }
+
+    if (any) {
+      renderer.fitToBounds(
+        { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } },
+        true
+      );
+      return;
+    }
+    if (firstRef) {
+      try {
+        const mesh = await kernel.elementMesh(firstRef.modelId, firstRef.expressId);
+        const elemBounds = mesh ? computeElementMeshBounds(mesh.positions) : null;
+        if (elemBounds) renderer.fitToBounds(elemBounds, true);
+      } catch {
+        // ignore framing error on unloaded element
+      }
+    }
+  };
+
+  const handleLinkSelectedToStep = async (stepId: string): Promise<void> => {
+    const ref = selectedRef();
+    if (!ref) return;
+    let guid = selectedElement()?.globalId ?? ref.globalId ?? selectionStore.getCachedGuid(ref);
+    if (!guid) {
+      try {
+        const det = await kernel.getElementDetails(ref);
+        guid = det?.globalId;
+        if (guid) selectionStore.cacheGuid(ref, guid);
+      } catch {
+        return;
+      }
+    }
+    if (guid) {
+      schedule4dStore.linkGuidsToStep(stepId, [guid]);
+    }
+  };
+
+  const handleFocusStep3d = (stepId: string, isolate: boolean): void => {
+    const s4d = schedule4dStore.getState();
+    const matches = s4d.stepMatches[stepId];
+    if (!matches || Object.keys(matches).length === 0) return;
+    if (isolate) {
+      const step = s4d.schedule?.steps.find((s) => s.id === stepId);
+      schedule4dStore.setEnabled(false);
+      handleIsolate({ by: 'search', label: step?.name ?? stepId, matches });
+    }
+    void handleFrameMatches(matches);
+  };
+
+  const handleHighlightUnlinked4d = (): void => {
+    const ready = models().filter((m) => m.status === 'ready');
+    const unlinked = findUnlinkedElements(ready, spatialTrees(), schedule4dStore.getState().stepMatches);
+    if (unlinked.unlinkedCount === 0) return;
+    schedule4dStore.setEnabled(false);
+    handleIsolate({ by: 'search', label: t('gantt.unlinkedBtn'), matches: unlinked.unlinkedByModel });
+    void handleFrameMatches(unlinked.unlinkedByModel);
+  };
+
+  const handleExportSchedule4d = async (format: ScheduleExportFormat): Promise<void> => {
+    const sched = schedule4dStore.getState().schedule;
+    if (!sched) return;
+    if (format === 'json') {
+      const filename = t('schedule4d.jsonFilename');
+      await filePort.saveFile({
+        defaultName: filename,
+        content: serializeScheduleJson(sched),
+        mimeType: 'application/json;charset=utf-8',
+        filterName: 'JSON',
+        extensions: ['json']
+      });
+      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+    } else if (format === 'xml') {
+      const filename = t('schedule4d.xmlFilename');
+      await filePort.saveFile({
+        defaultName: filename,
+        content: exportMsProjectXml(sched),
+        mimeType: 'application/xml;charset=utf-8',
+        filterName: 'MS Project XML',
+        extensions: ['xml']
+      });
+      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+    } else {
+      const filename = t('schedule4d.csvFilename');
+      await filePort.saveFile({
+        defaultName: filename,
+        content: exportScheduleCsv(sched),
+        mimeType: 'text/csv;charset=utf-8',
+        filterName: 'CSV',
+        extensions: ['csv']
+      });
+      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+    }
+  };
+
+  const dispatchGanttCommand = (msg: GanttPlannerToHostMsg): void => {
+    switch (msg.kind) {
+      case 'set-active-date':
+        schedule4dStore.setActiveDate(msg.date);
+        break;
+      case 'set-enabled':
+        schedule4dStore.setEnabled(msg.enabled);
+        break;
+      case 'set-visual-preset':
+        schedule4dStore.setVisualPreset(msg.preset);
+        break;
+      case 'set-visual-opts':
+        if (msg.patch.ghostPending !== undefined) schedule4dStore.setGhostPending(msg.patch.ghostPending);
+        if (msg.patch.colorCompletedOriginal !== undefined) {
+          schedule4dStore.setColorCompletedOriginal(msg.patch.colorCompletedOriginal);
+        }
+        if (msg.patch.useTaskColors !== undefined) schedule4dStore.setUseTaskColors(msg.patch.useTaskColors);
+        if (msg.patch.unscheduledMode !== undefined) {
+          schedule4dStore.setUnscheduledMode(msg.patch.unscheduledMode);
+        }
+        if (msg.patch.showCriticalPath !== undefined) {
+          schedule4dStore.setShowCriticalPath(msg.patch.showCriticalPath);
+        }
+        break;
+      case 'select-step':
+        schedule4dStore.setSelectedStepId(msg.stepId);
+        break;
+      case 'upsert-step':
+        schedule4dStore.upsertStep(msg.step);
+        break;
+      case 'batch-update-steps':
+        schedule4dStore.batchUpdateSteps(msg.steps);
+        break;
+      case 'remove-step':
+        schedule4dStore.removeStep(msg.stepId);
+        break;
+      case 'add-step-link':
+        schedule4dStore.addStepLink(msg.targetStepId, msg.link);
+        break;
+      case 'remove-step-link':
+        schedule4dStore.removeStepLink(msg.targetStepId, msg.predId);
+        break;
+      case 'set-calendar':
+        schedule4dStore.setCalendar(msg.calendar);
+        break;
+      case 'set-schedule':
+        schedule4dStore.setSchedule(msg.schedule, { enable: msg.enable });
+        break;
+      case 'auto-generate': {
+        const ready = models().filter((m) => m.status === 'ready');
+        const generated = generateScheduleFromModel(ready, spatialTrees(), msg.strategy, {
+          selectionSets: selectionSetsState().sets
+        });
+        schedule4dStore.setSchedule(generated, { enable: true });
+        break;
+      }
+      case 'undo':
+        schedule4dStore.undo();
+        break;
+      case 'redo':
+        schedule4dStore.redo();
+        break;
+      case 'link-selected-3d':
+        void handleLinkSelectedToStep(msg.stepId);
+        break;
+      case 'unlink-guid':
+        schedule4dStore.unlinkGuidsFromStep(msg.stepId, [msg.guid]);
+        break;
+      case 'focus-step-3d':
+        handleFocusStep3d(msg.stepId, msg.isolate);
+        break;
+      case 'highlight-unlinked-3d':
+        handleHighlightUnlinked4d();
+        break;
+      case 'export-schedule':
+        void handleExportSchedule4d(msg.format);
+        break;
+      case 'ready':
+      case 'ping':
+      case 'planner-closing':
+        break;
+    }
+  };
+
+  const ganttBridge = createGanttBridgeTransport(ganttChannelId, 'host');
+
+  const handleOpenDetachedGantt = (): void => {
+    if (ganttPopupRef && !ganttPopupRef.closed) {
+      ganttPopupRef.focus();
+      schedule4dStore.setDetachedOpen(true);
+      setGanttModalOpen(false);
+      return;
+    }
+    const popupUrl = buildDetachedGanttUrl(window.location.href, ganttChannelId);
+    const popup = window.open(popupUrl, 'gubim-gantt-4d', 'width=1360,height=780,resizable=yes');
+    if (popup) {
+      ganttPopupRef = popup;
+      setGanttPopupBlocked(false);
+      setGanttModalOpen(false);
+      schedule4dStore.setDetachedOpen(true);
+      ganttBridge.send({ kind: 'snapshot', payload: ganttHostSnapshot() });
+    } else {
+      // Browser blocked popups: open full interactive Gantt workspace in an embedded modal fallback.
+      setGanttPopupBlocked(true);
+      setGanttModalOpen(true);
+    }
+  };
+
+  // Push live snapshots to the detached 2nd-monitor Gantt window whenever relevant state changes.
+  createEffect(() => {
+    const snap = ganttHostSnapshot();
+    if (schedule4dState().detachedOpen) {
+      ganttBridge.send({ kind: 'snapshot', payload: snap });
+    }
   });
 
   // Every model follows the display rule, or active 4D schedule visual states when 4D mode is enabled.
@@ -419,8 +760,33 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalKeyDown);
     const stopSessionSync = startSessionSync();
+    const stopGanttBridge = ganttBridge.onMessage((msg) => {
+      if (msg.kind === 'ready') {
+        schedule4dStore.setDetachedOpen(true);
+        ganttBridge.send({ kind: 'snapshot', payload: ganttHostSnapshot() });
+        return;
+      }
+      if (msg.kind === 'ping') {
+        ganttBridge.send({ kind: 'pong', ts: msg.ts });
+        return;
+      }
+      if (msg.kind === 'planner-closing') {
+        schedule4dStore.setDetachedOpen(false);
+        ganttPopupRef = null;
+        return;
+      }
+      dispatchGanttCommand(msg);
+    });
+    const onBeforeUnloadGantt = () => {
+      ganttBridge.send({ kind: 'host-closing' });
+    };
+    window.addEventListener('beforeunload', onBeforeUnloadGantt);
 
     onCleanup(() => {
+      stopGanttBridge();
+      ganttBridge.send({ kind: 'host-closing' });
+      ganttBridge.dispose();
+      window.removeEventListener('beforeunload', onBeforeUnloadGantt);
       stopSessionSync();
       stopMeasure();
       stopBackend();
@@ -2132,6 +2498,12 @@ export default function App() {
                 kernel={kernel}
                 filePort={filePort}
                 onIsolate={handleIsolate}
+                modelSummary={ganttModelSummary()}
+                selectedElement={ganttSelectedSummary()}
+                onOpenDetachedGantt={handleOpenDetachedGantt}
+                onFocusStep3d={handleFocusStep3d}
+                onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
+                onHighlightUnlinked={handleHighlightUnlinked4d}
               />
             </div>
             <Show when={workspaceState().rightTab === 'dxf'}>
@@ -2187,6 +2559,37 @@ export default function App() {
           </div>
         </aside>
       </div>
+
+      {/* Embedded Gantt Planner Fallback (shown when browser blocks popup windows) */}
+      <Show when={ganttModalOpen()}>
+        <div
+          class="gantt-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('gantt.windowTitle')}
+          data-testid="gantt-modal-fallback"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setGanttModalOpen(false);
+            }
+          }}
+        >
+          <div class="gantt-modal-sheet">
+            <Show when={ganttPopupBlocked()}>
+              <div class="gantt-modal-notice">{t('gantt.popupBlockedNotice')}</div>
+            </Show>
+            <div class="gantt-modal-body">
+              <GanttWorkspace
+                snapshot={ganttHostSnapshot()}
+                onCommand={dispatchGanttCommand}
+                onDetach={handleOpenDetachedGantt}
+                onClose={() => setGanttModalOpen(false)}
+              />
+            </div>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }

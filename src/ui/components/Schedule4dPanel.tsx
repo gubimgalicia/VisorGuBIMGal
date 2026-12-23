@@ -4,13 +4,21 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   FileCode,
   FileSpreadsheet,
   FileUp,
+  Focus,
+  GitBranch,
+  Link2,
+  Pause,
+  Pencil,
   Play,
   Plus,
+  Redo2,
   Trash2,
-  X
+  Undo2,
+  Unlink2
 } from './icons';
 import type { FilePort, SaveFileOptions } from '../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../domain/kernel/KernelPort';
@@ -23,6 +31,10 @@ import {
   parseScheduleJson,
   serializeScheduleJson
 } from '../../domain/schedule4d/exchange';
+import type {
+  DetachedModelSummary,
+  DetachedSelectionSummary
+} from '../../domain/schedule4d/ganttBridge';
 import {
   addDaysIso,
   build4dVisualSnapshot,
@@ -31,14 +43,9 @@ import {
   generateScheduleFromModel,
   resolveScheduleDates,
   resolveScheduleElementMatches,
-  todayIsoUtc,
   type AutoScheduleStrategy
 } from '../../domain/schedule4d/schedule';
-import {
-  STEP_COLORS,
-  type ScheduleStep,
-  type StepKind
-} from '../../domain/schedule4d/types';
+import type { ScheduleStep, Visual4dPreset } from '../../domain/schedule4d/types';
 import type { DisplayTarget } from '../viewer/displayRule';
 import {
   alignmentStore,
@@ -48,6 +55,7 @@ import {
   type Unscheduled4dMode
 } from '../stores';
 import { t } from '../i18n';
+import { GanttTaskEditor } from './gantt/GanttTaskEditor';
 
 interface Schedule4dPanelProps {
   models: ModelRecord[];
@@ -55,6 +63,12 @@ interface Schedule4dPanelProps {
   kernel: Pick<KernelPort, 'findElements' | 'getElementDetails' | 'elementMesh'>;
   filePort?: Pick<FilePort, 'saveFile'>;
   onIsolate: (target: DisplayTarget) => void;
+  modelSummary?: DetachedModelSummary;
+  selectedElement?: DetachedSelectionSummary | null;
+  onOpenDetachedGantt?: () => void;
+  onFocusStep3d?: (stepId: string, isolate: boolean) => void;
+  onLinkSelectedToStep?: (stepId: string) => void;
+  onHighlightUnlinked?: () => void;
 }
 
 const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
@@ -99,18 +113,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
   const [statusMsg, setStatusMsg] = createSignal<string | null>(null);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
 
-  // New step form state
-  const [formOpen, setFormOpen] = createSignal(false);
-  const [draftName, setDraftName] = createSignal('');
-  const [draftPhase, setDraftPhase] = createSignal('');
-  const [draftKind, setDraftKind] = createSignal<StepKind>('construct');
-  const [draftStart, setDraftStart] = createSignal(todayIsoUtc());
-  const [draftDuration, setDraftDuration] = createSignal(14);
-  const [draftPredId, setDraftPredId] = createSignal('');
-  const [draftLag, setDraftLag] = createSignal(0);
-  const [draftSetId, setDraftSetId] = createSignal('');
-  const [draftClass, setDraftClass] = createSignal('');
-  const [draftPsetExpr, setDraftPsetExpr] = createSignal('');
+  // Create or edit task target: `{ stepId: null }` for new task, `{ stepId: id }` for editing.
+  const [editorTarget, setEditorTarget] = createSignal<{ stepId: string | null } | null>(null);
 
   const resolved = createMemo(() => {
     const sched = s4dState().schedule;
@@ -122,6 +126,24 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     if (!r) return 0;
     const d = diffDaysIso(r.minDate, s4dState().activeDate);
     return Math.max(0, Math.min(r.totalDays, d));
+  });
+
+  const fallbackModelSummary = createMemo<DetachedModelSummary>(() => ({
+    readyCount: readyModels().length,
+    totalElements: 0,
+    unlinkedCount: 0,
+    storeys: [],
+    classes: [],
+    selectionSets: savedSets().map((s) => ({ id: s.id, name: s.name, colorHex: s.colorHex }))
+  }));
+  const activeModelSummary = () => props.modelSummary ?? fallbackModelSummary();
+
+  // Close editor if the edited step was removed (e.g. from the detached 2nd-monitor window).
+  createEffect(() => {
+    const target = editorTarget();
+    if (target?.stepId && !resolved()?.schedule.steps.some((s) => s.id === target.stepId)) {
+      setEditorTarget(null);
+    }
   });
 
   // Automatically resolve IFC element matches whenever schedule, models, or F6 sets change.
@@ -193,6 +215,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       {
         ghostPending: st.ghostPending,
         colorCompletedOriginal: st.colorCompletedOriginal,
+        useTaskColors: st.useTaskColors,
         unscheduledMode: st.unscheduledMode
       }
     );
@@ -310,6 +333,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
 
   const handleJumpToStep = (step: ScheduleStep) => {
     setPlaying(false);
+    schedule4dStore.setSelectedStepId(step.id);
     schedule4dStore.setActiveDate(step.start_date);
     if (!s4dState().enabled) {
       const matches = s4dState().stepMatches[step.id];
@@ -319,54 +343,10 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     }
   };
 
-  const openNewStepForm = () => {
-    const r = resolved();
-    const lastStep = r?.schedule.steps[r.schedule.steps.length - 1];
-    setDraftName('');
-    setDraftPhase(lastStep?.phase ?? '');
-    setDraftKind('construct');
-    setDraftStart(lastStep?.end_date ?? todayIsoUtc());
-    setDraftDuration(14);
-    setDraftPredId(lastStep?.id ?? '');
-    setDraftLag(0);
-    setDraftSetId('');
-    setDraftClass('');
-    setDraftPsetExpr('');
-    setFormOpen(true);
-  };
-
-  const handleSaveStep = (event: SubmitEvent) => {
-    event.preventDefault();
-    if (!draftName().trim()) return;
-    const count = (s4dState().schedule?.steps.length ?? 0) + 1;
-    const id = `T${count}_${Date.now().toString(36).slice(-3)}`;
-    const dur = Math.max(1, Math.round(draftDuration()));
-    const rawPset = draftPsetExpr().trim();
-    let pset_filter;
-    if (rawPset) {
-      const eq = rawPset.indexOf('=');
-      const prop = eq >= 0 ? rawPset.slice(0, eq).trim() : rawPset;
-      const val = eq >= 0 ? rawPset.slice(eq + 1).trim() : '';
-      if (prop) pset_filter = { property: prop, value: val };
-    }
-    const step: ScheduleStep = {
-      id,
-      name: draftName().trim(),
-      phase: draftPhase().trim() || t('schedule4d.defaultPhase'),
-      kind: draftKind(),
-      duration_days: dur,
-      start_date: draftStart(),
-      end_date: addDaysIso(draftStart(), dur),
-      depends_on: draftPredId() ? [draftPredId()] : [],
-      lag_days: Math.round(draftLag()),
-      color: STEP_COLORS[count % STEP_COLORS.length],
-      ifc_guids: [],
-      selection_set_id: draftSetId() || undefined,
-      ifc_classes: draftClass().trim() ? [draftClass().trim()] : undefined,
-      pset_filter
-    };
+  const handleSaveStep = (step: ScheduleStep) => {
     schedule4dStore.upsertStep(step);
-    setFormOpen(false);
+    schedule4dStore.setSelectedStepId(step.id);
+    setEditorTarget(null);
   };
 
   return (
@@ -378,6 +358,27 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         style={{ display: 'none' }}
         onChange={(e) => void handleImportFile(e)}
       />
+
+      {/* Detachable 2-Monitor Gantt Planner Launcher */}
+      <Show when={props.onOpenDetachedGantt}>
+        <div class="s4d-detach-box">
+          <button
+            type="button"
+            class={`btn btn-xs s4d-detach-btn ${s4dState().detachedOpen ? 'btn-secondary' : 'btn-primary'}`}
+            data-testid="s4d-detach-gantt-btn"
+            onClick={() => props.onOpenDetachedGantt?.()}
+            title={t('gantt.detachTitle')}
+          >
+            <ExternalLink size={12} />
+            <span>
+              {s4dState().detachedOpen ? t('gantt.focusDetachedBtn') : t('gantt.detachBtn')}
+            </span>
+          </button>
+          <Show when={s4dState().detachedOpen}>
+            <span class="s4d-detached-badge">{t('gantt.detachedBadge')}</span>
+          </Show>
+        </div>
+      </Show>
 
       {/* Top import & auto-generation bar */}
       <div class="s4d-top-box">
@@ -396,10 +397,30 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
             type="button"
             class="btn btn-secondary btn-xs"
             data-testid="s4d-new-step-btn"
-            onClick={openNewStepForm}
+            onClick={() => setEditorTarget({ stepId: null })}
           >
             <Plus size={12} />
             <span>{t('schedule4d.newStepBtn')}</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            disabled={!s4dState().canUndo}
+            onClick={() => schedule4dStore.undo()}
+            title={t('gantt.undoTitle')}
+            aria-label={t('gantt.undoTitle')}
+          >
+            <Undo2 size={12} />
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            disabled={!s4dState().canRedo}
+            onClick={() => schedule4dStore.redo()}
+            title={t('gantt.redoTitle')}
+            aria-label={t('gantt.redoTitle')}
+          >
+            <Redo2 size={12} />
           </button>
           <Show when={resolved()}>
             <button
@@ -453,156 +474,37 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         <div class="search-busy">{t('schedule4d.resolvingMatches')}</div>
       </Show>
 
-      {/* Inline New Step Form */}
-      <Show when={formOpen()}>
-        <form class="selset-form" onSubmit={handleSaveStep} data-testid="s4d-step-form">
-          <div class="selset-form-header">
-            <span>{t('schedule4d.stepFormTitle')}</span>
-            <button
-              type="button"
-              class="btn btn-ghost btn-icon"
-              onClick={() => setFormOpen(false)}
-              title={t('schedule4d.cancelBtn')}
-            >
-              <X size={12} />
-            </button>
-          </div>
-
-          <label class="selset-field">
-            <span class="selset-label">{t('schedule4d.stepNameLabel')}</span>
-            <input
-              class="input"
-              value={draftName()}
-              onInput={(e) => setDraftName(e.currentTarget.value)}
-              placeholder={t('schedule4d.stepNamePlaceholder')}
+      {/* Reusable Task Editor (create or edit existing tasks, links & 3D bindings) */}
+      <Show when={editorTarget()} keyed>
+        {(target) => (
+          <div class="s4d-editor-wrap" data-testid="s4d-step-form">
+            <GanttTaskEditor
+              step={
+                target.stepId
+                  ? (resolved()?.schedule.steps.find((s) => s.id === target.stepId) ?? null)
+                  : null
+              }
+              steps={resolved()?.schedule.steps ?? []}
+              calendar={resolved()?.schedule.calendar}
+              modelSummary={activeModelSummary()}
+              selectedElement={props.selectedElement ?? null}
+              onSave={handleSaveStep}
+              onCancel={() => setEditorTarget(null)}
+              onDelete={(stepId) => {
+                setEditorTarget(null);
+                schedule4dStore.removeStep(stepId);
+              }}
+              onLinkSelected={props.onLinkSelectedToStep}
+              onUnlinkGuid={(stepId, guid) => schedule4dStore.unlinkGuidsFromStep(stepId, [guid])}
             />
-          </label>
-
-          <div class="s4d-grid-2">
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepPhaseLabel')}</span>
-              <input
-                class="input"
-                value={draftPhase()}
-                onInput={(e) => setDraftPhase(e.currentTarget.value)}
-                placeholder={t('schedule4d.stepPhasePlaceholder')}
-              />
-            </label>
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepKindLabel')}</span>
-              <select
-                class="select"
-                value={draftKind()}
-                onChange={(e) => setDraftKind(e.currentTarget.value as StepKind)}
-              >
-                <option value="construct">{t('schedule4d.kindConstruct')}</option>
-                <option value="demolish">{t('schedule4d.kindDemolish')}</option>
-                <option value="temporary">{t('schedule4d.kindTemporary')}</option>
-              </select>
-            </label>
           </div>
-
-          <div class="s4d-grid-2">
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepStartLabel')}</span>
-              <input
-                type="date"
-                class="input"
-                value={draftStart()}
-                onInput={(e) => setDraftStart(e.currentTarget.value)}
-              />
-            </label>
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepDurationLabel')}</span>
-              <input
-                type="number"
-                min={1}
-                class="input"
-                value={draftDuration()}
-                onInput={(e) => setDraftDuration(Number(e.currentTarget.value) || 1)}
-              />
-            </label>
-          </div>
-
-          <div class="s4d-grid-2">
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepPredLabel')}</span>
-              <select
-                class="select"
-                value={draftPredId()}
-                onChange={(e) => setDraftPredId(e.currentTarget.value)}
-              >
-                <option value="">{t('schedule4d.stepPredNone')}</option>
-                <For each={resolved()?.schedule.steps ?? []}>
-                  {(st) => <option value={st.id}>{st.name}</option>}
-                </For>
-              </select>
-            </label>
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepLagLabel')}</span>
-              <input
-                type="number"
-                class="input"
-                value={draftLag()}
-                onInput={(e) => setDraftLag(Number(e.currentTarget.value) || 0)}
-              />
-            </label>
-          </div>
-
-          <Show when={savedSets().length > 0}>
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepBindSetLabel')}</span>
-              <select
-                class="select"
-                value={draftSetId()}
-                onChange={(e) => setDraftSetId(e.currentTarget.value)}
-              >
-                <option value="">{t('schedule4d.stepBindSetNone')}</option>
-                <For each={savedSets()}>{(s) => <option value={s.id}>{s.name}</option>}</For>
-              </select>
-            </label>
-          </Show>
-
-          <div class="s4d-grid-2">
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepBindClassLabel')}</span>
-              <input
-                class="input"
-                value={draftClass()}
-                onInput={(e) => setDraftClass(e.currentTarget.value)}
-                placeholder={t('schedule4d.stepBindClassPlaceholder')}
-              />
-            </label>
-            <label class="selset-field">
-              <span class="selset-label">{t('schedule4d.stepBindPsetLabel')}</span>
-              <input
-                class="input"
-                value={draftPsetExpr()}
-                onInput={(e) => setDraftPsetExpr(e.currentTarget.value)}
-                placeholder={t('schedule4d.stepBindPsetPlaceholder')}
-              />
-            </label>
-          </div>
-
-          <div class="selset-form-actions">
-            <button type="submit" class="btn btn-primary btn-xs" disabled={!draftName().trim()}>
-              {t('schedule4d.saveStepBtn')}
-            </button>
-            <button
-              type="button"
-              class="btn btn-ghost btn-xs"
-              onClick={() => setFormOpen(false)}
-            >
-              {t('schedule4d.cancelBtn')}
-            </button>
-          </div>
-        </form>
+        )}
       </Show>
 
       <Show
         when={resolved()}
         fallback={
-          <Show when={!formOpen()}>
+          <Show when={!editorTarget()}>
             <div class="qto-empty">
               {readyModels().length === 0 ? t('schedule4d.needModel') : t('schedule4d.emptyHint')}
             </div>
@@ -640,6 +542,26 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                 </span>
               </div>
 
+              {/* Exact date inspection picker */}
+              <div class="s4d-date-row">
+                <label class="s4d-date-picker-label">
+                  <span>{t('gantt.datePickerLabel')}</span>
+                  <input
+                    type="date"
+                    class="input s4d-date-input tabular-nums"
+                    data-testid="s4d-date-input"
+                    value={s4dState().activeDate}
+                    onInput={(e) => {
+                      const val = e.currentTarget.value;
+                      if (val) {
+                        setPlaying(false);
+                        schedule4dStore.setActiveDate(val);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+
               <div class="s4d-playback-row">
                 <button
                   type="button"
@@ -656,7 +578,9 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   onClick={handleTogglePlay}
                   title={playing() ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
                 >
-                  <Play size={12} />
+                  <Show when={playing()} fallback={<Play size={12} />}>
+                    <Pause size={12} />
+                  </Show>
                 </button>
                 <button
                   type="button"
@@ -696,7 +620,23 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                 }}
               />
 
+              {/* Visual preset + fine-grained 4D appearance options */}
               <div class="s4d-visual-opts">
+                <label class="qto-inline-field">
+                  <span>{t('gantt.presetLabel')}</span>
+                  <select
+                    class="select s4d-unsched-select"
+                    data-testid="s4d-visual-preset"
+                    value={s4dState().visualPreset}
+                    onChange={(e) =>
+                      schedule4dStore.setVisualPreset(e.currentTarget.value as Visual4dPreset)
+                    }
+                  >
+                    <option value="status">{t('gantt.presetStatus')}</option>
+                    <option value="as-built">{t('gantt.presetAsBuilt')}</option>
+                    <option value="task-colors">{t('gantt.presetTaskColors')}</option>
+                  </select>
+                </label>
                 <label class="qto-checkbox">
                   <input
                     type="checkbox"
@@ -729,6 +669,31 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                     <option value="hide">{t('schedule4d.unscheduledHide')}</option>
                   </select>
                 </label>
+              </div>
+
+              <div class="s4d-quick-tools">
+                <button
+                  type="button"
+                  class={`btn btn-xs ${s4dState().showCriticalPath ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => schedule4dStore.setShowCriticalPath(!s4dState().showCriticalPath)}
+                  title={t('gantt.criticalPathTitle')}
+                >
+                  <GitBranch size={11} />
+                  <span>{t('gantt.criticalPathLabel')}</span>
+                </button>
+                <Show when={props.onHighlightUnlinked && activeModelSummary().unlinkedCount > 0}>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    onClick={() => props.onHighlightUnlinked?.()}
+                    title={t('gantt.unlinkedTitle')}
+                  >
+                    <Unlink2 size={11} />
+                    <span>
+                      {t('gantt.unlinkedCountBadge', { count: activeModelSummary().unlinkedCount })}
+                    </span>
+                  </button>
+                </Show>
               </div>
 
               <Show when={snapshot()}>
@@ -804,13 +769,16 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                       <For each={groupSteps()}>
                         {(step) => {
                           const state = () => evaluateStepState(step, s4dState().activeDate);
+                          const isCritical = () =>
+                            s4dState().showCriticalPath &&
+                            Boolean(res().cpmByStepId?.[step.id]?.isCritical);
                           const leftPct = () =>
                             (diffDaysIso(res().minDate, step.start_date) / Math.max(1, res().totalDays)) * 100;
                           const widthPct = () =>
                             Math.max(3, (step.duration_days / Math.max(1, res().totalDays)) * 100);
                           return (
                             <div
-                              class={`s4d-step-card state-${state()}`}
+                              class={`s4d-step-card state-${state()} ${isCritical() ? 'is-critical' : ''} ${s4dState().selectedStepId === step.id ? 'is-selected' : ''}`}
                               data-s4d-step={step.id}
                               onClick={() => handleJumpToStep(step)}
                               title={t('schedule4d.jumpStepTitle', { name: step.name })}
@@ -823,6 +791,46 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                                 <span class="s4d-step-meta tabular-nums">
                                   {t('schedule4d.stepElemCount', { count: stepMatchCount(step.id) })}
                                 </span>
+                                <Show when={props.selectedElement && props.onLinkSelectedToStep}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-ghost btn-icon"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      props.onLinkSelectedToStep?.(step.id);
+                                    }}
+                                    title={t('gantt.linkSelectedTitle')}
+                                    aria-label={t('gantt.linkSelectedTitle')}
+                                  >
+                                    <Link2 size={11} />
+                                  </button>
+                                </Show>
+                                <Show when={props.onFocusStep3d && stepMatchCount(step.id) > 0}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-ghost btn-icon"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      props.onFocusStep3d?.(step.id, false);
+                                    }}
+                                    title={t('gantt.focusStepTitle')}
+                                    aria-label={t('gantt.focusStepTitle')}
+                                  >
+                                    <Focus size={11} />
+                                  </button>
+                                </Show>
+                                <button
+                                  type="button"
+                                  class="btn btn-ghost btn-icon"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditorTarget({ stepId: step.id });
+                                  }}
+                                  title={t('gantt.editStepTitle')}
+                                  aria-label={t('gantt.editStepTitle')}
+                                >
+                                  <Pencil size={11} />
+                                </button>
                                 <button
                                   type="button"
                                   class="btn btn-ghost btn-icon"
@@ -840,7 +848,10 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                                   class={`s4d-gantt-bar state-${state()}`}
                                   style={{
                                     left: `${leftPct().toFixed(2)}%`,
-                                    width: `${widthPct().toFixed(2)}%`
+                                    width: `${widthPct().toFixed(2)}%`,
+                                    ...(s4dState().useTaskColors && step.color
+                                      ? { background: step.color }
+                                      : {})
                                   }}
                                 />
                                 <div
