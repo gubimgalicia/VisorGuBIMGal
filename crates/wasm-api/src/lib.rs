@@ -1041,6 +1041,34 @@ impl ClashSession {
         self.inner
             .test_active_against_cached(cached_model, cached_id, clearance_m)
     }
+
+    /// Earliest collision `[kind, t, penetrationM, gapM, px, py, pz]` of the active mesh moved
+    /// along `poses_flat` (`[t, m0..m15]` per pose, column-major).
+    #[wasm_bindgen(js_name = testActiveSweptAgainstCached)]
+    pub fn test_active_swept_against_cached(
+        &mut self,
+        cached_model: u32,
+        cached_id: u32,
+        poses_flat: Vec<f64>,
+        clearance_m: f64,
+    ) -> Option<Vec<f64>> {
+        self.inner
+            .test_active_swept_against_cached(cached_model, cached_id, &poses_flat, clearance_m)
+    }
+
+    /// Worst collision `[segmentIndex, kind, penetrationM, gapM, px, py, pz]` of `capsules_flat`
+    /// (`[p0x, p0y, p0z, p1x, p1y, p1z, radius]` per capsule).
+    #[wasm_bindgen(js_name = testCapsulesAgainstCached)]
+    pub fn test_capsules_against_cached(
+        &mut self,
+        cached_model: u32,
+        cached_id: u32,
+        capsules_flat: Vec<f64>,
+        clearance_m: f64,
+    ) -> Option<Vec<f64>> {
+        self.inner
+            .test_capsules_against_cached(cached_model, cached_id, &capsules_flat, clearance_m)
+    }
 }
 
 #[cfg(test)]

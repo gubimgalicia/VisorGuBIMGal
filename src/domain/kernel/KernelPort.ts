@@ -248,6 +248,55 @@ export interface ExportedDrawing {
 }
 
 /**
+ * Rigid-body swept collision query for one moving element along a sequence of poses.
+ * `posesFlat` packs 17 `f64` values per pose: `[t, m0..m15]`, where `m0..m15` is a column-major
+ * 4x4 rigid transform (`glam::DMat4::from_cols_array`) moving vertices from final installed pose
+ * (`t = 1`) to the intermediate pose at trajectory fraction `t in [0, 1]`.
+ */
+export interface SweptMotionQuery {
+  queryId: string;
+  movingElement: ElementRef;
+  posesFlat: number[];
+  obstacles: ElementRef[];
+  clearanceM: number;
+}
+
+/**
+ * Capsule-vs-mesh collision query for site equipment rigs (crane mast/jib/boom/hoist or
+ * articulated concrete pump boom + end-hose).
+ * `capsulesFlat` packs 7 `f64` values per segment: `[p0x, p0y, p0z, p1x, p1y, p1z, radiusM]`.
+ */
+export interface CapsuleObstacleQuery {
+  queryId: string;
+  capsulesFlat: number[];
+  obstacles: ElementRef[];
+  clearanceM: number;
+}
+
+export interface SweptCollisionRequest {
+  sweptQueries: SweptMotionQuery[];
+  capsuleQueries: CapsuleObstacleQuery[];
+  maxHitsPerQuery?: number;
+}
+
+export interface SweptCollisionHit {
+  queryId: string;
+  obstacle: ElementRef;
+  kind: 'hard' | 'soft';
+  /** Trajectory fraction `t in [0, 1]` for swept motion, or 0-based segment index for capsules. */
+  tOrSegment: number;
+  penetrationM: number;
+  gapM: number;
+  point: readonly [number, number, number];
+}
+
+export interface SweptCollisionReport {
+  sweptHits: SweptCollisionHit[];
+  capsuleHits: SweptCollisionHit[];
+  elapsedMs: number;
+}
+
+/**
  * Everything the app may ask of the kernel. Implementations run off the main thread, so
  * every method is asynchronous. Nothing here exposes kernel internals.
  */
@@ -342,6 +391,15 @@ export interface KernelPort {
    * holding full meshes on the main thread (C22, docs/11_clash.md).
    */
   detectClashes?(request: ClashRequest, onProgress?: ProgressHandler): Promise<ClashReport>;
+
+  /**
+   * Runs exact `f64` narrow-phase swept rigid-body collision checks and equipment capsule-vs-mesh
+   * collision checks against cached obstacle BVHs in the Rust/WASM or native desktop kernel.
+   */
+  detectSweptCollisions?(
+    request: SweptCollisionRequest,
+    onProgress?: ProgressHandler
+  ): Promise<SweptCollisionReport>;
 
   /**
    * Sequentially slices culled 3D slabs into normalized `(0,0)` clash DXF sections + SVG previews

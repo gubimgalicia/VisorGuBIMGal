@@ -9,14 +9,25 @@ import {
 } from '../selection/selectionSets';
 import type { HorizontalAlignment } from '../alignment/landXml';
 import {
+  addScheduleDays,
+  addWorkDuration,
+  diffScheduleDays,
+  snapToWorkingDay,
+  subtractWorkDuration
+} from './calendar';
+import {
   isValidIsoDate,
+  normalizeStepLinks,
   SCHEDULE_4D_VERSION,
   STEP_COLORS,
   type ConstructionSchedule,
+  type CpmStepMetrics,
   type PhaseAnchorGroup,
   type ScheduleStep,
+  type StepDependency,
   type StepMatchesMap,
-  type StepState
+  type StepState,
+  type WorkCalendar
 } from './types';
 
 const MS_PER_DAY = 86_400_000;
@@ -53,29 +64,54 @@ export interface ResolvedScheduleResult {
   totalDays: number;
   cyclicStepIds: string[];
   phaseGroups: PhaseAnchorGroup[];
+  /** Critical Path Method (CPM) metrics per step ID (populated by Track A). */
+  cpmByStepId?: Record<string, CpmStepMetrics>;
+  /** Step IDs lying on the critical path (totalFloatDays <= 0). */
+  criticalStepIds?: string[];
+}
+
+function sanitizeCalendar(cal?: WorkCalendar): WorkCalendar | undefined {
+  if (!cal) return undefined;
+  return {
+    mode: cal.mode === 'workdays' ? 'workdays' : 'calendar',
+    ...(cal.workdays ? { workdays: [...cal.workdays] } : {}),
+    ...(cal.holidays ? { holidays: [...cal.holidays] } : {})
+  };
 }
 
 /**
- * Resolves Finish-to-Start (`depends_on` + `lag_days`) dates in topological order,
- * detects cycles safely, and computes phase `{ anchor_id, terminal_id }` summary groups.
+ * Resolves typed dependencies (`FS`/`SS`/`FF`/`SF` + per-link lag) in topological order
+ * under the schedule's calendar (calendar days or working days), detects cycles safely,
+ * computes CPM metrics (`ES/EF/LS/LF`, total & free float, critical path), and builds
+ * phase `{ anchor_id, terminal_id }` summary groups.
  */
 export function resolveScheduleDates(input: ConstructionSchedule): ResolvedScheduleResult {
   const baseStart = isValidIsoDate(input.start_date) ? input.start_date : todayIsoUtc();
+  const calendar = sanitizeCalendar(input.calendar);
   const byId = new Map<string, ScheduleStep>();
+  const linksById = new Map<string, StepDependency[]>();
+
   const cloned = input.steps.map((s) => {
     // A repeated id would replace the earlier step in `byId` and lose its dates: suffix it.
     let id = s.id;
     for (let n = 2; byId.has(id); n++) id = `${s.id}~${n}`;
+    const normalizedLinks = normalizeStepLinks({ ...s, id });
     const copy: ScheduleStep = {
       ...s,
       id,
       // Zero days is a milestone.
       duration_days: Math.max(0, Math.round(Number.isFinite(s.duration_days) ? s.duration_days : 1)),
-      lag_days: Math.round(Number.isFinite(s.lag_days) ? s.lag_days : 0),
-      depends_on: [...new Set(s.depends_on.filter((d) => d && d !== s.id))],
-      ifc_guids: [...s.ifc_guids]
+      lag_days:
+        normalizedLinks.length > 0
+          ? normalizedLinks[0].lag_days
+          : Math.round(Number.isFinite(s.lag_days) ? s.lag_days : 0),
+      depends_on: [...new Set(normalizedLinks.map((l) => l.pred_id))],
+      links: normalizedLinks,
+      ifc_guids: [...s.ifc_guids],
+      ...(s.install ? { install: { ...s.install } } : {})
     };
     byId.set(copy.id, copy);
+    linksById.set(copy.id, normalizedLinks);
     return copy;
   });
 
@@ -83,18 +119,19 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   const inDegree = new Map<string, number>();
   const dependents = new Map<string, string[]>();
   for (const step of cloned) {
-    let deg = 0;
-    for (const dep of step.depends_on) {
-      if (!byId.has(dep)) continue;
-      deg++;
-      let list = dependents.get(dep);
+    const uniquePreds = new Set<string>();
+    for (const link of linksById.get(step.id) ?? []) {
+      if (!byId.has(link.pred_id) || link.pred_id === step.id) continue;
+      if (uniquePreds.has(link.pred_id)) continue;
+      uniquePreds.add(link.pred_id);
+      let list = dependents.get(link.pred_id);
       if (!list) {
         list = [];
-        dependents.set(dep, list);
+        dependents.set(link.pred_id, list);
       }
       list.push(step.id);
     }
-    inDegree.set(step.id, deg);
+    inDegree.set(step.id, uniquePreds.size);
   }
 
   const queue: string[] = [];
@@ -116,36 +153,75 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   }
 
   const cyclicStepIds: string[] = [];
+  const cyclicSet = new Set<string>();
   if (order.length < cloned.length) {
     const visited = new Set(order.map((s) => s.id));
     for (const step of cloned) {
       if (!visited.has(step.id)) {
         cyclicStepIds.push(step.id);
+        cyclicSet.add(step.id);
         order.push(step);
       }
     }
   }
 
-  const endMsById = new Map<string, number>();
+  // Forward pass: compute Early Start (ES) and Early Finish (EF) honoring FS/SS/FF/SF + calendar.
+  const esById = new Map<string, string>();
+  const efById = new Map<string, string>();
+
   for (const step of order) {
-    const validPreds = step.depends_on.filter((d) => endMsById.has(d));
-    let startMs: number;
-    if (validPreds.length > 0) {
-      let latestEnd = -Infinity;
-      for (const predId of validPreds) {
-        const end = endMsById.get(predId)!;
-        if (end > latestEnd) latestEnd = end;
+    const validLinks = (linksById.get(step.id) ?? []).filter(
+      (l) => esById.has(l.pred_id) && efById.has(l.pred_id)
+    );
+    let startIso: string;
+
+    if (validLinks.length > 0) {
+      let latestStartMs = -Infinity;
+      let latestStartIso = baseStart;
+      for (const link of validLinks) {
+        const predEs = esById.get(link.pred_id)!;
+        const predEf = efById.get(link.pred_id)!;
+        let candStart: string;
+        switch (link.type) {
+          case 'SS':
+            candStart = addScheduleDays(predEs, link.lag_days, calendar, 'forward');
+            break;
+          case 'FF': {
+            const candFinish = addScheduleDays(predEf, link.lag_days, calendar, 'none');
+            candStart = subtractWorkDuration(candFinish, step.duration_days, calendar);
+            break;
+          }
+          case 'SF': {
+            const candFinish = addScheduleDays(predEs, link.lag_days, calendar, 'none');
+            candStart = subtractWorkDuration(candFinish, step.duration_days, calendar);
+            break;
+          }
+          case 'FS':
+          default:
+            candStart = addScheduleDays(predEf, link.lag_days, calendar, 'forward');
+            break;
+        }
+        const candMs = parseIsoDateUtc(candStart);
+        if (candMs > latestStartMs) {
+          latestStartMs = candMs;
+          latestStartIso = candStart;
+        }
       }
-      startMs = latestEnd + step.lag_days * MS_PER_DAY;
+      startIso = latestStartIso;
     } else if (isValidIsoDate(step.start_date)) {
-      startMs = parseIsoDateUtc(step.start_date);
+      startIso = step.start_date;
     } else {
-      startMs = parseIsoDateUtc(baseStart) + step.lag_days * MS_PER_DAY;
+      startIso = addScheduleDays(baseStart, step.lag_days, calendar, 'forward');
     }
-    const endMs = startMs + step.duration_days * MS_PER_DAY;
-    step.start_date = formatIsoDateUtc(startMs);
-    step.end_date = formatIsoDateUtc(endMs);
-    endMsById.set(step.id, endMs);
+
+    if (calendar?.mode === 'workdays' && step.duration_days > 0) {
+      startIso = snapToWorkingDay(startIso, calendar, 'forward');
+    }
+    const endIso = addWorkDuration(startIso, step.duration_days, calendar);
+    step.start_date = startIso;
+    step.end_date = endIso;
+    esById.set(step.id, startIso);
+    efById.set(step.id, endIso);
   }
 
   let minMs = Infinity;
@@ -159,6 +235,153 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   const minDate = Number.isFinite(minMs) ? formatIsoDateUtc(minMs) : baseStart;
   const maxDate = Number.isFinite(maxMs) ? formatIsoDateUtc(maxMs) : addDaysIso(baseStart, 1);
   const totalDays = Math.max(1, diffDaysIso(minDate, maxDate));
+
+  // Backward pass (CPM): compute Late Start (LS), Late Finish (LF), totalFloatDays, freeFloatDays.
+  const outgoingById = new Map<string, Array<{ succId: string; link: StepDependency }>>();
+  for (const step of cloned) {
+    if (cyclicSet.has(step.id)) continue;
+    for (const link of linksById.get(step.id) ?? []) {
+      if (!byId.has(link.pred_id) || cyclicSet.has(link.pred_id)) continue;
+      let list = outgoingById.get(link.pred_id);
+      if (!list) {
+        list = [];
+        outgoingById.set(link.pred_id, list);
+      }
+      list.push({ succId: step.id, link });
+    }
+  }
+
+  let projFinishMs = -Infinity;
+  let projFinishIso = maxDate;
+  for (const step of cloned) {
+    if (cyclicSet.has(step.id)) continue;
+    const eMs = parseIsoDateUtc(efById.get(step.id)!);
+    if (eMs > projFinishMs) {
+      projFinishMs = eMs;
+      projFinishIso = efById.get(step.id)!;
+    }
+  }
+
+  const lsById = new Map<string, string>();
+  const lfById = new Map<string, string>();
+  const cpmByStepId: Record<string, CpmStepMetrics> = {};
+  const criticalStepIds: string[] = [];
+
+  for (let i = order.length - 1; i >= 0; i--) {
+    const step = order[i];
+    const es = esById.get(step.id)!;
+    const ef = efById.get(step.id)!;
+
+    if (cyclicSet.has(step.id)) {
+      cpmByStepId[step.id] = {
+        earlyStart: es,
+        earlyFinish: ef,
+        lateStart: es,
+        lateFinish: ef,
+        totalFloatDays: 0,
+        freeFloatDays: 0,
+        isCritical: false
+      };
+      continue;
+    }
+
+    let bestLs = subtractWorkDuration(projFinishIso, step.duration_days, calendar);
+    if (calendar?.mode === 'workdays' && step.duration_days > 0) {
+      bestLs = snapToWorkingDay(bestLs, calendar, 'backward');
+    }
+    let bestLsMs = parseIsoDateUtc(bestLs);
+
+    const outgoing = outgoingById.get(step.id) ?? [];
+    for (const { succId, link } of outgoing) {
+      const succLs = lsById.get(succId);
+      const succLf = lfById.get(succId);
+      if (!succLs || !succLf) continue;
+      let candLs: string;
+      switch (link.type) {
+        case 'SS': {
+          const raw = addScheduleDays(succLs, -link.lag_days, calendar, 'none');
+          candLs =
+            calendar?.mode === 'workdays' && step.duration_days > 0
+              ? snapToWorkingDay(raw, calendar, 'backward')
+              : raw;
+          break;
+        }
+        case 'FF': {
+          const candLf = addScheduleDays(succLf, -link.lag_days, calendar, 'none');
+          candLs = subtractWorkDuration(candLf, step.duration_days, calendar);
+          break;
+        }
+        case 'SF': {
+          const raw = addScheduleDays(succLf, -link.lag_days, calendar, 'none');
+          candLs =
+            calendar?.mode === 'workdays' && step.duration_days > 0
+              ? snapToWorkingDay(raw, calendar, 'backward')
+              : raw;
+          break;
+        }
+        case 'FS':
+        default: {
+          const candLf = addScheduleDays(succLs, -link.lag_days, calendar, 'none');
+          candLs = subtractWorkDuration(candLf, step.duration_days, calendar);
+          break;
+        }
+      }
+      const candMs = parseIsoDateUtc(candLs);
+      if (candMs < bestLsMs) {
+        bestLsMs = candMs;
+        bestLs = candLs;
+      }
+    }
+
+    const bestLf = addWorkDuration(bestLs, step.duration_days, calendar);
+    lsById.set(step.id, bestLs);
+    lfById.set(step.id, bestLf);
+
+    const totalFloatDays = Math.max(0, diffScheduleDays(es, bestLs, calendar));
+    let freeFloatDays = totalFloatDays;
+    if (outgoing.length > 0) {
+      let minSlack = Infinity;
+      for (const { succId, link } of outgoing) {
+        const succEs = esById.get(succId)!;
+        const succEf = efById.get(succId)!;
+        let slack: number;
+        switch (link.type) {
+          case 'SS':
+            slack = diffScheduleDays(addScheduleDays(es, link.lag_days, calendar, 'forward'), succEs, calendar);
+            break;
+          case 'FF':
+            slack = diffScheduleDays(addScheduleDays(ef, link.lag_days, calendar, 'none'), succEf, calendar);
+            break;
+          case 'SF':
+            slack = diffScheduleDays(addScheduleDays(es, link.lag_days, calendar, 'none'), succEf, calendar);
+            break;
+          case 'FS':
+          default:
+            slack = diffScheduleDays(addScheduleDays(ef, link.lag_days, calendar, 'forward'), succEs, calendar);
+            break;
+        }
+        if (slack < minSlack) minSlack = slack;
+      }
+      freeFloatDays = Number.isFinite(minSlack) ? Math.max(0, Math.min(totalFloatDays, minSlack)) : totalFloatDays;
+    }
+
+    const isCritical = totalFloatDays <= 0;
+    cpmByStepId[step.id] = {
+      earlyStart: es,
+      earlyFinish: ef,
+      lateStart: bestLs,
+      lateFinish: bestLf,
+      totalFloatDays,
+      freeFloatDays,
+      isCritical
+    };
+  }
+
+  for (const step of cloned) {
+    if (cpmByStepId[step.id]?.isCritical) {
+      criticalStepIds.push(step.id);
+    }
+  }
 
   // Build phase summary anchor/terminal groups (for MS Project XML summary tasks & UI grouping).
   const phaseOrder: string[] = [];
@@ -197,13 +420,25 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       version: input.version || SCHEDULE_4D_VERSION,
       project_name: input.project_name || t('schedule4d.defaultProjectName'),
       start_date: baseStart,
+      ...(calendar ? { calendar } : {}),
+      ...(input.default_method ? { default_method: input.default_method } : {}),
+      ...(input.site_equipment
+        ? {
+            site_equipment: input.site_equipment.map((eq) => ({
+              ...eq,
+              base: [eq.base[0], eq.base[1], eq.base[2]] as [number, number, number]
+            }))
+          }
+        : {}),
       steps: cloned
     },
     minDate,
     maxDate,
     totalDays,
     cyclicStepIds,
-    phaseGroups
+    phaseGroups,
+    cpmByStepId,
+    criticalStepIds
   };
 }
 
@@ -399,6 +634,7 @@ export async function resolveScheduleElementMatches(
 export interface Visual4dOptions {
   ghostPending?: boolean;
   colorCompletedOriginal?: boolean;
+  useTaskColors?: boolean;
   unscheduledMode?: 'show' | 'ghost' | 'hide';
   labels?: {
     active: string;
@@ -438,6 +674,7 @@ interface ResolvedElementState {
   state: StepState;
   isDemolish: boolean;
   colorHex?: string;
+  stepName?: string;
 }
 
 /**
@@ -453,7 +690,12 @@ function resolveElementState(entries: readonly ElementStepState[]): ResolvedElem
   const active = entries.filter((e) => e.state === 'active');
   if (active.length > 0) {
     const pick = active.find((e) => e.step.kind === 'demolish') ?? active[active.length - 1];
-    return { state: 'active', isDemolish: pick.step.kind === 'demolish', colorHex: pick.step.color };
+    return {
+      state: 'active',
+      isDemolish: pick.step.kind === 'demolish',
+      colorHex: pick.step.color,
+      stepName: pick.step.name
+    };
   }
   let latest: ElementStepState | null = null;
   let latestStart = -Infinity;
@@ -471,7 +713,8 @@ function resolveElementState(entries: readonly ElementStepState[]): ResolvedElem
     return {
       state: latest.state,
       isDemolish: latest.step.kind === 'demolish',
-      colorHex: latest.step.color
+      colorHex: latest.step.color,
+      stepName: latest.step.name
     };
   }
   // Nothing has started: the first step decides. A demolition first means the element stands now.
@@ -480,9 +723,61 @@ function resolveElementState(entries: readonly ElementStepState[]): ResolvedElem
     if (!first || parseIsoDateUtc(e.step.start_date) < parseIsoDateUtc(first.step.start_date)) first = e;
   }
   if (first && first.step.kind !== 'demolish') {
-    return { state: 'pending', isDemolish: false, colorHex: first.step.color };
+    return { state: 'pending', isDemolish: false, colorHex: first.step.color, stepName: first.step.name };
   }
-  return { state: 'completed', isDemolish: true, colorHex: first?.step.color };
+  return { state: 'completed', isDemolish: true, colorHex: first?.step.color, stepName: first?.step.name };
+}
+
+export interface UnlinkedElementsResult {
+  unlinkedByModel: Record<ModelId, number[]>;
+  unlinkedCount: number;
+  totalElements: number;
+}
+
+/**
+ * Finds all non-`IfcSpace` elements across ready models that are not matched by any 4D schedule step.
+ */
+export function findUnlinkedElements(
+  models: readonly ModelRecord[],
+  spatialTrees: Readonly<Record<ModelId, SpatialTree | undefined>>,
+  stepMatches: StepMatchesMap
+): UnlinkedElementsResult {
+  const linkedByModel = new Map<ModelId, Set<number>>();
+  for (const perModel of Object.values(stepMatches)) {
+    if (!perModel) continue;
+    for (const [modelId, ids] of Object.entries(perModel)) {
+      let set = linkedByModel.get(modelId);
+      if (!set) {
+        set = new Set<number>();
+        linkedByModel.set(modelId, set);
+      }
+      for (const id of ids) set.add(id);
+    }
+  }
+
+  const unlinkedByModel: Record<ModelId, number[]> = {};
+  let unlinkedCount = 0;
+  let totalElements = 0;
+
+  for (const m of models) {
+    if (m.status !== 'ready') continue;
+    const all = collectAllModelElements(spatialTrees[m.id]);
+    totalElements += all.length;
+    const linked = linkedByModel.get(m.id);
+    const missing: number[] = [];
+    for (const el of all) {
+      if (!linked?.has(el.expressId)) {
+        missing.push(el.expressId);
+      }
+    }
+    if (missing.length > 0) {
+      missing.sort((a, b) => a - b);
+      unlinkedByModel[m.id] = missing;
+      unlinkedCount += missing.length;
+    }
+  }
+
+  return { unlinkedByModel, unlinkedCount, totalElements };
 }
 
 /** True when no step matched any element yet (the matches were never resolved for these models). */
@@ -534,6 +829,7 @@ export function build4dVisualSnapshot(
 ): Visual4dSnapshot {
   const ghostPending = options.ghostPending ?? true;
   const colorCompletedOriginal = options.colorCompletedOriginal ?? false;
+  const useTaskColors = options.useTaskColors ?? false;
   const unscheduledMode = options.unscheduledMode ?? 'ghost';
   const labels = options.labels ?? {
     active: t('schedule4d.stateActive'),
@@ -587,11 +883,22 @@ export function build4dVisualSnapshot(
   const presentMatches: Record<ModelId, number[]> = {};
   const counts = { pending: 0, active: 0, completed: 0, removed: 0 };
   const legendCounts = { active: 0, demolishing: 0, completed: 0, pending: 0 };
+  const taskLegendMap = new Map<string, { label: string; hex: string; rgba: number; count: number }>();
 
   const activeRgba = hexToPackedRgba(COLOR_ACTIVE_HEX);
   const demolishRgba = hexToPackedRgba(COLOR_DEMOLISH_HEX);
   const completedRgba = hexToPackedRgba(COLOR_COMPLETED_HEX);
   const pendingRgba = hexToPackedRgba(COLOR_PENDING_HEX);
+
+  const bumpTaskLegend = (hex: string, rgba: number, label: string) => {
+    const key = `${label}::${hex.toLowerCase()}`;
+    const existing = taskLegendMap.get(key);
+    if (existing) {
+      existing.count++;
+    } else {
+      taskLegendMap.set(key, { label, hex, rgba, count: 1 });
+    }
+  };
 
   for (const modelId of modelIds) {
     const entries = new Map<number, ElementDisplay>();
@@ -616,6 +923,10 @@ export function build4dVisualSnapshot(
             if (info.isDemolish) {
               colorMap.set(expressId, demolishRgba);
               legendCounts.demolishing++;
+            } else if (useTaskColors && info.colorHex) {
+              const rgba = hexToPackedRgba(info.colorHex);
+              colorMap.set(expressId, rgba);
+              bumpTaskLegend(info.colorHex, rgba, info.stepName || labels.active);
             } else {
               colorMap.set(expressId, activeRgba);
               legendCounts.active++;
@@ -625,8 +936,14 @@ export function build4dVisualSnapshot(
             entries.set(expressId, 'visible');
             present.push(expressId);
             if (!colorCompletedOriginal) {
-              colorMap.set(expressId, completedRgba);
-              legendCounts.completed++;
+              if (useTaskColors && info.colorHex) {
+                const rgba = hexToPackedRgba(info.colorHex);
+                colorMap.set(expressId, rgba);
+                bumpTaskLegend(info.colorHex, rgba, info.stepName || labels.completed);
+              } else {
+                colorMap.set(expressId, completedRgba);
+                legendCounts.completed++;
+              }
             }
             break;
           case 'removed':
@@ -643,6 +960,11 @@ export function build4dVisualSnapshot(
   }
 
   const legend: Visual4dSnapshot['legend'] = [];
+  if (useTaskColors && taskLegendMap.size > 0) {
+    for (const item of taskLegendMap.values()) {
+      legend.push(item);
+    }
+  }
   if (legendCounts.active > 0) {
     legend.push({ label: labels.active, hex: COLOR_ACTIVE_HEX, rgba: activeRgba, count: legendCounts.active });
   }

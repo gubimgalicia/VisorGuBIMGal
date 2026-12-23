@@ -354,6 +354,19 @@ pub fn is_app_url(url: &str, dev_url: Option<&str>) -> bool {
     false
 }
 
+/// True when `url` is an internal same-origin secondary view (currently `?view=gantt`) that
+/// should open in a native child WebView2 window instead of the external OS browser.
+pub fn is_internal_popup_url(url: &str, dev_url: Option<&str>) -> bool {
+    if !is_app_url(url, dev_url) {
+        return false;
+    }
+    let without_hash = url.split('#').next().unwrap_or(url);
+    let Some((_, query)) = without_hash.split_once('?') else {
+        return false;
+    };
+    query.split('&').any(|pair| pair == "view=gantt")
+}
+
 pub fn is_external_web_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")
 }
@@ -833,6 +846,17 @@ mod tests {
         assert!(!is_app_url("http://localhost:5173/", None));
         assert!(is_app_url("http://localhost:5173/", Some("http://localhost:5173")));
         assert!(!is_app_url("http://localhost:51730/", Some("http://localhost:5173/")));
+        assert!(is_internal_popup_url(
+            "https://app.gubim.localhost/index.html?view=gantt&channel=abc",
+            None
+        ));
+        assert!(is_internal_popup_url(
+            "http://localhost:5173/?channel=abc&view=gantt",
+            Some("http://localhost:5173")
+        ));
+        assert!(!is_internal_popup_url("https://app.gubim.localhost/index.html", None));
+        assert!(!is_internal_popup_url("https://app.gubim.localhost/index.html#view=gantt", None));
+        assert!(!is_internal_popup_url("https://evil.example.com/?view=gantt", None));
         assert!(is_external_web_url("https://www.ign.es/"));
         assert_eq!(without_verbatim_prefix(Path::new(r"\\?\D:\app")), PathBuf::from(r"D:\app"));
         assert_eq!(

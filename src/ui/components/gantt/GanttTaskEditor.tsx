@@ -1,0 +1,594 @@
+import { createMemo, createSignal, createUniqueId, For, Index, Show, untrack, type Component } from 'solid-js';
+import type {
+  ConstructionMethod,
+  InstallManeuverKind,
+  SiteEquipment,
+  StepInstallSpec,
+  TiltDirection
+} from '../../../domain/schedule4d/constructabilityTypes';
+import type { DetachedModelSummary, DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
+import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import {
+  normalizeStepLinks,
+  STEP_COLORS,
+  type LinkType,
+  type ScheduleStep,
+  type StepDependency,
+  type StepKind,
+  type WorkCalendar
+} from '../../../domain/schedule4d/types';
+import { t } from '../../i18n';
+import { Link2, Plus, Trash2, Unlink2, X } from '../icons';
+import styles from './GanttChart.module.css';
+import {
+  addScheduleDays,
+  dependentStepIds,
+  formatPsetFilter,
+  isPlausibleDate,
+  newStepId,
+  parsePsetFilter,
+  withStepLinks
+} from './ganttLayout';
+import { LINK_TYPES, linkTypeLabel } from './GanttTimeline';
+
+export interface GanttTaskEditorProps {
+  /** Task to edit, or null to create one. Mount the form again to switch tasks. */
+  step: ScheduleStep | null;
+  steps: readonly ScheduleStep[];
+  calendar?: WorkCalendar;
+  equipment?: readonly SiteEquipment[];
+  modelSummary: DetachedModelSummary;
+  selectedElement: DetachedSelectionSummary | null;
+  onSave: (step: ScheduleStep) => void;
+  onCancel: () => void;
+  onDelete?: (stepId: string) => void;
+  /** Links the selected 3D element to an existing task. A new task keeps its links until saved. */
+  onLinkSelected?: (stepId: string) => void;
+  onUnlinkGuid?: (stepId: string, guid: string) => void;
+}
+
+function blankStep(steps: readonly ScheduleStep[]): ScheduleStep {
+  const last = steps[steps.length - 1];
+  const start = last?.end_date ?? todayIsoUtc();
+  return {
+    id: newStepId(steps),
+    name: '',
+    phase: last?.phase ?? '',
+    kind: 'construct',
+    duration_days: 14,
+    start_date: start,
+    end_date: start,
+    depends_on: last ? [last.id] : [],
+    lag_days: 0,
+    links: last ? [{ pred_id: last.id, type: 'FS', lag_days: 0 }] : [],
+    color: STEP_COLORS[steps.length % STEP_COLORS.length],
+    ifc_guids: []
+  };
+}
+
+export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
+  const uid = createUniqueId();
+  const initial = untrack(() => props.step ?? blankStep(props.steps));
+  const isNew = untrack(() => props.step === null);
+  /** The task as it is now: 3D links and other fields may change while the form is open. */
+  const live = () => props.step ?? initial;
+
+  const initialLinks = normalizeStepLinks(initial);
+  const initialClasses = (initial.ifc_classes ?? []).join(', ');
+  const initialPset = formatPsetFilter(initial.pset_filter);
+
+  const [name, setName] = createSignal(initial.name);
+  const [phase, setPhase] = createSignal(initial.phase);
+  const [kind, setKind] = createSignal<StepKind>(initial.kind);
+  const [start, setStart] = createSignal(initial.start_date);
+  const [duration, setDuration] = createSignal(String(initial.duration_days));
+  const [color, setColor] = createSignal(initial.color ?? STEP_COLORS[0]);
+  const [notes, setNotes] = createSignal(initial.notes ?? '');
+  const [links, setLinks] = createSignal<StepDependency[]>(initialLinks);
+  const [setId, setSetId] = createSignal(initial.selection_set_id ?? '');
+  const [ifcClasses, setIfcClasses] = createSignal(initialClasses);
+  const [storey, setStorey] = createSignal(initial.storey ?? '');
+  const [pset, setPset] = createSignal(initialPset);
+  const [newGuids, setNewGuids] = createSignal<string[]>([]);
+
+  // Optional 4D Constructability installation overrides
+  const initialInstall = initial.install ?? {};
+  const [installMethod, setInstallMethod] = createSignal<ConstructionMethod>(initialInstall.method ?? 'auto');
+  const [installManeuver, setInstallManeuver] = createSignal<InstallManeuverKind>(
+    initialInstall.maneuver ?? 'auto'
+  );
+  const [installEquipmentId, setInstallEquipmentId] = createSignal<string>(
+    initialInstall.equipment_id ?? ''
+  );
+  const [installTiltDir, setInstallTiltDir] = createSignal<TiltDirection>(
+    initialInstall.tilt_direction ?? 'auto'
+  );
+  const [installApproachHeight, setInstallApproachHeight] = createSignal<string>(
+    initialInstall.approach_height_m !== undefined ? String(initialInstall.approach_height_m) : ''
+  );
+  const [installRotationDeg, setInstallRotationDeg] = createSignal<string>(
+    initialInstall.rotation_deg !== undefined ? String(initialInstall.rotation_deg) : ''
+  );
+  const [installWorkspaceMargin, setInstallWorkspaceMargin] = createSignal<string>(
+    initialInstall.workspace_margin_m !== undefined ? String(initialInstall.workspace_margin_m) : ''
+  );
+
+  const phases = createMemo(() => [...new Set(props.steps.map((s) => s.phase.trim()).filter(Boolean))]);
+  const guids = () => (isNew ? newGuids() : live().ifc_guids);
+  /** Tasks that can precede this one: not itself, nor anything that already depends on it. */
+  const candidates = createMemo(() => {
+    const blocked = dependentStepIds(props.steps, initial.id);
+    return props.steps.filter((s) => !blocked.has(s.id));
+  });
+  const nextCandidate = () => {
+    const used = new Set(links().map((l) => l.pred_id));
+    return candidates().find((s) => !used.has(s.id));
+  };
+
+  const durationDays = () => (duration().trim() === '' ? NaN : Math.round(Number(duration())));
+  const valid = () => name().trim() !== '' && isPlausibleDate(start()) && durationDays() >= 0;
+
+  const patchLink = (index: number, patch: Partial<StepDependency>) =>
+    setLinks((list) => list.map((l, i) => (i === index ? { ...l, ...patch } : l)));
+
+  const selectedGuid = () => props.selectedElement?.globalId?.trim();
+  const canLinkSelected = () =>
+    isNew ? Boolean(selectedGuid()) : Boolean(props.selectedElement && props.onLinkSelected);
+  const linkSelected = () => {
+    const guid = selectedGuid();
+    if (!isNew) props.onLinkSelected?.(initial.id);
+    else if (guid) setNewGuids((list) => (list.includes(guid) ? list : [...list, guid]));
+  };
+  const unlink = (guid: string) => {
+    if (isNew) setNewGuids((list) => list.filter((g) => g !== guid));
+    else props.onUnlinkGuid?.(initial.id, guid);
+  };
+
+  const save = (event: SubmitEvent) => {
+    event.preventDefault();
+    if (!valid()) return;
+    const current = live();
+    // A field the user did not touch keeps its current value, which the chart or the other window
+    // may have changed since the form was opened.
+    const keep = <T,>(draft: T, before: T, now: T): T => (Object.is(draft, before) ? now : draft);
+    const linksTouched = JSON.stringify(links()) !== JSON.stringify(initialLinks);
+    const nextLinks = linksTouched ? links() : normalizeStepLinks(current);
+    const startDate = keep(start(), initial.start_date, current.start_date);
+    const days = keep(durationDays(), initial.duration_days, current.duration_days);
+    const classList = ifcClasses().split(/[,;]/).map((c) => c.trim()).filter(Boolean);
+    const datesKept = !isNew && startDate === current.start_date && days === current.duration_days;
+    const parseOptNum = (raw: string): number | undefined => {
+      if (!raw.trim()) return undefined;
+      const n = Number(raw.replace(',', '.'));
+      return Number.isFinite(n) && n >= 0 ? n : undefined;
+    };
+    const builtInstall: StepInstallSpec = {
+      ...(installMethod() !== 'auto' ? { method: installMethod() } : {}),
+      ...(installManeuver() !== 'auto' ? { maneuver: installManeuver() } : {}),
+      ...(installEquipmentId() ? { equipment_id: installEquipmentId() } : {}),
+      ...(installTiltDir() !== 'auto' ? { tilt_direction: installTiltDir() } : {}),
+      ...(parseOptNum(installApproachHeight()) !== undefined
+        ? { approach_height_m: parseOptNum(installApproachHeight()) }
+        : {}),
+      ...(parseOptNum(installRotationDeg()) !== undefined
+        ? { rotation_deg: parseOptNum(installRotationDeg()) }
+        : {}),
+      ...(parseOptNum(installWorkspaceMargin()) !== undefined
+        ? { workspace_margin_m: parseOptNum(installWorkspaceMargin()) }
+        : {})
+    };
+    const hasInstall = Object.keys(builtInstall).length > 0;
+    const next: ScheduleStep = {
+      ...current,
+      name: keep(name(), initial.name, current.name).trim(),
+      phase: keep(phase(), initial.phase, current.phase).trim() || t('schedule4d.defaultPhase'),
+      kind: keep(kind(), initial.kind, current.kind),
+      start_date: startDate,
+      duration_days: days,
+      end_date: datesKept ? current.end_date : addScheduleDays(startDate, days, props.calendar),
+      color: color() === (initial.color ?? STEP_COLORS[0]) ? current.color : color(),
+      notes: keep(notes(), initial.notes ?? '', current.notes ?? '').trim() || undefined,
+      selection_set_id: keep(setId(), initial.selection_set_id ?? '', current.selection_set_id ?? '') || undefined,
+      ifc_classes:
+        ifcClasses() === initialClasses ? current.ifc_classes : classList.length > 0 ? classList : undefined,
+      storey: keep(storey(), initial.storey ?? '', current.storey ?? '').trim() || undefined,
+      pset_filter:
+        pset() === initialPset ? current.pset_filter : parsePsetFilter(pset(), initial.pset_filter?.pset),
+      ifc_guids: [...guids()],
+      install: hasInstall ? builtInstall : undefined
+    };
+    props.onSave(linksTouched || isNew ? withStepLinks(next, nextLinks) : next);
+  };
+
+  return (
+    <form
+      class={styles.editor}
+      onSubmit={save}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        props.onCancel();
+      }}
+      aria-label={isNew ? t('gantt.newStepTitle') : t('gantt.editStepTitle')}
+      data-testid="gantt-task-editor"
+    >
+      <div class={styles.editorHeader}>
+        <span>{isNew ? t('gantt.newStepTitle') : t('gantt.editStepTitle')}</span>
+        <button
+          type="button"
+          class={styles.iconBtn}
+          title={t('schedule4d.cancelBtn')}
+          aria-label={t('schedule4d.cancelBtn')}
+          onClick={() => props.onCancel()}
+        >
+          <X size={14} />
+        </button>
+      </div>
+
+      <div class={styles.editorBody}>
+        <label class={styles.field}>
+          <span>{t('schedule4d.stepNameLabel')}</span>
+          <input
+            class="input"
+            required
+            ref={(el) => queueMicrotask(() => el.focus())}
+            value={name()}
+            placeholder={t('schedule4d.stepNamePlaceholder')}
+            data-testid="gantt-editor-name"
+            onInput={(e) => setName(e.currentTarget.value)}
+          />
+        </label>
+        <div class={styles.fieldGrid}>
+          <label class={styles.field}>
+            <span>{t('schedule4d.stepPhaseLabel')}</span>
+            <input
+              class="input"
+              list={`${uid}-phases`}
+              value={phase()}
+              placeholder={t('schedule4d.stepPhasePlaceholder')}
+              onInput={(e) => setPhase(e.currentTarget.value)}
+            />
+            <datalist id={`${uid}-phases`}>
+              <For each={phases()}>{(value) => <option value={value} />}</For>
+            </datalist>
+          </label>
+          <label class={styles.field}>
+            <span>{t('schedule4d.stepKindLabel')}</span>
+            <select class="select" value={kind()} onChange={(e) => setKind(e.currentTarget.value as StepKind)}>
+              <option value="construct">{t('schedule4d.kindConstruct')}</option>
+              <option value="demolish">{t('schedule4d.kindDemolish')}</option>
+              <option value="temporary">{t('schedule4d.kindTemporary')}</option>
+            </select>
+          </label>
+          <label class={styles.field}>
+            <span>{t('schedule4d.stepStartLabel')}</span>
+            {/* The start of a linked task comes from its predecessors and their lags. */}
+            <input
+              type="date"
+              class="input"
+              min="1900-01-01"
+              max="2200-12-31"
+              disabled={links().length > 0}
+              value={start()}
+              onInput={(e) => setStart(e.currentTarget.value)}
+            />
+          </label>
+          <label class={styles.field}>
+            <span>
+              {durationDays() === 0 ? t('gantt.milestoneLabel') : t('schedule4d.stepDurationLabel')}
+            </span>
+            <input
+              type="number"
+              min={0}
+              step={1}
+              class="input"
+              value={duration()}
+              data-testid="gantt-editor-duration"
+              onInput={(e) => setDuration(e.currentTarget.value)}
+            />
+          </label>
+          <label class={styles.field}>
+            <span>{t('gantt.colorLabel')}</span>
+            <input
+              type="color"
+              class={styles.colorInput}
+              value={color()}
+              onInput={(e) => setColor(e.currentTarget.value)}
+            />
+          </label>
+        </div>
+
+        <fieldset class={styles.fieldset}>
+          <legend>{t('gantt.dependenciesHeading')}</legend>
+          <Show when={links().length === 0}>
+            <div class={styles.hint}>{t('schedule4d.stepPredNone')}</div>
+          </Show>
+          {/* Index keeps each row's inputs mounted while its link is edited. */}
+          <Index each={links()}>
+            {(link, index) => (
+              <div class={styles.linkRow} data-testid="gantt-editor-link">
+                <select
+                  class="select"
+                  value={link().pred_id}
+                  aria-label={t('gantt.dependenciesHeading')}
+                  onChange={(e) => patchLink(index, { pred_id: e.currentTarget.value })}
+                >
+                  <Show when={!candidates().some((s) => s.id === link().pred_id)}>
+                    <option value={link().pred_id}>{link().pred_id}</option>
+                  </Show>
+                  <For each={candidates()}>
+                    {(s) => (
+                      <option value={s.id} selected={s.id === link().pred_id}>
+                        {s.name}
+                      </option>
+                    )}
+                  </For>
+                </select>
+                <select
+                  class="select"
+                  value={link().type}
+                  aria-label={t('gantt.linkEditorTitle')}
+                  onChange={(e) => patchLink(index, { type: e.currentTarget.value as LinkType })}
+                >
+                  <For each={LINK_TYPES}>{(type) => <option value={type}>{linkTypeLabel(type)}</option>}</For>
+                </select>
+                <input
+                  type="number"
+                  step={1}
+                  class="input"
+                  value={link().lag_days}
+                  aria-label={t('schedule4d.stepLagLabel')}
+                  title={t('schedule4d.stepLagLabel')}
+                  onChange={(e) => patchLink(index, { lag_days: Math.round(Number(e.currentTarget.value) || 0) })}
+                />
+                <button
+                  type="button"
+                  class={styles.iconBtn}
+                  title={t('gantt.removeLinkTitle')}
+                  aria-label={t('gantt.removeLinkTitle')}
+                  onClick={() => setLinks((list) => list.filter((_, i) => i !== index))}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+          </Index>
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            disabled={!nextCandidate()}
+            data-testid="gantt-editor-add-link"
+            onClick={() => {
+              const pred = nextCandidate();
+              if (pred) setLinks((list) => [...list, { pred_id: pred.id, type: 'FS', lag_days: 0 }]);
+            }}
+          >
+            <Plus size={12} />
+            <span>{t('gantt.addLinkBtn')}</span>
+          </button>
+        </fieldset>
+
+        <fieldset class={styles.fieldset}>
+          <legend>{t('gantt.colElements')}</legend>
+          <label class={styles.field}>
+            <span>{t('schedule4d.stepBindSetLabel')}</span>
+            <select class="select" value={setId()} onChange={(e) => setSetId(e.currentTarget.value)}>
+              <option value="">{t('schedule4d.stepBindSetNone')}</option>
+              <Show when={setId() && !props.modelSummary.selectionSets.some((s) => s.id === setId())}>
+                <option value={setId()}>{setId()}</option>
+              </Show>
+              <For each={props.modelSummary.selectionSets}>
+                {(s) => (
+                  <option value={s.id} selected={s.id === setId()}>
+                    {s.name}
+                  </option>
+                )}
+              </For>
+            </select>
+          </label>
+          <div class={styles.fieldGrid}>
+            <label class={styles.field}>
+              <span>{t('schedule4d.stepBindClassLabel')}</span>
+              <input
+                class="input"
+                list={`${uid}-classes`}
+                value={ifcClasses()}
+                placeholder={t('schedule4d.stepBindClassPlaceholder')}
+                onInput={(e) => setIfcClasses(e.currentTarget.value)}
+              />
+              <datalist id={`${uid}-classes`}>
+                <For each={props.modelSummary.classes}>{(value) => <option value={value} />}</For>
+              </datalist>
+            </label>
+            <label class={styles.field}>
+              <span>{t('gantt.storeyLabel')}</span>
+              <input
+                class="input"
+                list={`${uid}-storeys`}
+                value={storey()}
+                placeholder={t('gantt.storeyPlaceholder')}
+                onInput={(e) => setStorey(e.currentTarget.value)}
+              />
+              <datalist id={`${uid}-storeys`}>
+                <For each={props.modelSummary.storeys}>{(value) => <option value={value} />}</For>
+              </datalist>
+            </label>
+          </div>
+          <label class={styles.field}>
+            <span>{t('schedule4d.stepBindPsetLabel')}</span>
+            <input
+              class="input"
+              value={pset()}
+              placeholder={t('schedule4d.stepBindPsetPlaceholder')}
+              onInput={(e) => setPset(e.currentTarget.value)}
+            />
+          </label>
+
+          <div class={styles.guidHeader}>
+            <span>{t('gantt.linkedGuidsLabel', { count: guids().length })}</span>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              disabled={!canLinkSelected()}
+              title={canLinkSelected() ? t('gantt.linkSelectedTitle') : t('gantt.noSelectionHint')}
+              data-testid="gantt-editor-link-selected"
+              onClick={linkSelected}
+            >
+              <Link2 size={12} />
+              <span>{t('gantt.linkSelectedBtn')}</span>
+            </button>
+          </div>
+          <Show when={guids().length > 0} fallback={<div class={styles.hint}>{t('gantt.noLinkedElements')}</div>}>
+            <ul class={styles.guidList}>
+              <For each={guids()}>
+                {(guid) => (
+                  <li>
+                    <span>{guid}</span>
+                    <button
+                      type="button"
+                      class={styles.iconBtn}
+                      title={t('gantt.unlinkGuidTitle')}
+                      aria-label={`${t('gantt.unlinkGuidTitle')}: ${guid}`}
+                      onClick={() => unlink(guid)}
+                    >
+                      <Unlink2 size={12} />
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </fieldset>
+
+        <fieldset class={styles.fieldset}>
+          <legend>{t('constructability.stepInstallHeading')}</legend>
+          <div class={styles.fieldGrid}>
+            <label class={styles.field}>
+              <span>{t('constructability.stepMethodLabel')}</span>
+              <select
+                class="select"
+                value={installMethod()}
+                onChange={(e) => setInstallMethod(e.currentTarget.value as ConstructionMethod)}
+              >
+                <option value="auto">{t('constructability.methodAuto')}</option>
+                <option value="precast">{t('constructability.methodPrecast')}</option>
+                <option value="cast-in-situ">{t('constructability.methodCastInSitu')}</option>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepManeuverLabel')}</span>
+              <select
+                class="select"
+                value={installManeuver()}
+                onChange={(e) => setInstallManeuver(e.currentTarget.value as InstallManeuverKind)}
+              >
+                <option value="auto">{t('constructability.maneuverAuto')}</option>
+                <option value="vertical-drop">{t('constructability.maneuverVerticalDrop')}</option>
+                <option value="tilt-up">{t('constructability.maneuverTiltUp')}</option>
+                <option value="swing-in">{t('constructability.maneuverSwingIn')}</option>
+                <option value="horizontal-slide">{t('constructability.maneuverHorizontalSlide')}</option>
+                <option value="pour-in-place">{t('constructability.maneuverPourInPlace')}</option>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepEquipmentLabel')}</span>
+              <select
+                class="select"
+                value={installEquipmentId()}
+                onChange={(e) => setInstallEquipmentId(e.currentTarget.value)}
+              >
+                <option value="">{t('constructability.equipmentAutoNearest')}</option>
+                <For each={props.equipment ?? []}>
+                  {(eq) => <option value={eq.id}>{eq.name}</option>}
+                </For>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepTiltDirLabel')}</span>
+              <select
+                class="select"
+                value={installTiltDir()}
+                onChange={(e) => setInstallTiltDir(e.currentTarget.value as TiltDirection)}
+              >
+                <option value="auto">{t('constructability.tiltAuto')}</option>
+                <option value="+x">{t('constructability.tiltPosX')}</option>
+                <option value="-x">{t('constructability.tiltNegX')}</option>
+                <option value="+y">{t('constructability.tiltPosY')}</option>
+                <option value="-y">{t('constructability.tiltNegY')}</option>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepApproachHeightLabel')}</span>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                class="input"
+                value={installApproachHeight()}
+                placeholder="4.0"
+                onInput={(e) => setInstallApproachHeight(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepRotationDegLabel')}</span>
+              <input
+                type="number"
+                min={0}
+                max={180}
+                step={5}
+                class="input"
+                value={installRotationDeg()}
+                placeholder="90"
+                onInput={(e) => setInstallRotationDeg(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepWorkspaceMarginLabel')}</span>
+              <input
+                type="number"
+                min={0}
+                step={0.25}
+                class="input"
+                value={installWorkspaceMargin()}
+                placeholder="1.0"
+                onInput={(e) => setInstallWorkspaceMargin(e.currentTarget.value)}
+              />
+            </label>
+          </div>
+        </fieldset>
+
+        <label class={styles.field}>
+          <span>{t('gantt.notesLabel')}</span>
+          <textarea
+            class="input"
+            rows={3}
+            value={notes()}
+            placeholder={t('gantt.notesPlaceholder')}
+            onInput={(e) => setNotes(e.currentTarget.value)}
+          />
+        </label>
+      </div>
+
+      <div class={styles.editorActions}>
+        <button type="submit" class="btn btn-primary btn-xs" disabled={!valid()} data-testid="gantt-editor-save">
+          {t('schedule4d.saveStepBtn')}
+        </button>
+        <button type="button" class="btn btn-secondary btn-xs" onClick={() => props.onCancel()}>
+          {t('schedule4d.cancelBtn')}
+        </button>
+        <Show when={!isNew && props.onDelete}>
+          <button
+            type="button"
+            class={`btn btn-secondary btn-xs ${styles.deleteBtn}`}
+            title={t('schedule4d.deleteStepTitle')}
+            aria-label={t('schedule4d.deleteStepTitle')}
+            data-testid="gantt-editor-delete"
+            onClick={() => props.onDelete?.(initial.id)}
+          >
+            <Trash2 size={12} />
+          </button>
+        </Show>
+      </div>
+    </form>
+  );
+};

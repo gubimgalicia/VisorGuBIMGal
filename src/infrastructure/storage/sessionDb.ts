@@ -2,7 +2,9 @@ import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/s
 import {
   isValidConstructionSchedule,
   isValidIsoDate,
-  type ConstructionSchedule
+  isValidVisual4dPreset,
+  type ConstructionSchedule,
+  type Visual4dPreset
 } from '../../domain/schedule4d/types';
 import type { BcfProject, BcfTopic, BcfViewpoint } from '../../domain/bcf/bcfTypes';
 import type { ClashPresetId } from '../../domain/clash/ClashTypes';
@@ -73,6 +75,7 @@ export interface PersistedSelectionSetsData {
 export interface PersistedSchedule4dData {
   schedule: ConstructionSchedule | null;
   activeDate?: string;
+  visualPreset?: Visual4dPreset;
 }
 
 export interface LoadedSession {
@@ -319,16 +322,42 @@ export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData
   }
   if (!isValidConstructionSchedule(data.schedule)) return null;
   const activeDate = isValidIsoDate(data.activeDate) ? data.activeDate : undefined;
+  const visualPreset = isValidVisual4dPreset(data.visualPreset) ? data.visualPreset : undefined;
   return {
     schedule: {
       ...data.schedule,
+      ...(data.schedule.calendar
+        ? {
+            calendar: {
+              mode: data.schedule.calendar.mode,
+              ...(data.schedule.calendar.workdays
+                ? { workdays: [...data.schedule.calendar.workdays] }
+                : {}),
+              ...(data.schedule.calendar.holidays
+                ? { holidays: [...data.schedule.calendar.holidays] }
+                : {})
+            }
+          }
+        : {}),
+      ...(data.schedule.default_method ? { default_method: data.schedule.default_method } : {}),
+      ...(data.schedule.site_equipment
+        ? {
+            site_equipment: data.schedule.site_equipment.map((eq) => ({
+              ...eq,
+              base: [eq.base[0], eq.base[1], eq.base[2]] as [number, number, number]
+            }))
+          }
+        : {}),
       steps: data.schedule.steps.map((s) => ({
         ...s,
         depends_on: [...s.depends_on],
+        ...(s.links ? { links: s.links.map((l) => ({ ...l })) } : {}),
+        ...(s.install ? { install: { ...s.install } } : {}),
         ifc_guids: [...s.ifc_guids]
       }))
     },
-    activeDate
+    activeDate,
+    ...(visualPreset ? { visualPreset } : {})
   };
 }
 

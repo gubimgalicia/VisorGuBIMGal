@@ -510,8 +510,9 @@ await test('MS Project import reads working vs elapsed time, MinutesPerDay, and 
   assert.equal(byName.get('Elapsed 2d').duration_days, 2); // 48 elapsed hours
   assert.equal(byName.get('Elapsed 2d').lag_days, 2); // 9600 tenths of a minute at 480 min/day
   assert.equal(byName.get('SS link').lag_days, 2); // 28800 tenths, elapsed
+  assert.equal(byName.get('SS link').links?.[0]?.type, 'SS');
   assert.equal(byName.get('Percent lag').lag_days, 0);
-  assert.deepEqual(warnings, { nonFinishToStartLinks: 1, percentLags: 1 });
+  assert.deepEqual(warnings, { nonFinishToStartLinks: 0, percentLags: 1 });
 
   // A project with 10-hour working days.
   const tenHours = parseMsProjectXmlDetailed(

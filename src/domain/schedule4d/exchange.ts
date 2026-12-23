@@ -7,13 +7,26 @@ import {
   todayIsoUtc
 } from './schedule';
 import {
+  isValidConstructionMethod,
+  isValidSiteEquipment,
+  isValidStepInstallSpec,
+  type SiteEquipment,
+  type StepInstallSpec
+} from './constructabilityTypes';
+import {
   isValidIsoDate,
+  isValidLinkType,
   isValidStepKind,
+  isValidWorkCalendar,
+  normalizeStepLinks,
   SCHEDULE_4D_VERSION,
   type ConstructionSchedule,
+  type LinkType,
   type ScheduleStep,
+  type StepDependency,
   type StepKind,
-  type StepPsetFilter
+  type StepPsetFilter,
+  type WorkCalendar
 } from './types';
 
 /**
@@ -78,6 +91,46 @@ function parsePsetFilter(raw: string): StepPsetFilter | undefined {
   return lhs ? { property: lhs, value } : undefined;
 }
 
+const TYPED_LINK_TOKEN_RE = /^([^:]+):(FS|SS|FF|SF)([+-]\d+)?$/i;
+
+function parseDependsToken(token: string, defaultLag: number): StepDependency | null {
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+  const m = TYPED_LINK_TOKEN_RE.exec(trimmed);
+  if (m) {
+    const predId = m[1].trim();
+    if (!predId) return null;
+    const type = m[2].toUpperCase() as LinkType;
+    const lag = m[3] ? Math.round(Number(m[3])) : 0;
+    return { pred_id: predId, type, lag_days: Number.isFinite(lag) ? lag : 0 };
+  }
+  return { pred_id: trimmed, type: 'FS', lag_days: defaultLag };
+}
+
+function formatDependsCsvCell(step: ScheduleStep): string {
+  const links = normalizeStepLinks(step);
+  if (links.length === 0) return '';
+  const allPlainFs = links.every((l) => l.type === 'FS' && l.lag_days === step.lag_days);
+  if (allPlainFs) {
+    return links.map((l) => l.pred_id).join(';');
+  }
+  return links
+    .map((l) => {
+      const lagPart = l.lag_days === 0 ? '' : l.lag_days > 0 ? `+${l.lag_days}` : `${l.lag_days}`;
+      return `${l.pred_id}:${l.type}${lagPart}`;
+    })
+    .join(';');
+}
+
+function coerceCalendar(raw: unknown): WorkCalendar | undefined {
+  if (!isValidWorkCalendar(raw)) return undefined;
+  return {
+    mode: raw.mode,
+    ...(raw.workdays ? { workdays: [...raw.workdays] } : {}),
+    ...(raw.holidays ? { holidays: [...raw.holidays] } : {})
+  };
+}
+
 function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: string): ScheduleStep {
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `S${idx + 1}`;
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : t('schedule4d.defaultStepName', { n: idx + 1 });
@@ -99,15 +152,43 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
         : 7;
   const endDate = parsedEnd && isValidIsoDate(parsedEnd) ? parsedEnd : addDaysIso(startDate, durationDays);
 
-  const dependsRaw = raw.depends_on ?? raw.dependsOn;
-  const depends_on = Array.isArray(dependsRaw)
-    ? dependsRaw.map((d) => String(d).trim()).filter(Boolean)
-    : typeof dependsRaw === 'string'
-      ? dependsRaw.split(/[;,]/).map((d) => d.trim()).filter(Boolean)
-      : [];
-
   const lagRaw = Number(raw.lag_days ?? raw.lagDays ?? 0);
   const lag_days = Number.isFinite(lagRaw) ? Math.round(lagRaw) : 0;
+
+  let links: StepDependency[] | undefined;
+  if (Array.isArray(raw.links)) {
+    const parsed: StepDependency[] = [];
+    for (const item of raw.links) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const predId = typeof rec.pred_id === 'string' ? rec.pred_id.trim() : '';
+      if (!predId || predId === id) continue;
+      const type: LinkType = isValidLinkType(rec.type) ? rec.type : 'FS';
+      const l = Number(rec.lag_days ?? 0);
+      parsed.push({ pred_id: predId, type, lag_days: Number.isFinite(l) ? Math.round(l) : 0 });
+    }
+    links = parsed;
+  }
+
+  const dependsRaw = raw.depends_on ?? raw.dependsOn;
+  let depends_on: string[];
+  if (!links) {
+    const rawTokens = Array.isArray(dependsRaw)
+      ? dependsRaw.map((d) => String(d).trim()).filter(Boolean)
+      : typeof dependsRaw === 'string'
+        ? dependsRaw.split(/[;,]/).map((d) => d.trim()).filter(Boolean)
+        : [];
+    const parsedTokens = rawTokens
+      .map((tok) => parseDependsToken(tok, lag_days))
+      .filter((x): x is StepDependency => Boolean(x));
+    const hasTyped = rawTokens.some((tok) => TYPED_LINK_TOKEN_RE.test(tok));
+    if (hasTyped) {
+      links = parsedTokens;
+    }
+    depends_on = [...new Set(parsedTokens.map((l) => l.pred_id))];
+  } else {
+    depends_on = [...new Set(links.map((l) => l.pred_id))];
+  }
 
   const guidsRaw = raw.ifc_guids ?? raw.ifcGuids ?? raw.guids;
   const ifc_guids = Array.isArray(guidsRaw)
@@ -144,7 +225,8 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     start_date: startDate,
     end_date: endDate,
     depends_on,
-    lag_days,
+    lag_days: links && links.length > 0 ? links[0].lag_days : lag_days,
+    ...(links ? { links } : {}),
     color: typeof raw.color === 'string' && raw.color.trim() ? raw.color.trim() : undefined,
     ifc_guids,
     pset_filter,
@@ -154,7 +236,8 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
         : undefined,
     ifc_classes: ifc_classes && ifc_classes.length > 0 ? ifc_classes : undefined,
     storey: typeof raw.storey === 'string' && raw.storey.trim() ? raw.storey.trim() : undefined,
-    notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : undefined
+    notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : undefined,
+    install: isValidStepInstallSpec(raw.install) ? { ...(raw.install as StepInstallSpec) } : undefined
   };
 }
 
@@ -182,6 +265,16 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
     const steps = rawSteps
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
       .map((item, idx) => coerceRawStep(item, idx, startDate));
+    const calendar = coerceCalendar(obj.calendar);
+    const default_method = isValidConstructionMethod(obj.default_method)
+      ? obj.default_method
+      : undefined;
+    const site_equipment: SiteEquipment[] | undefined = Array.isArray(obj.site_equipment)
+      ? obj.site_equipment.filter(isValidSiteEquipment).map((eq) => ({
+          ...eq,
+          base: [eq.base[0], eq.base[1], eq.base[2]] as [number, number, number]
+        }))
+      : undefined;
     return resolveScheduleDates({
       version: typeof obj.version === 'string' ? obj.version : SCHEDULE_4D_VERSION,
       project_name:
@@ -189,6 +282,9 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
           ? obj.project_name.trim()
           : t('schedule4d.defaultProjectName'),
       start_date: startDate,
+      ...(calendar ? { calendar } : {}),
+      ...(default_method ? { default_method } : {}),
+      ...(site_equipment && site_equipment.length > 0 ? { site_equipment } : {}),
       steps
     }).schedule;
   }
@@ -222,7 +318,7 @@ export function exportScheduleCsv(schedule: ConstructionSchedule): string {
         s.start_date,
         s.end_date,
         s.duration_days,
-        s.depends_on.join(';'),
+        formatDependsCsvCell(s),
         s.lag_days,
         s.color ?? '',
         s.ifc_guids.join(';'),
@@ -356,12 +452,55 @@ function decodeMsProjectNotes(rawNotes: string | undefined): {
 const MSP_ELAPSED_FORMATS = new Set([4, 6, 8, 10, 12, 36, 38, 40, 42, 44]);
 /** Lag given as a percentage of the predecessor's duration (%, e%): not convertible to days. */
 const MSP_PERCENT_FORMATS = new Set([19, 20]);
+/** `d`, working days (8 h = 480 min/day). */
+const MSP_FORMAT_WORK_DAYS = 7;
 /** `ed`, elapsed days: the engine counts calendar days, with no working calendar. */
 const MSP_FORMAT_ELAPSED_DAYS = 8;
 /** `PredecessorLink/Type`: 0 FF, 1 FS, 2 SF, 3 SS. Absent means FS. */
 const MSP_LINK_FINISH_TO_START = 1;
-/** `LinkLag` is in tenths of a minute: one elapsed day. */
+/** `LinkLag` is in tenths of a minute: one elapsed day (24 h) or one working day (8 h). */
 const MSP_LAG_TENTHS_PER_ELAPSED_DAY = 24 * 60 * 10;
+const MSP_LAG_TENTHS_PER_WORK_DAY = 8 * 60 * 10;
+
+function linkTypeToMspCode(type: LinkType): number {
+  switch (type) {
+    case 'FF':
+      return 0;
+    case 'SF':
+      return 2;
+    case 'SS':
+      return 3;
+    case 'FS':
+    default:
+      return 1;
+  }
+}
+
+function mspCodeToLinkType(code: number): { type: LinkType; known: boolean } {
+  switch (code) {
+    case 0:
+      return { type: 'FF', known: true };
+    case 1:
+      return { type: 'FS', known: true };
+    case 2:
+      return { type: 'SF', known: true };
+    case 3:
+      return { type: 'SS', known: true };
+    default:
+      return { type: 'FS', known: false };
+  }
+}
+
+function decodeMsProjectCalendarTag(rawNotes: string | undefined): WorkCalendar | undefined {
+  if (!rawNotes) return undefined;
+  const match = /\[gubim4d-cal:(\{[\s\S]*\})\]/.exec(rawNotes);
+  if (!match) return undefined;
+  try {
+    return coerceCalendar(JSON.parse(match[1]));
+  } catch {
+    return undefined;
+  }
+}
 
 function parseMsProjectDurationDays(raw: string | undefined, hoursPerDay: number): number | null {
   if (!raw) return null;
@@ -384,7 +523,7 @@ function numberOr(raw: string | undefined, fallback: number): number {
 
 /** What an MS Project import could not carry over exactly; the panel shows it. */
 export interface MsProjectImportWarnings {
-  /** Links other than Finish-to-Start (SS, FF, SF), imported as Finish-to-Start. */
+  /** Unknown predecessor link types outside MSPDI 0..3, imported as Finish-to-Start. */
   nonFinishToStartLinks: number;
   /** Lags given as a percentage of the predecessor, imported as no lag. */
   percentLags: number;
@@ -397,11 +536,15 @@ export interface MsProjectImport {
 
 /**
  * Exports the 4D schedule to standard Microsoft Project XML (`<Project>`), grouping tasks under
- * phase summary tasks with `{ anchor_id, terminal_id }` bounds and FS `<PredecessorLink>`s.
+ * phase summary tasks with `{ anchor_id, terminal_id }` bounds and typed `<PredecessorLink>`s (FS/SS/FF/SF).
  */
 export function exportMsProjectXml(schedule: ConstructionSchedule): string {
   const resolved = resolveScheduleDates(schedule);
   const { schedule: clean, minDate, maxDate, phaseGroups } = resolved;
+  const isWorkdays = clean.calendar?.mode === 'workdays';
+  const hoursPerDay = isWorkdays ? 8 : 24;
+  const durationFormat = isWorkdays ? MSP_FORMAT_WORK_DAYS : MSP_FORMAT_ELAPSED_DAYS;
+  const lagTenthsPerDay = isWorkdays ? MSP_LAG_TENTHS_PER_WORK_DAY : MSP_LAG_TENTHS_PER_ELAPSED_DAY;
 
   const stepById = new Map(clean.steps.map((s) => [s.id, s]));
   const uidByStepId = new Map<string, number>();
@@ -421,7 +564,10 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
       leaf('OutlineLevel', 0),
       leaf('Summary', 1),
       leaf('Start', `${minDate}T08:00:00`),
-      leaf('Finish', `${maxDate}T17:00:00`)
+      leaf('Finish', `${maxDate}T17:00:00`),
+      ...(clean.calendar
+        ? [leaf('Notes', `[gubim4d-cal:${JSON.stringify(clean.calendar)}]`)]
+        : [])
     ]
   });
 
@@ -461,9 +607,8 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         leaf('Summary', 1),
         leaf('Start', `${group.start_date}T08:00:00`),
         leaf('Finish', `${group.end_date}T17:00:00`),
-        // Elapsed days: the engine counts calendar days, so MS Project must not skip weekends.
-        leaf('Duration', `PT${summaryDurDays * 24}H0M0S`),
-        leaf('DurationFormat', MSP_FORMAT_ELAPSED_DAYS),
+        leaf('Duration', `PT${summaryDurDays * hoursPerDay}H0M0S`),
+        leaf('DurationFormat', durationFormat),
         leaf(
           'Notes',
           `[gubim4d-phase:${JSON.stringify({ anchor_id: group.anchor_id, terminal_id: group.terminal_id })}]`
@@ -473,18 +618,16 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
 
     for (const { step, uid, id } of items) {
       const predLinks: XmlOut[] = [];
-      for (const depId of step.depends_on) {
-        const predUid = uidByStepId.get(depId);
+      for (const link of normalizeStepLinks(step)) {
+        const predUid = uidByStepId.get(link.pred_id);
         if (predUid === undefined) continue;
-        // LinkLag is in tenths of a minute; elapsed days (LagFormat 8) are 24 h, like the
-        // engine's calendar days. Children in the MSPDI schema's order.
         predLinks.push({
           tag: 'PredecessorLink',
           children: [
             leaf('PredecessorUID', predUid),
-            leaf('Type', MSP_LINK_FINISH_TO_START),
-            leaf('LinkLag', step.lag_days * MSP_LAG_TENTHS_PER_ELAPSED_DAY),
-            leaf('LagFormat', MSP_FORMAT_ELAPSED_DAYS)
+            leaf('Type', linkTypeToMspCode(link.type)),
+            leaf('LinkLag', link.lag_days * lagTenthsPerDay),
+            leaf('LagFormat', durationFormat)
           ]
         });
       }
@@ -500,8 +643,8 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
           leaf('Summary', 0),
           leaf('Start', `${step.start_date}T08:00:00`),
           leaf('Finish', `${step.end_date}T17:00:00`),
-          leaf('Duration', `PT${step.duration_days * 24}H0M0S`),
-          leaf('DurationFormat', MSP_FORMAT_ELAPSED_DAYS),
+          leaf('Duration', `PT${step.duration_days * hoursPerDay}H0M0S`),
+          leaf('DurationFormat', durationFormat),
           leaf('Milestone', step.duration_days === 0 ? 1 : 0),
           leaf('Notes', encodeMsProjectNotes(step)),
           ...predLinks
@@ -529,8 +672,7 @@ export function parseMsProjectXml(xml: string): ConstructionSchedule {
 }
 
 /**
- * Parses Microsoft Project XML and reports what could not be carried over exactly: the engine
- * models Finish-to-Start links with a lag in days only.
+ * Parses Microsoft Project XML, preserving FS/SS/FF/SF links, per-link lags, milestones, and calendar metadata.
  */
 export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const root = parseXml(xml);
@@ -545,13 +687,14 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const tasksNode = child(root, 'Tasks');
   const taskNodes = children(tasksNode, 'Task');
 
+  let projectCalendar: WorkCalendar | undefined;
   let currentPhase = t('schedule4d.defaultPhase');
   const uidToStepId = new Map<string, string>();
   const usedStepIds = new Set<string>();
   const rawEntries: Array<{
     uid: string;
     step: ScheduleStep;
-    predUids: Array<{ uid: string; lagDays: number }>;
+    predUids: Array<{ uid: string; type: LinkType; lagDays: number }>;
   }> = [];
 
   for (const tNode of taskNodes) {
@@ -560,7 +703,11 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const summary = childText(tNode, 'Summary') === '1';
     const outlineLevel = Number(childText(tNode, 'OutlineLevel') ?? '1');
 
-    if (uid === '0' || outlineLevel === 0) continue;
+    if (uid === '0' || outlineLevel === 0) {
+      const cal = decodeMsProjectCalendarTag(childText(tNode, 'Notes'));
+      if (cal) projectCalendar = cal;
+      continue;
+    }
     if (summary) {
       if (name.trim()) currentPhase = name.trim();
       continue;
@@ -591,11 +738,13 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
         (finishDate && isValidIsoDate(finishDate) ? Math.max(0, diffDaysIso(startDate, finishDate)) : 7));
 
     const { notes, meta } = decodeMsProjectNotes(childText(tNode, 'Notes'));
-    const predUids: Array<{ uid: string; lagDays: number }> = [];
+    const predUids: Array<{ uid: string; type: LinkType; lagDays: number }> = [];
     for (const pl of children(tNode, 'PredecessorLink')) {
       const pUid = childText(pl, 'PredecessorUID');
       if (!pUid) continue;
-      if (numberOr(childText(pl, 'Type'), MSP_LINK_FINISH_TO_START) !== MSP_LINK_FINISH_TO_START) {
+      const rawType = numberOr(childText(pl, 'Type'), MSP_LINK_FINISH_TO_START);
+      const { type, known } = mspCodeToLinkType(rawType);
+      if (!known) {
         warnings.nonFinishToStartLinks++;
       }
       const lagFormat = numberOr(childText(pl, 'LagFormat'), 7);
@@ -609,7 +758,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
           : minutesPerDay * 10;
         lagDays = Math.round(rawLag / tenthsPerDay);
       }
-      predUids.push({ uid: pUid, lagDays });
+      predUids.push({ uid: pUid, type, lagDays });
     }
 
     const step = coerceRawStep(
@@ -633,16 +782,25 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   }
 
   const steps = rawEntries.map(({ step, predUids }) => {
-    const deps = predUids
-      .map((p) => uidToStepId.get(p.uid))
-      .filter((id): id is string => Boolean(id));
-    return { ...step, depends_on: deps };
+    const resolvedLinks: StepDependency[] = [];
+    for (const p of predUids) {
+      const predId = uidToStepId.get(p.uid);
+      if (!predId) continue;
+      resolvedLinks.push({ pred_id: predId, type: p.type, lag_days: p.lagDays });
+    }
+    return {
+      ...step,
+      depends_on: [...new Set(resolvedLinks.map((l) => l.pred_id))],
+      lag_days: resolvedLinks[0]?.lag_days ?? step.lag_days,
+      links: resolvedLinks
+    };
   });
 
   const schedule = resolveScheduleDates({
     version: SCHEDULE_4D_VERSION,
     project_name: projectName,
     start_date: steps[0]?.start_date ?? baseDate,
+    ...(projectCalendar ? { calendar: projectCalendar } : {}),
     steps
   }).schedule;
   return { schedule, warnings };

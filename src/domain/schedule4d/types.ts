@@ -1,10 +1,52 @@
 import type { ModelId } from '../models/ModelRecord';
+import {
+  isValidConstructionMethod,
+  isValidSiteEquipment,
+  isValidStepInstallSpec,
+  type ConstructionMethod,
+  type SiteEquipment,
+  type StepInstallSpec
+} from './constructabilityTypes';
 
 /** Construction activity type (compatible with godot_4d construction_steps.json). */
 export type StepKind = 'construct' | 'demolish' | 'temporary';
 
 /** Visual lifecycle state of a step or element at a given calendar date. */
 export type StepState = 'pending' | 'active' | 'completed' | 'removed';
+
+/** Standard CPM dependency link type between predecessor and successor tasks. */
+export type LinkType = 'FS' | 'SS' | 'FF' | 'SF';
+
+/** Per-predecessor dependency link with individual lag/lead in schedule days. */
+export interface StepDependency {
+  pred_id: string;
+  type: LinkType;
+  /** Positive = lag, negative = lead (working days when calendar.mode === 'workdays', else calendar days). */
+  lag_days: number;
+}
+
+/** Calendar configuration controlling whether durations/lags count calendar days or working days. */
+export interface WorkCalendar {
+  mode: 'calendar' | 'workdays';
+  /** JS UTC weekday numbers 0=Sun..6=Sat. Defaults to [1, 2, 3, 4, 5] when mode === 'workdays'. */
+  workdays?: number[];
+  /** Non-working ISO YYYY-MM-DD dates (holidays). */
+  holidays?: string[];
+}
+
+/** High-level 3D visualization preset for inspecting the model on a specific 4D date. */
+export type Visual4dPreset = 'status' | 'as-built' | 'task-colors';
+
+/** Critical Path Method (CPM) metrics calculated for a single schedule step. */
+export interface CpmStepMetrics {
+  earlyStart: string;
+  earlyFinish: string;
+  lateStart: string;
+  lateFinish: string;
+  totalFloatDays: number;
+  freeFloatDays: number;
+  isCritical: boolean;
+}
 
 /** Generic property-set matching rule (IfcMapping / IFCScheduleGenerator). */
 export interface StepPsetFilter {
@@ -23,14 +65,16 @@ export interface ScheduleStep {
   phase: string;
   kind: StepKind;
   duration_days: number;
-  /** ISO YYYY-MM-DD. Automatically recomputed from `depends_on` + `lag_days` when predecessors exist. */
+  /** ISO YYYY-MM-DD. Automatically recomputed from predecessors when dependencies exist. */
   start_date: string;
-  /** ISO YYYY-MM-DD (exclusive end date = start_date + duration_days). */
+  /** ISO YYYY-MM-DD (exclusive end date = start_date + duration_days in schedule days). */
   end_date: string;
-  /** Finish-to-Start predecessor step IDs. */
+  /** Finish-to-Start predecessor step IDs (kept in sync with `links` for legacy interchange). */
   depends_on: string[];
-  /** Calendar lag in days after the latest predecessor finishes (negative allowed for overlap). */
+  /** Default calendar lag in days after predecessor (kept in sync with `links[0]` when present). */
   lag_days: number;
+  /** Canonical per-predecessor typed dependencies (FS/SS/FF/SF + individual lag). */
+  links?: StepDependency[];
   color?: string;
   ifc_guids: string[];
   pset_filter?: StepPsetFilter;
@@ -41,6 +85,8 @@ export interface ScheduleStep {
   /** Optional storey name filter (used by auto-generation). */
   storey?: string;
   notes?: string;
+  /** Optional 4D constructability installation method, equipment & maneuver overrides. */
+  install?: StepInstallSpec;
 }
 
 /** Root 4D construction schedule document. */
@@ -49,6 +95,12 @@ export interface ConstructionSchedule {
   project_name: string;
   /** Project baseline start date (ISO YYYY-MM-DD). */
   start_date: string;
+  /** Optional working-day calendar configuration (defaults to calendar days when omitted). */
+  calendar?: WorkCalendar;
+  /** Optional project-wide default construction method (precast vs. cast-in-situ). */
+  default_method?: ConstructionMethod;
+  /** Optional site cranes and concrete pumps placed on the construction site. */
+  site_equipment?: SiteEquipment[];
   steps: ScheduleStep[];
 }
 
@@ -93,6 +145,62 @@ export function isValidStepKind(raw: unknown): raw is StepKind {
   return raw === 'construct' || raw === 'demolish' || raw === 'temporary';
 }
 
+export function isValidLinkType(raw: unknown): raw is LinkType {
+  return raw === 'FS' || raw === 'SS' || raw === 'FF' || raw === 'SF';
+}
+
+export function isValidVisual4dPreset(raw: unknown): raw is Visual4dPreset {
+  return raw === 'status' || raw === 'as-built' || raw === 'task-colors';
+}
+
+export function isValidStepDependency(raw: unknown): raw is StepDependency {
+  if (!isRecord(raw)) return false;
+  if (typeof raw.pred_id !== 'string' || !raw.pred_id.trim()) return false;
+  if (!isValidLinkType(raw.type)) return false;
+  if (typeof raw.lag_days !== 'number' || !Number.isFinite(raw.lag_days)) return false;
+  return true;
+}
+
+export function isValidWorkCalendar(raw: unknown): raw is WorkCalendar {
+  if (!isRecord(raw)) return false;
+  if (raw.mode !== 'calendar' && raw.mode !== 'workdays') return false;
+  if (
+    raw.workdays !== undefined &&
+    (!Array.isArray(raw.workdays) ||
+      !raw.workdays.every((d) => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6))
+  ) {
+    return false;
+  }
+  if (raw.holidays !== undefined && (!Array.isArray(raw.holidays) || !raw.holidays.every(isValidIsoDate))) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns the canonical list of typed predecessor links for a step.
+ * Uses `step.links` when provided; otherwise upgrades legacy `depends_on` + `lag_days` into FS links.
+ */
+export function normalizeStepLinks(
+  step: Pick<ScheduleStep, 'id' | 'depends_on' | 'lag_days' | 'links'>
+): StepDependency[] {
+  if (Array.isArray(step.links)) {
+    const seen = new Map<string, StepDependency>();
+    for (const link of step.links) {
+      if (!link || typeof link.pred_id !== 'string') continue;
+      const predId = link.pred_id.trim();
+      if (!predId || predId === step.id) continue;
+      const type: LinkType = isValidLinkType(link.type) ? link.type : 'FS';
+      const lag = Math.round(Number.isFinite(link.lag_days) ? link.lag_days : 0);
+      seen.set(`${predId}:${type}`, { pred_id: predId, type, lag_days: lag });
+    }
+    return [...seen.values()];
+  }
+  const lag = Math.round(Number.isFinite(step.lag_days) ? step.lag_days : 0);
+  const uniquePreds = [...new Set((step.depends_on ?? []).map((d) => d.trim()).filter((d) => d && d !== step.id))];
+  return uniquePreds.map((pred_id) => ({ pred_id, type: 'FS', lag_days: lag }));
+}
+
 export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   if (!isRecord(raw)) return false;
   if (typeof raw.id !== 'string' || !raw.id.trim()) return false;
@@ -105,6 +213,12 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   if (!isValidIsoDate(raw.start_date) || !isValidIsoDate(raw.end_date)) return false;
   if (!Array.isArray(raw.depends_on) || !raw.depends_on.every((d) => typeof d === 'string')) return false;
   if (typeof raw.lag_days !== 'number' || !Number.isFinite(raw.lag_days)) return false;
+  if (raw.links !== undefined && (!Array.isArray(raw.links) || !raw.links.every(isValidStepDependency))) {
+    return false;
+  }
+  if (raw.install !== undefined && !isValidStepInstallSpec(raw.install)) {
+    return false;
+  }
   if (!Array.isArray(raw.ifc_guids) || !raw.ifc_guids.every((g) => typeof g === 'string')) return false;
   return true;
 }
@@ -113,6 +227,14 @@ export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSc
   if (!isRecord(raw)) return false;
   if (typeof raw.project_name !== 'string') return false;
   if (!isValidIsoDate(raw.start_date)) return false;
+  if (raw.calendar !== undefined && !isValidWorkCalendar(raw.calendar)) return false;
+  if (raw.default_method !== undefined && !isValidConstructionMethod(raw.default_method)) return false;
+  if (
+    raw.site_equipment !== undefined &&
+    (!Array.isArray(raw.site_equipment) || !raw.site_equipment.every(isValidSiteEquipment))
+  ) {
+    return false;
+  }
   if (!Array.isArray(raw.steps) || !raw.steps.every(isValidScheduleStep)) return false;
   return true;
 }

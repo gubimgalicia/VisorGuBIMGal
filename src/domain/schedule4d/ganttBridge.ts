@@ -1,0 +1,254 @@
+import type { ModelId } from '../models/ModelRecord';
+import type {
+  ConstructionSchedule,
+  ScheduleStep,
+  StepDependency,
+  Visual4dPreset,
+  WorkCalendar
+} from './types';
+
+export type Unscheduled4dMode = 'show' | 'ghost' | 'hide';
+
+export type GanttBridgeLocale = 'es' | 'gl' | 'en';
+
+export type AutoScheduleStrategyKind = 'storey' | 'class' | 'selectionSets';
+
+export type ScheduleExportFormat = 'json' | 'xml' | 'csv';
+
+/** Lightweight summary of the currently selected 3D element on Monitor 1. */
+export interface DetachedSelectionSummary {
+  modelId: ModelId;
+  expressId: number;
+  globalId?: string;
+  type?: string;
+  name?: string;
+  storey?: string;
+}
+
+/** Summary of loaded IFC models and F6 selection sets sent to the detached Gantt planner. */
+export interface DetachedModelSummary {
+  readyCount: number;
+  totalElements: number;
+  unlinkedCount: number;
+  storeys: string[];
+  classes: string[];
+  selectionSets: Array<{ id: string; name: string; colorHex: string }>;
+}
+
+/** Full read-only state snapshot pushed from the main 3D viewer window to the detached Gantt planner. */
+export interface GanttHostSnapshot {
+  schedule: ConstructionSchedule | null;
+  activeDate: string;
+  enabled: boolean;
+  visualPreset: Visual4dPreset;
+  ghostPending: boolean;
+  colorCompletedOriginal: boolean;
+  useTaskColors: boolean;
+  unscheduledMode: Unscheduled4dMode;
+  showCriticalPath: boolean;
+  selectedStepId: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  stepMatchCounts: Record<string, number>;
+  /** Optional per-step constructability issue counts from the latest 4D audit. */
+  issueCountsByStepId?: Record<string, { errors: number; warnings: number }>;
+  modelSummary: DetachedModelSummary;
+  selectedElement: DetachedSelectionSummary | null;
+  locale: GanttBridgeLocale;
+}
+
+/** Messages sent from the main 3D viewer (host) to the detached Gantt planner window. */
+export type GanttHostToPlannerMsg =
+  | { kind: 'snapshot'; payload: GanttHostSnapshot }
+  | { kind: 'pong'; ts: number }
+  | { kind: 'host-closing' };
+
+/** Commands sent from the detached Gantt planner window back to the main 3D viewer (host). */
+export type GanttPlannerToHostMsg =
+  | { kind: 'ready' }
+  | { kind: 'ping'; ts: number }
+  | { kind: 'planner-closing' }
+  | { kind: 'set-active-date'; date: string }
+  | { kind: 'set-enabled'; enabled: boolean }
+  | { kind: 'set-visual-preset'; preset: Visual4dPreset }
+  | {
+      kind: 'set-visual-opts';
+      patch: Partial<
+        Pick<
+          GanttHostSnapshot,
+          'ghostPending' | 'colorCompletedOriginal' | 'useTaskColors' | 'unscheduledMode' | 'showCriticalPath'
+        >
+      >;
+    }
+  | { kind: 'select-step'; stepId: string | null }
+  | { kind: 'upsert-step'; step: ScheduleStep }
+  | { kind: 'batch-update-steps'; steps: ScheduleStep[] }
+  | { kind: 'remove-step'; stepId: string }
+  | { kind: 'add-step-link'; targetStepId: string; link: StepDependency }
+  | { kind: 'remove-step-link'; targetStepId: string; predId: string }
+  | { kind: 'set-calendar'; calendar: WorkCalendar }
+  | { kind: 'set-schedule'; schedule: ConstructionSchedule | null; enable?: boolean }
+  | { kind: 'auto-generate'; strategy: AutoScheduleStrategyKind }
+  | { kind: 'undo' }
+  | { kind: 'redo' }
+  | { kind: 'link-selected-3d'; stepId: string }
+  | { kind: 'unlink-guid'; stepId: string; guid: string }
+  | { kind: 'focus-step-3d'; stepId: string; isolate: boolean }
+  | { kind: 'highlight-unlinked-3d' }
+  | { kind: 'export-schedule'; format: ScheduleExportFormat };
+
+export type GanttBridgeEnvelope =
+  | { source: 'host'; msg: GanttHostToPlannerMsg }
+  | { source: 'planner'; msg: GanttPlannerToHostMsg };
+
+export const GANTT_CHANNEL_PREFIX = 'gubim-gantt-4d:';
+
+/** Builds a deterministic same-origin channel name from a session token. */
+export function ganttChannelName(channelId: string): string {
+  const clean = channelId.trim() || 'default';
+  return clean.startsWith(GANTT_CHANNEL_PREFIX) ? clean : `${GANTT_CHANNEL_PREFIX}${clean}`;
+}
+
+/** Builds the URL to open the detached Gantt planner window for a given channel ID. */
+export function buildDetachedGanttUrl(baseHref: string, channelId: string): string {
+  const url = new URL(baseHref);
+  url.searchParams.set('view', 'gantt');
+  url.searchParams.set('channel', channelId);
+  return url.toString();
+}
+
+/** Minimal BroadcastChannel-compatible interface so tests can inject an in-memory bus. */
+export interface BroadcastChannelLike {
+  postMessage(data: unknown): void;
+  close(): void;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+}
+
+export type ChannelFactory = (name: string) => BroadcastChannelLike;
+
+export interface GanttBridgeTransport<TOut, TIn> {
+  send(msg: TOut): void;
+  onMessage(listener: (msg: TIn) => void): () => void;
+  dispose(): void;
+}
+
+function isEnvelope(raw: unknown): raw is GanttBridgeEnvelope {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    (obj.source === 'host' || obj.source === 'planner') &&
+    typeof obj.msg === 'object' &&
+    obj.msg !== null &&
+    typeof (obj.msg as Record<string, unknown>).kind === 'string'
+  );
+}
+
+function defaultChannelFactory(name: string): BroadcastChannelLike {
+  if (typeof BroadcastChannel !== 'undefined') {
+    const native = new BroadcastChannel(name);
+    let currentHandler: ((ev: { data: unknown }) => void) | null = null;
+    return {
+      postMessage(data: unknown) {
+        native.postMessage(data);
+      },
+      close() {
+        currentHandler = null;
+        native.onmessage = null;
+        native.close();
+      },
+      get onmessage() {
+        return currentHandler;
+      },
+      set onmessage(handler: ((ev: { data: unknown }) => void) | null) {
+        currentHandler = handler;
+        native.onmessage = handler ? (ev) => handler({ data: ev.data }) : null;
+      }
+    };
+  }
+  // Safe no-op fallback for non-browser environments without an injected test bus.
+  return {
+    postMessage() {},
+    close() {},
+    onmessage: null
+  };
+}
+
+/**
+ * Creates a typed one-sided bridge transport ('host' or 'planner') over BroadcastChannel.
+ * Ignores messages originating from the same role so loopback never triggers self-handling.
+ */
+export function createGanttBridgeTransport(
+  channelId: string,
+  role: 'host',
+  factory?: ChannelFactory
+): GanttBridgeTransport<GanttHostToPlannerMsg, GanttPlannerToHostMsg>;
+export function createGanttBridgeTransport(
+  channelId: string,
+  role: 'planner',
+  factory?: ChannelFactory
+): GanttBridgeTransport<GanttPlannerToHostMsg, GanttHostToPlannerMsg>;
+export function createGanttBridgeTransport(
+  channelId: string,
+  role: 'host' | 'planner',
+  factory: ChannelFactory = defaultChannelFactory
+): GanttBridgeTransport<GanttHostToPlannerMsg | GanttPlannerToHostMsg, GanttHostToPlannerMsg | GanttPlannerToHostMsg> {
+  const channel = factory(ganttChannelName(channelId));
+  const listeners = new Set<(msg: GanttHostToPlannerMsg | GanttPlannerToHostMsg) => void>();
+  let disposed = false;
+
+  channel.onmessage = (ev) => {
+    if (disposed || !isEnvelope(ev.data)) return;
+    if (ev.data.source === role) return;
+    for (const listener of listeners) {
+      listener(ev.data.msg);
+    }
+  };
+
+  return {
+    send(msg) {
+      if (disposed) return;
+      const envelope = { source: role, msg } as GanttBridgeEnvelope;
+      channel.postMessage(envelope);
+    },
+    onMessage(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      listeners.clear();
+      channel.onmessage = null;
+      channel.close();
+    }
+  };
+}
+
+/** In-memory BroadcastChannel hub for Node unit tests (zero browser globals required). */
+export function createMemoryBroadcastHub(): ChannelFactory {
+  const rooms = new Map<string, Set<BroadcastChannelLike>>();
+  return (name: string): BroadcastChannelLike => {
+    let peers = rooms.get(name);
+    if (!peers) {
+      peers = new Set();
+      rooms.set(name, peers);
+    }
+    const ch: BroadcastChannelLike = {
+      onmessage: null,
+      postMessage(data: unknown) {
+        const cloned = structuredClone(data);
+        for (const peer of peers!) {
+          if (peer === ch) continue;
+          peer.onmessage?.({ data: cloned });
+        }
+      },
+      close() {
+        peers!.delete(ch);
+      }
+    };
+    peers.add(ch);
+    return ch;
+  };
+}
