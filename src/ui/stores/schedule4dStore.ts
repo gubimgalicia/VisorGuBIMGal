@@ -5,6 +5,12 @@ import {
   todayIsoUtc
 } from '../../domain/schedule4d/schedule';
 import {
+  isValidConstructionMethod,
+  type ConstructabilityReport,
+  type ConstructionMethod,
+  type SiteEquipment
+} from '../../domain/schedule4d/constructabilityTypes';
+import {
   isValidIsoDate,
   isValidVisual4dPreset,
   normalizeStepLinks,
@@ -36,6 +42,14 @@ export interface Schedule4dState {
   /** Transient resolved element matches for the active schedule (not persisted to IndexedDB). */
   stepMatches: StepMatchesMap;
   matchesVersion: number;
+  /** Transient 4D constructability audit state (not persisted to IndexedDB). */
+  constructabilityReport: ConstructabilityReport | null;
+  inspectedIssueId: string | null;
+  /** Trajectory scrub fraction `[0, 1]` when inspecting a swept/rotation collision in 3D. */
+  maneuverScrubT: number;
+  showEquipmentOverlay: boolean;
+  /** Equipment ID currently awaiting a 3D viewport click to pick its `[x, y, z]` base position. */
+  pickingEquipmentId: string | null;
 }
 
 const MAX_HISTORY = 50;
@@ -84,7 +98,12 @@ function initialSchedule4dState(): Schedule4dState {
     canUndo: false,
     canRedo: false,
     stepMatches: {},
-    matchesVersion: 0
+    matchesVersion: 0,
+    constructabilityReport: null,
+    inspectedIssueId: null,
+    maneuverScrubT: 0.5,
+    showEquipmentOverlay: true,
+    pickingEquipmentId: null
   };
 }
 
@@ -116,7 +135,13 @@ export function createSchedule4dStore() {
 
   const commitSchedule = (
     nextRaw: ConstructionSchedule,
-    opts?: { resetActiveDate?: boolean; enable?: boolean; recordUndo?: boolean }
+    opts?: {
+      resetActiveDate?: boolean;
+      enable?: boolean;
+      recordUndo?: boolean;
+      preserveMatches?: boolean;
+      preserveReport?: boolean;
+    }
   ): void => {
     const prev = store.getState();
     if (opts?.recordUndo !== false) {
@@ -138,8 +163,10 @@ export function createSchedule4dStore() {
       selectedStepId: nextSelected,
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      stepMatches: {},
-      matchesVersion: cur.matchesVersion + 1
+      stepMatches: opts?.preserveMatches ? cur.stepMatches : {},
+      matchesVersion: opts?.preserveMatches ? cur.matchesVersion : cur.matchesVersion + 1,
+      constructabilityReport: opts?.preserveReport ? cur.constructabilityReport : null,
+      inspectedIssueId: opts?.preserveReport ? cur.inspectedIssueId : null
     }));
   };
 
@@ -287,6 +314,115 @@ export function createSchedule4dStore() {
       });
     },
 
+    setDefaultMethod(method: ConstructionMethod): void {
+      if (!isValidConstructionMethod(method)) return;
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      commitSchedule(
+        {
+          ...prev.schedule,
+          default_method: method
+        },
+        { preserveMatches: true }
+      );
+    },
+
+    upsertEquipment(equipment: SiteEquipment): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const existing = prev.schedule.site_equipment ?? [];
+      const found = existing.some((e) => e.id === equipment.id);
+      const copy: SiteEquipment = {
+        ...equipment,
+        base: [equipment.base[0], equipment.base[1], equipment.base[2]]
+      };
+      const nextList = found
+        ? existing.map((e) => (e.id === equipment.id ? copy : e))
+        : [...existing, copy];
+      commitSchedule(
+        {
+          ...prev.schedule,
+          site_equipment: nextList
+        },
+        { preserveMatches: true }
+      );
+    },
+
+    removeEquipment(equipmentId: string): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const nextList = (prev.schedule.site_equipment ?? []).filter((e) => e.id !== equipmentId);
+      const nextSteps = prev.schedule.steps.map((s) =>
+        s.install?.equipment_id === equipmentId
+          ? { ...s, install: { ...s.install, equipment_id: undefined } }
+          : s
+      );
+      if (prev.pickingEquipmentId === equipmentId) {
+        store.setState({ pickingEquipmentId: null });
+      }
+      commitSchedule(
+        {
+          ...prev.schedule,
+          site_equipment: nextList,
+          steps: nextSteps
+        },
+        { preserveMatches: true }
+      );
+    },
+
+    toggleEquipmentVisibility(equipmentId: string): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const nextList = (prev.schedule.site_equipment ?? []).map((e) =>
+        e.id === equipmentId ? { ...e, visible: e.visible === false } : e
+      );
+      commitSchedule(
+        {
+          ...prev.schedule,
+          site_equipment: nextList
+        },
+        { recordUndo: false, preserveMatches: true, preserveReport: true }
+      );
+    },
+
+    setConstructabilityReport(report: ConstructabilityReport | null): void {
+      store.setState((cur) => ({
+        ...cur,
+        constructabilityReport: report,
+        inspectedIssueId:
+          report && cur.inspectedIssueId && report.issues.some((i) => i.id === cur.inspectedIssueId)
+            ? cur.inspectedIssueId
+            : null
+      }));
+    },
+
+    setInspectedIssue(issueId: string | null, scrubT?: number): void {
+      store.setState((cur) => ({
+        ...cur,
+        inspectedIssueId: issueId,
+        maneuverScrubT:
+          typeof scrubT === 'number' && Number.isFinite(scrubT)
+            ? Math.max(0, Math.min(1, scrubT))
+            : cur.maneuverScrubT
+      }));
+    },
+
+    setManeuverScrubT(t: number): void {
+      if (!Number.isFinite(t)) return;
+      const clamped = Math.max(0, Math.min(1, t));
+      if (store.getState().maneuverScrubT === clamped) return;
+      store.setState({ maneuverScrubT: clamped });
+    },
+
+    setShowEquipmentOverlay(showEquipmentOverlay: boolean): void {
+      store.setState({ showEquipmentOverlay });
+    },
+
+    setPickingEquipmentId(pickingEquipmentId: string | null): void {
+      if (store.getState().pickingEquipmentId === pickingEquipmentId) return;
+      store.setState({ pickingEquipmentId });
+    },
+
     undo(): boolean {
       if (undoStack.length === 0) return false;
       const prev = store.getState();
@@ -418,7 +554,10 @@ export function createSchedule4dStore() {
         canUndo: false,
         canRedo: false,
         stepMatches: {},
-        matchesVersion: prev.matchesVersion + 1
+        matchesVersion: prev.matchesVersion + 1,
+        constructabilityReport: null,
+        inspectedIssueId: null,
+        pickingEquipmentId: null
       }));
     },
 

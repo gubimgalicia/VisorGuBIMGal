@@ -66,6 +66,15 @@ import {
 import { applySavedView, captureSavedView, type SavedView } from './ui/viewer/savedViews';
 import { MeasureOverlay } from './ui/components/MeasureOverlay';
 import { AlignmentOverlay } from './ui/components/AlignmentOverlay';
+import { ConstructabilityOverlay } from './ui/components/ConstructabilityOverlay';
+import {
+  buildConstructabilityBcfTopic,
+  buildConstructabilityIssueIsolation,
+  formatConstructabilityIssueTitle,
+  ISSUE_OBSTACLE_RGBA,
+  ISSUE_PRIMARY_RGBA
+} from './ui/viewer/constructabilityUi';
+import type { ConstructabilityIssue } from './domain/schedule4d/constructabilityTypes';
 import { Minimap } from './ui/components/Minimap';
 import { walkStart, walkStoreys } from './ui/viewer/storeyWalk';
 import { MeasureController } from './ui/viewer/MeasureController';
@@ -347,6 +356,7 @@ export default function App() {
       canUndo: s4d.canUndo,
       canRedo: s4d.canRedo,
       stepMatchCounts,
+      issueCountsByStepId: s4d.constructabilityReport?.byStepId,
       modelSummary: ganttModelSummary(),
       selectedElement: ganttSelectedSummary(),
       locale: workspaceState().locale
@@ -821,7 +831,181 @@ export default function App() {
     }
   };
 
+  const handleStartPickEquipmentBase = (equipmentId: string) => {
+    measure.setKind(null);
+    sectionStore.clearPickModes();
+    schedule4dStore.setPickingEquipmentId(equipmentId);
+    renderer.setPointerMode('measure');
+    workspaceStore.setStatusText(t('constructability.statusPickEquipment'));
+  };
+
+  const handleCancelPickEquipmentBase = () => {
+    schedule4dStore.setPickingEquipmentId(null);
+    renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    workspaceStore.setStatusText('');
+  };
+
+  const handleInspectConstructabilityIssue = (issue: ConstructabilityIssue) => {
+    schedule4dStore.setActiveDate(issue.date);
+    schedule4dStore.setEnabled(true);
+    const title = formatConstructabilityIssueTitle(issue);
+    const { displayTarget, colorsByModel } = buildConstructabilityIssueIsolation(issue, title);
+    displayStore.isolate(displayTarget);
+    handleApplyCompareColors(
+      {
+        colorsByModel,
+        legend: [
+          {
+            label: t('constructability.legendPrimary'),
+            hex: '#f59e0b',
+            rgba: ISSUE_PRIMARY_RGBA,
+            count: 1
+          },
+          ...(issue.obstacleElement
+            ? [
+                {
+                  label: t('constructability.legendObstacle'),
+                  hex: '#ef4444',
+                  rgba: ISSUE_OBSTACLE_RGBA,
+                  count: 1
+                }
+              ]
+            : [])
+        ]
+      },
+      'clash'
+    );
+    const b = issue.primaryElement.box;
+    const o = issue.obstacleElement?.box;
+    const pad = 2.0;
+    renderer.fitToBounds(
+      {
+        min: {
+          x: Math.min(b[0], o ? o[0] : b[0], issue.point[0]) - pad,
+          y: Math.min(b[1], o ? o[1] : b[1], issue.point[1]) - pad,
+          z: Math.min(b[2], o ? o[2] : b[2], issue.point[2]) - pad
+        },
+        max: {
+          x: Math.max(b[3], o ? o[3] : b[3], issue.point[0]) + pad,
+          y: Math.max(b[4], o ? o[4] : b[4], issue.point[1]) + pad,
+          z: Math.max(b[5], o ? o[5] : b[5], issue.point[2]) + pad
+        }
+      },
+      true
+    );
+  };
+
+  const handleClearInspectConstructabilityIssue = () => {
+    displayStore.showAll();
+    handleClearCompareColors();
+  };
+
+  const handleSaveConstructabilityIssueAsBcf = async (issue: ConstructabilityIssue) => {
+    schedule4dStore.setInspectedIssue(issue.id, issue.t ?? 0.5);
+    handleInspectConstructabilityIssue(issue);
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    const camera = renderer.getCameraPose();
+    const snapshotResult = await captureCanvasSnapshot();
+
+    const guidPrimary = await resolveRefToGuid(issue.primaryElement.ref);
+    const guidObstacle = issue.obstacleElement
+      ? await resolveRefToGuid(issue.obstacleElement.ref)
+      : null;
+    const guids = [guidPrimary, guidObstacle].filter((g): g is string => Boolean(g));
+    const coloring: { color: string; ifcGuids: string[] }[] = [];
+    if (guidPrimary) {
+      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_PRIMARY_RGBA), ifcGuids: [guidPrimary] });
+    }
+    if (guidObstacle) {
+      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_OBSTACLE_RGBA), ifcGuids: [guidObstacle] });
+    }
+
+    const viewpoint = buildBcfViewpoint({
+      index: 1,
+      camera,
+      aspectRatio: snapshotResult?.aspectRatio,
+      selectedGuids: guids,
+      visibility: { mode: 'isolate', exceptionGuids: guids },
+      coloring,
+      sectionPlanes: sectionPlanes(section(), bounds()),
+      snapshot: snapshotResult
+        ? { bytes: snapshotResult.bytes, format: snapshotResult.format }
+        : undefined
+    });
+
+    const summary = formatConstructabilityIssueTitle(issue);
+    const description = t('constructability.bcfDescription', {
+      summary,
+      step: issue.stepName,
+      date: issue.date,
+      method: issue.method,
+      elem: issue.primaryElement.name,
+      x: formatNumber(issue.point[0], { maximumFractionDigits: 2 }),
+      y: formatNumber(issue.point[1], { maximumFractionDigits: 2 }),
+      z: formatNumber(issue.point[2], { maximumFractionDigits: 2 })
+    });
+
+    bcfSeq += 1;
+    const topic = buildConstructabilityBcfTopic(issue, viewpoint, newGuid(), bcfSeq, {
+      title: summary,
+      description
+    });
+    setPendingBcfTopic({ seq: bcfSeq, topic });
+    workspaceStore.setRightTab('bcf');
+    workspaceStore.setStatusText(t('constructability.bcfSavedStatus'));
+  };
+
   const handleCanvasPoint = async (x: number, y: number): Promise<void> => {
+    const pickingEqId = schedule4dStore.getState().pickingEquipmentId;
+    if (pickingEqId) {
+      const ray = renderer.rayAt(x, y);
+      let pickedPt: [number, number, number] | null = null;
+      const hitRef = await renderer.pick(x, y);
+      if (hitRef && ray) {
+        const mesh = await kernel.elementMesh(hitRef.modelId, hitRef.expressId);
+        if (mesh) {
+          const hit = pickFace(mesh, ray, sectionPlanes(section(), bounds())) ?? pickFace(mesh, ray, []);
+          if (hit) pickedPt = [hit.point[0], hit.point[1], hit.point[2]];
+        }
+      }
+      // Fallback: intersect camera ray with model ground plane (z = minZ) so users can place cranes on open site ground.
+      if (!pickedPt && ray && Math.abs(ray.direction[2]) > 1e-6) {
+        const groundZ = bounds()?.min.z ?? 0;
+        const dist = (groundZ - ray.origin[2]) / ray.direction[2];
+        if (dist > 0 && Number.isFinite(dist)) {
+          pickedPt = [
+            ray.origin[0] + ray.direction[0] * dist,
+            ray.origin[1] + ray.direction[1] * dist,
+            groundZ
+          ];
+        }
+      }
+      if (pickedPt) {
+        const eq = schedule4dStore
+          .getState()
+          .schedule?.site_equipment?.find((e) => e.id === pickingEqId);
+        if (eq) {
+          const rounded: [number, number, number] = [
+            Math.round(pickedPt[0] * 100) / 100,
+            Math.round(pickedPt[1] * 100) / 100,
+            Math.round(pickedPt[2] * 100) / 100
+          ];
+          schedule4dStore.upsertEquipment({ ...eq, base: rounded });
+          workspaceStore.setStatusText(
+            t('constructability.statusEquipmentPlaced', {
+              name: eq.name,
+              x: formatNumber(rounded[0], { maximumFractionDigits: 2 }),
+              y: formatNumber(rounded[1], { maximumFractionDigits: 2 }),
+              z: formatNumber(rounded[2], { maximumFractionDigits: 2 })
+            })
+          );
+        }
+        schedule4dStore.setPickingEquipmentId(null);
+        renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      }
+      return;
+    }
+
     const pickingFace = isPickingFace();
     const curHeightPick = heightPick();
     if (!pickingFace && !curHeightPick) {
@@ -2272,6 +2456,19 @@ export default function App() {
               renderer={renderer}
               subscribeFrame={minimapFrames.subscribe}
             />
+            <ConstructabilityOverlay
+              equipment={schedule4dState().schedule?.site_equipment ?? []}
+              activeDate={schedule4dState().activeDate}
+              showEquipment={schedule4dState().showEquipmentOverlay}
+              inspectedIssue={
+                schedule4dState().constructabilityReport?.issues.find(
+                  (i) => i.id === schedule4dState().inspectedIssueId
+                ) ?? null
+              }
+              maneuverScrubT={schedule4dState().maneuverScrubT}
+              renderer={renderer}
+              subscribeFrame={minimapFrames.subscribe}
+            />
             <Show when={workspaceState().showMinimap}>
               <Minimap
                 kernel={kernel}
@@ -2495,6 +2692,7 @@ export default function App() {
               <Schedule4dPanel
                 models={models()}
                 spatialTrees={spatialTrees()}
+                getElementBoxes={(mid) => modelsStore.getElementBoxes(mid)}
                 kernel={kernel}
                 filePort={filePort}
                 onIsolate={handleIsolate}
@@ -2504,6 +2702,11 @@ export default function App() {
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
                 onHighlightUnlinked={handleHighlightUnlinked4d}
+                onStartPickEquipmentBase={handleStartPickEquipmentBase}
+                onCancelPickEquipmentBase={handleCancelPickEquipmentBase}
+                onInspectIssue={handleInspectConstructabilityIssue}
+                onClearInspectIssue={handleClearInspectConstructabilityIssue}
+                onSaveIssueAsBcf={handleSaveConstructabilityIssueAsBcf}
               />
             </div>
             <Show when={workspaceState().rightTab === 'dxf'}>

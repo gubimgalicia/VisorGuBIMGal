@@ -1,0 +1,161 @@
+import type {
+  ConstructabilityIssue,
+  ConstructabilityIssueCode
+} from '../../domain/schedule4d/constructabilityTypes';
+import type { ModelId } from '../../domain/models/ModelRecord';
+import { formatNumber, t } from '../i18n';
+import type { BcfTopic, BcfViewpoint } from './bcf';
+import type { DisplayTarget } from './displayRule';
+
+/** Packed RGBA colors (`0xRRGGBBAA`) used when inspecting a 4D constructability issue in 3D. */
+export const ISSUE_PRIMARY_RGBA = 0xf59e0bff; // amber (installing element)
+export const ISSUE_OBSTACLE_RGBA = 0xef4444ff; // red (obstructing / colliding element)
+export const ISSUE_WORKSPACE_RGBA = 0xf97316ff; // orange (concurrent task element)
+
+export function formatConstructabilityIssueTitle(issue: ConstructabilityIssue): string {
+  const pct = issue.t !== undefined ? Math.round(issue.t * 100) : 0;
+  const penMm = issue.penetrationM !== undefined ? Math.round(issue.penetrationM * 1000) : 0;
+  const gapMm = issue.gapM !== undefined ? Math.round(issue.gapM * 1000) : 0;
+  const measured =
+    issue.measuredM !== undefined ? formatNumber(issue.measuredM, { maximumFractionDigits: 1 }) : '0';
+  const limit =
+    issue.limitM !== undefined ? formatNumber(issue.limitM, { maximumFractionDigits: 1 }) : '0';
+  const eqName = issue.equipmentName ?? '';
+  const obsName = issue.obstacleElement?.name ?? '';
+  const secStep = issue.secondaryStepName ?? '';
+
+  const keyMap: Record<ConstructabilityIssueCode, string> = {
+    'no-crane-configured': 'constructability.issues.noCrane',
+    'no-pump-configured': 'constructability.issues.noPump',
+    'crane-out-of-reach': 'constructability.issues.craneOutOfReach',
+    'crane-too-close': 'constructability.issues.craneTooClose',
+    'crane-height-exceeded': 'constructability.issues.craneHeightExceeded',
+    'crane-overload': 'constructability.issues.craneOverload',
+    'crane-boom-collision': 'constructability.issues.craneBoomCollision',
+    'crane-hoist-collision': 'constructability.issues.craneHoistCollision',
+    'pump-out-of-reach': 'constructability.issues.pumpOutOfReach',
+    'pump-too-close': 'constructability.issues.pumpTooClose',
+    'pump-height-exceeded': 'constructability.issues.pumpHeightExceeded',
+    'pump-boom-collision': 'constructability.issues.pumpBoomCollision',
+    'swept-path-collision': 'constructability.issues.sweptPathCollision',
+    'rotation-collision': 'constructability.issues.rotationCollision',
+    'missing-support': 'constructability.issues.missingSupport',
+    'single-end-support': 'constructability.issues.singleEndSupport',
+    'overhead-obstruction': 'constructability.issues.overheadObstruction',
+    'concurrent-workspace-clash': 'constructability.issues.concurrentWorkspace',
+    'overhead-work-hazard': 'constructability.issues.overheadWorkHazard'
+  };
+
+  return t(keyMap[issue.code] as Parameters<typeof t>[0], {
+    elem: issue.primaryElement.name,
+    obstacle: obsName,
+    equipment: eqName,
+    measured,
+    limit,
+    pct,
+    penMm,
+    gapMm,
+    step: issue.stepName,
+    otherStep: secStep
+  });
+}
+
+export function formatConstructabilityMarkerPill(issue: ConstructabilityIssue): string {
+  if (issue.penetrationM && issue.penetrationM > 0) {
+    const mm = Math.round(issue.penetrationM * 1000);
+    if (issue.t !== undefined) {
+      return t('constructability.markerCollisionAt', { mm, pct: Math.round(issue.t * 100) });
+    }
+    return t('constructability.markerCollision', { mm });
+  }
+  if (issue.code === 'crane-out-of-reach' || issue.code === 'pump-out-of-reach') {
+    return t('constructability.markerOutOfReach', {
+      measured: formatNumber(issue.measuredM ?? 0, { maximumFractionDigits: 1 }),
+      limit: formatNumber(issue.limitM ?? 0, { maximumFractionDigits: 1 })
+    });
+  }
+  if (issue.code === 'missing-support' || issue.code === 'single-end-support') {
+    return t('constructability.markerNoSupport');
+  }
+  if (issue.code === 'overhead-obstruction') {
+    return t('constructability.markerOverhead');
+  }
+  if (issue.category === 'workspace') {
+    return t('constructability.markerWorkspace');
+  }
+  return t('constructability.markerIssue');
+}
+
+/** Builds a DisplayTarget isolating the issue's primary & obstacle elements with highlight colors. */
+export function buildConstructabilityIssueIsolation(
+  issue: ConstructabilityIssue,
+  label: string
+): {
+  displayTarget: DisplayTarget;
+  colorsByModel: Map<ModelId, Map<number, number>>;
+} {
+  const matches: Record<ModelId, number[]> = {};
+  const addId = (modelId: ModelId, expressId: number) => {
+    let list = matches[modelId];
+    if (!list) {
+      list = [];
+      matches[modelId] = list;
+    }
+    if (!list.includes(expressId)) list.push(expressId);
+  };
+  addId(issue.primaryElement.ref.modelId, issue.primaryElement.ref.expressId);
+  if (issue.obstacleElement) {
+    addId(issue.obstacleElement.ref.modelId, issue.obstacleElement.ref.expressId);
+  }
+
+  const colorsByModel = new Map<ModelId, Map<number, number>>();
+  const setColor = (modelId: ModelId, expressId: number, rgba: number) => {
+    let map = colorsByModel.get(modelId);
+    if (!map) {
+      map = new Map<number, number>();
+      colorsByModel.set(modelId, map);
+    }
+    map.set(expressId, rgba);
+  };
+  setColor(issue.primaryElement.ref.modelId, issue.primaryElement.ref.expressId, ISSUE_PRIMARY_RGBA);
+  if (issue.obstacleElement) {
+    setColor(
+      issue.obstacleElement.ref.modelId,
+      issue.obstacleElement.ref.expressId,
+      issue.category === 'workspace' ? ISSUE_WORKSPACE_RGBA : ISSUE_OBSTACLE_RGBA
+    );
+  }
+
+  return {
+    displayTarget: { by: 'search', label, matches },
+    colorsByModel
+  };
+}
+
+/** Creates a BCF 3.0 topic for a 4D installation constructability issue. */
+export function buildConstructabilityBcfTopic(
+  issue: ConstructabilityIssue,
+  viewpoint: BcfViewpoint | null,
+  guid: string,
+  index: number,
+  labels: { title: string; description: string; author?: string }
+): BcfTopic {
+  return {
+    guid,
+    topicType: 'Constructability4D',
+    topicStatus: 'Open',
+    referenceLinks: [],
+    title: labels.title,
+    priority: issue.severity === 'error' ? 'High' : 'Normal',
+    index,
+    labels: ['4D', issue.category, issue.method],
+    creationDate: new Date().toISOString(),
+    creationAuthor: labels.author ?? 'guBIM',
+    description: labels.description,
+    documentReferences: [],
+    relatedTopics: [],
+    comments: [],
+    viewpoints: viewpoint ? [viewpoint] : [],
+    files: []
+  };
+}

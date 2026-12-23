@@ -107,7 +107,8 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
           : Math.round(Number.isFinite(s.lag_days) ? s.lag_days : 0),
       depends_on: [...new Set(normalizedLinks.map((l) => l.pred_id))],
       links: normalizedLinks,
-      ifc_guids: [...s.ifc_guids]
+      ifc_guids: [...s.ifc_guids],
+      ...(s.install ? { install: { ...s.install } } : {})
     };
     byId.set(copy.id, copy);
     linksById.set(copy.id, normalizedLinks);
@@ -420,6 +421,15 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       project_name: input.project_name || t('schedule4d.defaultProjectName'),
       start_date: baseStart,
       ...(calendar ? { calendar } : {}),
+      ...(input.default_method ? { default_method: input.default_method } : {}),
+      ...(input.site_equipment
+        ? {
+            site_equipment: input.site_equipment.map((eq) => ({
+              ...eq,
+              base: [eq.base[0], eq.base[1], eq.base[2]] as [number, number, number]
+            }))
+          }
+        : {}),
       steps: cloned
     },
     minDate,
