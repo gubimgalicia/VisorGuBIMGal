@@ -214,7 +214,7 @@ export interface ConstructabilityCheckOptions {
   defaultClearanceM?: number;
   /** Default concurrent workspace buffer in metres (default 1.0). */
   defaultWorkspaceMarginM?: number;
-  /** Maximum elements inspected per step to keep audits responsive (default 250). */
+  /** Maximum elements inspected per step to keep audits responsive (default 1000). The report counts the rest. */
   maxElementsPerStep?: number;
 }
 
@@ -236,6 +236,10 @@ export interface ConstructabilityReport {
   byStepId: Record<string, StepIssueCounts>;
   checkedSteps: number;
   checkedElements: number;
+  /** Matched elements left out because their step has more than `maxElementsPerStep`. */
+  skippedElements: number;
+  /** Steps in scope with no element to check: not linked to the model, or without geometry. */
+  stepsWithoutElements: number;
   elapsedMs: number;
   usedKernelNarrowPhase: boolean;
 }

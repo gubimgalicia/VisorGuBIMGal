@@ -10,11 +10,13 @@ import type {
 } from '../kernel/KernelPort';
 import type { ElementRef, ModelId, ModelRecord } from '../models/ModelRecord';
 import {
+  craneCanLift,
   estimateElementWeightKg,
   FOUNDATION_CLASSES,
   interpolateCraneCapacityKg,
   isEquipmentActiveOnDate,
   isEquipmentCompatible,
+  maxElementWeightKg,
   resolveConstructionMethod,
   resolveInstallManeuver,
   SUPPORT_REQUIRED_CLASSES
@@ -62,11 +64,29 @@ export interface ConstructabilityAuditContext {
   elementBoxesByModel: Readonly<Record<ModelId, ElementBoxes | undefined>>;
   unscheduledMode: 'show' | 'ghost' | 'hide';
   kernel: Pick<KernelPort, 'getElementDetails' | 'detectSweptCollisions'>;
+  /** Volume (m³) of an element's solid, or null when it is unknown. Gives crane loads a real weight. */
+  measureVolumeM3?: (ref: ElementRef) => Promise<number | null>;
+  /** Checked between steps: once true, the audit rejects with `ConstructabilityAuditCancelled`. */
+  isCancelled?: () => boolean;
 }
+
+export class ConstructabilityAuditCancelled extends Error {
+  constructor() {
+    super('Constructability audit cancelled');
+    this.name = 'ConstructabilityAuditCancelled';
+  }
+}
+
+/** Longest stretch of work before the page gets a chance to draw and to handle input. */
+const MAX_BLOCK_MS = 40;
+/** Height above an element that must be free to lower it, or to pour it, from above. */
+const MIN_OVERHEAD_M = 3;
+
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 const elemKey = (modelId: ModelId, expressId: number): string => `${modelId}:${expressId}`;
 
-function collectMetaCatalog(
+export function collectMetaCatalog(
   models: readonly ModelRecord[],
   spatialTrees: Readonly<Record<ModelId, SpatialTree | undefined>>,
   elementBoxesByModel: Readonly<Record<ModelId, ElementBoxes | undefined>>
@@ -108,6 +128,29 @@ function collectMetaCatalog(
   }
 
   return { metaByKey, minSceneZ: Number.isFinite(minSceneZ) ? minSceneZ : 0 };
+}
+
+/**
+ * The nearest crane able to do the lift, as a site manager would choose. When none is, the strongest
+ * one there, so that the issue reported is the real limit and not that of a small crane close by.
+ */
+async function selectCraneForLift(
+  cranes: readonly (TowerCraneSpec | MobileCraneSpec)[],
+  box: Aabb6,
+  weightAgainst: (capacityKg: number) => Promise<number | null>
+): Promise<TowerCraneSpec | MobileCraneSpec> {
+  const center = boxCenter(box);
+  const byDistance = cranes
+    .map((crane) => ({ crane, d: Math.hypot(center[0] - crane.base[0], center[1] - crane.base[1]) }))
+    .sort((a, b) => a.d - b.d);
+  let strongest: { crane: TowerCraneSpec | MobileCraneSpec; capacityKg: number } | null = null;
+  for (const { crane, d } of byDistance) {
+    if (!craneCanLift(crane, center, box[5], 0)) continue;
+    const capacityKg = interpolateCraneCapacityKg(crane, d);
+    if (capacityKg === null || ((await weightAgainst(capacityKg)) ?? 0) <= capacityKg) return crane;
+    if (!strongest || capacityKg > strongest.capacityKg) strongest = { crane, capacityKg };
+  }
+  return strongest?.crane ?? byDistance[0].crane;
 }
 
 function selectEquipmentForElement(
@@ -201,6 +244,16 @@ interface PendingSweptRecord {
   preview: IssueManeuverPreview;
 }
 
+/** Elements over another one by their boxes; the exact geometry decides whether they block it. */
+interface PendingOverheadRecord {
+  /** Query whose hard hits confirm a blocker. */
+  queryId: string;
+  /** The query itself, unless it is the swept query of the same element. */
+  ownQuery: SweptMotionQuery | null;
+  blockers: IssueElementMeta[];
+  report: (blocker: IssueElementMeta) => void;
+}
+
 interface PendingCapsuleRecord {
   query: CapsuleObstacleQuery;
   step: ScheduleStep;
@@ -225,14 +278,22 @@ export async function runConstructabilityAudit(
   options: ConstructabilityCheckOptions,
   onProgress?: ProgressHandler
 ): Promise<ConstructabilityReport> {
-  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const startedAt = now();
+  let lastYield = startedAt;
+  const breathe = async (): Promise<void> => {
+    if (ctx.isCancelled?.()) throw new ConstructabilityAuditCancelled();
+    if (now() - lastYield < MAX_BLOCK_MS) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    lastYield = now();
+    if (ctx.isCancelled?.()) throw new ConstructabilityAuditCancelled();
+  };
   const readyModels = ctx.models.filter((m) => m.status === 'ready');
   const readyModelIds = readyModels.map((m) => m.id);
   const equipment = ctx.schedule.site_equipment ?? [];
   const defaultClearanceM = options.defaultClearanceM ?? 0.05;
   const defaultWorkspaceMarginM = options.defaultWorkspaceMarginM ?? 1.0;
   const sampleSteps = options.sampleSteps ?? 14;
-  const maxElementsPerStep = options.maxElementsPerStep ?? 250;
+  const maxElementsPerStep = options.maxElementsPerStep ?? 1000;
 
   const { metaByKey, minSceneZ } = collectMetaCatalog(
     readyModels,
@@ -257,6 +318,7 @@ export async function runConstructabilityAudit(
   const issues: ConstructabilityIssue[] = [];
   const pendingSwept: PendingSweptRecord[] = [];
   const pendingCapsules: PendingCapsuleRecord[] = [];
+  const pendingOverhead: PendingOverheadRecord[] = [];
   const detailsCache = new Map<string, ElementDetails | null>();
 
   const loadDetails = async (ref: ElementRef): Promise<ElementDetails | null> => {
@@ -272,13 +334,43 @@ export async function runConstructabilityAudit(
     }
   };
 
+  /** Elements already standing on a date: finished ones, and unscheduled ones when they are shown. */
+  const standingByDate = new Map<string, IssueElementMeta[]>();
+  const standingOn = (date: string): IssueElementMeta[] => {
+    const known = standingByDate.get(date);
+    if (known) return known;
+    const snap = build4dVisualSnapshot(ctx.schedule, date, ctx.stepMatches, readyModelIds, {
+      unscheduledMode: ctx.unscheduledMode
+    });
+    const present = new Set<string>();
+    for (const [modelId, ids] of Object.entries(snap.presentMatches)) {
+      for (const id of ids) present.add(elemKey(modelId, id));
+    }
+    // Elements of a step in progress are not obstacles yet: the workspace rules check them.
+    for (const active of snap.activeSteps) {
+      for (const [modelId, ids] of Object.entries(ctx.stepMatches[active.id] ?? {})) {
+        for (const id of ids) present.delete(elemKey(modelId, id));
+      }
+    }
+    const standing: IssueElementMeta[] = [];
+    for (const [key, meta] of metaByKey) {
+      const scheduled = snap.displayByModel.get(meta.ref.modelId)?.entries.has(meta.ref.expressId) ?? false;
+      if (scheduled ? present.has(key) : ctx.unscheduledMode === 'show') standing.push(meta);
+    }
+    standingByDate.set(date, standing);
+    return standing;
+  };
+
   let checkedElements = 0;
+  let skippedElements = 0;
+  let stepsWithoutElements = 0;
   const missingEquipmentWarned = new Set<string>();
   const stepElementsMap = new Map<string, IssueElementMeta[]>();
 
   for (let sIdx = 0; sIdx < targetSteps.length; sIdx++) {
     const step = targetSteps[sIdx];
     const checkDate = options.scope === 'active-date' ? ctx.activeDate : step.start_date;
+    await breathe();
     onProgress?.('constructability', Math.round(((sIdx + 0.2) / Math.max(1, targetSteps.length)) * 45));
 
     // Resolve elements belonging to this step.
@@ -290,51 +382,33 @@ export async function runConstructabilityAudit(
         for (const id of ids) {
           const key = elemKey(modelId, id);
           const meta = metaByKey.get(key);
-          if (meta) {
-            stepElems.push(meta);
-            stepElemKeys.add(key);
-          }
-          if (stepElems.length >= maxElementsPerStep) break;
+          if (!meta) continue;
+          // Never an obstacle to its own step, even past the limit.
+          stepElemKeys.add(key);
+          if (stepElems.length < maxElementsPerStep) stepElems.push(meta);
+          else skippedElements++;
         }
-        if (stepElems.length >= maxElementsPerStep) break;
       }
     }
     stepElementsMap.set(step.id, stepElems);
-    if (stepElems.length === 0) continue;
-
-    // Build standing obstacles at `checkDate` (already completed elements + visible unscheduled context).
-    const snap = build4dVisualSnapshot(
-      ctx.schedule,
-      checkDate,
-      ctx.stepMatches,
-      readyModelIds,
-      { unscheduledMode: ctx.unscheduledMode }
-    );
-    const standingObstacles: IssueElementMeta[] = [];
-    for (const [key, meta] of metaByKey.entries()) {
-      if (stepElemKeys.has(key)) continue;
-      const modelEntries = snap.displayByModel.get(meta.ref.modelId)?.entries;
-      const scheduledHere = modelEntries?.has(meta.ref.expressId) ?? false;
-      if (scheduledHere) {
-        // Only completed elements count as already-standing obstacles (not active siblings of same/other step).
-        const present = snap.presentMatches[meta.ref.modelId];
-        if (!present || !present.includes(meta.ref.expressId)) continue;
-        // Exclude elements that are in *other* active steps (they are checked by Workspace rules).
-        const inActiveStep = snap.activeSteps.some((as) =>
-          ctx.stepMatches[as.id]?.[meta.ref.modelId]?.includes(meta.ref.expressId)
-        );
-        if (inActiveStep) continue;
-        standingObstacles.push(meta);
-      } else if (ctx.unscheduledMode === 'show') {
-        standingObstacles.push(meta);
-      }
+    if (stepElems.length === 0) {
+      stepsWithoutElements++;
+      continue;
     }
+
+    const standingObstacles = standingOn(checkDate).filter(
+      (obs) => !stepElemKeys.has(elemKey(obs.ref.modelId, obs.ref.expressId))
+    );
+
+    // Elements of the same step count as supports too: its columns go up before the beams on them.
+    const supportCandidates = [...standingObstacles, ...stepElems];
 
     const clearanceM = step.install?.clearance_m ?? defaultClearanceM;
     const approachHeightM = step.install?.approach_height_m ?? 4.0;
     const approachDistanceM = step.install?.approach_distance_m ?? 3.0;
 
     for (const el of stepElems) {
+      await breathe();
       checkedElements++;
       const needsDetails =
         step.install?.method === 'auto' ||
@@ -352,13 +426,32 @@ export async function runConstructabilityAudit(
       const center = boxCenter(el.box);
 
       // Find nearest / assigned compatible site equipment
-      const eq = selectEquipmentForElement(
+      let eq = selectEquipmentForElement(
         equipment,
         method,
         checkDate,
         center,
         step.install?.equipment_id
       );
+      // Measuring a solid means reading its mesh: only when its box could be too heavy.
+      let measuredM3: number | null | undefined;
+      const weightAgainst = async (capacityKg: number): Promise<number | null> => {
+        if (
+          measuredM3 === undefined &&
+          ctx.measureVolumeM3 &&
+          maxElementWeightKg(el.type, el.box, details) > capacityKg
+        ) {
+          measuredM3 = await ctx.measureVolumeM3(el.ref).catch(() => null);
+        }
+        return estimateElementWeightKg(el.type, el.box, details, measuredM3);
+      };
+      if (options.checkEquipment && eq && eq.kind !== 'concrete-pump' && eq.id !== step.install?.equipment_id) {
+        const cranes = equipment.filter(
+          (e): e is TowerCraneSpec | MobileCraneSpec =>
+            isEquipmentCompatible(e, method) && isEquipmentActiveOnDate(e, checkDate)
+        );
+        if (cranes.length > 1) eq = await selectCraneForLift(cranes, el.box, weightAgainst);
+      }
 
       // ----------------------------------------------------------------------
       // A) EQUIPMENT REACH, HEIGHT, CAPACITY & BOOM/HOIST/PUMP-BOOM COLLISIONS
@@ -453,7 +546,7 @@ export async function runConstructabilityAudit(
           // Load capacity check
           const capKg = interpolateCraneCapacityKg(eq, horizDist);
           if (capKg !== null) {
-            const weightKg = estimateElementWeightKg(el.type, el.box, details);
+            const weightKg = await weightAgainst(capKg);
             if (weightKg !== null && weightKg > capKg) {
               issues.push({
                 id: `crane-load:${step.id}:${elemKey(el.ref.modelId, el.ref.expressId)}`,
@@ -653,8 +746,9 @@ export async function runConstructabilityAudit(
           !isGroundLevel
         ) {
           // Find already-standing elements whose top face reaches close to `el.box[2]` underneath its XY footprint.
-          const supports = standingObstacles.filter(
+          const supports = supportCandidates.filter(
             (obs) =>
+              obs !== el &&
               obs.box[5] >= el.box[2] - 0.2 &&
               obs.box[2] < el.box[2] - 0.05 &&
               xyOverlap(el.box, obs.box, 0.2)
@@ -710,7 +804,7 @@ export async function runConstructabilityAudit(
 
         // Overhead obstruction check for top-down vertical drops or top-down concrete pours.
         if (maneuver === 'vertical-drop' || maneuver === 'pour-in-place') {
-          const checkTopZ = el.box[5] + Math.max(approachHeightM, 3.0);
+          const checkTopZ = el.box[5] + Math.max(approachHeightM, MIN_OVERHEAD_M);
           const overheadPrism: Aabb6 = [
             el.box[0] + 0.05,
             el.box[1] + 0.05,
@@ -719,8 +813,8 @@ export async function runConstructabilityAudit(
             Math.max(el.box[1] + 0.06, el.box[4] - 0.05),
             checkTopZ
           ];
-          const blocker = standingObstacles.find((obs) => aabbOverlaps(overheadPrism, obs.box, 0));
-          if (blocker) {
+          const blockers = standingObstacles.filter((obs) => aabbOverlaps(overheadPrism, obs.box, 0));
+          const report = (blocker: IssueElementMeta) => {
             issues.push({
               id: `seq-over:${step.id}:${elemKey(el.ref.modelId, el.ref.expressId)}:${elemKey(blocker.ref.modelId, blocker.ref.expressId)}`,
               severity: 'error',
@@ -735,6 +829,35 @@ export async function runConstructabilityAudit(
               obstacleElement: blocker,
               point: [center[0], center[1], blocker.box[2]]
             });
+          };
+          if (blockers.length > 0 && !ctx.kernel.detectSweptCollisions) {
+            report(blockers[0]);
+          } else if (blockers.length > 0) {
+            // Boxes of curved or skewed elements overlap without touching: ask the exact geometry.
+            const key = elemKey(el.ref.modelId, el.ref.expressId);
+            const sameSweep =
+              options.checkSwept && maneuver === 'vertical-drop' && approachHeightM >= MIN_OVERHEAD_M;
+            const queryId = `${sameSweep ? 'swept' : 'over'}:${step.id}:${key}`;
+            pendingOverhead.push({
+              queryId,
+              ownQuery: sameSweep
+                ? null
+                : {
+                    queryId,
+                    movingElement: el.ref,
+                    posesFlat: buildManeuverTrajectory(el.box, 'vertical-drop', {
+                      approachHeightM: Math.max(approachHeightM, MIN_OVERHEAD_M),
+                      approachDistanceM,
+                      rotationDeg: 0,
+                      directionVec: [1, 0],
+                      sampleSteps
+                    }).posesFlat,
+                    obstacles: blockers.map((obs) => obs.ref),
+                    clearanceM: 0
+                  },
+              blockers,
+              report
+            });
           }
         }
       }
@@ -745,7 +868,7 @@ export async function runConstructabilityAudit(
   // EXECUTE BATCHED NARROW-PHASE SWEPT & CAPSULE CHECKS (RUST/WASM OR FALLBACK)
   // --------------------------------------------------------------------------
   let usedKernelNarrowPhase = false;
-  if (pendingSwept.length > 0 || pendingCapsules.length > 0) {
+  if (pendingSwept.length > 0 || pendingCapsules.length > 0 || pendingOverhead.length > 0) {
     onProgress?.('narrow-phase', 55);
     const sweptById = new Map(pendingSwept.map((r) => [r.query.queryId, r]));
     const capsuleById = new Map(pendingCapsules.map((r) => [r.query.queryId, r]));
@@ -762,6 +885,7 @@ export async function runConstructabilityAudit(
           kernelSweptQueries.push({ ...r.query, queryId: `${r.query.queryId}::soft` });
         }
       }
+      for (const r of pendingOverhead) if (r.ownQuery) kernelSweptQueries.push(r.ownQuery);
       const report = await ctx.kernel.detectSweptCollisions(
         {
           sweptQueries: kernelSweptQueries,
@@ -770,6 +894,8 @@ export async function runConstructabilityAudit(
         },
         (phase, pct) => onProgress?.(phase, 55 + Math.round(pct * 0.35))
       );
+
+      if (ctx.isCancelled?.()) throw new ConstructabilityAuditCancelled();
 
       const seenHardPairs = new Set<string>();
       const pushSweptHit = (baseQueryId: string, hit: (typeof report.sweptHits)[number]) => {
@@ -805,6 +931,12 @@ export async function runConstructabilityAudit(
         const pairKey = `${hit.queryId}|${elemKey(hit.obstacle.modelId, hit.obstacle.expressId)}`;
         seenHardPairs.add(pairKey);
         pushSweptHit(hit.queryId, hit);
+      }
+      for (const r of pendingOverhead) {
+        const blocker = r.blockers.find((obs) =>
+          seenHardPairs.has(`${r.queryId}|${elemKey(obs.ref.modelId, obs.ref.expressId)}`)
+        );
+        if (blocker) r.report(blocker);
       }
       // Pass 2: soft clearance hits only for (query, obstacle) pairs with no hard penetration.
       for (const hit of report.sweptHits) {
@@ -930,6 +1062,7 @@ export async function runConstructabilityAudit(
   if (options.checkWorkspace && targetSteps.length > 1) {
     onProgress?.('workspace', 92);
     for (let i = 0; i < targetSteps.length; i++) {
+      await breathe();
       const a = targetSteps[i];
       const elemsA = stepElementsMap.get(a.id) ?? [];
       if (elemsA.length === 0) continue;
@@ -1081,9 +1214,7 @@ export async function runConstructabilityAudit(
   }
 
   onProgress?.('done', 100);
-  const elapsedMs = Math.round(
-    (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
-  );
+  const elapsedMs = Math.round(now() - startedAt);
 
   return {
     scope: options.scope,
@@ -1098,6 +1229,8 @@ export async function runConstructabilityAudit(
     byStepId,
     checkedSteps: targetSteps.length,
     checkedElements,
+    skippedElements,
+    stepsWithoutElements,
     elapsedMs,
     usedKernelNarrowPhase
   };

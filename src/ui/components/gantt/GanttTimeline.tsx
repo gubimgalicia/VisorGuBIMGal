@@ -22,7 +22,7 @@ import {
 } from '../../../domain/schedule4d/types';
 import { getIntlLocale, t } from '../../i18n';
 import { dismissable } from '../dismissable';
-import { ChevronDown, ChevronRight, Pencil, Trash2, X } from '../icons';
+import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import {
   addLinkCommand,
@@ -85,6 +85,8 @@ export interface GanttTimelineProps {
   showCriticalPath: boolean;
   useTaskColors: boolean;
   stepMatchCounts: Record<string, number>;
+  /** Problems found by the latest constructability audit, per task. */
+  issueCounts?: Record<string, { errors: number; warnings: number }>;
   cpmByStepId?: Record<string, CpmStepMetrics>;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
   /** Separate from `onCommand` so the workspace can stop playback when the user scrubs. */
@@ -286,6 +288,23 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           onChange={(e) => commitName(e.currentTarget)}
           onKeyDown={(e) => onKey(name())(e)}
         />
+        <Show when={p.ctx.props.issueCounts?.[row().step.id]}>
+          {(counts) => {
+            const text = () => t('constructability.stepIssuesBadge', counts());
+            return (
+              <span
+                class={classes(styles.issueBadge, counts().errors > 0 && styles.issueBadgeError)}
+                role="img"
+                title={text()}
+                aria-label={text()}
+                data-testid="gantt-issue-badge"
+              >
+                <AlertTriangle size={11} />
+                {counts().errors + counts().warnings}
+              </span>
+            );
+          }}
+        </Show>
         <button
           type="button"
           class={classes(styles.iconBtn, styles.rowAction)}

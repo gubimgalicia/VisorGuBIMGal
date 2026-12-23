@@ -438,4 +438,28 @@ await test('schedule4dStore supports undo/redo, presets, typed links, GUID linki
   assert.equal(hydratedStore.getState().schedule.steps[1].links[0].type, 'SS');
 });
 
+await test('MS Project XML: the project calendar and the install settings are read', async () => {
+  const weekDay = (type, works) => `<WeekDay><DayType>${type}</DayType><DayWorking>${works}</DayWorking></WeekDay>`;
+  const holiday = (from, to, type) =>
+    `<Exception><TimePeriod><FromDate>${from}T00:00:00</FromDate><ToDate>${to}T23:59:00</ToDate></TimePeriod><Type>${type}</Type><DayWorking>0</DayWorking></Exception>`;
+  const project = (calendar, format = 7) => `<?xml version="1.0"?><Project xmlns="http://schemas.microsoft.com/project">
+    <Name>P</Name><StartDate>2026-01-05T08:00:00</StartDate><CalendarUID>3</CalendarUID>${calendar}
+    <Tasks><Task><UID>1</UID><ID>1</ID><Name>T</Name><OutlineLevel>1</OutlineLevel><Start>2026-01-05T08:00:00</Start>
+    <Finish>2026-01-16T17:00:00</Finish><Duration>PT80H0M0S</Duration><DurationFormat>${format}</DurationFormat></Task></Tasks></Project>`;
+  const calendar = `<Calendars><Calendar><UID>9</UID><IsBaseCalendar>1</IsBaseCalendar></Calendar><Calendar><UID>3</UID><WeekDays>${
+    [1, 7].map((d) => weekDay(d, 0)).join('') + [2, 3, 4, 5, 6].map((d) => weekDay(d, 1)).join('')
+  }</WeekDays><Exceptions>${holiday('2026-04-02', '2026-04-03', 1)}${holiday('2026-01-01', '2030-12-31', 6)}</Exceptions></Calendar></Calendars>`;
+
+  const read = parseMsProjectXmlDetailed(project(calendar)).schedule;
+  assert.deepEqual(read.calendar, { mode: 'workdays', workdays: [1, 2, 3, 4, 5], holidays: ['2026-04-02', '2026-04-03'] });
+  assert.equal(parseMsProjectXmlDetailed(project('')).schedule.calendar, undefined);
+  assert.equal(parseMsProjectXmlDetailed(project(calendar, 8)).schedule.calendar, undefined, 'elapsed days');
+
+  const install = { method: 'precast', maneuver: 'tilt-up', clearance_m: 0.2 };
+  const back = parseMsProjectXmlDetailed(
+    exportMsProjectXml({ ...read, steps: read.steps.map((s) => ({ ...s, install })) })
+  ).schedule;
+  assert.deepEqual(back.steps[0].install, install);
+});
+
 console.log(`ALL T190 GANTT ENGINE TESTS PASSED (${passed})`);

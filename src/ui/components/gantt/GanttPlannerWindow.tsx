@@ -223,6 +223,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               showCriticalPath={props.snapshot.showCriticalPath}
               useTaskColors={props.snapshot.useTaskColors}
               stepMatchCounts={props.snapshot.stepMatchCounts}
+              issueCounts={props.snapshot.issueCountsByStepId}
               cpmByStepId={resolved()?.cpmByStepId}
               onCommand={(msg) => props.onCommand(msg)}
               onActiveDate={setActiveDate}
@@ -237,6 +238,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               step={steps().find((s) => s.id === target.stepId) ?? null}
               steps={steps()}
               calendar={schedule()?.calendar}
+              equipment={schedule()?.site_equipment ?? []}
               modelSummary={props.snapshot.modelSummary}
               selectedElement={props.snapshot.selectedElement}
               onSave={saveStep}

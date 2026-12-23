@@ -1,5 +1,6 @@
 import { t } from '../../shared/i18n';
 import { child, children, childText, leaf, parseXml, writeXml, type XmlOut } from '../xml/xmlTree';
+import { DEFAULT_WORKDAYS } from './calendar';
 import {
   addDaysIso,
   diffDaysIso,
@@ -419,6 +420,7 @@ function encodeMsProjectNotes(step: ScheduleStep): string | undefined {
   if (step.selection_set_id) meta.selection_set_id = step.selection_set_id;
   if (step.ifc_classes && step.ifc_classes.length > 0) meta.ifc_classes = step.ifc_classes;
   if (step.storey) meta.storey = step.storey;
+  if (step.install && Object.keys(step.install).length > 0) meta.install = step.install;
   const metaTag = Object.keys(meta).length > 0 ? `[gubim4d:${JSON.stringify(meta)}]` : '';
   const userNotes = step.notes?.trim() ?? '';
   const combined = [userNotes, metaTag].filter(Boolean).join('\n');
@@ -500,6 +502,62 @@ function decodeMsProjectCalendarTag(rawNotes: string | undefined): WorkCalendar 
   } catch {
     return undefined;
   }
+}
+
+/** Longest closure read from one exception; a longer one is a pattern, not a holiday. */
+const MSP_MAX_EXCEPTION_DAYS = 366;
+
+/**
+ * Working days and holidays of the project's own calendar (`<Calendars>`), as MS Project writes
+ * them. Without it a "10 days" task would take ten calendar days and finish before its real date.
+ */
+function parseMsProjectCalendar(root: ReturnType<typeof parseXml>): WorkCalendar | undefined {
+  const calendars = children(child(root, 'Calendars'), 'Calendar');
+  const uid = childText(root, 'CalendarUID');
+  const calendar =
+    calendars.find((c) => childText(c, 'UID') === uid) ??
+    calendars.find((c) => childText(c, 'IsBaseCalendar') === '1') ??
+    calendars[0];
+  if (!calendar) return undefined;
+
+  const holidays = new Set<string>();
+  const addPeriod = (node: typeof calendar) => {
+    const period = child(node, 'TimePeriod');
+    const from = normalizeDateString(childText(period, 'FromDate'), '');
+    const to = normalizeDateString(childText(period, 'ToDate'), from);
+    if (!from) return;
+    const days = diffDaysIso(from, to);
+    if (days < 0 || days >= MSP_MAX_EXCEPTION_DAYS) return;
+    for (let i = 0; i <= days; i++) holidays.add(addDaysIso(from, i));
+  };
+
+  // DayType: 1 Sunday … 7 Saturday; 0 is a dated exception (files before Project 2007).
+  const workdays = new Set(DEFAULT_WORKDAYS);
+  for (const day of children(child(calendar, 'WeekDays'), 'WeekDay')) {
+    const type = numberOr(childText(day, 'DayType'), -1);
+    const works = childText(day, 'DayWorking') === '1';
+    if (type >= 1 && type <= 7) {
+      if (works) workdays.add(type - 1);
+      else workdays.delete(type - 1);
+    } else if (type === 0 && !works) {
+      addPeriod(day);
+    }
+  }
+  for (const exception of children(child(calendar, 'Exceptions'), 'Exception')) {
+    if (childText(exception, 'DayWorking') === '1') continue;
+    // Only plain dates (type 1, daily): the period of a weekly or yearly one spans every repeat.
+    if (numberOr(childText(exception, 'Type'), 1) !== 1) continue;
+    if (numberOr(childText(exception, 'Period'), 1) > 1) continue;
+    addPeriod(exception);
+  }
+
+  if (workdays.size === 0) return undefined;
+  if (workdays.size === 7 && holidays.size === 0) return undefined;
+  return {
+    mode: 'workdays',
+    workdays: [...workdays].sort((a, b) => a - b),
+    ...(holidays.size > 0 ? { holidays: [...holidays].sort() } : {})
+  };
 }
 
 function parseMsProjectDurationDays(raw: string | undefined, hoursPerDay: number): number | null {
@@ -688,6 +746,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const taskNodes = children(tasksNode, 'Task');
 
   let projectCalendar: WorkCalendar | undefined;
+  let allElapsed = true;
   let currentPhase = t('schedule4d.defaultPhase');
   const uidToStepId = new Map<string, string>();
   const usedStepIds = new Set<string>();
@@ -729,6 +788,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const startDate = normalizeDateString(childText(tNode, 'Start'), baseDate);
     const finishRaw = childText(tNode, 'Finish');
     const durationFormat = numberOr(childText(tNode, 'DurationFormat'), 7);
+    if (!MSP_ELAPSED_FORMATS.has(durationFormat)) allElapsed = false;
     const hoursPerDay = MSP_ELAPSED_FORMATS.has(durationFormat) ? 24 : minutesPerDay / 60;
     const parsedDur = parseMsProjectDurationDays(childText(tNode, 'Duration'), hoursPerDay);
     const finishDate = finishRaw ? normalizeDateString(finishRaw, '') : '';
@@ -780,6 +840,9 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     if (uid) uidToStepId.set(uid, step.id);
     rawEntries.push({ uid, step, predUids });
   }
+
+  // Elapsed durations ("10 ed") already count every day.
+  if (!projectCalendar && !allElapsed) projectCalendar = parseMsProjectCalendar(root);
 
   const steps = rawEntries.map(({ step, predUids }) => {
     const resolvedLinks: StepDependency[] = [];

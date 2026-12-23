@@ -401,6 +401,28 @@
   font-variant-numeric: var(--font-numeric);
 }
 
+.issueBadge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  color: var(--status-warn);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.issueBadgeError {
+  color: var(--status-danger);
+}
+
+/* Compact buttons: the planner's toolbar has some thirty controls. */
+.workspace :global(.btn-xs) {
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 .criticalText {
   color: var(--status-danger);
   font-weight: 600;

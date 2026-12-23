@@ -46,6 +46,8 @@ import {
   generateScheduleFromModel,
   resolveScheduleDates,
   resolveScheduleElementMatches,
+  stepBindingKey,
+  type GuidIndexCache,
   type AutoScheduleStrategy
 } from '../../domain/schedule4d/schedule';
 import type { ScheduleStep, Visual4dPreset } from '../../domain/schedule4d/types';
@@ -59,6 +61,7 @@ import {
 } from '../stores';
 import { t } from '../i18n';
 import { ConstructabilitySection } from './ConstructabilitySection';
+import { isPlausibleDate } from './gantt/ganttLayout';
 import { GanttTaskEditor } from './gantt/GanttTaskEditor';
 
 interface Schedule4dPanelProps {
@@ -158,16 +161,29 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     }
   });
 
-  // Automatically resolve IFC element matches whenever schedule, models, or F6 sets change.
-  // Track memoized accessors (`activeSchedule`, `modelSig`, `savedSets`) so `setStepMatches()`
-  // updating `s4dState()` without changing `schedule` never re-triggers resolution in a loop.
+  // Resolve the IFC elements of each task when a binding, the models or the F6 sets change. Dates,
+  // names and colours do not decide what a task matches, so dragging a bar resolves nothing.
+  const bindingSig = createMemo(() =>
+    (activeSchedule()?.steps ?? []).map((s) => `${s.id}:${stepBindingKey(s)}`).join('\n')
+  );
+  const matchesResetCount = createMemo(() => s4dState().matchesResetCount);
   let resolveTicket = 0;
+  let guidCache: GuidIndexCache = new Map();
+  createEffect(
+    on([modelSig, matchesResetCount], () => {
+      guidCache = new Map();
+    })
+  );
   createEffect(
     on(
-      [activeSchedule, modelSig, savedSets],
-      ([sched]) => {
-        if (!sched || readyModels().length === 0) return;
+      [bindingSig, modelSig, savedSets, matchesResetCount],
+      () => {
+        const sched = activeSchedule();
         const ticket = ++resolveTicket;
+        if (!sched || readyModels().length === 0) {
+          setResolving(false);
+          return;
+        }
         setResolving(true);
         void resolveScheduleElementMatches(sched, {
           models: readyModels(),
@@ -178,12 +194,22 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
           activeAlignmentName: (
             alignmentState().entries.find((e) => e.id === alignmentState().activeId) ??
             alignmentState().entries[0]
-          )?.alignment.name
+          )?.alignment.name,
+          guidCache
         })
           .then((matches) => {
             if (ticket === resolveTicket) {
               schedule4dStore.setStepMatches(matches);
             }
+          })
+          .catch((err: unknown) => {
+            // A model closed meanwhile starts a new resolution, which replaces this one.
+            if (ticket !== resolveTicket) return;
+            setErrorMsg(
+              t('schedule4d.resolveError', {
+                message: err instanceof Error ? err.message : t('common.unknownError')
+              })
+            );
           })
           .finally(() => {
             if (ticket === resolveTicket) setResolving(false);
@@ -442,7 +468,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               class="btn btn-ghost btn-xs"
               onClick={() => {
                 setPlaying(false);
-                schedule4dStore.clearAll();
+                schedule4dStore.setSchedule(null);
               }}
               title={t('schedule4d.clearTitle')}
             >
@@ -611,10 +637,13 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                     type="date"
                     class="input s4d-date-input tabular-nums"
                     data-testid="s4d-date-input"
+                    min="1900-01-01"
+                    max="2200-12-31"
                     value={s4dState().activeDate}
                     onInput={(e) => {
                       const val = e.currentTarget.value;
-                      if (val) {
+                      // While a year is being typed the field reports 0002, 0020, 0202…
+                      if (isPlausibleDate(val)) {
                         setPlaying(false);
                         schedule4dStore.setActiveDate(val);
                       }
@@ -629,6 +658,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   class="btn btn-secondary btn-icon"
                   onClick={() => handleStepDelta(-1)}
                   title={t('schedule4d.prevDayTitle')}
+                  aria-label={t('schedule4d.prevDayTitle')}
                 >
                   <ChevronLeft size={12} />
                 </button>
@@ -638,6 +668,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   data-testid="s4d-play-btn"
                   onClick={handleTogglePlay}
                   title={playing() ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
+                  aria-label={playing() ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
                 >
                   <Show when={playing()} fallback={<Play size={12} />}>
                     <Pause size={12} />
@@ -648,6 +679,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   class="btn btn-secondary btn-icon"
                   onClick={() => handleStepDelta(1)}
                   title={t('schedule4d.nextDayTitle')}
+                  aria-label={t('schedule4d.nextDayTitle')}
                 >
                   <ChevronRight size={12} />
                 </button>
@@ -673,6 +705,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                 step={1}
                 class="s4d-slider"
                 data-testid="s4d-timeline-slider"
+                aria-label={t('gantt.datePickerLabel')}
+                aria-valuetext={s4dState().activeDate}
                 value={currentDayIndex()}
                 onInput={(e) => {
                   setPlaying(false);
@@ -817,8 +851,10 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
             <div class="s4d-gantt-list">
               <For each={res().phaseGroups}>
                 {(group) => {
-                  const groupSteps = () =>
-                    res().schedule.steps.filter((s) => group.step_ids.includes(s.id));
+                  const groupSteps = () => {
+                    const ids = new Set(group.step_ids);
+                    return res().schedule.steps.filter((s) => ids.has(s.id));
+                  };
                   const cursorPct = () =>
                     Math.max(0, Math.min(100, (currentDayIndex() / Math.max(1, res().totalDays)) * 100));
                   return (
@@ -835,8 +871,14 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                             Boolean(res().cpmByStepId?.[step.id]?.isCritical);
                           const leftPct = () =>
                             (diffDaysIso(res().minDate, step.start_date) / Math.max(1, res().totalDays)) * 100;
-                          const widthPct = () =>
-                            Math.max(3, (step.duration_days / Math.max(1, res().totalDays)) * 100);
+                          // From the dates: a duration may count working days only.
+                          const widthPct = () => {
+                            const days = diffDaysIso(step.start_date, step.end_date);
+                            return Math.min(
+                              100 - leftPct(),
+                              Math.max(1.5, (days / Math.max(1, res().totalDays)) * 100)
+                            );
+                          };
                           return (
                             <div
                               class={`s4d-step-card state-${state()} ${isCritical() ? 'is-critical' : ''} ${s4dState().selectedStepId === step.id ? 'is-selected' : ''}`}
@@ -846,9 +888,17 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                             >
                               <div class="s4d-step-top">
                                 <span class={`s4d-state-dot state-${state()}`} />
-                                <span class="s4d-step-name" title={step.name}>
+                                <button
+                                  type="button"
+                                  class="s4d-step-name"
+                                  aria-pressed={s4dState().selectedStepId === step.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleJumpToStep(step);
+                                  }}
+                                >
                                   {step.name}
-                                </span>
+                                </button>
                                 <span class="s4d-step-meta tabular-nums">
                                   {t('schedule4d.stepElemCount', { count: stepMatchCount(step.id) })}
                                 </span>
@@ -900,6 +950,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                                     schedule4dStore.removeStep(step.id);
                                   }}
                                   title={t('schedule4d.deleteStepTitle')}
+                                  aria-label={`${t('schedule4d.deleteStepTitle')}: ${step.name}`}
                                 >
                                   <Trash2 size={11} />
                                 </button>
