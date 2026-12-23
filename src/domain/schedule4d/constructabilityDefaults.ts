@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n';
 import type { ElementDetails } from '../kernel/KernelPort';
 import type { ModelBounds } from '../models/ModelRecord';
 import { parseIsoDateUtc } from './schedule';
@@ -114,7 +115,7 @@ function scanIfcHints(
  * 2) Schedule-level explicit method (`scheduleDefault` if `'precast'` or `'cast-in-situ'`), unless
  *    step explicitly asked for `'auto'`,
  * 3) IFC class / property / material / name heuristics,
- * 4) Default fallback (`'precast'`).
+ * 4) Default fallback: `'cast-in-situ'` for footings and piles, `'precast'` for the rest.
  */
 export function resolveConstructionMethod(
   elementType: string,
@@ -141,6 +142,10 @@ export function resolveConstructionMethod(
 
   if (scheduleDefault === 'precast' || scheduleDefault === 'cast-in-situ') {
     return { method: scheduleDefault, source: 'schedule' };
+  }
+  // Footings, pile caps and bored piles are poured unless the model says otherwise.
+  if (FOUNDATION_CLASSES.has(elementType.toLowerCase())) {
+    return { method: 'cast-in-situ', source: 'default' };
   }
   return { method: 'precast', source: 'default' };
 }
@@ -204,15 +209,131 @@ export function interpolateCraneCapacityKg(
   return Math.max(0, cMax + (cTip - cMax) * t);
 }
 
+/** A size of telescopic all-terrain crane. */
+export interface MobileCraneClass {
+  /** Rated capacity its class is known by (t). */
+  ratedT: number;
+  boomLengthM: number;
+  maxRadiusM: number;
+  /** Ends of the capacity curve (kg), at `MOBILE_MIN_RADIUS_M` and at `maxRadiusM`. */
+  maxCapacityKg: number;
+  tipCapacityKg: number;
+  outriggerSpanM: number;
+  /** Relative cost of having it on site, mobilisation included. */
+  cost: number;
+}
+
+const MOBILE_MIN_RADIUS_M = 3;
+const BOOM_PIVOT_M = 3;
+/** Boom tip over the top of the load: slings and hook block, as `buildMobileCraneRig` draws them. */
+const HOOK_CLEARANCE_M = 4;
+
 /**
- * Estimates element weight (kg) from IFC details (`GrossWeight` / `NetWeight` / `NetVolume`)
- * or, if unavailable, from its bounding box volume with conservative concrete/steel density.
+ * Sizes on the market. The curve between both ends (see `interpolateCraneCapacityKg`) was set to
+ * stay at or under the manufacturer's tables for the main boom on full counterweight and outriggers:
+ * Liebherr LTM 1060-3.1, 1110-5.1, 1200-5.1, 1300-6.2 and 1500-8.1. Good to choose a size, not to
+ * plan a lift: that takes the chart of the crane actually hired.
+ */
+export const MOBILE_CRANE_CLASSES: readonly MobileCraneClass[] = [
+  { ratedT: 60, boomLengthM: 48, maxRadiusM: 40, maxCapacityKg: 50_000, tipCapacityKg: 900, outriggerSpanM: 6.3, cost: 2 },
+  { ratedT: 100, boomLengthM: 60, maxRadiusM: 47, maxCapacityKg: 100_000, tipCapacityKg: 2_000, outriggerSpanM: 7, cost: 2.4 },
+  { ratedT: 200, boomLengthM: 72, maxRadiusM: 56, maxCapacityKg: 200_000, tipCapacityKg: 3_900, outriggerSpanM: 8.3, cost: 3.2 },
+  { ratedT: 300, boomLengthM: 78, maxRadiusM: 60, maxCapacityKg: 275_000, tipCapacityKg: 4_000, outriggerSpanM: 8.5, cost: 4 },
+  { ratedT: 500, boomLengthM: 84, maxRadiusM: 60, maxCapacityKg: 450_000, tipCapacityKg: 9_000, outriggerSpanM: 9.6, cost: 5.5 }
+];
+
+export function mobileCraneOfClass(
+  cls: MobileCraneClass,
+  identity: { id: string; name: string },
+  base: [number, number, number]
+): MobileCraneSpec {
+  return {
+    ...identity,
+    kind: 'mobile-crane',
+    base,
+    boomPivotHeightM: BOOM_PIVOT_M,
+    maxBoomLengthM: cls.boomLengthM,
+    maxRadiusM: cls.maxRadiusM,
+    minRadiusM: MOBILE_MIN_RADIUS_M,
+    maxTipHeightM: cls.boomLengthM,
+    boomRadiusM: 0.6,
+    outriggerSpanM: cls.outriggerSpanM,
+    maxCapacityKg: cls.maxCapacityKg,
+    tipCapacityKg: cls.tipCapacityKg,
+    visible: true
+  };
+}
+
+/** Whether a crane reaches a load at `center`, gets over its top and holds its weight there. */
+export function craneCanLift(
+  crane: TowerCraneSpec | MobileCraneSpec,
+  center: readonly number[],
+  topZ: number,
+  weightKg: number
+): boolean {
+  const radius = Math.hypot(center[0] - crane.base[0], center[1] - crane.base[1]);
+  if (radius < crane.minRadiusM) return false;
+  if (crane.kind === 'tower-crane') {
+    if (radius > crane.jibLengthM || topZ + 1.5 > crane.base[2] + crane.mastHeightM) return false;
+  } else {
+    const rise = topZ + HOOK_CLEARANCE_M - crane.base[2] - crane.boomPivotHeightM;
+    if (radius > crane.maxRadiusM || topZ + 1.5 > crane.base[2] + crane.maxTipHeightM) return false;
+    if (Math.hypot(radius, Math.max(0, rise)) > crane.maxBoomLengthM) return false;
+  }
+  const capacityKg = interpolateCraneCapacityKg(crane, radius);
+  return capacityKg === null || weightKg <= capacityKg;
+}
+
+const CONCRETE_KG_M3 = 2400;
+const STEEL_KG_M3 = 7850;
+const STEEL_CLASSES = new Set([
+  'ifcmember',
+  'ifcplate',
+  'ifcrailing',
+  'ifcreinforcingbar',
+  'ifcreinforcingmesh',
+  'ifctendon',
+  'ifctendonanchor',
+  'ifcmechanicalfastener'
+]);
+/** First match wins, so reinforced concrete ("hormigón armado, acero B500") stays concrete. */
+const MATERIAL_DENSITIES: readonly (readonly [RegExp, number])[] = [
+  [/concrete|hormig|formig|beton|\bHA-?\d|\bHP-?\d/i, CONCRETE_KG_M3],
+  [/alumin/i, 2700],
+  [/steel|acero|aceiro|metal|\bS(235|275|355|420|460)/i, STEEL_KG_M3],
+  [/timber|wood|madera|madeira|glulam/i, 600]
+];
+
+/** Density (kg/m³) from the element's materials, or from its class when they do not say. */
+export function elementDensityKgM3(elementType: string, details?: ElementDetails | null): number {
+  const materials = (details?.materials ?? []).map((m) => m.name ?? '').join(' ');
+  for (const [pattern, density] of MATERIAL_DENSITIES) if (pattern.test(materials)) return density;
+  return STEEL_CLASSES.has(elementType.toLowerCase()) ? STEEL_KG_M3 : CONCRETE_KG_M3;
+}
+
+/** The most an element could weigh: its bounding box, solid. */
+export function maxElementWeightKg(
+  elementType: string,
+  box: readonly [number, number, number, number, number, number],
+  details?: ElementDetails | null
+): number {
+  const volume =
+    Math.max(0, box[3] - box[0]) * Math.max(0, box[4] - box[1]) * Math.max(0, box[5] - box[2]);
+  return volume * elementDensityKgM3(elementType, details);
+}
+
+/**
+ * Estimates element weight (kg), best source first: the weight its file declares, `measuredVolumeM3`
+ * (its solid, see `ConstructabilityAuditContext.measureVolumeM3`), the volume its file declares, and
+ * last a part of its bounding box, which overstates curved and skewed elements a lot.
  */
 export function estimateElementWeightKg(
   elementType: string,
   box: readonly [number, number, number, number, number, number],
-  details?: ElementDetails | null
+  details?: ElementDetails | null,
+  measuredVolumeM3?: number | null
 ): number | null {
+  const density = elementDensityKgM3(elementType, details);
   if (details) {
     for (const ps of details.propertySets ?? []) {
       for (const prop of ps.properties) {
@@ -224,13 +345,16 @@ export function estimateElementWeightKg(
         }
       }
     }
+  }
+  if (measuredVolumeM3 && measuredVolumeM3 > 0) return measuredVolumeM3 * density;
+  if (details) {
     for (const ps of details.propertySets ?? []) {
       for (const prop of ps.properties) {
         const pn = prop.name.toLowerCase();
         const val = typeof prop.value === 'number' ? prop.value : Number(prop.value);
         if (!Number.isFinite(val) || val <= 0) continue;
         if (pn === 'netvolume' || pn === 'grossvolume' || pn === 'volume') {
-          return val * 2400; // reinforced concrete density (kg/m³)
+          return val * density;
         }
       }
     }
@@ -242,7 +366,7 @@ export function estimateElementWeightKg(
   if (vol <= 1e-6) return null;
   const lower = elementType.toLowerCase();
   const fillFactor = lower.includes('beam') || lower.includes('column') ? 0.65 : 0.45;
-  return vol * fillFactor * 2400;
+  return vol * fillFactor * density;
 }
 
 /**
@@ -289,7 +413,7 @@ export function suggestSiteEquipment(
     const mastHeightM = Math.max(18, Math.ceil((heightZ + 10) / 2) * 2);
     return {
       id,
-      name: `Tower Crane ${idx}`,
+      name: `${t('constructability.addTowerCraneBtn')} ${idx}`,
       kind: 'tower-crane',
       base,
       mastHeightM,
@@ -309,24 +433,19 @@ export function suggestSiteEquipment(
       Math.round(midY * 100) / 100,
       Math.round(minZ * 100) / 100
     ];
-    const maxRadiusM = Math.max(20, Math.ceil((diag + offset + 4) / 5) * 5);
-    const maxTipHeightM = Math.max(20, Math.ceil((heightZ + 10) / 2) * 2);
-    return {
-      id,
-      name: `Mobile Crane ${idx}`,
-      kind: 'mobile-crane',
-      base,
-      boomPivotHeightM: 3.0,
-      maxBoomLengthM: Math.ceil(Math.hypot(maxRadiusM, maxTipHeightM)),
-      maxRadiusM,
-      minRadiusM: 4,
-      maxTipHeightM,
-      boomRadiusM: 0.6,
-      outriggerSpanM: 7.0,
-      maxCapacityKg: 25_000,
-      tipCapacityKg: 4_000,
-      visible: true
-    } satisfies MobileCraneSpec;
+    // The smallest real crane that reaches the middle of the model; it is not stretched to all of it.
+    const radius = midX - base[0];
+    const cls =
+      MOBILE_CRANE_CLASSES.find(
+        (c) =>
+          radius <= c.maxRadiusM &&
+          Math.hypot(radius, heightZ + HOOK_CLEARANCE_M - BOOM_PIVOT_M) <= c.boomLengthM
+      ) ?? MOBILE_CRANE_CLASSES[MOBILE_CRANE_CLASSES.length - 1];
+    return mobileCraneOfClass(
+      cls,
+      { id, name: `${t('constructability.addMobileCraneBtn')} ${idx} (${cls.ratedT} t)` },
+      base
+    );
   }
 
   // Concrete pump positioned on the South/front edge of the site.
@@ -339,7 +458,7 @@ export function suggestSiteEquipment(
   const verticalReachM = Math.max(20, Math.ceil((heightZ + 10) / 4) * 4);
   return {
     id,
-    name: `Concrete Pump ${idx}`,
+    name: `${t('constructability.addConcretePumpBtn')} ${idx}`,
     kind: 'concrete-pump',
     pumpType: 'boom-truck',
     base,

@@ -12,14 +12,30 @@ export const ISSUE_PRIMARY_RGBA = 0xf59e0bff; // amber (installing element)
 export const ISSUE_OBSTACLE_RGBA = 0xef4444ff; // red (obstructing / colliding element)
 export const ISSUE_WORKSPACE_RGBA = 0xf97316ff; // orange (concurrent task element)
 
+/** Passes closer than the clearance, without touching. */
+export function isClearanceIssue(issue: ConstructabilityIssue): boolean {
+  return issue.gapM !== undefined && !(issue.penetrationM && issue.penetrationM > 0);
+}
+
+const clearanceKey = (issue: ConstructabilityIssue): string =>
+  issue.category === 'swept'
+    ? 'constructability.issues.sweptClearance'
+    : 'constructability.issues.equipmentClearance';
+
+/** Millimetres to show: what is under one must not read as "0 mm". */
+function millimetres(metres: number | undefined): number | string {
+  const mm = (metres ?? 0) * 1000;
+  return mm > 0 && mm < 1 ? '<1' : Math.round(mm);
+}
+
 export function formatConstructabilityIssueTitle(issue: ConstructabilityIssue): string {
   const pct = issue.t !== undefined ? Math.round(issue.t * 100) : 0;
-  const penMm = issue.penetrationM !== undefined ? Math.round(issue.penetrationM * 1000) : 0;
-  const gapMm = issue.gapM !== undefined ? Math.round(issue.gapM * 1000) : 0;
-  const measured =
-    issue.measuredM !== undefined ? formatNumber(issue.measuredM, { maximumFractionDigits: 1 }) : '0';
-  const limit =
-    issue.limitM !== undefined ? formatNumber(issue.limitM, { maximumFractionDigits: 1 }) : '0';
+  const penMm = millimetres(issue.penetrationM);
+  const gapMm = millimetres(issue.gapM);
+  // Metres to the decimetre, kilograms to the unit.
+  const digits = { maximumFractionDigits: issue.code === 'crane-overload' ? 0 : 1 };
+  const measured = formatNumber(issue.measuredM ?? 0, digits);
+  const limit = formatNumber(issue.limitM ?? 0, digits);
   const eqName = issue.equipmentName ?? '';
   const obsName = issue.obstacleElement?.name ?? '';
   const secStep = issue.secondaryStepName ?? '';
@@ -46,7 +62,7 @@ export function formatConstructabilityIssueTitle(issue: ConstructabilityIssue): 
     'overhead-work-hazard': 'constructability.issues.overheadWorkHazard'
   };
 
-  return t(keyMap[issue.code] as Parameters<typeof t>[0], {
+  return t((isClearanceIssue(issue) ? clearanceKey(issue) : keyMap[issue.code]) as Parameters<typeof t>[0], {
     elem: issue.primaryElement.name,
     obstacle: obsName,
     equipment: eqName,
@@ -67,6 +83,9 @@ export function formatConstructabilityMarkerPill(issue: ConstructabilityIssue): 
       return t('constructability.markerCollisionAt', { mm, pct: Math.round(issue.t * 100) });
     }
     return t('constructability.markerCollision', { mm });
+  }
+  if (isClearanceIssue(issue)) {
+    return t('constructability.markerClearance', { mm: millimetres(issue.gapM) });
   }
   if (issue.code === 'crane-out-of-reach' || issue.code === 'pump-out-of-reach') {
     return t('constructability.markerOutOfReach', {

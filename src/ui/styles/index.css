@@ -2573,6 +2573,15 @@ canvas.bim-viewport:focus-visible {
   gap: 8px;
 }
 
+/* Compact buttons: at the full size, two or three of them do not fit across the panel. */
+.s4d-panel .btn-xs {
+  gap: 4px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 .s4d-top-box,
 .s4d-player-box {
   display: flex;
@@ -2591,6 +2600,10 @@ canvas.bim-viewport:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+}
+
+.s4d-panel .s4d-toolbar .btn-xs {
+  padding-inline: 6px;
 }
 
 .s4d-autogen-row {
@@ -2685,7 +2698,7 @@ canvas.bim-viewport:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 360px;
+  max-height: max(360px, 60vh);
   overflow-y: auto;
 }
 
@@ -2745,6 +2758,12 @@ canvas.bim-viewport:focus-visible {
 .s4d-state-dot.state-removed { background: #ef4444; }
 
 .s4d-step-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
   flex: 1;
   min-width: 0;
   font-size: 11px;
@@ -3058,12 +3077,14 @@ canvas.bim-viewport:focus-visible {
    ============================================================================ */
 .s4d-subtabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 6px;
   margin-bottom: 8px;
 }
 
-.s4d-subtab-btn {
+.s4d-panel .s4d-subtab-btn {
+  padding-inline: 5px;
+  white-space: nowrap;
   justify-content: center;
   gap: 5px;
 }
@@ -3118,6 +3139,21 @@ canvas.bim-viewport:focus-visible {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
+}
+
+.c4d-method-group .btn {
+  justify-content: center;
+}
+
+.c4d-hint-warn {
+  color: var(--status-warn);
+}
+
+.c4d-busy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .c4d-prompt-banner {
@@ -3195,6 +3231,12 @@ canvas.bim-viewport:focus-visible {
 }
 
 .c4d-eq-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
   font-size: 11px;
   font-weight: 500;
   color: var(--text-primary);
@@ -3220,13 +3262,13 @@ canvas.bim-viewport:focus-visible {
 
 .c4d-xyz-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 
 .c4d-params-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -3236,6 +3278,14 @@ canvas.bim-viewport:focus-visible {
   gap: 2px;
   font-size: 10px;
   color: var(--text-muted);
+}
+
+.c4d-field .input,
+.c4d-field .select {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 12px;
 }
 
 .c4d-checks-grid {
@@ -3328,6 +3378,11 @@ canvas.bim-viewport:focus-visible {
   background: rgba(34, 197, 94, 0.12);
   color: #86efac;
   font-size: 11px;
+}
+
+.c4d-clean-banner.is-empty {
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--status-warn);
 }
 
 .c4d-filter-row {

@@ -166,6 +166,12 @@ import shellStyles from './ui/styles/WorkspaceShell.module.css';
 const LEFT_TABS: readonly LeftTabId[] = ['models', 'tree', 'search', 'compare', 'clash'];
 const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf'];
 
+/** Equality of memos that build an object: the same value in every field. */
+function sameFields<T extends object>(a: T, b: T): boolean {
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
 export default function App() {
   const modelsState = useStore(modelsStore);
   const selectionState = useStore(selectionStore);
@@ -263,8 +269,32 @@ export default function App() {
   const pickedHeight = useStoreSelector(sectionStore, (s) => s.pickedHeight);
   const activeBackend = useStoreSelector(workspaceStore, (s) => s.activeBackend);
 
+  // Only what the 4D view is drawn from. The store changes for many other reasons (scrubbing a
+  // maneuver, twenty times a second), and each new snapshot updates every element in the scene.
+  const visual4dInputs = createMemo(
+    () => {
+      const s = schedule4dState();
+      return {
+        enabled: s.enabled,
+        schedule: s.schedule,
+        activeDate: s.activeDate,
+        stepMatches: s.stepMatches,
+        ghostPending: s.ghostPending,
+        colorCompletedOriginal: s.colorCompletedOriginal,
+        useTaskColors: s.useTaskColors,
+        unscheduledMode: s.unscheduledMode
+      };
+    },
+    undefined,
+    { equals: sameFields }
+  );
+  const stepMatches4d = createMemo(() => schedule4dState().stepMatches);
+  const inspecting4d = createMemo(() => schedule4dState().inspectedIssueId !== null);
+  const detachedGanttOpen = createMemo(() => schedule4dState().detachedOpen);
+  const uiLocale = createMemo(() => workspaceState().locale);
+
   const visual4dSnapshot = createMemo(() => {
-    const s4d = schedule4dState();
+    const s4d = visual4dInputs();
     if (!s4d.enabled || !s4d.schedule) return null;
     const readyIds = models()
       .filter((m) => m.status === 'ready')
@@ -288,7 +318,7 @@ export default function App() {
     const curModels = models();
     const trees = spatialTrees();
     const ready = curModels.filter((m) => m.status === 'ready');
-    const unlinked = findUnlinkedElements(ready, trees, schedule4dState().stepMatches);
+    const unlinked = findUnlinkedElements(ready, trees, stepMatches4d());
     const storeySet = new Set<string>();
     const classSet = new Set<string>();
     const visit = (node: SpatialTree['root']) => {
@@ -336,12 +366,16 @@ export default function App() {
     };
   });
 
-  const ganttHostSnapshot = createMemo<GanttHostSnapshot>(() => {
-    const s4d = schedule4dState();
-    const stepMatchCounts: Record<string, number> = {};
-    for (const [stepId, perModel] of Object.entries(s4d.stepMatches)) {
-      stepMatchCounts[stepId] = Object.values(perModel ?? {}).reduce((sum, ids) => sum + ids.length, 0);
+  const stepMatchCounts4d = createMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const [stepId, perModel] of Object.entries(stepMatches4d())) {
+      counts[stepId] = Object.values(perModel ?? {}).reduce((sum, ids) => sum + ids.length, 0);
     }
+    return counts;
+  });
+
+  const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
+    const s4d = schedule4dState();
     return {
       schedule: s4d.schedule,
       activeDate: s4d.activeDate,
@@ -355,13 +389,13 @@ export default function App() {
       selectedStepId: s4d.selectedStepId,
       canUndo: s4d.canUndo,
       canRedo: s4d.canRedo,
-      stepMatchCounts,
+      stepMatchCounts: stepMatchCounts4d(),
       issueCountsByStepId: s4d.constructabilityReport?.byStepId,
       modelSummary: ganttModelSummary(),
       selectedElement: ganttSelectedSummary(),
-      locale: workspaceState().locale
+      locale: uiLocale()
     };
-  });
+  }, undefined, { equals: sameFields });
 
   const handleFrameMatches = async (matches: Record<ModelId, number[]>): Promise<void> => {
     let minX = Infinity;
@@ -595,7 +629,7 @@ export default function App() {
   // Push live snapshots to the detached 2nd-monitor Gantt window whenever relevant state changes.
   createEffect(() => {
     const snap = ganttHostSnapshot();
-    if (schedule4dState().detachedOpen) {
+    if (detachedGanttOpen()) {
       ganttBridge.send({ kind: 'snapshot', payload: snap });
     }
   });
@@ -624,6 +658,8 @@ export default function App() {
   // Sync 4D status color overlay with displayStore (cleanly restores previous color mode when turned off).
   createEffect(() => {
     const snap4d = visual4dSnapshot();
+    // An inspected issue shows its own two colours until the user leaves it.
+    if (inspecting4d()) return;
     if (snap4d) {
       displayStore.applyColorOverride(
         { colorsByModel: snap4d.colorsByModel, legend: snap4d.legend },
@@ -709,6 +745,10 @@ export default function App() {
 
     // A1: Global CAD keyboard shortcuts (F/Shift+F/H/I/M/Esc/1-6)
     const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && schedule4dStore.getState().pickingEquipmentId) {
+        handleCancelPickEquipmentBase();
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const action = resolveCadShortcut(
         {
@@ -897,7 +937,8 @@ export default function App() {
 
   const handleClearInspectConstructabilityIssue = () => {
     displayStore.showAll();
-    handleClearCompareColors();
+    // With the 4D view on, its colours are already back.
+    if (displayStore.getState().colorOverrideMode !== 'schedule-4d') handleClearCompareColors();
   };
 
   const handleSaveConstructabilityIssueAsBcf = async (issue: ConstructabilityIssue) => {

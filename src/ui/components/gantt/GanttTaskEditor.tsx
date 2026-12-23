@@ -498,8 +498,19 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
                 onChange={(e) => setInstallEquipmentId(e.currentTarget.value)}
               >
                 <option value="">{t('constructability.equipmentAutoNearest')}</option>
+                <Show
+                  when={
+                    installEquipmentId() && !(props.equipment ?? []).some((eq) => eq.id === installEquipmentId())
+                  }
+                >
+                  <option value={installEquipmentId()}>{installEquipmentId()}</option>
+                </Show>
                 <For each={props.equipment ?? []}>
-                  {(eq) => <option value={eq.id}>{eq.name}</option>}
+                  {(eq) => (
+                    <option value={eq.id} selected={eq.id === installEquipmentId()}>
+                      {eq.name}
+                    </option>
+                  )}
                 </For>
               </select>
             </label>

@@ -464,6 +464,46 @@ export function evaluateStepState(step: Pick<ScheduleStep, 'kind' | 'start_date'
   return 'completed';
 }
 
+/** What decides which elements a step matches. Two steps with the same key match the same elements. */
+export function stepBindingKey(
+  step: Pick<ScheduleStep, 'selection_set_id' | 'ifc_guids' | 'pset_filter' | 'ifc_classes' | 'storey'>
+): string {
+  const filter = step.pset_filter;
+  return JSON.stringify([
+    step.selection_set_id ?? '',
+    step.ifc_guids,
+    filter ? [filter.pset ?? '', filter.property, filter.value] : [],
+    step.ifc_classes ?? [],
+    step.storey ?? ''
+  ]);
+}
+
+/**
+ * Everything a constructability audit reads from the schedule. While it stays the same, an existing
+ * report is still valid: recolouring a task or hiding a crane in 3D does not outdate it.
+ */
+export function scheduleAuditKey(schedule: ConstructionSchedule): string {
+  return JSON.stringify([
+    schedule.default_method ?? 'auto',
+    (schedule.site_equipment ?? []).map((equipment) => ({ ...equipment, visible: undefined })),
+    schedule.steps.map((s) => [
+      s.id,
+      s.name,
+      s.kind,
+      s.start_date,
+      s.end_date,
+      s.install ?? null,
+      stepBindingKey(s)
+    ])
+  ]);
+}
+
+/** GlobalId → expressId of each model. Keep it between calls while the models stay open. */
+export type GuidIndexCache = Map<ModelId, Map<string, number>>;
+
+/** Requests in flight at once: one at a time wastes a worker round trip per element. */
+const DETAILS_BATCH = 64;
+
 export interface ResolveStepMatchesContext {
   models: readonly ModelRecord[];
   spatialTrees: Readonly<Record<ModelId, SpatialTree | undefined>>;
@@ -471,6 +511,8 @@ export interface ResolveStepMatchesContext {
   selectionSets?: readonly SelectionSet[];
   alignments?: readonly HorizontalAlignment[];
   activeAlignmentName?: string;
+  /** Filled and reused when given, so GlobalIds are read from each model only once. */
+  guidCache?: GuidIndexCache;
 }
 
 function collectAllModelElements(tree: SpatialTree | undefined): Array<{
@@ -525,21 +567,27 @@ export async function resolveScheduleElementMatches(
     elementsByModel.set(m.id, collectAllModelElements(ctx.spatialTrees[m.id]));
   }
 
-  const guidIndex = new Map<string, { modelId: ModelId; expressId: number }>();
+  const guidIndexByModel: GuidIndexCache = ctx.guidCache ?? new Map();
   const detailsByModel = new Map<ModelId, Map<number, Awaited<ReturnType<KernelPort['getElementDetails']>>>>();
 
   if (needsGuids || needsPsets) {
     for (const m of readyModels) {
+      if (!needsPsets && guidIndexByModel.has(m.id)) continue;
       const mDetails = new Map<number, Awaited<ReturnType<KernelPort['getElementDetails']>>>();
-      detailsByModel.set(m.id, mDetails);
+      const guids = new Map<string, number>();
       const elems = elementsByModel.get(m.id) ?? [];
-      for (const el of elems) {
-        const d = await ctx.kernel.getElementDetails({ modelId: m.id, expressId: el.expressId });
-        mDetails.set(el.expressId, d);
-        if (d?.globalId) {
-          guidIndex.set(d.globalId.trim(), { modelId: m.id, expressId: el.expressId });
-        }
+      for (let from = 0; from < elems.length; from += DETAILS_BATCH) {
+        const batch = elems.slice(from, from + DETAILS_BATCH);
+        const details = await Promise.all(
+          batch.map((el) => ctx.kernel.getElementDetails({ modelId: m.id, expressId: el.expressId }))
+        );
+        details.forEach((d, i) => {
+          if (needsPsets) mDetails.set(batch[i].expressId, d);
+          if (d?.globalId) guids.set(d.globalId.trim(), batch[i].expressId);
+        });
       }
+      if (needsPsets) detailsByModel.set(m.id, mDetails);
+      guidIndexByModel.set(m.id, guids);
     }
   }
 
@@ -573,8 +621,14 @@ export async function resolveScheduleElementMatches(
 
     // 2) Explicit GlobalIds
     for (const rawGuid of step.ifc_guids) {
-      const hit = guidIndex.get(rawGuid.trim());
-      if (hit) addMatch(hit.modelId, hit.expressId);
+      const guid = rawGuid.trim();
+      // The same GlobalId in two open models belongs to the last one.
+      for (let i = readyModels.length - 1; i >= 0; i--) {
+        const expressId = guidIndexByModel.get(readyModels[i].id)?.get(guid);
+        if (expressId === undefined) continue;
+        addMatch(readyModels[i].id, expressId);
+        break;
+      }
     }
 
     // 3) Generic Pset mapping (`pset_filter`)
@@ -1047,7 +1101,7 @@ export function generateScheduleFromModel(
   const startDate = isValidIsoDate(options.startDate) ? options.startDate : todayIsoUtc();
   const dur = Math.max(1, Math.round(options.defaultDurationDays ?? 14));
   const ready = models.filter((m) => m.status === 'ready');
-  const projectName = options.projectName ?? (ready[0]?.fileName.replace(/\.ifc$/i, '') || 'Obra 4D');
+  const projectName = options.projectName ?? (ready[0]?.fileName.replace(/\.ifc$/i, '') || t('schedule4d.defaultProjectName'));
   const steps: ScheduleStep[] = [];
 
   if (strategy === 'selectionSets') {
@@ -1057,7 +1111,7 @@ export function generateScheduleFromModel(
       steps.push({
         id,
         name: set.name,
-        phase: 'Conjuntos',
+        phase: t('schedule4d.genPhaseSets'),
         kind: 'construct',
         duration_days: dur,
         start_date: startDate,
@@ -1092,7 +1146,7 @@ export function generateScheduleFromModel(
       steps.push({
         id,
         name: st.name,
-        phase: 'Estructura por plantas',
+        phase: t('schedule4d.genPhaseStoreys'),
         kind: 'construct',
         duration_days: dur,
         start_date: startDate,
@@ -1124,7 +1178,7 @@ export function generateScheduleFromModel(
       steps.push({
         id,
         name: cls,
-        phase: 'Fases por clase IFC',
+        phase: t('schedule4d.genPhaseClasses'),
         kind: 'construct',
         duration_days: dur,
         start_date: startDate,

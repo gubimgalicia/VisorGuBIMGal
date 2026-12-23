@@ -34,6 +34,7 @@ registerHooks({
 
 const { runConstructabilityAudit } = await import('../src/domain/schedule4d/constructability.ts');
 const {
+  estimateElementWeightKg,
   interpolateCraneCapacityKg,
   resolveConstructionMethod,
   resolveInstallManeuver,
@@ -49,7 +50,11 @@ const { createSchedule4dStore } = await import('../src/ui/stores/schedule4dStore
 const { sanitizeSchedule4dPayload, SESSION_SCHEMA_VERSION } = await import(
   '../src/infrastructure/storage/sessionDb.ts'
 );
-const { buildConstructabilityBcfTopic, buildConstructabilityIssueIsolation } = await import(
+const {
+  buildConstructabilityBcfTopic,
+  buildConstructabilityIssueIsolation,
+  formatConstructabilityIssueTitle
+} = await import(
   '../src/ui/viewer/constructabilityUi.ts'
 );
 
@@ -611,6 +616,257 @@ await test('8. Store undo/redo, JSON round-trip, IndexedDB persistence & BCF 3.0
   assert.equal(bcf.topicType, 'Constructability4D');
   assert.equal(bcf.priority, 'High');
   assert.ok(bcf.labels.includes('4D'));
+});
+
+const step = (id, start, end, extra = {}) => ({
+  id, name: id, phase: 'P', kind: 'construct', duration_days: 5, start_date: start, end_date: end,
+  depends_on: [], lag_days: 0, ifc_guids: [], ...extra
+});
+const NO_CHECKS = { scope: 'full-schedule', checkEquipment: false, checkSwept: false, checkSequence: false, checkWorkspace: false };
+const audit = (scene, steps, stepMatches, options, extra = {}) =>
+  runConstructabilityAudit(
+    {
+      schedule: { version: '1.0', project_name: 'T', start_date: '2026-01-01', default_method: 'precast', steps, ...extra.schedule },
+      activeDate: '2026-01-01', stepMatches, ...scene, unscheduledMode: 'hide',
+      kernel: extra.kernel ?? noopKernel, measureVolumeM3: extra.measureVolumeM3, isCancelled: extra.isCancelled
+    },
+    { ...NO_CHECKS, ...options }
+  );
+
+await test('9. The report counts what was not checked', async () => {
+  const scene = makeModelAndTree(
+    Array.from({ length: 6 }, (_, i) => ({ id: i + 1, type: 'IfcBeam', name: `B${i}`, box: [i * 5, 0, 0, i * 5 + 1, 1, 1] }))
+  );
+  const steps = [step('A', '2026-01-01', '2026-01-06'), step('EMPTY', '2026-01-06', '2026-01-11')];
+  const report = await audit(scene, steps, { A: { m1: [1, 2, 3, 4, 5, 6] } }, { maxElementsPerStep: 4 });
+  assert.equal(report.checkedElements, 4);
+  assert.equal(report.skippedElements, 2);
+  assert.equal(report.stepsWithoutElements, 1);
+});
+
+await test('10. A beam may rest on columns of its own step, but not on nothing', async () => {
+  const scene = makeModelAndTree([
+    { id: 1, type: 'IfcColumn', name: 'C1', box: [0, 0, 3, 0.5, 0.5, 6] },
+    { id: 2, type: 'IfcColumn', name: 'C2', box: [5.5, 0, 3, 6, 0.5, 6] },
+    { id: 3, type: 'IfcBeam', name: 'On both', box: [0, 0, 6, 6, 0.5, 6.5] },
+    { id: 4, type: 'IfcBeam', name: 'Floating', box: [20, 0, 6, 26, 0.5, 6.5] },
+    { id: 5, type: 'IfcSlab', name: 'Ground', box: [-1, -1, 0, 7, 2, 3] }
+  ]);
+  const steps = [step('G', '2026-01-01', '2026-01-06'), step('L1', '2026-01-06', '2026-01-11')];
+  const report = await audit(scene, steps, { G: { m1: [5] }, L1: { m1: [1, 2, 3, 4] } }, { checkSequence: true });
+  const unsupported = report.issues.filter((i) => i.code === 'missing-support' || i.code === 'single-end-support');
+  assert.deepEqual(unsupported.map((i) => i.primaryElement.name), ['Floating']);
+});
+
+await test('11. Exact geometry decides overhead blockers when the kernel can test them', async () => {
+  // The blocker's box covers the beam. Whether the solid does is the kernel's answer.
+  const scene = makeModelAndTree([
+    { id: 1, type: 'IfcWall', name: 'Skewed wall', box: [0, 0, 0, 10, 10, 6] },
+    { id: 2, type: 'IfcBeam', name: 'Beam', box: [2, 2, 1, 8, 2.5, 2] }
+  ]);
+  const steps = [step('W', '2026-01-01', '2026-01-06'), step('B', '2026-01-06', '2026-01-11')];
+  const matches = { W: { m1: [1] }, B: { m1: [2] } };
+  for (const [checkSwept, method, hits, expected] of [
+    [true, 'precast', false, 0], [true, 'precast', true, 1],
+    [false, 'precast', false, 0], [false, 'precast', true, 1],
+    [true, 'cast-in-situ', false, 0], [true, 'cast-in-situ', true, 1]
+  ]) {
+    const kernel = {
+      ...noopKernel,
+      async detectSweptCollisions(req) {
+        return {
+          sweptHits: hits
+            ? req.sweptQueries.filter((q) => !q.queryId.endsWith('::soft')).map((q) => ({
+                queryId: q.queryId, obstacle: q.obstacles[0], kind: 'hard', tOrSegment: 0.5, penetrationM: 0.1, gapM: 0, point: [3, 2, 3]
+              }))
+            : [],
+          capsuleHits: [], elapsedMs: 1
+        };
+      }
+    };
+    const report = await audit(scene, steps, matches, { checkSequence: true, checkSwept }, { kernel, schedule: { default_method: method } });
+    const found = report.issues.filter((i) => i.code === 'overhead-obstruction').length;
+    assert.equal(found, expected, `swept=${checkSwept} ${method} hits=${hits}`);
+  }
+  const boxes = await audit(scene, steps, matches, { checkSequence: true });
+  assert.equal(boxes.issues.filter((i) => i.code === 'overhead-obstruction').length, 1, 'without a kernel, boxes decide');
+});
+
+await test('12. Crane loads use the measured solid and the material, not the bounding box', async () => {
+  const box = [0, 0, 0, 100, 40, 2]; // a curved rail: huge box, little steel
+  assert.equal(Math.round(estimateElementWeightKg('IfcRailing', box, null, 0.5)), 3925);
+  const mats = (name) => ({ propertySets: [], materials: [{ name }], attributes: {} });
+  assert.equal(estimateElementWeightKg('IfcBeam', box, mats('S355'), 1), 7850);
+  assert.equal(estimateElementWeightKg('IfcBeam', box, mats('Hormigón armado HA-30, acero B500'), 1), 2400);
+  const declared = { ...mats('HA-30'), propertySets: [{ name: 'Qto', properties: [{ name: 'GrossWeight', value: 900 }] }] };
+  assert.equal(estimateElementWeightKg('IfcBeam', box, declared, 1), 900, 'a declared weight wins');
+
+  const scene = makeModelAndTree([{ id: 1, type: 'IfcRailing', name: 'Rail', box: [10, 0, 0, 30, 10, 2] }]);
+  const crane = {
+    id: 'TC', name: 'TC', kind: 'tower-crane', base: [0, 0, 0], mastHeightM: 30, jibLengthM: 60, minRadiusM: 3,
+    counterJibLengthM: 10, mastRadiusM: 1, maxCapacityKg: 12000, tipCapacityKg: 3000
+  };
+  const run = (volume) =>
+    audit(scene, [step('R', '2026-01-01', '2026-01-06')], { R: { m1: [1] } }, { checkEquipment: true }, {
+      schedule: { site_equipment: [crane] }, measureVolumeM3: async () => volume
+    });
+  assert.equal((await run(0.2)).counts.errors, 0);
+  assert.equal((await run(5)).issues[0].code, 'crane-overload');
+  assert.equal((await run(null)).issues[0].code, 'crane-overload', 'an open mesh falls back to the box');
+});
+
+await test('13. Foundations are poured by default; hints and overrides still win', async () => {
+  assert.equal(resolveConstructionMethod('IfcFooting', 'Pile cap', undefined, 'auto').method, 'cast-in-situ');
+  assert.equal(resolveConstructionMethod('IfcPile', 'Pile 1').method, 'cast-in-situ');
+  assert.equal(resolveConstructionMethod('IfcPile', 'Precast pile').method, 'precast');
+  assert.equal(resolveConstructionMethod('IfcFooting', 'F', { method: 'precast' }, 'auto').method, 'precast');
+  assert.equal(resolveConstructionMethod('IfcFooting', 'F', undefined, 'precast').method, 'precast');
+  assert.equal(resolveConstructionMethod('IfcWall', 'W', undefined, 'auto').method, 'precast');
+});
+
+await test('14. A near miss is not worded as a collision, nor a contact as 0 mm', async () => {
+  const el = (name) => ({ ref: { modelId: 'm1', expressId: 1 }, type: 'IfcBeam', name, storey: '', box: [0, 0, 0, 1, 1, 1] });
+  const issue = {
+    id: 'x', severity: 'warning', category: 'swept', code: 'swept-path-collision', date: '2026-01-01', stepId: 'S', stepName: 'S',
+    method: 'precast', maneuver: 'vertical-drop', primaryElement: el('B1'), obstacleElement: el('W1'), point: [0, 0, 0], t: 0.5
+  };
+  const near = formatConstructabilityIssueTitle({ ...issue, penetrationM: 0, gapM: 0.032 });
+  assert.match(near, /32 mm/);
+  assert.doesNotMatch(near, /colisiona/);
+  assert.match(formatConstructabilityIssueTitle({ ...issue, penetrationM: 0, gapM: 0.0003 }), /<1 mm/);
+  assert.match(formatConstructabilityIssueTitle({ ...issue, penetrationM: 0.0002, gapM: 0 }), /colisiona.*<1 mm/);
+});
+
+await test('15. A long audit lets the page breathe and can be cancelled', async () => {
+  const scene = makeModelAndTree([{ id: 1, type: 'IfcBeam', name: 'B', box: [0, 0, 0, 1, 1, 1] }]);
+  await assert.rejects(
+    audit(scene, [step('A', '2026-01-01', '2026-01-06')], { A: { m1: [1] } }, {}, { isCancelled: () => true }),
+    { name: 'ConstructabilityAuditCancelled' }
+  );
+});
+
+await test('16. Store: edits keep valid matches and reports, clearing is undoable, the planner stays connected', async () => {
+  const store = createSchedule4dStore();
+  store.setDetachedOpen(true);
+  store.setSchedule({
+    version: '1.0', project_name: 'T', start_date: '2026-01-01',
+    steps: [step('A', '2026-01-01', '2026-01-06', { ifc_classes: ['IfcWall'] }), step('B', '2026-01-06', '2026-01-11')]
+  }, { enable: true });
+  assert.equal(store.getState().matchesStale, true);
+  const matches = { A: { m1: [1] }, B: {} };
+  store.setStepMatches(matches);
+  assert.equal(store.getState().matchesStale, false);
+  const report = { issues: [], counts: { total: 0 } };
+  store.setConstructabilityReport(report);
+  const stepA = () => store.getState().schedule.steps[0];
+
+  store.upsertStep({ ...stepA(), color: '#123456', notes: 'n' });
+  assert.equal(store.getState().constructabilityReport, report, 'a colour does not outdate the report');
+  assert.deepEqual(store.getState().stepMatches, matches);
+
+  store.upsertStep({ ...stepA(), start_date: '2026-01-03' });
+  assert.equal(store.getState().constructabilityReport, null, 'a date does');
+  assert.deepEqual(store.getState().stepMatches, matches, 'but not the matches');
+  assert.equal(store.getState().matchesStale, false);
+
+  store.upsertStep({ ...stepA(), ifc_classes: ['IfcBeam'] });
+  assert.equal(store.getState().matchesStale, true);
+  assert.deepEqual(store.getState().stepMatches.A, { m1: [1] }, 'the old matches stay until the new ones arrive');
+
+  store.setSchedule(null);
+  assert.equal(store.getState().enabled, false);
+  assert.equal(store.undo(), true);
+  assert.equal(store.getState().schedule.steps.length, 2);
+
+  store.clearAll();
+  assert.equal(store.getState().detachedOpen, true);
+  store.hydrate(null);
+  assert.equal(store.getState().detachedOpen, true);
+});
+
+const { mobileCraneOfClass, craneCanLift, MOBILE_CRANE_CLASSES } = await import(
+  '../src/domain/schedule4d/constructabilityDefaults.ts'
+);
+const { groundLevelAt, planMobileCranes, suggestMobileCranes } = await import(
+  '../src/domain/schedule4d/cranePlanner.ts'
+);
+const craneOf = (ratedT, base = [0, 0, 0]) =>
+  mobileCraneOfClass(MOBILE_CRANE_CLASSES.find((c) => c.ratedT === ratedT), { id: `C${ratedT}`, name: `${ratedT} t` }, base);
+
+await test('17. Mobile crane curves stay at or under the published load charts', async () => {
+  // Radius (m) → tonnes, main boom, from the Liebherr tables of each size.
+  const charts = {
+    60: [[5, 34.3], [8, 21.3], [10, 15.9], [14, 9.5], [20, 5.4], [24, 4.1], [30, 1.4 * 1.6]],
+    100: [[6.1, 65.6], [9.1, 38.7], [12.2, 25.4], [18.3, 14.4], [21.3, 11.6], [30.5, 6.6], [45.7, 2.5]],
+    200: [[5, 117], [8, 82], [10, 63], [20, 29.2], [30, 16.7], [40, 10.6], [48, 5.8]],
+    300: [[6.1, 130.8], [9.1, 92], [11, 75.7], [42.7, 10.4]],
+    500: [[5, 268], [10, 161], [20, 71], [30, 42], [40, 21.9], [48, 17]]
+  };
+  for (const [ratedT, rows] of Object.entries(charts)) {
+    for (const [radius, tonnes] of rows) {
+      const kg = interpolateCraneCapacityKg(craneOf(Number(ratedT)), radius);
+      assert.ok(kg <= tonnes * 1000 * 1.005, `${ratedT} t at ${radius} m: ${kg} > ${tonnes} t`);
+      assert.ok(kg >= tonnes * 1000 * 0.6, `${ratedT} t at ${radius} m is too pessimistic: ${kg}`);
+    }
+  }
+  assert.equal(craneCanLift(craneOf(60), [30, 0], 45, 10), false, 'the boom is too short for that radius and height');
+});
+
+await test('18. The plan covers a long site with real cranes, off the structure, and owns up to the rest', async () => {
+  // A 200 m row of 20 t girders on foundations at z = 10, and one 900 t piece.
+  const girders = Array.from({ length: 10 }, (_, i) => [i * 20, 0, 18, i * 20 + 18, 2, 20]);
+  const footings = girders.map((g) => [g[0], -1, 6, g[0] + 3, 3, 10]);
+  const lifts = girders.map((g) => ({ center: [(g[0] + g[3]) / 2, 1], topZ: 20, weightKg: 20_000, count: 1 }));
+  const existing = [craneOf(60)].map((c) => ({ ...c, id: 'MC1' }));
+  const { cranes, uncovered } = planMobileCranes(
+    [...lifts, { center: [100, 1], topZ: 20, weightKg: 900_000, count: 1 }], [...girders, ...footings], footings, existing
+  );
+  assert.equal(uncovered, 1);
+  assert.ok(cranes.length >= 2 && cranes.length <= 12, String(cranes.length));
+  assert.ok(!cranes.some((c) => c.id === 'MC1'), 'ids in use are not repeated');
+  assert.equal(new Set(cranes.map((c) => c.id)).size, cranes.length);
+  for (const c of cranes) {
+    assert.ok(c.maxRadiusM <= 60);
+    assert.equal(c.base[2], 10, 'on the ground next to the foundations, not at the bottom of them');
+    for (const b of [...girders, ...footings]) {
+      assert.ok(c.base[0] < b[0] || c.base[0] > b[3] || c.base[1] < b[1] || c.base[1] > b[4], 'not inside anything');
+    }
+  }
+  for (const l of lifts) assert.ok(cranes.some((c) => craneCanLift(c, l.center, l.topZ, l.weightKg)));
+  assert.deepEqual(planMobileCranes([], [], [], []), { cranes: [], uncovered: 0 });
+  assert.equal(groundLevelAt(0, 0, [], -3), -3);
+});
+
+await test('19. Suggested cranes pass the audit; the nearest one able to lift is used', async () => {
+  const scene = makeModelAndTree([
+    { id: 1, type: 'IfcFooting', name: 'F', box: [0, 0, -2, 2, 2, 0] },
+    { id: 2, type: 'IfcBeam', name: 'Heavy', box: [0, 0, 5, 12, 1, 7] },
+    { id: 3, type: 'IfcBeam', name: 'Light', box: [30, 0, 5, 34, 0.4, 5.5] }
+  ]);
+  const steps = [step('F', '2026-01-01', '2026-01-06'), step('B', '2026-01-06', '2026-01-11')];
+  const schedule = { version: '1.0', project_name: 'T', start_date: '2026-01-01', default_method: 'auto', steps };
+  const stepMatches = { F: { m1: [1] }, B: { m1: [2, 3] } };
+  const plan = await suggestMobileCranes({
+    schedule, activeDate: '2026-01-01', stepMatches, ...scene, unscheduledMode: 'hide', kernel: noopKernel
+  });
+  assert.equal(plan.lifts, 2, 'the footing is poured');
+  assert.equal(plan.uncovered, 0);
+  const planned = await audit(scene, steps, stepMatches, { checkEquipment: true }, { schedule: { default_method: 'auto', site_equipment: plan.cranes } });
+  assert.deepEqual(planned.issues.filter((i) => i.severity === 'error'), []);
+
+  // A small crane beside the heavy beam does not hide the big one further away.
+  const pair = { default_method: 'auto', site_equipment: [craneOf(60, [6, -8, 0]), craneOf(500, [6, -14, 0])] };
+  const both = await audit(scene, steps, stepMatches, { checkEquipment: true }, { schedule: pair });
+  assert.equal(both.issues.filter((i) => i.code === 'crane-overload').length, 0);
+  const small = await audit(scene, steps, stepMatches, { checkEquipment: true }, { schedule: { ...pair, site_equipment: [pair.site_equipment[0]] } });
+  assert.equal(small.issues.filter((i) => i.code === 'crane-overload').length, 1);
+
+  const store = createSchedule4dStore();
+  store.setSchedule({ ...schedule, steps });
+  store.addEquipment(pair.site_equipment);
+  assert.equal(store.getState().schedule.site_equipment.length, 2);
+  store.undo();
+  assert.equal((store.getState().schedule.site_equipment ?? []).length, 0, 'one undo removes them all');
 });
 
 console.log(`\nALL ${passed} constructability tests passed.`);

@@ -2,6 +2,8 @@ import { t } from '../i18n';
 import { createStore } from './createStore';
 import {
   resolveScheduleDates,
+  scheduleAuditKey,
+  stepBindingKey,
   todayIsoUtc
 } from '../../domain/schedule4d/schedule';
 import {
@@ -42,6 +44,10 @@ export interface Schedule4dState {
   /** Transient resolved element matches for the active schedule (not persisted to IndexedDB). */
   stepMatches: StepMatchesMap;
   matchesVersion: number;
+  /** The matches above do not follow the latest bindings or models yet; a new resolution is due. */
+  matchesStale: boolean;
+  /** Counts `clearMatches()` calls: the models changed, so everything must be resolved again. */
+  matchesResetCount: number;
   /** Transient 4D constructability audit state (not persisted to IndexedDB). */
   constructabilityReport: ConstructabilityReport | null;
   inspectedIssueId: string | null;
@@ -99,6 +105,8 @@ function initialSchedule4dState(): Schedule4dState {
     canRedo: false,
     stepMatches: {},
     matchesVersion: 0,
+    matchesStale: false,
+    matchesResetCount: 0,
     constructabilityReport: null,
     inspectedIssueId: null,
     maneuverScrubT: 0.5,
@@ -133,14 +141,60 @@ export function createSchedule4dStore() {
     redoStack = [];
   };
 
+  /** The planner window is open or not whatever the schedule: it must keep receiving updates. */
+  const resetState = (): void => {
+    store.setState((cur) => ({
+      ...initialSchedule4dState(),
+      detachedOpen: cur.detachedOpen,
+      matchesVersion: cur.matchesVersion + 1,
+      matchesResetCount: cur.matchesResetCount + 1
+    }));
+  };
+
+  /** State without a schedule. Everything that described the old one goes with it. */
+  const withoutSchedule = (cur: Schedule4dState): Schedule4dState => ({
+    ...cur,
+    schedule: null,
+    enabled: false,
+    selectedStepId: null,
+    canUndo: undoStack.length > 0,
+    canRedo: redoStack.length > 0,
+    stepMatches: {},
+    matchesVersion: cur.matchesVersion + 1,
+    matchesStale: false,
+    constructabilityReport: null,
+    inspectedIssueId: null,
+    pickingEquipmentId: null
+  });
+
+  /**
+   * Matches to show for `next`. Those of a step whose binding did not change are still right, so
+   * moving, renaming or recolouring a task needs no new resolution. A step with a new binding keeps
+   * its old matches until then (`stale`), or the whole model would flash as unscheduled.
+   */
+  const carryMatches = (
+    cur: Schedule4dState,
+    next: ConstructionSchedule,
+    replaced: boolean
+  ): { stepMatches: StepMatchesMap; stale: boolean } => {
+    const previous = new Map((cur.schedule?.steps ?? []).map((s) => [s.id, stepBindingKey(s)]));
+    const stepMatches: StepMatchesMap = {};
+    let stale = cur.matchesStale;
+    for (const step of next.steps) {
+      const same = previous.get(step.id) === stepBindingKey(step);
+      if (!same) stale = true;
+      const matches = cur.stepMatches[step.id];
+      if (matches && (same || !replaced)) stepMatches[step.id] = matches;
+    }
+    return { stepMatches, stale };
+  };
+
   const commitSchedule = (
     nextRaw: ConstructionSchedule,
     opts?: {
       resetActiveDate?: boolean;
       enable?: boolean;
       recordUndo?: boolean;
-      preserveMatches?: boolean;
-      preserveReport?: boolean;
     }
   ): void => {
     const prev = store.getState();
@@ -152,6 +206,11 @@ export function createSchedule4dStore() {
       prev.selectedStepId && resolved.schedule.steps.some((s) => s.id === prev.selectedStepId)
         ? prev.selectedStepId
         : null;
+    const { stepMatches, stale } = carryMatches(prev, resolved.schedule, opts?.resetActiveDate === true);
+    const keepReport =
+      prev.constructabilityReport !== null &&
+      prev.schedule !== null &&
+      scheduleAuditKey(prev.schedule) === scheduleAuditKey(resolved.schedule);
     store.setState((cur) => ({
       ...cur,
       schedule: resolved.schedule,
@@ -163,10 +222,11 @@ export function createSchedule4dStore() {
       selectedStepId: nextSelected,
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      stepMatches: opts?.preserveMatches ? cur.stepMatches : {},
-      matchesVersion: opts?.preserveMatches ? cur.matchesVersion : cur.matchesVersion + 1,
-      constructabilityReport: opts?.preserveReport ? cur.constructabilityReport : null,
-      inspectedIssueId: opts?.preserveReport ? cur.inspectedIssueId : null
+      stepMatches,
+      matchesVersion: cur.matchesVersion + 1,
+      matchesStale: stale,
+      constructabilityReport: keepReport ? cur.constructabilityReport : null,
+      inspectedIssueId: keepReport ? cur.inspectedIssueId : null
     }));
   };
 
@@ -177,15 +237,7 @@ export function createSchedule4dStore() {
       const prev = store.getState();
       if (!raw) {
         if (prev.schedule !== null) pushUndo(prev.schedule);
-        store.setState({
-          schedule: null,
-          enabled: false,
-          selectedStepId: null,
-          canUndo: undoStack.length > 0,
-          canRedo: redoStack.length > 0,
-          stepMatches: {},
-          matchesVersion: prev.matchesVersion + 1
-        });
+        store.setState(withoutSchedule);
         return;
       }
       commitSchedule(raw, { resetActiveDate: true, enable: options?.enable, recordUndo: true });
@@ -322,8 +374,7 @@ export function createSchedule4dStore() {
         {
           ...prev.schedule,
           default_method: method
-        },
-        { preserveMatches: true }
+        }
       );
     },
 
@@ -343,9 +394,18 @@ export function createSchedule4dStore() {
         {
           ...prev.schedule,
           site_equipment: nextList
-        },
-        { preserveMatches: true }
+        }
       );
+    },
+
+    /** Adds several at once, as a single step to undo. */
+    addEquipment(added: readonly SiteEquipment[]): void {
+      const prev = store.getState();
+      if (!prev.schedule || added.length === 0) return;
+      commitSchedule({
+        ...prev.schedule,
+        site_equipment: [...(prev.schedule.site_equipment ?? []), ...added]
+      });
     },
 
     removeEquipment(equipmentId: string): void {
@@ -365,8 +425,7 @@ export function createSchedule4dStore() {
           ...prev.schedule,
           site_equipment: nextList,
           steps: nextSteps
-        },
-        { preserveMatches: true }
+        }
       );
     },
 
@@ -381,7 +440,7 @@ export function createSchedule4dStore() {
           ...prev.schedule,
           site_equipment: nextList
         },
-        { recordUndo: false, preserveMatches: true, preserveReport: true }
+        { recordUndo: false }
       );
     },
 
@@ -430,15 +489,7 @@ export function createSchedule4dStore() {
       if (redoStack.length > MAX_HISTORY) redoStack.shift();
       const restored = undoStack.pop() ?? null;
       if (!restored) {
-        store.setState((cur) => ({
-          ...cur,
-          schedule: null,
-          selectedStepId: null,
-          canUndo: undoStack.length > 0,
-          canRedo: redoStack.length > 0,
-          stepMatches: {},
-          matchesVersion: cur.matchesVersion + 1
-        }));
+        store.setState(withoutSchedule);
         return true;
       }
       commitSchedule(restored, { recordUndo: false });
@@ -452,15 +503,7 @@ export function createSchedule4dStore() {
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       const restored = redoStack.pop() ?? null;
       if (!restored) {
-        store.setState((cur) => ({
-          ...cur,
-          schedule: null,
-          selectedStepId: null,
-          canUndo: undoStack.length > 0,
-          canRedo: redoStack.length > 0,
-          stepMatches: {},
-          matchesVersion: cur.matchesVersion + 1
-        }));
+        store.setState(withoutSchedule);
         return true;
       }
       commitSchedule(restored, { recordUndo: false });
@@ -517,7 +560,8 @@ export function createSchedule4dStore() {
       store.setState((prev) => ({
         ...prev,
         stepMatches,
-        matchesVersion: prev.matchesVersion + 1
+        matchesVersion: prev.matchesVersion + 1,
+        matchesStale: false
       }));
     },
 
@@ -525,7 +569,12 @@ export function createSchedule4dStore() {
       store.setState((prev) => ({
         ...prev,
         stepMatches: {},
-        matchesVersion: prev.matchesVersion + 1
+        matchesVersion: prev.matchesVersion + 1,
+        matchesStale: prev.schedule !== null,
+        matchesResetCount: prev.matchesResetCount + 1,
+        // Its elements may be gone, or be others.
+        constructabilityReport: null,
+        inspectedIssueId: null
       }));
     },
 
@@ -536,7 +585,7 @@ export function createSchedule4dStore() {
     ): void {
       resetHistory();
       if (!schedule) {
-        store.setState(initialSchedule4dState());
+        resetState();
         return;
       }
       const resolved = resolveScheduleDates(schedule);
@@ -555,6 +604,7 @@ export function createSchedule4dStore() {
         canRedo: false,
         stepMatches: {},
         matchesVersion: prev.matchesVersion + 1,
+        matchesStale: true,
         constructabilityReport: null,
         inspectedIssueId: null,
         pickingEquipmentId: null
@@ -563,7 +613,7 @@ export function createSchedule4dStore() {
 
     clearAll(): void {
       resetHistory();
-      store.setState(initialSchedule4dState());
+      resetState();
     }
   };
 }

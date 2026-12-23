@@ -185,6 +185,44 @@ export function computeMeshQuantities(mesh: ElementMesh | null | undefined): Mes
   return { area, volume: Math.abs(sixVolume) / 6, closed, triangles };
 }
 
+/**
+ * Volume (m³) of a mesh that bounds a solid, or null when it has gaps. Unlike `closed`, parts that
+ * share an edge are fine, such as the bars of a railing: what the sum of signed tetrahedra needs is
+ * only that every edge is run as many times one way as the other.
+ */
+export function enclosedVolumeM3(mesh: ElementMesh | null | undefined): number | null {
+  if (!mesh) return null;
+  const { closed, volume, triangles } = computeMeshQuantities(mesh);
+  if (triangles === 0) return null;
+  if (closed) return volume;
+
+  const { positions: pos, indices: idx } = mesh;
+  const vertexCount = Math.floor(pos.length / 3);
+  const byPosition = new Map<string, number>();
+  const welded = new Uint32Array(vertexCount);
+  for (let v = 0; v < vertexCount; v++) {
+    const key = `${pos[v * 3]},${pos[v * 3 + 1]},${pos[v * 3 + 2]}`;
+    const first = byPosition.get(key) ?? v;
+    byPosition.set(key, first);
+    welded[v] = first;
+  }
+  const net = new Map<number, number>();
+  for (let i = 0; i + 2 < idx.length; i += 3) {
+    for (let e = 0; e < 3; e++) {
+      const a = idx[i + e];
+      const b = idx[i + ((e + 1) % 3)];
+      if (a >= vertexCount || b >= vertexCount) return null;
+      const from = welded[a];
+      const to = welded[b];
+      if (from === to) continue;
+      const key = Math.min(from, to) * vertexCount + Math.max(from, to);
+      net.set(key, (net.get(key) ?? 0) + (from < to ? 1 : -1));
+    }
+  }
+  for (const count of net.values()) if (count !== 0) return null;
+  return volume;
+}
+
 const SI_PREFIXES: ReadonlyArray<readonly [string, number]> = [
   ['da', 1e1],
   ['m', 1e-3],

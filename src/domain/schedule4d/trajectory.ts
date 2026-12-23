@@ -442,6 +442,9 @@ export function buildTowerCraneRig(
   };
 }
 
+/** Rise over radius of a boom at 60°, used whenever the boom is long enough. */
+const MIN_BOOM_SLOPE = Math.sqrt(3);
+
 /** Builds Mobile Crane angled boom & hoist capsules + 3D visual wireframe. */
 export function buildMobileCraneRig(
   crane: MobileCraneSpec,
@@ -467,7 +470,8 @@ export function buildMobileCraneRig(
     }
     targetR = Math.max(crane.minRadiusM, Math.min(crane.maxRadiusM, dist));
     const maxRise = Math.sqrt(Math.max(0, crane.maxBoomLengthM * crane.maxBoomLengthM - targetR * targetR));
-    const desiredTipZ = targetBox[5] + 4.0;
+    // Telescopic booms work steep: that is what keeps them clear of what is already built.
+    const desiredTipZ = Math.max(targetBox[5] + 4.0, pivot[2] + targetR * MIN_BOOM_SLOPE);
     tipZ = Math.min(bz + crane.maxTipHeightM, pivot[2] + maxRise, Math.max(pivot[2] + 3, desiredTipZ));
     hookBottomZ = Math.min(tipZ - 0.5, targetBox[5] + 0.35);
   }

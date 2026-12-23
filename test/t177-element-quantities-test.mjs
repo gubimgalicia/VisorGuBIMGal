@@ -26,7 +26,7 @@ registerHooks({
   }
 });
 
-const { computeMeshQuantities, extractDeclaredQuantities, resolveElementQuantities, siFactor } =
+const { computeMeshQuantities, enclosedVolumeM3, extractDeclaredQuantities, resolveElementQuantities, siFactor } =
   await import('../src/ui/viewer/elementQuantities.ts');
 const { buildMedicionesCsv, resolveElementLabel } = await import('../src/ui/viewer/csvExport.ts');
 
@@ -116,6 +116,22 @@ await test('two separate closed boxes add up and stay closed', () => {
   const q = computeMeshQuantities(mesh);
   near(q.volume, 3);
   assert.equal(q.closed, true);
+});
+
+await test('enclosedVolumeM3: parts sharing an edge still enclose a volume, a gap does not', () => {
+  const a = box(1, 1, 1);
+  const b = box(1, 1, 1, [1, 1, 0]); // touches the first along one vertical edge
+  const offset = a.positions.length / 3;
+  const touching = {
+    positions: new Float64Array([...a.positions, ...b.positions]),
+    indices: new Uint32Array([...a.indices, ...Array.from(b.indices, (i) => i + offset)]),
+    edges: new Uint32Array()
+  };
+  assert.equal(computeMeshQuantities(touching).closed, false);
+  near(enclosedVolumeM3(touching), 2);
+  near(enclosedVolumeM3(box(2, 3, 4)), 24);
+  assert.equal(enclosedVolumeM3(box(1, 1, 1, [0, 0, 0], { dropFace: true })), null);
+  assert.equal(enclosedVolumeM3(null), null);
 });
 
 await test('no mesh: zero quantities, not closed', () => {
