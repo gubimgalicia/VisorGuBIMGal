@@ -7,7 +7,7 @@
 // Run: node --experimental-strip-types test/t192-swept-collision-kernel-test.mjs
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker as NodeWorker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -29,16 +29,6 @@ registerHooks({
       }
       throw err;
     }
-  },
-  load(url, context, nextLoad) {
-    // The Worker declares a parameter property, which plain type stripping rejects.
-    if (!url.endsWith('/kernel.worker.ts')) return nextLoad(url, context);
-    const source = readFileSync(fileURLToPath(url), 'utf8');
-    return {
-      format: 'module',
-      source: stripTypeScriptTypes(source, { mode: 'transform' }),
-      shortCircuit: true
-    };
   }
 });
 

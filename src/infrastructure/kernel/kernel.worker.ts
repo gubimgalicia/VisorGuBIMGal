@@ -30,12 +30,12 @@ import {
 const MAX_TRIANGLES_PER_BATCH = 65536;
 
 class RequestError extends Error {
-  constructor(
-    readonly code: KernelErrorCode,
-    message: string,
-    readonly offset?: number
-  ) {
+  readonly code: KernelErrorCode;
+  readonly offset?: number;
+  constructor(code: KernelErrorCode, message: string, offset?: number) {
     super(message);
+    this.code = code;
+    this.offset = offset;
   }
 }
 
