@@ -378,15 +378,27 @@ await test('5. KernelPort.detectSweptCollisions narrow-phase delegation & packed
     async detectSweptCollisions(req) {
       receivedReq = req;
       return {
-        sweptHits: req.sweptQueries.map((q) => ({
-          queryId: q.queryId,
-          obstacle: q.obstacles[0],
-          kind: 'hard',
-          tOrSegment: 0.42,
-          penetrationM: 0.145,
-          gapM: 0,
-          point: [3, 1.2, 5.1]
-        })),
+        sweptHits: req.sweptQueries.map((q) =>
+          q.queryId.endsWith('::soft')
+            ? {
+                queryId: q.queryId,
+                obstacle: q.obstacles[0],
+                kind: 'soft',
+                tOrSegment: 0.3,
+                penetrationM: 0,
+                gapM: 0.02,
+                point: [3, 1.2, 5.32]
+              }
+            : {
+                queryId: q.queryId,
+                obstacle: q.obstacles[0],
+                kind: 'hard',
+                tOrSegment: 0.42,
+                penetrationM: 0.145,
+                gapM: 0,
+                point: [3, 1.2, 5.1]
+              }
+        ),
         capsuleHits: [],
         elapsedMs: 4
       };
@@ -418,11 +430,17 @@ await test('5. KernelPort.detectSweptCollisions narrow-phase delegation & packed
   );
 
   assert.equal(report.usedKernelNarrowPhase, true);
-  assert.ok(receivedReq && receivedReq.sweptQueries.length === 1);
+  assert.ok(receivedReq && receivedReq.sweptQueries.length === 2, 'hard (clearance 0) + soft companion query');
+  assert.equal(receivedReq.sweptQueries[0].clearanceM, 0);
+  assert.ok(receivedReq.sweptQueries[1].queryId.endsWith('::soft'));
   assert.equal(receivedReq.sweptQueries[0].posesFlat.length % 17, 0, 'posesFlat must pack 17 floats/pose');
   assert.ok(receivedReq.capsuleQueries.length === 1);
   assert.equal(receivedReq.capsuleQueries[0].capsulesFlat.length % 7, 0, 'capsulesFlat must pack 7 floats/capsule');
-  assert.ok(report.issues.some((i) => i.code === 'swept-path-collision' && i.t === 0.42));
+  // Hard hit at t=0.42 must win over earlier soft hit at t=0.30 without creating a duplicate issue
+  const sweptIssues = report.issues.filter((i) => i.category === 'swept');
+  assert.equal(sweptIssues.length, 1);
+  assert.equal(sweptIssues[0].severity, 'error');
+  assert.equal(sweptIssues[0].t, 0.42);
   assert.ok(report.issues.some((i) => i.code === 'overhead-obstruction'));
 });
 

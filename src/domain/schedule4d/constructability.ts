@@ -752,24 +752,35 @@ export async function runConstructabilityAudit(
 
     if (ctx.kernel.detectSweptCollisions) {
       usedKernelNarrowPhase = true;
+      // Send a hard-only query (`clearanceM: 0`) for every swept maneuver so an early soft
+      // approach clearance hit can never mask a real interior penetration later along the path,
+      // plus a companion `::soft` query when `clearanceM > 0`.
+      const kernelSweptQueries: SweptMotionQuery[] = [];
+      for (const r of pendingSwept) {
+        kernelSweptQueries.push({ ...r.query, clearanceM: 0 });
+        if (r.query.clearanceM > 0) {
+          kernelSweptQueries.push({ ...r.query, queryId: `${r.query.queryId}::soft` });
+        }
+      }
       const report = await ctx.kernel.detectSweptCollisions(
         {
-          sweptQueries: pendingSwept.map((r) => r.query),
+          sweptQueries: kernelSweptQueries,
           capsuleQueries: pendingCapsules.map((r) => r.query),
           maxHitsPerQuery: 3
         },
         (phase, pct) => onProgress?.(phase, 55 + Math.round(pct * 0.35))
       );
 
-      for (const hit of report.sweptHits) {
-        const rec = sweptById.get(hit.queryId);
+      const seenHardPairs = new Set<string>();
+      const pushSweptHit = (baseQueryId: string, hit: (typeof report.sweptHits)[number]) => {
+        const rec = sweptById.get(baseQueryId);
         const obs = metaByKey.get(elemKey(hit.obstacle.modelId, hit.obstacle.expressId));
-        if (!rec || !obs) continue;
+        if (!rec || !obs) return;
         // Ignore soft-only proximity against a supporting element strictly underneath during final seating.
-        if (hit.kind === 'soft' && obs.box[5] <= rec.element.box[2] + 0.02) continue;
+        if (hit.kind === 'soft' && obs.box[5] <= rec.element.box[2] + 0.02) return;
         const isRotation = rec.maneuver === 'tilt-up' || rec.maneuver === 'swing-in';
         issues.push({
-          id: `sw:${hit.queryId}:${elemKey(obs.ref.modelId, obs.ref.expressId)}`,
+          id: `sw:${baseQueryId}:${elemKey(obs.ref.modelId, obs.ref.expressId)}`,
           severity: hit.kind === 'hard' ? 'error' : 'warning',
           category: 'swept',
           code: isRotation ? 'rotation-collision' : 'swept-path-collision',
@@ -786,6 +797,22 @@ export async function runConstructabilityAudit(
           gapM: hit.gapM,
           maneuverPreview: rec.preview
         });
+      };
+
+      // Pass 1: hard hits always take precedence.
+      for (const hit of report.sweptHits) {
+        if (hit.queryId.endsWith('::soft')) continue;
+        const pairKey = `${hit.queryId}|${elemKey(hit.obstacle.modelId, hit.obstacle.expressId)}`;
+        seenHardPairs.add(pairKey);
+        pushSweptHit(hit.queryId, hit);
+      }
+      // Pass 2: soft clearance hits only for (query, obstacle) pairs with no hard penetration.
+      for (const hit of report.sweptHits) {
+        if (!hit.queryId.endsWith('::soft')) continue;
+        const baseQueryId = hit.queryId.slice(0, -'::soft'.length);
+        const pairKey = `${baseQueryId}|${elemKey(hit.obstacle.modelId, hit.obstacle.expressId)}`;
+        if (seenHardPairs.has(pairKey)) continue;
+        pushSweptHit(baseQueryId, hit);
       }
 
       for (const hit of report.capsuleHits) {

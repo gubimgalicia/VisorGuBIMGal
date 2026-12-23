@@ -591,6 +591,7 @@ export function fallbackTestSweptBoxVsBox(
   poses: readonly RigidPose[],
   clearanceM: number
 ): { kind: 'hard' | 'soft'; t: number; penetrationM: number; gapM: number; point: Vec3Tuple } | null {
+  let firstSoft: { kind: 'soft'; t: number; penetrationM: number; gapM: number; point: Vec3Tuple } | null = null;
   for (const pose of poses) {
     const corners = transformBoxCorners(movingBox, pose.matrix);
     const poseBox = aabbOfPoints(corners);
@@ -607,8 +608,8 @@ export function fallbackTestSweptBoxVsBox(
         point: sat.point
       };
     }
-    if (clearanceM > 0 && sat.gap < clearanceM) {
-      return {
+    if (!firstSoft && clearanceM > 0 && sat.gap < clearanceM) {
+      firstSoft = {
         kind: 'soft',
         t: pose.t,
         penetrationM: 0,
@@ -617,7 +618,7 @@ export function fallbackTestSweptBoxVsBox(
       };
     }
   }
-  return null;
+  return firstSoft;
 }
 
 function obbVsAabbDistance(
