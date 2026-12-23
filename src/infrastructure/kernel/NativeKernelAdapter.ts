@@ -33,7 +33,9 @@ import {
   type KernelPort,
   type ModelSummary,
   type ProgressHandler,
-  type SpatialTree
+  type SpatialTree,
+  type SweptCollisionReport,
+  type SweptCollisionRequest
 } from '../../domain/kernel/KernelPort';
 import { mapToLatLng } from '../../domain/coordinates/Coordinates';
 import { DESKTOP_FILE_ORIGIN } from '../files/DesktopFilePort';
@@ -704,6 +706,21 @@ export class NativeKernelAdapter implements KernelPort {
         setB: request.setB,
         clearanceM: request.clearanceM ?? 0,
         maxResults: request.maxResults ?? 5000
+      },
+      onProgress
+    );
+  }
+
+  async detectSweptCollisions(
+    request: SweptCollisionRequest,
+    onProgress?: ProgressHandler
+  ): Promise<SweptCollisionReport> {
+    return await this.call<SweptCollisionReport>(
+      'kernel:detectSweptCollisions',
+      {
+        sweptQueries: request.sweptQueries,
+        capsuleQueries: request.capsuleQueries,
+        maxHitsPerQuery: request.maxHitsPerQuery ?? 0
       },
       onProgress
     );

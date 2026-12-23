@@ -16,13 +16,16 @@ import {
   Play,
   Plus,
   Redo2,
+  ShieldCheck,
   Trash2,
   Undo2,
   Unlink2
 } from './icons';
+import type { ElementBoxes } from '../../domain/kernel/elementBoxes';
 import type { FilePort, SaveFileOptions } from '../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
+import type { ConstructabilityIssue } from '../../domain/schedule4d/constructabilityTypes';
 import {
   exportMsProjectXml,
   exportScheduleCsv,
@@ -55,12 +58,14 @@ import {
   type Unscheduled4dMode
 } from '../stores';
 import { t } from '../i18n';
+import { ConstructabilitySection } from './ConstructabilitySection';
 import { GanttTaskEditor } from './gantt/GanttTaskEditor';
 
 interface Schedule4dPanelProps {
   models: ModelRecord[];
   spatialTrees: Record<ModelId, SpatialTree>;
-  kernel: Pick<KernelPort, 'findElements' | 'getElementDetails' | 'elementMesh'>;
+  getElementBoxes?: (modelId: ModelId) => ElementBoxes | undefined;
+  kernel: Pick<KernelPort, 'findElements' | 'getElementDetails' | 'elementMesh' | 'detectSweptCollisions'>;
   filePort?: Pick<FilePort, 'saveFile'>;
   onIsolate: (target: DisplayTarget) => void;
   modelSummary?: DetachedModelSummary;
@@ -69,6 +74,11 @@ interface Schedule4dPanelProps {
   onFocusStep3d?: (stepId: string, isolate: boolean) => void;
   onLinkSelectedToStep?: (stepId: string) => void;
   onHighlightUnlinked?: () => void;
+  onStartPickEquipmentBase?: (equipmentId: string) => void;
+  onCancelPickEquipmentBase?: () => void;
+  onInspectIssue?: (issue: ConstructabilityIssue) => void;
+  onClearInspectIssue?: () => void;
+  onSaveIssueAsBcf?: (issue: ConstructabilityIssue) => Promise<void>;
 }
 
 const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
@@ -113,6 +123,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
   const [resolving, setResolving] = createSignal(false);
   const [statusMsg, setStatusMsg] = createSignal<string | null>(null);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
+  const [subTab, setSubTab] = createSignal<'timeline' | 'checks'>('timeline');
 
   // Create or edit task target: `{ stepId: null }` for new task, `{ stepId: id }` for editing.
   const [editorTarget, setEditorTarget] = createSignal<{ stepId: string | null } | null>(null);
@@ -489,6 +500,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               }
               steps={resolved()?.schedule.steps ?? []}
               calendar={resolved()?.schedule.calendar}
+              equipment={resolved()?.schedule.site_equipment ?? []}
               modelSummary={activeModelSummary()}
               selectedElement={props.selectedElement ?? null}
               onSave={handleSaveStep}
@@ -522,6 +534,52 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               </div>
             </Show>
 
+            {/* Sub-tab switcher: Timeline vs Site & Constructability Checks */}
+            <div class="s4d-subtabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab() === 'timeline'}
+                class={`btn btn-xs s4d-subtab-btn ${subTab() === 'timeline' ? 'btn-primary' : 'btn-secondary'}`}
+                data-testid="s4d-subtab-timeline"
+                onClick={() => setSubTab('timeline')}
+              >
+                <Activity size={11} />
+                <span>{t('constructability.tabTimeline')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab() === 'checks'}
+                class={`btn btn-xs s4d-subtab-btn ${subTab() === 'checks' ? 'btn-primary' : 'btn-secondary'}`}
+                data-testid="s4d-subtab-checks"
+                onClick={() => setSubTab('checks')}
+              >
+                <ShieldCheck size={11} />
+                <span>{t('constructability.tabChecks')}</span>
+                <Show when={(s4dState().constructabilityReport?.counts.total ?? 0) > 0}>
+                  <span class="c4d-tab-badge tabular-nums">
+                    {s4dState().constructabilityReport!.counts.total}
+                  </span>
+                </Show>
+              </button>
+            </div>
+
+            <Show when={subTab() === 'checks'}>
+              <ConstructabilitySection
+                models={props.models}
+                spatialTrees={props.spatialTrees}
+                getElementBoxes={(mid) => props.getElementBoxes?.(mid)}
+                kernel={props.kernel}
+                onStartPickEquipmentBase={props.onStartPickEquipmentBase}
+                onCancelPickEquipmentBase={props.onCancelPickEquipmentBase}
+                onInspectIssue={props.onInspectIssue}
+                onClearInspectIssue={props.onClearInspectIssue}
+                onSaveIssueAsBcf={props.onSaveIssueAsBcf}
+              />
+            </Show>
+
+            <Show when={subTab() === 'timeline'}>
             {/* 4D Timeline Player */}
             <div class="s4d-player-box">
               <div class="s4d-player-top">
@@ -871,6 +929,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                 }}
               </For>
             </div>
+            </Show>
           </>
         )}
       </Show>

@@ -532,6 +532,20 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       if (!hit) return { value: { status: 'none' as const }, transfer: [] };
       return { value: { status: 'hit' as const, data: hit }, transfer: [hit.buffer as ArrayBuffer] };
     }
+    case 'clash-test-swept':
+    case 'clash-test-capsules': {
+      const session = currentClash();
+      const { cachedModel, cachedId, clearanceM } = request;
+      if (!session.hasCached(cachedModel, cachedId)) {
+        return { value: { status: 'miss' as const }, transfer: [] };
+      }
+      const hit =
+        request.op === 'clash-test-swept'
+          ? session.testActiveSweptAgainstCached(cachedModel, cachedId, request.posesFlat, clearanceM)
+          : session.testCapsulesAgainstCached(cachedModel, cachedId, request.capsulesFlat, clearanceM);
+      if (!hit) return { value: { status: 'none' as const }, transfer: [] };
+      return { value: { status: 'hit' as const, data: hit }, transfer: [hit.buffer as ArrayBuffer] };
+    }
     case 'clash-cull-slab': {
       const ids = current().model.cullElementsBySlab(
         request.tx,

@@ -33,7 +33,10 @@ import {
   type KernelPort,
   type ModelSummary,
   type ProgressHandler,
-  type SpatialTree
+  type SpatialTree,
+  type SweptCollisionHit,
+  type SweptCollisionReport,
+  type SweptCollisionRequest
 } from '../../domain/kernel/KernelPort';
 import { mapToLatLng } from '../../domain/coordinates/Coordinates';
 import type { CoordinateReference } from '../../domain/models/ModelRecord';
@@ -48,6 +51,14 @@ import {
   wireColouring,
   wireElementGroups
 } from './drawingRequest';
+import {
+  boxesOverlap,
+  capsuleBounds,
+  compareCapsuleHits,
+  compareSweptHits,
+  sweptBounds,
+  type FlatBox
+} from './sweptBounds';
 import type { SheetDiagnostic, StreamStep, WorkerRequest, WorkerResponse } from './protocol';
 import { getLocale, subscribeLocale, t } from '../../shared/i18n';
 
@@ -885,6 +896,228 @@ export class WasmKernelAdapter implements KernelPort {
         elapsedMs,
         diagnostics
       };
+    } finally {
+      clashWorker.terminate();
+    }
+  }
+
+  /**
+   * Elements of models that are not open, or without geometry, are left out. Hits come grouped
+   * by query, in request order: earliest first for swept motion, worst first for capsules.
+   */
+  async detectSweptCollisions(
+    request: SweptCollisionRequest,
+    onProgress?: ProgressHandler
+  ): Promise<SweptCollisionReport> {
+    const startedAt = performance.now();
+    const maxHits =
+      request.maxHitsPerQuery !== undefined && request.maxHitsPerQuery > 0
+        ? Math.max(1, Math.floor(request.maxHitsPerQuery))
+        : Infinity;
+    const clearanceOf = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+    const keyOf = (ref: ElementRef) => `${ref.modelId}:${ref.expressId}`;
+    const report = (sweptHits: SweptCollisionHit[], capsuleHits: SweptCollisionHit[]) => ({
+      sweptHits,
+      capsuleHits,
+      elapsedMs: Math.round(performance.now() - startedAt)
+    });
+
+    // Phase 1: compact f64 AABBs, to fetch only the meshes a path or a capsule can reach.
+    const wantedByModel = new Map<ModelId, Set<number>>();
+    const want = (ref: ElementRef) => {
+      if (!this.workers.has(ref.modelId)) return;
+      let ids = wantedByModel.get(ref.modelId);
+      if (!ids) wantedByModel.set(ref.modelId, (ids = new Set()));
+      ids.add(ref.expressId);
+    };
+    for (const query of request.sweptQueries) {
+      want(query.movingElement);
+      query.obstacles.forEach(want);
+    }
+    for (const query of request.capsuleQueries) query.obstacles.forEach(want);
+    if (wantedByModel.size === 0) return report([], []);
+
+    onProgress?.(t('infra.phaseComputingBounds'), 5);
+    const modelIndexById = new Map([...wantedByModel.keys()].map((id, idx) => [id, idx]));
+    const boxes = new Map<string, FlatBox>();
+    for (const [modelId, ids] of wantedByModel) {
+      const expressIds = new Uint32Array(ids).sort();
+      try {
+        const flat = await this.workers
+          .get(modelId)
+          ?.call<Float64Array>({ op: 'clash-bounds', expressIds }, [expressIds.buffer]);
+        for (let i = 0; flat && i + 6 < flat.length; i += 7) {
+          boxes.set(keyOf({ modelId, expressId: flat[i] }), [
+            flat[i + 1],
+            flat[i + 2],
+            flat[i + 3],
+            flat[i + 4],
+            flat[i + 5],
+            flat[i + 6]
+          ]);
+        }
+      } catch (err) {
+        if (!isClosed(err)) throw err;
+      }
+    }
+
+    const reachable = (
+      box: FlatBox | null,
+      obstacles: readonly ElementRef[],
+      clearanceM: number,
+      exclude?: string
+    ): ElementRef[] => {
+      if (!box) return [];
+      const unique = new Map(obstacles.map((ref) => [keyOf(ref), ref]));
+      if (exclude !== undefined) unique.delete(exclude);
+      return [...unique].flatMap(([key, ref]) => {
+        const other = boxes.get(key);
+        return other && boxesOverlap(box, other, clearanceM) ? [ref] : [];
+      });
+    };
+    const swept = request.sweptQueries.map((query) => {
+      const clearanceM = clearanceOf(query.clearanceM);
+      const movingKey = keyOf(query.movingElement);
+      const box = boxes.get(movingKey);
+      const path = box ? sweptBounds(box, query.posesFlat) : null;
+      return { query, clearanceM, obstacles: reachable(path, query.obstacles, clearanceM, movingKey) };
+    });
+    const capsules = request.capsuleQueries.map((query) => {
+      const clearanceM = clearanceOf(query.clearanceM);
+      const box = capsuleBounds(query.capsulesFlat);
+      return { query, clearanceM, obstacles: reachable(box, query.obstacles, clearanceM) };
+    });
+    const totalPairs = [...swept, ...capsules].reduce((sum, q) => sum + q.obstacles.length, 0);
+    if (totalPairs === 0) {
+      onProgress?.(t('infra.phaseCheckingClashes'), 100);
+      return report([], []);
+    }
+
+    // Phase 2: dedicated short-lived ClashWorker (16 MiB bounded LRU cache), terminated in finally.
+    type RawMeshPayload = { positions: Float64Array; indices: Uint32Array } | null;
+    type TestReply = { status: 'miss' | 'none' } | { status: 'hit'; data: Float64Array };
+    const clashWorker = new ModelWorker();
+    try {
+      await clashWorker.call({ op: 'clash-new', maxCacheBytes: 16 * 1024 * 1024 });
+      const emptyMeshes = new Set<string>();
+
+      /** Moves an element's mesh from its model Worker to the clash Worker. */
+      const sendMesh = async (op: 'clash-cache' | 'clash-set-active', ref: ElementRef) => {
+        const key = keyOf(ref);
+        if (emptyMeshes.has(key)) return false;
+        let raw: RawMeshPayload = null;
+        try {
+          raw =
+            (await this.workers
+              .get(ref.modelId)
+              ?.call<RawMeshPayload>({ op: 'clash-mesh', expressId: ref.expressId })) ?? null;
+        } catch (err) {
+          if (!isClosed(err)) throw err;
+        }
+        const ok =
+          raw !== null &&
+          raw.indices.length > 0 &&
+          (await clashWorker.call<boolean>(
+            {
+              op,
+              modelIndex: modelIndexById.get(ref.modelId) ?? 0,
+              expressId: ref.expressId,
+              positions: raw.positions,
+              indices: raw.indices
+            },
+            [raw.positions.buffer, raw.indices.buffer]
+          ));
+        if (!ok) emptyMeshes.add(key);
+        return ok;
+      };
+
+      /** Tests one obstacle, sending its mesh first if the cache lacks or has evicted it. */
+      const testObstacle = async (
+        ref: ElementRef,
+        test: (cachedModel: number, cachedId: number) => WorkerRequest
+      ): Promise<Float64Array | null> => {
+        const message = test(modelIndexById.get(ref.modelId) ?? 0, ref.expressId);
+        let reply = await clashWorker.call<TestReply>(message);
+        if (reply.status === 'miss' && (await sendMesh('clash-cache', ref))) {
+          reply = await clashWorker.call<TestReply>(message);
+        }
+        return reply.status === 'hit' ? reply.data : null;
+      };
+
+      let donePairs = 0;
+      let lastPct = 5;
+      const advance = (pairs: number) => {
+        donePairs += pairs;
+        const pct = 5 + Math.floor((donePairs / totalPairs) * 94);
+        if (pct > lastPct) {
+          lastPct = pct;
+          onProgress?.(t('infra.phaseCheckingClashes'), pct);
+        }
+      };
+
+      const sweptHits: SweptCollisionHit[] = [];
+      for (const { query, clearanceM, obstacles } of swept) {
+        if (obstacles.length === 0) continue;
+        if (!(await sendMesh('clash-set-active', query.movingElement))) {
+          advance(obstacles.length);
+          continue;
+        }
+        const posesFlat = Float64Array.from(query.posesFlat);
+        const hits: SweptCollisionHit[] = [];
+        for (const obstacle of obstacles) {
+          const d = await testObstacle(obstacle, (cachedModel, cachedId) => ({
+            op: 'clash-test-swept',
+            cachedModel,
+            cachedId,
+            posesFlat,
+            clearanceM
+          }));
+          if (d) {
+            hits.push({
+              queryId: query.queryId,
+              obstacle: { modelId: obstacle.modelId, expressId: obstacle.expressId },
+              kind: d[0] === 1 ? 'hard' : 'soft',
+              tOrSegment: d[1],
+              penetrationM: d[2],
+              gapM: d[3],
+              point: [d[4], d[5], d[6]]
+            });
+          }
+          advance(1);
+        }
+        sweptHits.push(...hits.sort(compareSweptHits).slice(0, maxHits));
+      }
+
+      const capsuleHits: SweptCollisionHit[] = [];
+      for (const { query, clearanceM, obstacles } of capsules) {
+        const capsulesFlat = Float64Array.from(query.capsulesFlat);
+        const hits: SweptCollisionHit[] = [];
+        for (const obstacle of obstacles) {
+          const d = await testObstacle(obstacle, (cachedModel, cachedId) => ({
+            op: 'clash-test-capsules',
+            cachedModel,
+            cachedId,
+            capsulesFlat,
+            clearanceM
+          }));
+          if (d) {
+            hits.push({
+              queryId: query.queryId,
+              obstacle: { modelId: obstacle.modelId, expressId: obstacle.expressId },
+              kind: d[1] === 1 ? 'hard' : 'soft',
+              tOrSegment: d[0],
+              penetrationM: d[2],
+              gapM: d[3],
+              point: [d[4], d[5], d[6]]
+            });
+          }
+          advance(1);
+        }
+        capsuleHits.push(...hits.sort(compareCapsuleHits).slice(0, maxHits));
+      }
+
+      onProgress?.(t('infra.phaseCheckingClashes'), 100);
+      return report(sweptHits, capsuleHits);
     } finally {
       clashWorker.terminate();
     }

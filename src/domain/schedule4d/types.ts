@@ -1,4 +1,12 @@
 import type { ModelId } from '../models/ModelRecord';
+import {
+  isValidConstructionMethod,
+  isValidSiteEquipment,
+  isValidStepInstallSpec,
+  type ConstructionMethod,
+  type SiteEquipment,
+  type StepInstallSpec
+} from './constructabilityTypes';
 
 /** Construction activity type (compatible with godot_4d construction_steps.json). */
 export type StepKind = 'construct' | 'demolish' | 'temporary';
@@ -77,6 +85,8 @@ export interface ScheduleStep {
   /** Optional storey name filter (used by auto-generation). */
   storey?: string;
   notes?: string;
+  /** Optional 4D constructability installation method, equipment & maneuver overrides. */
+  install?: StepInstallSpec;
 }
 
 /** Root 4D construction schedule document. */
@@ -87,6 +97,10 @@ export interface ConstructionSchedule {
   start_date: string;
   /** Optional working-day calendar configuration (defaults to calendar days when omitted). */
   calendar?: WorkCalendar;
+  /** Optional project-wide default construction method (precast vs. cast-in-situ). */
+  default_method?: ConstructionMethod;
+  /** Optional site cranes and concrete pumps placed on the construction site. */
+  site_equipment?: SiteEquipment[];
   steps: ScheduleStep[];
 }
 
@@ -202,6 +216,9 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   if (raw.links !== undefined && (!Array.isArray(raw.links) || !raw.links.every(isValidStepDependency))) {
     return false;
   }
+  if (raw.install !== undefined && !isValidStepInstallSpec(raw.install)) {
+    return false;
+  }
   if (!Array.isArray(raw.ifc_guids) || !raw.ifc_guids.every((g) => typeof g === 'string')) return false;
   return true;
 }
@@ -211,6 +228,13 @@ export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSc
   if (typeof raw.project_name !== 'string') return false;
   if (!isValidIsoDate(raw.start_date)) return false;
   if (raw.calendar !== undefined && !isValidWorkCalendar(raw.calendar)) return false;
+  if (raw.default_method !== undefined && !isValidConstructionMethod(raw.default_method)) return false;
+  if (
+    raw.site_equipment !== undefined &&
+    (!Array.isArray(raw.site_equipment) || !raw.site_equipment.every(isValidSiteEquipment))
+  ) {
+    return false;
+  }
   if (!Array.isArray(raw.steps) || !raw.steps.every(isValidScheduleStep)) return false;
   return true;
 }

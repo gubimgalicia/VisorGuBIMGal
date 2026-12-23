@@ -1,7 +1,10 @@
 //! WASM-side clash detection helpers and bounded-LRU narrow-phase session (`docs/11_clash.md`).
 
-use clash_detector::{Aabb3, BroadItem, ClashMesh, ClashOutcome, broad_phase_pairs, test_pair};
-use glam::DVec3;
+use clash_detector::{
+    Aabb3, BroadItem, CapsuleSegment, ClashMesh, ClashOutcome, SweptPose, broad_phase_pairs,
+    posed_bounds, test_capsules_against_mesh, test_pair, test_swept_pair,
+};
+use glam::{DMat4, DVec3};
 use ifc_geometry::{ElementGeometry, Mesh, ModelEvaluator};
 use std::collections::HashMap;
 
@@ -126,6 +129,64 @@ fn parse_broad_items(flat: &[f64]) -> Vec<BroadItem> {
         });
     }
     items
+}
+
+fn parse_poses(flat: &[f64]) -> Vec<SweptPose> {
+    flat.as_chunks::<17>()
+        .0
+        .iter()
+        .map(|[t, m @ ..]| SweptPose { t: *t, matrix: DMat4::from_cols_array(m) })
+        .collect()
+}
+
+fn parse_capsules(flat: &[f64]) -> Vec<CapsuleSegment> {
+    flat.as_chunks::<7>()
+        .0
+        .iter()
+        .map(|&[ax, ay, az, bx, by, bz, radius]| CapsuleSegment {
+            p0: DVec3::new(ax, ay, az),
+            p1: DVec3::new(bx, by, bz),
+            radius,
+        })
+        .collect()
+}
+
+/// Conservative box `[min, max]` of everything `bounds` sweeps along `poses_flat`, to cull
+/// obstacles before fetching their meshes. Mirrored by `sweptBounds` in `sweptBounds.ts`.
+pub fn swept_bounds(bounds: [f64; 6], poses_flat: &[f64]) -> Option<[f64; 6]> {
+    let [ax, ay, az, bx, by, bz] = bounds;
+    let start = Aabb3::from_min_max(DVec3::new(ax, ay, az), DVec3::new(bx, by, bz));
+    let poses: Vec<SweptPose> = parse_poses(poses_flat)
+        .into_iter()
+        .filter(|p| p.t.is_finite() && p.matrix.is_finite())
+        .collect();
+    let mut out = Aabb3::EMPTY;
+    for pose in &poses {
+        out = out.union(&posed_bounds(&start, &pose.matrix));
+    }
+    // Between two poses the centre moves straight and the mesh turns about it, so it stays
+    // within its own diagonal of the boxes at both ends.
+    let turns = poses.windows(2).any(|w| {
+        (0..3).any(|c| !w[0].matrix.col(c).abs_diff_eq(w[1].matrix.col(c), 1e-9))
+    });
+    if turns {
+        out = out.expand(start.extent().length());
+    }
+    out.is_valid()
+        .then_some([out.min.x, out.min.y, out.min.z, out.max.x, out.max.y, out.max.z])
+}
+
+/// Box `[min, max]` around all the capsules of `capsules_flat`.
+pub fn capsule_bounds(capsules_flat: &[f64]) -> Option<[f64; 6]> {
+    let mut out = Aabb3::EMPTY;
+    for c in parse_capsules(capsules_flat) {
+        if c.p0.is_finite() && c.p1.is_finite() && c.radius.is_finite() {
+            let axis = Aabb3::from_min_max(c.p0.min(c.p1), c.p0.max(c.p1));
+            out = out.union(&axis.expand(c.radius.max(0.0)));
+        }
+    }
+    out.is_valid()
+        .then_some([out.min.x, out.min.y, out.min.z, out.max.x, out.max.y, out.max.z])
 }
 
 struct CacheEntry {
@@ -277,5 +338,95 @@ impl ClashSessionStore {
             union.max.y,
             union.max.z,
         ])
+    }
+
+    /// Sweeps the active mesh along `poses_flat` against a cached mesh.
+    ///
+    /// `poses_flat` packs `[t, m0..m15]` per pose (column-major). Returns
+    /// `[kind (1=hard, 2=soft), t, penetration_m, gap_m, px, py, pz]` of the earliest collision.
+    pub fn test_active_swept_against_cached(
+        &mut self,
+        cached_model: u32,
+        cached_id: u32,
+        poses_flat: &[f64],
+        clearance_m: f64,
+    ) -> Option<Vec<f64>> {
+        let (_, active_mesh) = self.active.as_ref()?;
+        self.tick += 1;
+        let cached = self.cache.get_mut(&(cached_model, cached_id))?;
+        cached.last_used = self.tick;
+
+        let poses = parse_poses(poses_flat);
+        let hit = test_swept_pair(active_mesh, &cached.mesh, &poses, clearance_m)?;
+        Some(vec![
+            f64::from(hit.kind),
+            hit.t,
+            hit.penetration_m,
+            hit.gap_m,
+            hit.point.x,
+            hit.point.y,
+            hit.point.z,
+        ])
+    }
+
+    /// Tests equipment capsules against a cached mesh. No active mesh is needed.
+    ///
+    /// `capsules_flat` packs `[p0x, p0y, p0z, p1x, p1y, p1z, radius]` per capsule. Returns
+    /// `[segment_index, kind (1=hard, 2=soft), penetration_m, gap_m, px, py, pz]` of the worst one.
+    pub fn test_capsules_against_cached(
+        &mut self,
+        cached_model: u32,
+        cached_id: u32,
+        capsules_flat: &[f64],
+        clearance_m: f64,
+    ) -> Option<Vec<f64>> {
+        self.tick += 1;
+        let cached = self.cache.get_mut(&(cached_model, cached_id))?;
+        cached.last_used = self.tick;
+
+        let capsules = parse_capsules(capsules_flat);
+        let hit = test_capsules_against_mesh(&capsules, &cached.mesh, clearance_m)?;
+        Some(vec![
+            f64::from(hit.segment_index),
+            f64::from(hit.kind),
+            hit.penetration_m,
+            hit.gap_m,
+            hit.point.x,
+            hit.point.y,
+            hit.point.z,
+        ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pose(t: f64, matrix: DMat4) -> Vec<f64> {
+        let mut out = vec![t];
+        out.extend(matrix.to_cols_array());
+        out
+    }
+
+    #[test]
+    fn swept_bounds_cover_the_path() {
+        let unit = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let mut poses = pose(0.0, DMat4::from_translation(DVec3::new(0.0, 0.0, 5.0)));
+        poses.extend(pose(1.0, DMat4::IDENTITY));
+        assert_eq!(swept_bounds(unit, &poses), Some([0.0, 0.0, 0.0, 1.0, 1.0, 6.0]));
+        assert_eq!(swept_bounds(unit, &[]), None);
+
+        // A half turn has the same box at both ends, and bulges in between.
+        let mut turn = pose(0.0, DMat4::from_rotation_z(std::f64::consts::PI));
+        turn.extend(pose(1.0, DMat4::IDENTITY));
+        let b = swept_bounds([-5.0, -0.1, 0.0, 5.0, 0.1, 1.0], &turn).unwrap();
+        assert!(b[1] <= -5.0 && b[4] >= 5.0, "{b:?}");
+    }
+
+    #[test]
+    fn capsule_bounds_include_the_radius() {
+        let flat = [0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.5];
+        assert_eq!(capsule_bounds(&flat), Some([-0.5, -0.5, -0.5, 4.5, 0.5, 0.5]));
+        assert_eq!(capsule_bounds(&[]), None);
     }
 }

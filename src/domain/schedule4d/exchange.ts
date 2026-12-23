@@ -7,6 +7,13 @@ import {
   todayIsoUtc
 } from './schedule';
 import {
+  isValidConstructionMethod,
+  isValidSiteEquipment,
+  isValidStepInstallSpec,
+  type SiteEquipment,
+  type StepInstallSpec
+} from './constructabilityTypes';
+import {
   isValidIsoDate,
   isValidLinkType,
   isValidStepKind,
@@ -229,7 +236,8 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
         : undefined,
     ifc_classes: ifc_classes && ifc_classes.length > 0 ? ifc_classes : undefined,
     storey: typeof raw.storey === 'string' && raw.storey.trim() ? raw.storey.trim() : undefined,
-    notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : undefined
+    notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : undefined,
+    install: isValidStepInstallSpec(raw.install) ? { ...(raw.install as StepInstallSpec) } : undefined
   };
 }
 
@@ -258,6 +266,15 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
       .map((item, idx) => coerceRawStep(item, idx, startDate));
     const calendar = coerceCalendar(obj.calendar);
+    const default_method = isValidConstructionMethod(obj.default_method)
+      ? obj.default_method
+      : undefined;
+    const site_equipment: SiteEquipment[] | undefined = Array.isArray(obj.site_equipment)
+      ? obj.site_equipment.filter(isValidSiteEquipment).map((eq) => ({
+          ...eq,
+          base: [eq.base[0], eq.base[1], eq.base[2]] as [number, number, number]
+        }))
+      : undefined;
     return resolveScheduleDates({
       version: typeof obj.version === 'string' ? obj.version : SCHEDULE_4D_VERSION,
       project_name:
@@ -266,6 +283,8 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
           : t('schedule4d.defaultProjectName'),
       start_date: startDate,
       ...(calendar ? { calendar } : {}),
+      ...(default_method ? { default_method } : {}),
+      ...(site_equipment && site_equipment.length > 0 ? { site_equipment } : {}),
       steps
     }).schedule;
   }

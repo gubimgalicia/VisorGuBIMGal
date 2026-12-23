@@ -339,10 +339,20 @@ export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData
             }
           }
         : {}),
+      ...(data.schedule.default_method ? { default_method: data.schedule.default_method } : {}),
+      ...(data.schedule.site_equipment
+        ? {
+            site_equipment: data.schedule.site_equipment.map((eq) => ({
+              ...eq,
+              base: [eq.base[0], eq.base[1], eq.base[2]] as [number, number, number]
+            }))
+          }
+        : {}),
       steps: data.schedule.steps.map((s) => ({
         ...s,
         depends_on: [...s.depends_on],
         ...(s.links ? { links: s.links.map((l) => ({ ...l })) } : {}),
+        ...(s.install ? { install: { ...s.install } } : {}),
         ifc_guids: [...s.ifc_guids]
       }))
     },

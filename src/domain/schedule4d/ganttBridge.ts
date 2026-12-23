@@ -50,6 +50,8 @@ export interface GanttHostSnapshot {
   canUndo: boolean;
   canRedo: boolean;
   stepMatchCounts: Record<string, number>;
+  /** Optional per-step constructability issue counts from the latest 4D audit. */
+  issueCountsByStepId?: Record<string, { errors: number; warnings: number }>;
   modelSummary: DetachedModelSummary;
   selectedElement: DetachedSelectionSummary | null;
   locale: GanttBridgeLocale;

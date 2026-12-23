@@ -1,4 +1,11 @@
 import { createMemo, createSignal, createUniqueId, For, Index, Show, untrack, type Component } from 'solid-js';
+import type {
+  ConstructionMethod,
+  InstallManeuverKind,
+  SiteEquipment,
+  StepInstallSpec,
+  TiltDirection
+} from '../../../domain/schedule4d/constructabilityTypes';
 import type { DetachedModelSummary, DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import {
@@ -29,6 +36,7 @@ export interface GanttTaskEditorProps {
   step: ScheduleStep | null;
   steps: readonly ScheduleStep[];
   calendar?: WorkCalendar;
+  equipment?: readonly SiteEquipment[];
   modelSummary: DetachedModelSummary;
   selectedElement: DetachedSelectionSummary | null;
   onSave: (step: ScheduleStep) => void;
@@ -83,6 +91,28 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const [pset, setPset] = createSignal(initialPset);
   const [newGuids, setNewGuids] = createSignal<string[]>([]);
 
+  // Optional 4D Constructability installation overrides
+  const initialInstall = initial.install ?? {};
+  const [installMethod, setInstallMethod] = createSignal<ConstructionMethod>(initialInstall.method ?? 'auto');
+  const [installManeuver, setInstallManeuver] = createSignal<InstallManeuverKind>(
+    initialInstall.maneuver ?? 'auto'
+  );
+  const [installEquipmentId, setInstallEquipmentId] = createSignal<string>(
+    initialInstall.equipment_id ?? ''
+  );
+  const [installTiltDir, setInstallTiltDir] = createSignal<TiltDirection>(
+    initialInstall.tilt_direction ?? 'auto'
+  );
+  const [installApproachHeight, setInstallApproachHeight] = createSignal<string>(
+    initialInstall.approach_height_m !== undefined ? String(initialInstall.approach_height_m) : ''
+  );
+  const [installRotationDeg, setInstallRotationDeg] = createSignal<string>(
+    initialInstall.rotation_deg !== undefined ? String(initialInstall.rotation_deg) : ''
+  );
+  const [installWorkspaceMargin, setInstallWorkspaceMargin] = createSignal<string>(
+    initialInstall.workspace_margin_m !== undefined ? String(initialInstall.workspace_margin_m) : ''
+  );
+
   const phases = createMemo(() => [...new Set(props.steps.map((s) => s.phase.trim()).filter(Boolean))]);
   const guids = () => (isNew ? newGuids() : live().ifc_guids);
   /** Tasks that can precede this one: not itself, nor anything that already depends on it. */
@@ -127,6 +157,27 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
     const days = keep(durationDays(), initial.duration_days, current.duration_days);
     const classList = ifcClasses().split(/[,;]/).map((c) => c.trim()).filter(Boolean);
     const datesKept = !isNew && startDate === current.start_date && days === current.duration_days;
+    const parseOptNum = (raw: string): number | undefined => {
+      if (!raw.trim()) return undefined;
+      const n = Number(raw.replace(',', '.'));
+      return Number.isFinite(n) && n >= 0 ? n : undefined;
+    };
+    const builtInstall: StepInstallSpec = {
+      ...(installMethod() !== 'auto' ? { method: installMethod() } : {}),
+      ...(installManeuver() !== 'auto' ? { maneuver: installManeuver() } : {}),
+      ...(installEquipmentId() ? { equipment_id: installEquipmentId() } : {}),
+      ...(installTiltDir() !== 'auto' ? { tilt_direction: installTiltDir() } : {}),
+      ...(parseOptNum(installApproachHeight()) !== undefined
+        ? { approach_height_m: parseOptNum(installApproachHeight()) }
+        : {}),
+      ...(parseOptNum(installRotationDeg()) !== undefined
+        ? { rotation_deg: parseOptNum(installRotationDeg()) }
+        : {}),
+      ...(parseOptNum(installWorkspaceMargin()) !== undefined
+        ? { workspace_margin_m: parseOptNum(installWorkspaceMargin()) }
+        : {})
+    };
+    const hasInstall = Object.keys(builtInstall).length > 0;
     const next: ScheduleStep = {
       ...current,
       name: keep(name(), initial.name, current.name).trim(),
@@ -143,7 +194,8 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       storey: keep(storey(), initial.storey ?? '', current.storey ?? '').trim() || undefined,
       pset_filter:
         pset() === initialPset ? current.pset_filter : parsePsetFilter(pset(), initial.pset_filter?.pset),
-      ifc_guids: [...guids()]
+      ifc_guids: [...guids()],
+      install: hasInstall ? builtInstall : undefined
     };
     props.onSave(linksTouched || isNew ? withStepLinks(next, nextLinks) : next);
   };
@@ -406,6 +458,103 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
               </For>
             </ul>
           </Show>
+        </fieldset>
+
+        <fieldset class={styles.fieldset}>
+          <legend>{t('constructability.stepInstallHeading')}</legend>
+          <div class={styles.fieldGrid}>
+            <label class={styles.field}>
+              <span>{t('constructability.stepMethodLabel')}</span>
+              <select
+                class="select"
+                value={installMethod()}
+                onChange={(e) => setInstallMethod(e.currentTarget.value as ConstructionMethod)}
+              >
+                <option value="auto">{t('constructability.methodAuto')}</option>
+                <option value="precast">{t('constructability.methodPrecast')}</option>
+                <option value="cast-in-situ">{t('constructability.methodCastInSitu')}</option>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepManeuverLabel')}</span>
+              <select
+                class="select"
+                value={installManeuver()}
+                onChange={(e) => setInstallManeuver(e.currentTarget.value as InstallManeuverKind)}
+              >
+                <option value="auto">{t('constructability.maneuverAuto')}</option>
+                <option value="vertical-drop">{t('constructability.maneuverVerticalDrop')}</option>
+                <option value="tilt-up">{t('constructability.maneuverTiltUp')}</option>
+                <option value="swing-in">{t('constructability.maneuverSwingIn')}</option>
+                <option value="horizontal-slide">{t('constructability.maneuverHorizontalSlide')}</option>
+                <option value="pour-in-place">{t('constructability.maneuverPourInPlace')}</option>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepEquipmentLabel')}</span>
+              <select
+                class="select"
+                value={installEquipmentId()}
+                onChange={(e) => setInstallEquipmentId(e.currentTarget.value)}
+              >
+                <option value="">{t('constructability.equipmentAutoNearest')}</option>
+                <For each={props.equipment ?? []}>
+                  {(eq) => <option value={eq.id}>{eq.name}</option>}
+                </For>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepTiltDirLabel')}</span>
+              <select
+                class="select"
+                value={installTiltDir()}
+                onChange={(e) => setInstallTiltDir(e.currentTarget.value as TiltDirection)}
+              >
+                <option value="auto">{t('constructability.tiltAuto')}</option>
+                <option value="+x">{t('constructability.tiltPosX')}</option>
+                <option value="-x">{t('constructability.tiltNegX')}</option>
+                <option value="+y">{t('constructability.tiltPosY')}</option>
+                <option value="-y">{t('constructability.tiltNegY')}</option>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepApproachHeightLabel')}</span>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                class="input"
+                value={installApproachHeight()}
+                placeholder="4.0"
+                onInput={(e) => setInstallApproachHeight(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepRotationDegLabel')}</span>
+              <input
+                type="number"
+                min={0}
+                max={180}
+                step={5}
+                class="input"
+                value={installRotationDeg()}
+                placeholder="90"
+                onInput={(e) => setInstallRotationDeg(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.field}>
+              <span>{t('constructability.stepWorkspaceMarginLabel')}</span>
+              <input
+                type="number"
+                min={0}
+                step={0.25}
+                class="input"
+                value={installWorkspaceMargin()}
+                placeholder="1.0"
+                onInput={(e) => setInstallWorkspaceMargin(e.currentTarget.value)}
+              />
+            </label>
+          </div>
         </fieldset>
 
         <label class={styles.field}>
