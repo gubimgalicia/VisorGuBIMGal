@@ -6,7 +6,7 @@
 //! slicing execute directly in Rust memory without per-chunk IPC round trips through JavaScript.
 
 use crate::i18n::{tr, trf, Msg};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use glam::DMat4;
 use kernel_core::batch_wire::{encode_element_shape, encode_wire_batch};
-use kernel_core::clash::{ClashSessionStore, RawElementMesh};
+use kernel_core::clash::{capsule_bounds, swept_bounds, ClashSessionStore, RawElementMesh};
 use kernel_core::clash_dxf::{ApplyScope, ClashBatchStore, ClashSectionResult, ConflictPolicy};
 use kernel_core::drawing::{DrawingRequest, ExportOptions, LayerColouring, SheetStore};
 use kernel_core::loaded::{LoadedModel, OpenError};
@@ -608,6 +608,110 @@ pub struct ClashSpecInput {
     pub express_ids: Vec<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+pub struct ElementRefInput {
+    #[serde(rename = "modelId")]
+    pub model_id: String,
+    #[serde(rename = "expressId")]
+    pub express_id: u32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SweptQueryInput {
+    #[serde(rename = "queryId")]
+    pub query_id: String,
+    #[serde(rename = "movingElement")]
+    pub moving_element: ElementRefInput,
+    #[serde(rename = "posesFlat")]
+    pub poses_flat: Vec<f64>,
+    pub obstacles: Vec<ElementRefInput>,
+    #[serde(rename = "clearanceM")]
+    pub clearance_m: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CapsuleQueryInput {
+    #[serde(rename = "queryId")]
+    pub query_id: String,
+    #[serde(rename = "capsulesFlat")]
+    pub capsules_flat: Vec<f64>,
+    pub obstacles: Vec<ElementRefInput>,
+    #[serde(rename = "clearanceM")]
+    pub clearance_m: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SweptCollisionArgs {
+    #[serde(rename = "sweptQueries")]
+    pub swept_queries: Vec<SweptQueryInput>,
+    #[serde(rename = "capsuleQueries")]
+    pub capsule_queries: Vec<CapsuleQueryInput>,
+    /// Zero or absent means no limit.
+    #[serde(rename = "maxHitsPerQuery", default)]
+    pub max_hits_per_query: Option<f64>,
+}
+
+/// One collision of a swept or capsule query, before it becomes JSON.
+struct SweptHit {
+    obstacle: ElementRefInput,
+    hard: bool,
+    t_or_segment: f64,
+    penetration_m: f64,
+    gap_m: f64,
+    point: [f64; 3],
+}
+
+impl SweptHit {
+    fn by_severity(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .hard
+            .cmp(&self.hard)
+            .then_with(|| other.penetration_m.total_cmp(&self.penetration_m))
+            .then_with(|| self.gap_m.total_cmp(&other.gap_m))
+    }
+
+    fn into_json(self, query_id: &str) -> Value {
+        json!({
+            "queryId": query_id,
+            "obstacle": {
+                "modelId": self.obstacle.model_id,
+                "expressId": self.obstacle.express_id,
+            },
+            "kind": if self.hard { "hard" } else { "soft" },
+            "tOrSegment": self.t_or_segment,
+            "penetrationM": self.penetration_m,
+            "gapM": self.gap_m,
+            "point": self.point,
+        })
+    }
+}
+
+/// Unique obstacles whose box comes within `clearance` of `reach`, in request order.
+fn reachable_obstacles(
+    boxes: &HashMap<ElementRefInput, [f64; 6]>,
+    reach: Option<[f64; 6]>,
+    obstacles: &[ElementRefInput],
+    clearance: f64,
+    exclude: Option<&ElementRefInput>,
+) -> Vec<ElementRefInput> {
+    let Some(reach) = reach else {
+        return Vec::new();
+    };
+    let mut seen: HashSet<&ElementRefInput> = HashSet::new();
+    obstacles
+        .iter()
+        .filter(|r| Some(*r) != exclude && seen.insert(r))
+        .filter(|r| {
+            boxes.get(r).is_some_and(|b| {
+                (0..3).all(|i| {
+                    reach[i] <= b[i + 3] + clearance && b[i] <= reach[i + 3] + clearance
+                })
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ClashSliceModelInput {
     #[serde(rename = "modelIndex")]
@@ -1077,6 +1181,203 @@ impl KernelRuntime {
 
     pub fn discard_drawing_grid(&self, grid_id: &str) {
         self.grids.lock().unwrap().remove(grid_id);
+    }
+
+    /// Swept rigid-body and capsule collisions, in-process. Same rules and hit order as
+    /// `WasmKernelAdapter.detectSweptCollisions`.
+    pub fn detect_swept_collisions(
+        &self,
+        args: SweptCollisionArgs,
+        mut on_progress: impl FnMut(&str, u32),
+    ) -> Result<Value, KernelErr> {
+        let started = Instant::now();
+        let max_hits = match args.max_hits_per_query {
+            Some(n) if n > 0.0 => (n as usize).max(1),
+            _ => usize::MAX,
+        };
+        let sanitize = |c: f64| if c.is_finite() && c > 0.0 { c } else { 0.0 };
+        let open_handles: HashMap<String, ModelHandle> = self.models.lock().unwrap().clone();
+
+        // Phase 1: compact f64 AABBs, to fetch only the meshes a path or a capsule can reach.
+        let mut wanted: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
+        let refs = args
+            .swept_queries
+            .iter()
+            .flat_map(|q| std::iter::once(&q.moving_element).chain(&q.obstacles))
+            .chain(args.capsule_queries.iter().flat_map(|q| &q.obstacles));
+        for r in refs {
+            if open_handles.contains_key(&r.model_id) {
+                wanted.entry(&r.model_id).or_default().insert(r.express_id);
+            }
+        }
+        if !wanted.is_empty() {
+            on_progress(tr(Msg::PhaseBoxes), 5);
+        }
+        let mut model_index: HashMap<&str, u32> = HashMap::new();
+        let mut boxes: HashMap<ElementRefInput, [f64; 6]> = HashMap::new();
+        for (idx, (&model_id, ids)) in wanted.iter().enumerate() {
+            model_index.insert(model_id, idx as u32);
+            let express_ids: Vec<u32> = ids.iter().copied().collect();
+            let flat = match open_handles[model_id]
+                .call(|reply| ModelCmd::ElementBounds { express_ids, reply })
+            {
+                Ok(f) => f,
+                Err(e) if e.code == "model-not-open" => continue,
+                Err(e) => return Err(e),
+            };
+            for &[id, ax, ay, az, bx, by, bz] in flat.as_chunks::<7>().0 {
+                let key = ElementRefInput { model_id: model_id.to_owned(), express_id: id as u32 };
+                boxes.insert(key, [ax, ay, az, bx, by, bz]);
+            }
+        }
+
+        let swept: Vec<Vec<ElementRefInput>> = args
+            .swept_queries
+            .iter()
+            .map(|q| {
+                let reach =
+                    boxes.get(&q.moving_element).and_then(|b| swept_bounds(*b, &q.poses_flat));
+                let clearance = sanitize(q.clearance_m);
+                reachable_obstacles(&boxes, reach, &q.obstacles, clearance, Some(&q.moving_element))
+            })
+            .collect();
+        let capsules: Vec<Vec<ElementRefInput>> = args
+            .capsule_queries
+            .iter()
+            .map(|q| {
+                let reach = capsule_bounds(&q.capsules_flat);
+                reachable_obstacles(&boxes, reach, &q.obstacles, sanitize(q.clearance_m), None)
+            })
+            .collect();
+        let total_pairs: usize = swept.iter().chain(&capsules).map(Vec::len).sum();
+
+        // Phase 2: narrow phase over a bounded LRU mesh cache.
+        let mut session = ClashSessionStore::new(NATIVE_CLASH_CACHE_BYTES);
+        let mut empty_meshes: HashSet<ElementRefInput> = HashSet::new();
+        let fetch_mesh = |r: &ElementRefInput| -> Result<Option<RawElementMesh>, KernelErr> {
+            match open_handles[&r.model_id]
+                .call(|reply| ModelCmd::RawElementMesh { express_id: r.express_id, reply })
+            {
+                Ok(m) => Ok(m.filter(|m| !m.indices.is_empty())),
+                Err(e) if e.code == "model-not-open" => Ok(None),
+                Err(e) => Err(e),
+            }
+        };
+        let mut ensure_cached =
+            |session: &mut ClashSessionStore, r: &ElementRefInput| -> Result<bool, KernelErr> {
+                let model = model_index[r.model_id.as_str()];
+                if session.has_cached(model, r.express_id) {
+                    return Ok(true);
+                }
+                if empty_meshes.contains(r) {
+                    return Ok(false);
+                }
+                let ok = fetch_mesh(r)?.is_some_and(|m| {
+                    session.cache_mesh(model, r.express_id, &m.positions, &m.indices)
+                });
+                if !ok {
+                    empty_meshes.insert(r.clone());
+                }
+                Ok(ok)
+            };
+
+        let mut done_pairs = 0usize;
+        let mut last_pct = 5u32;
+        let mut advance = |pairs: usize| {
+            done_pairs += pairs;
+            let pct = 5 + ((done_pairs * 94) / total_pairs.max(1)) as u32;
+            if pct > last_pct {
+                last_pct = pct;
+                on_progress(tr(Msg::PhaseClashes), pct);
+            }
+        };
+
+        let mut swept_hits: Vec<Value> = Vec::new();
+        for (query, obstacles) in args.swept_queries.iter().zip(&swept) {
+            if obstacles.is_empty() {
+                continue;
+            }
+            let moving = &query.moving_element;
+            let active = fetch_mesh(moving)?.is_some_and(|m| {
+                let model = model_index[moving.model_id.as_str()];
+                session.set_active_mesh(model, moving.express_id, &m.positions, &m.indices)
+            });
+            if !active {
+                advance(obstacles.len());
+                continue;
+            }
+            let mut hits: Vec<SweptHit> = Vec::new();
+            for obstacle in obstacles {
+                if ensure_cached(&mut session, obstacle)? {
+                    let hit = session.test_active_swept_against_cached(
+                        model_index[obstacle.model_id.as_str()],
+                        obstacle.express_id,
+                        &query.poses_flat,
+                        query.clearance_m,
+                    );
+                    if let Some(&[kind, t, penetration_m, gap_m, x, y, z]) = hit.as_deref() {
+                        hits.push(SweptHit {
+                            obstacle: obstacle.clone(),
+                            hard: kind == 1.0,
+                            t_or_segment: t,
+                            penetration_m,
+                            gap_m,
+                            point: [x, y, z],
+                        });
+                    }
+                }
+                advance(1);
+            }
+            hits.sort_by(|x, y| {
+                x.t_or_segment
+                    .total_cmp(&y.t_or_segment)
+                    .then_with(|| x.by_severity(y))
+                    .then_with(|| x.obstacle.cmp(&y.obstacle))
+            });
+            swept_hits.extend(hits.into_iter().take(max_hits).map(|h| h.into_json(&query.query_id)));
+        }
+
+        let mut capsule_hits: Vec<Value> = Vec::new();
+        for (query, obstacles) in args.capsule_queries.iter().zip(&capsules) {
+            let mut hits: Vec<SweptHit> = Vec::new();
+            for obstacle in obstacles {
+                if ensure_cached(&mut session, obstacle)? {
+                    let hit = session.test_capsules_against_cached(
+                        model_index[obstacle.model_id.as_str()],
+                        obstacle.express_id,
+                        &query.capsules_flat,
+                        query.clearance_m,
+                    );
+                    if let Some(&[segment, kind, penetration_m, gap_m, x, y, z]) = hit.as_deref() {
+                        hits.push(SweptHit {
+                            obstacle: obstacle.clone(),
+                            hard: kind == 1.0,
+                            t_or_segment: segment,
+                            penetration_m,
+                            gap_m,
+                            point: [x, y, z],
+                        });
+                    }
+                }
+                advance(1);
+            }
+            hits.sort_by(|x, y| {
+                x.by_severity(y)
+                    .then_with(|| x.t_or_segment.total_cmp(&y.t_or_segment))
+                    .then_with(|| x.obstacle.cmp(&y.obstacle))
+            });
+            capsule_hits
+                .extend(hits.into_iter().take(max_hits).map(|h| h.into_json(&query.query_id)));
+        }
+
+        if !wanted.is_empty() {
+            on_progress(tr(Msg::PhaseClashes), 100);
+        }
+        Ok(json!({
+            "sweptHits": swept_hits,
+            "capsuleHits": capsule_hits,
+            "elapsedMs": started.elapsed().as_millis() as u64,
+        }))
     }
 
     /// Runs broad-phase BVH + narrow-phase clash detection completely in-process in Rust.
@@ -1848,6 +2149,60 @@ mod tests {
         assert!(!clashes.is_empty(), "overlapping walls within clearance must clash");
         assert!(report["broadPhasePairs"].as_u64().unwrap() >= 1);
         assert!(report["testedPairs"].as_u64().unwrap() >= 1);
+        rt.close_model("a");
+        rt.close_model("b");
+    }
+
+    #[test]
+    fn detects_swept_and_capsule_collisions_in_process() {
+        let rt = KernelRuntime::new(None);
+        let ifc = sample_path("SimpleWall.ifc");
+        rt.open_from_path("a", ifc.clone()).unwrap();
+        rt.open_from_path("b", ifc).unwrap();
+        let wall = rt.find_elements("a", "class".into(), "wall".into(), None).unwrap()[0];
+        let el = |m: &str| json!({ "modelId": m, "expressId": wall });
+        let flat = rt.models.lock().unwrap()["a"]
+            .call(|reply| ModelCmd::ElementBounds { express_ids: vec![wall], reply })
+            .unwrap();
+        let (min, max) = ([flat[1], flat[2], flat[3]], [flat[4], flat[5], flat[6]]);
+        let mid = [0, 1, 2].map(|i| (min[i] + max[i]) * 0.5);
+
+        // Lowered from 10 m above onto its twin in the other model.
+        let pose = |t: f64, z: f64| {
+            vec![t, 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., z, 1.]
+        };
+        let poses = [pose(0.0, 10.0), pose(1.0, 0.0)].concat();
+        let above = [mid[0], mid[1], max[2] + 0.3, mid[0], mid[1], max[2] + 5.0, 0.1];
+        let args: SweptCollisionArgs = serde_json::from_value(json!({
+            "sweptQueries": [{
+                "queryId": "s", "movingElement": el("a"), "posesFlat": poses,
+                "obstacles": [el("a"), el("b"), el("b"), el("closed")], "clearanceM": 0.0,
+            }],
+            "capsuleQueries": [
+                { "queryId": "far", "capsulesFlat": above, "obstacles": [el("a")], "clearanceM": 0.1 },
+                { "queryId": "near", "capsulesFlat": above, "obstacles": [el("a"), el("b")], "clearanceM": 0.25 },
+            ],
+            "maxHitsPerQuery": 1,
+        }))
+        .unwrap();
+        let mut last = 0;
+        let report = rt.detect_swept_collisions(args, |_, pct| last = pct).expect("report");
+        assert_eq!(last, 100);
+
+        let swept = report["sweptHits"].as_array().unwrap();
+        assert_eq!(swept.len(), 1, "{report}");
+        assert_eq!(swept[0]["obstacle"], el("b"));
+        assert_eq!(swept[0]["kind"], "hard");
+        let t = swept[0]["tOrSegment"].as_f64().unwrap();
+        let contact = 1.0 - (max[2] - min[2]) / 10.0;
+        assert!((contact - 1e-9..contact + 0.026).contains(&t), "t = {t}, contact = {contact}");
+
+        let capsules = report["capsuleHits"].as_array().unwrap();
+        assert_eq!(capsules.len(), 1, "{report}");
+        assert_eq!(capsules[0]["queryId"], "near");
+        assert_eq!(capsules[0]["obstacle"], el("a"));
+        assert_eq!(capsules[0]["kind"], "soft");
+        assert!((capsules[0]["gapM"].as_f64().unwrap() - 0.2).abs() < 1e-6);
         rt.close_model("a");
         rt.close_model("b");
     }

@@ -59,6 +59,22 @@ export type WorkerRequest =
       cachedId: number;
       clearanceM: number;
     }
+  /** Sweeps the active mesh along `posesFlat` (`[t, m0..m15]` per pose). */
+  | {
+      op: 'clash-test-swept';
+      cachedModel: number;
+      cachedId: number;
+      posesFlat: Float64Array;
+      clearanceM: number;
+    }
+  /** `capsulesFlat` is `[p0x, p0y, p0z, p1x, p1y, p1z, radius]` per capsule. */
+  | {
+      op: 'clash-test-capsules';
+      cachedModel: number;
+      cachedId: number;
+      capsulesFlat: Float64Array;
+      clearanceM: number;
+    }
   | {
       op: 'clash-cull-slab';
       tx: number;

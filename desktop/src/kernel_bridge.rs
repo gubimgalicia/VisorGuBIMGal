@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::kernel_runtime::{
     ClashSliceSectionArgs, ClashSpecInput, DrawingColouringInput, DrawingModelInput, KernelErr,
-    KernelRuntime, StreamStepOut, MAX_TRIANGLES_PER_BATCH,
+    KernelRuntime, StreamStepOut, SweptCollisionArgs, MAX_TRIANGLES_PER_BATCH,
 };
 use crate::logic;
 
@@ -519,6 +519,28 @@ pub fn handle_kernel_command(
             std::thread::spawn(move || {
                 let prog_sender = Arc::clone(&post_json);
                 match rt.detect_clashes(set_a, set_b, clearance_m, max_results, move |phase, pct| {
+                    prog_sender(logic::kernel_progress_event(id, phase, pct));
+                }) {
+                    Ok(report) => post_json(logic::reply_ok(id, report)),
+                    Err(err) => post_err(&post_json, id, &err),
+                }
+            });
+        }
+        "kernel:detectSweptCollisions" => {
+            let parsed: SweptCollisionArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => {
+                    post_err(
+                        &post_json,
+                        id,
+                        &KernelErr::internal(trf(Msg::InvalidArgsIn, &[&"detectSweptCollisions", &e])),
+                    );
+                    return true;
+                }
+            };
+            std::thread::spawn(move || {
+                let prog_sender = Arc::clone(&post_json);
+                match rt.detect_swept_collisions(parsed, move |phase, pct| {
                     prog_sender(logic::kernel_progress_event(id, phase, pct));
                 }) {
                     Ok(report) => post_json(logic::reply_ok(id, report)),

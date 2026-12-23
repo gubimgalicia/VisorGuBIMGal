@@ -6,7 +6,7 @@ use glam::DVec3;
 use ifc_geometry::{Mesh, csg};
 
 /// Geometric tolerance for strict crossing and grazing rejection (metres = 0.001 mm).
-const EPS: f64 = 1e-6;
+pub(crate) const EPS: f64 = 1e-6;
 /// Boundary band around a mesh surface for strict point-in-solid checks (metres = 0.01 mm).
 const SURFACE_EPS: f64 = 1e-5;
 /// Minimum enclosed intersection volume (m³) for a confirmed closed-solid hard clash (0.001 mm³).
@@ -93,7 +93,7 @@ impl ClashMesh {
     }
 
     #[inline]
-    fn tri_corners(&self, tri_idx: u32) -> Option<[DVec3; 3]> {
+    pub(crate) fn tri_corners(&self, tri_idx: u32) -> Option<[DVec3; 3]> {
         triangle_corners(&self.mesh, *self.mesh.triangles.get(tri_idx as usize)?)
     }
 }
@@ -174,7 +174,7 @@ pub fn test_pair(a: &ClashMesh, b: &ClashMesh, clearance_m: f64) -> Option<Clash
 }
 
 #[derive(Debug, Clone, Copy)]
-enum TriCross {
+pub(crate) enum TriCross {
     /// Both triangles strictly straddle each other's plane and cross on an interior segment.
     Proper { p0: DVec3, p1: DVec3 },
     /// One triangle strictly straddles the other's plane while touching/crossing along an edge.
@@ -343,7 +343,7 @@ fn detect_hard_clash(a: &ClashMesh, b: &ClashMesh) -> Option<ClashOutcome> {
 }
 
 /// Exact closest point and Euclidean distance from `p` to any triangle surface of `mesh`.
-fn closest_point_on_mesh(mesh: &ClashMesh, p: DVec3) -> Option<(f64, DVec3)> {
+pub(crate) fn closest_point_on_mesh(mesh: &ClashMesh, p: DVec3) -> Option<(f64, DVec3)> {
     let mut best_pt = DVec3::ZERO;
     let mut found = false;
     let best_sq = mesh
@@ -518,7 +518,7 @@ fn max_penetration_point_fallback(a: &ClashMesh, b: &ClashMesh) -> Option<(DVec3
 }
 
 /// Classifies the plane-intersection overlap between two non-coplanar triangles in relative `f64`.
-fn tri_tri_cross(a_world: [DVec3; 3], b_world: [DVec3; 3]) -> Option<TriCross> {
+pub(crate) fn tri_tri_cross(a_world: [DVec3; 3], b_world: [DVec3; 3]) -> Option<TriCross> {
     let origin = a_world[0];
     let a = a_world.map(|p| p - origin);
     let b = b_world.map(|p| p - origin);
@@ -681,7 +681,7 @@ fn sample_point_inside(src: &ClashMesh, target: &ClashMesh) -> Option<DVec3> {
 
 /// Returns true if `p` is strictly inside `mesh` (not on its boundary within `SURFACE_EPS`),
 /// using a 3-ray majority-vote parity test over `mesh.bvh`.
-fn point_strictly_inside(mesh: &ClashMesh, p: DVec3) -> bool {
+pub(crate) fn point_strictly_inside(mesh: &ClashMesh, p: DVec3) -> bool {
     if !mesh.bounds.overlaps(&Aabb3::from_min_max(p, p), -SURFACE_EPS) {
         return false;
     }
@@ -794,7 +794,7 @@ pub(crate) fn tri_tri_closest_points(a_world: [DVec3; 3], b_world: [DVec3; 3]) -
 }
 
 /// Closest point on triangle `tri` to point `p` (Voronoi region classification).
-fn closest_point_on_triangle(p: DVec3, tri: [DVec3; 3]) -> DVec3 {
+pub(crate) fn closest_point_on_triangle(p: DVec3, tri: [DVec3; 3]) -> DVec3 {
     let [a, b, c] = tri;
     let ab = b - a;
     let ac = c - a;
@@ -845,7 +845,7 @@ fn closest_point_on_triangle(p: DVec3, tri: [DVec3; 3]) -> DVec3 {
 }
 
 /// Closest pair of points between segments `[p1, q1]` and `[p2, q2]`.
-fn seg_seg_closest_points(p1: DVec3, q1: DVec3, p2: DVec3, q2: DVec3) -> (DVec3, DVec3) {
+pub(crate) fn seg_seg_closest_points(p1: DVec3, q1: DVec3, p2: DVec3, q2: DVec3) -> (DVec3, DVec3) {
     let d1 = q1 - p1;
     let d2 = q2 - p2;
     let r = p1 - p2;
