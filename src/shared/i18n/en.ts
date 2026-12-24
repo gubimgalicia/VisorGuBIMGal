@@ -1504,5 +1504,51 @@ export const en: I18nCatalogue = {
     installing: 'Installing and restarting…',
     signingKeyMissing: 'Signing public key is not configured for this channel.',
     errorPrefix: 'Update check failed: {message}'
+  },
+  planning: {
+    health: {
+      title: 'Schedule quality',
+      close: 'Close schedule quality panel',
+      emptySchedule: 'There are no tasks in the schedule to check.',
+      allClear: 'No findings: schedule logic and dates look consistent.',
+      severityError: 'Error',
+      severityWarning: 'Warning',
+      severityInfo: 'Info',
+      summaryErrors: { one: '{count} error', other: '{count} errors' },
+      summaryWarnings: { one: '{count} warning', other: '{count} warnings' },
+      summaryInfo: { one: '{count} note', other: '{count} notes' },
+      countOf: '{count} of {total}',
+      selectTaskTitle: 'Select task “{name}”',
+      checks: {
+        openStartTitle: 'Open starts',
+        openStartHint: 'Extra tasks without a valid predecessor besides the first project task.',
+        openFinishTitle: 'Open finishes',
+        openFinishHint: 'Unfinished tasks without a valid successor besides the final project task.',
+        cycleTitle: 'Dependency cycles',
+        cycleHint: 'Tasks involved in a circular dependency that blocks CPM resolution.',
+        missingPredecessorTitle: 'Missing predecessors',
+        missingPredecessorHint: 'Tasks referencing a predecessor ID that does not exist in the schedule.',
+        leadTitle: 'Negative lags (leads)',
+        leadHint: 'Links with negative lag (lead), which can obscure real task logic.',
+        longLagTitle: 'Long lags',
+        longLagHint: 'Links with a lag exceeding the recommended threshold.',
+        nonFsLinksTitle: 'Non-FS relationships',
+        nonFsLinksHint: 'SS, FF, or SF links; prefer Finish-to-Start (FS) where possible.',
+        mandatoryDateTitle: 'Mandatory constraints',
+        mandatoryDateHint: 'Tasks with MSO or MFO constraints that override network logic.',
+        negativeFloatTitle: 'Negative float',
+        negativeFloatHint: 'Tasks whose forecast misses a finish constraint or deadline.',
+        highFloatTitle: 'High float',
+        highFloatHint: 'Tasks with total float above the threshold, which may indicate missing logic.',
+        longDurationTitle: 'Long durations',
+        longDurationHint: 'Tasks whose planned duration exceeds the threshold and could be split.',
+        invalidActualTitle: 'Invalid actual dates',
+        invalidActualHint: 'Actual dates after the status date, or actual finish without or before actual start.',
+        missedStartTitle: 'Missed starts',
+        missedStartHint: 'Unstarted tasks scheduled to start on or before the status date.',
+        noElementsTitle: 'Tasks without BIM elements',
+        noElementsHint: 'Non-milestone tasks with no linked 3D model elements.'
+      }
+    }
   }
 };

@@ -1504,5 +1504,51 @@ export const gl: I18nCatalogue = {
     installing: 'Instalando e reiniciando…',
     signingKeyMissing: 'Clave pública de sinatura non configurada para esta canle.',
     errorPrefix: 'Erro ao comprobar actualizacións: {message}'
+  },
+  planning: {
+    health: {
+      title: 'Calidade da planificación',
+      close: 'Pechar panel de calidade',
+      emptySchedule: 'Non hai tarefas na planificación para comprobar.',
+      allClear: 'Sen achados: a lóxica e as datas do plan son coherentes.',
+      severityError: 'Erro',
+      severityWarning: 'Aviso',
+      severityInfo: 'Info',
+      summaryErrors: { one: '{count} erro', other: '{count} erros' },
+      summaryWarnings: { one: '{count} aviso', other: '{count} avisos' },
+      summaryInfo: { one: '{count} nota', other: '{count} notas' },
+      countOf: '{count} de {total}',
+      selectTaskTitle: 'Seleccionar a tarefa «{name}»',
+      checks: {
+        openStartTitle: 'Inicios sen predecesora',
+        openStartHint: 'Tarefas adicionais sen predecesora válida á parte da primeira tarefa do plan.',
+        openFinishTitle: 'Fins sen sucesora',
+        openFinishHint: 'Tarefas sen rematar sen sucesora válida á parte da última tarefa do plan.',
+        cycleTitle: 'Ciclos de dependencias',
+        cycleHint: 'Tarefas implicadas nunha dependencia circular que impide o cálculo CPM.',
+        missingPredecessorTitle: 'Predecesoras inexistentes',
+        missingPredecessorHint: 'Tarefas que referencian unha predecesora que non existe no plan.',
+        leadTitle: 'Solapes negativos (adiantos)',
+        leadHint: 'Vínculos con demora negativa (lead), que poden ocultar dependencias reais.',
+        longLagTitle: 'Demoras longas',
+        longLagHint: 'Vínculos cunha demora superior ao limiar recomendado.',
+        nonFsLinksTitle: 'Vínculos distintos de Fin-Inicio',
+        nonFsLinksHint: 'Dependencias SS, FF ou SF; convén limitar o seu uso fronte a Fin-Inicio (FS).',
+        mandatoryDateTitle: 'Restricións obrigatorias',
+        mandatoryDateHint: 'Tarefas con restrición MSO ou MFO que anulan a lóxica de rede.',
+        negativeFloatTitle: 'Folga negativa',
+        negativeFloatHint: 'Tarefas cuxa previsión incumpre unha restrición de fin ou data límite.',
+        highFloatTitle: 'Folga excesiva',
+        highFloatHint: 'Tarefas con folga total superior ao limiar, posible sinal de lóxica incompleta.',
+        longDurationTitle: 'Duracións longas',
+        longDurationHint: 'Tarefas cuxa duración prevista supera o limiar e convén desagregar.',
+        invalidActualTitle: 'Datas reais incoherentes',
+        invalidActualHint: 'Datas reais posteriores á data de estado, fin real sen inicio real ou anterior a el.',
+        missedStartTitle: 'Inicios atrasados',
+        missedStartHint: 'Tarefas sen iniciar cuxa data prevista é igual ou anterior á data de estado.',
+        noElementsTitle: 'Tarefas sen elementos BIM',
+        noElementsHint: 'Tarefas (non fitos) que non enlazan ningún elemento do modelo 3D.'
+      }
+    }
   }
 };
