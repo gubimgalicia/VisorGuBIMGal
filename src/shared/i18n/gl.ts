@@ -1564,6 +1564,20 @@ export const gl: I18nCatalogue = {
       legendStatusDate: 'Data de estado',
       emptySchedule: 'Non hai tarefas neste intervalo.',
       daysSuffix: 'd'
+    },
+    timeLocation: {
+      title: 'Diagrama espazo-tempo',
+      chartAria: 'Gráfico espazo-tempo de tarefas por PK e data',
+      axisStation: 'Punto quilométrico (PK)',
+      axisDate: 'Data',
+      taskCount: { one: '{count} tarefa', other: '{count} tarefas' },
+      conflictCount: { one: '{count} conflito', other: '{count} conflitos' },
+      noConflicts: 'Sen conflitos espaciais',
+      conflictsHeading: 'Conflitos detectados:',
+      conflictPair: '{a} × {b}',
+      selectConflictTitle: 'Seleccionar conflito entre «{a}» e «{b}»',
+      itemAria: '{name}: {fromPk} a {toPk}, do {start} ao {finish}',
+      empty: 'Non hai tarefas con PK asignado para representar.'
     }
   }
 };

@@ -1564,6 +1564,20 @@ export const es = {
       legendStatusDate: 'Fecha de estado',
       emptySchedule: 'No hay tareas en este intervalo.',
       daysSuffix: 'd'
+    },
+    timeLocation: {
+      title: 'Diagrama espacio-tiempo',
+      chartAria: 'Gráfico espacio-tiempo de tareas por PK y fecha',
+      axisStation: 'Punto kilométrico (PK)',
+      axisDate: 'Fecha',
+      taskCount: { one: '{count} tarea', other: '{count} tareas' },
+      conflictCount: { one: '{count} conflicto', other: '{count} conflictos' },
+      noConflicts: 'Sin conflictos espaciales',
+      conflictsHeading: 'Conflictos detectados:',
+      conflictPair: '{a} × {b}',
+      selectConflictTitle: 'Seleccionar conflicto entre «{a}» y «{b}»',
+      itemAria: '{name}: {fromPk} a {toPk}, del {start} al {finish}',
+      empty: 'No hay tareas con PK asignado para representar.'
     }
   }
 } as const;

@@ -1564,6 +1564,20 @@ export const en: I18nCatalogue = {
       legendStatusDate: 'Status date',
       emptySchedule: 'No tasks fall within this date range.',
       daysSuffix: 'd'
+    },
+    timeLocation: {
+      title: 'Time-location chart',
+      chartAria: 'Time-location chart of tasks by station and date',
+      axisStation: 'Station (PK)',
+      axisDate: 'Date',
+      taskCount: { one: '{count} task', other: '{count} tasks' },
+      conflictCount: { one: '{count} conflict', other: '{count} conflicts' },
+      noConflicts: 'No space-time conflicts',
+      conflictsHeading: 'Detected conflicts:',
+      conflictPair: '{a} × {b}',
+      selectConflictTitle: 'Select conflict between “{a}” and “{b}”',
+      itemAria: '{name}: {fromPk} to {toPk}, {start} to {finish}',
+      empty: 'No tasks have assigned station ranges to plot.'
     }
   }
 };

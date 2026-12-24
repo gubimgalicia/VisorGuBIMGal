@@ -186,7 +186,7 @@ export function findStationConflicts(items: readonly TimeLocationItem[]): Array<
 | G1 | Hecho | `feat(schedule4d): schedule quality check (G1)` | Test: `t195` |
 | G2 | Hecho | `feat(schedule4d): Primavera P6 XER import (G2)` | Test: `t196` |
 | G3 | Hecho | `feat(schedule4d): printable Gantt SVG pages (G3)` | Test: `t197` |
-| G4 | Pendiente | | |
+| G4 | Hecho | `feat(schedule4d): time-location chart (G4)` | Test: `t198` |
 
 ### Claude
 
