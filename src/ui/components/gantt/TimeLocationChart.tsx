@@ -17,6 +17,8 @@ export interface TimeLocationChartProps {
 const SVG_W = 860;
 const SVG_H = 440;
 const MARGIN = { top: 32, right: 24, bottom: 44, left: 96 };
+/** Drawn at most: works that share one place can conflict in thousands of pairs. */
+const MAX_CONFLICTS = 100;
 const PLOT_W = SVG_W - MARGIN.left - MARGIN.right;
 const PLOT_H = SVG_H - MARGIN.top - MARGIN.bottom;
 
@@ -126,7 +128,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
   const conflictRects = createMemo(() => {
     const byId = itemById();
     const out: Array<{ key: string; x: number; y: number; w: number; h: number }> = [];
-    for (const c of props.conflicts) {
+    for (const c of props.conflicts.slice(0, MAX_CONFLICTS)) {
       const a = byId.get(c.a);
       const b = byId.get(c.b);
       if (!a || !b) continue;
@@ -191,7 +193,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
             <svg
               class={styles.svg}
               viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-              role="img"
+              role="group"
               aria-label={t('planning.timeLocation.chartAria')}
             >
               <rect
@@ -395,7 +397,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
             <AlertTriangle size={12} aria-hidden="true" />
             <span>{t('planning.timeLocation.conflictsHeading')}</span>
           </span>
-          <For each={props.conflicts}>
+          <For each={props.conflicts.slice(0, MAX_CONFLICTS)}>
             {(pair) => {
               const nameA = () => itemById().get(pair.a)?.name ?? pair.a;
               const nameB = () => itemById().get(pair.b)?.name ?? pair.b;
@@ -411,6 +413,9 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
               );
             }}
           </For>
+          <Show when={props.conflicts.length > MAX_CONFLICTS}>
+            <span>{t('planning.timeLocation.moreConflicts', { count: props.conflicts.length - MAX_CONFLICTS })}</span>
+          </Show>
         </div>
       </Show>
     </section>

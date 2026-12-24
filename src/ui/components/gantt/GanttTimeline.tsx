@@ -23,7 +23,7 @@ import {
   type ScheduleStep
 } from '../../../domain/schedule4d/types';
 import { finishVariance, lastDayOf, percentOf, withPercent } from '../../../domain/schedule4d/tracking';
-import { renameWbsGroup } from '../../../domain/schedule4d/wbs';
+import { wbsParts, WBS_SEPARATOR, renameWbsGroup } from '../../../domain/schedule4d/wbs';
 import { getIntlLocale, t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Pin, Trash2, X } from '../icons';
@@ -150,6 +150,8 @@ export interface GanttTimelineProps {
   sort: GanttSort | null;
   onSort: (key: GanttSortKey) => void;
   onClearFilter: () => void;
+  /** A task to bring into view, opening the groups that hide it. */
+  reveal: { stepId: string } | null;
   /** Selected tasks; `selectedStepId` is the one that the 3D window follows. */
   selection: ReadonlySet<string>;
   /** `extended`: picked with Ctrl or Shift, so the keyboard should act on the tasks from now on. */
@@ -1252,18 +1254,30 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     })
   );
 
+  const scrollToStep = (id: string | null) => {
+    const row = id ? untrack(rowByKey).get(`t:${id}`) : undefined;
+    if (!row) return;
+    const top = row.index * ROW_HEIGHT;
+    const visible = scrollRef.clientHeight - HEADER_HEIGHT;
+    if (top < scrollRef.scrollTop) scrollRef.scrollTop = top;
+    else if (top + ROW_HEIGHT > scrollRef.scrollTop + visible) {
+      scrollRef.scrollTop = top + ROW_HEIGHT - visible;
+    }
+  };
+  createEffect(on(() => props.selectedStepId, scrollToStep));
   createEffect(
     on(
-      () => props.selectedStepId,
-      (id) => {
-        const row = id ? untrack(rowByKey).get(`t:${id}`) : undefined;
-        if (!row) return;
-        const top = row.index * ROW_HEIGHT;
-        const visible = scrollRef.clientHeight - HEADER_HEIGHT;
-        if (top < scrollRef.scrollTop) scrollRef.scrollTop = top;
-        else if (top + ROW_HEIGHT > scrollRef.scrollTop + visible) {
-          scrollRef.scrollTop = top + ROW_HEIGHT - visible;
-        }
+      () => props.reveal,
+      (target) => {
+        const step = target && untrack(stepById).get(target.stepId);
+        if (!step) return;
+        const parts = wbsParts(step.phase);
+        const open = new Set(parts.map((_, i) => parts.slice(0, i + 1).join(WBS_SEPARATOR)));
+        (untrack(() => props.filterKey) ? setFilterCollapsed : setCollapsed)(
+          (previous) => new Set([...previous].filter((path) => !open.has(path)))
+        );
+        // After the rows, and their height, follow.
+        queueMicrotask(() => scrollToStep(step.id));
       }
     )
   );

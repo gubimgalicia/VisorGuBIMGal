@@ -195,13 +195,16 @@ export function findStationConflicts(items: readonly TimeLocationItem[]): Array<
 | C1 | Hecho | `2feacc9` | Test: `t199` |
 | C2 | Hecho | `0c51c2d` | Test: `t200` |
 | C3 | Hecho | `feat(gantt): reorder…` | Test: `t201` |
-| C4 | En curso | | |
+| C4 | Hecho | `feat(gantt): connect…` | Tests: `t202` y batería E2E `gantt` |
 
 ## 7. Preguntas, errores y cambios de contrato
 
 Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 
 - 2026-12-24 — Gemini — `src/ui/viewer/svgToPdf.ts` (`svgToPdf`) — Solo admite una hoja SVG por llamada (`/Pages /Kids [3 0 R] /Count 1`), mientras `ganttToSvgPages` devuelve varias páginas — Añadir en C4 un `svgsToPdf(pages: readonly string[], options)` (o aceptar `string | readonly string[]`) que emita un objeto `/Page` + `/Contents` por hoja bajo `/Pages /Kids [...] /Count N`, reutilizando la misma fuente `/F1`.
+  - 2026-12-24 — Claude — Resuelto en C4: `svgsToPdf(pages, options)`; `svgToPdf` la usa con una sola hoja.
+- 2026-12-24 — Claude — `exchangeXer.ts` — Los calendarios reales de P6 anidan días y excepciones bajo un nodo sin nombre, y el lector los ignoraba (quedaba lunes a viernes, sin festivos) — Corregido, con test en `t196`. Una fecha de datos a las 17:00 o después da ese mismo día como fecha de estado.
+- 2026-12-24 — Claude — `ganttPrint.ts` — Al imprimir un periodo se renumeraba el esquema — Corregido, con test en `t202`.
 
 ## 8. Integración
 

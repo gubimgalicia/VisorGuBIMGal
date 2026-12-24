@@ -169,12 +169,13 @@ type PrintRow = PrintGroupRow | PrintStepRow;
 function flattenWbs(
   groups: readonly WbsGroup[],
   criticalIds: ReadonlySet<string>,
-  baselineSteps: Readonly<Record<string, BaselineDates>> | undefined
+  baselineSteps: Readonly<Record<string, BaselineDates>> | undefined,
+  shown: ReadonlySet<string>
 ): PrintRow[] {
   const rows: PrintRow[] = [];
   const visit = (node: WbsNode, depth: number) => {
     if (node.kind === 'group') {
-      if (node.steps.length === 0) return;
+      if (!node.steps.some((s) => shown.has(s.id))) return;
       let start = node.steps[0].start_date;
       let end = node.steps[0].end_date;
       for (const s of node.steps) {
@@ -185,7 +186,7 @@ function flattenWbs(
         rows.push({ kind: 'group', code: node.code, level: depth, name: node.name, start_date: start, end_date: end });
       }
       for (const child of node.children) visit(child, node.name ? depth + 1 : depth);
-    } else {
+    } else if (shown.has(node.step.id)) {
       rows.push({
         kind: 'step',
         code: node.code,
@@ -362,8 +363,13 @@ export function ganttToSvgPages(schedule: ConstructionSchedule, options: GanttPr
   const rowH = showBaseline ? 6.8 : 5.6;
   const rowsPerPage = Math.max(1, Math.floor((bodyBottom - bodyTop) / rowH));
 
-  const wbsTree = buildWbsTree(filteredSteps);
-  const allRows = flattenWbs(wbsTree, criticalIds, resolvedSchedule.baseline?.steps);
+  // Numbers and group dates are those of the whole plan, whatever period is printed.
+  const allRows = flattenWbs(
+    buildWbsTree(resolvedSchedule.steps),
+    criticalIds,
+    resolvedSchedule.baseline?.steps,
+    new Set(filteredSteps.map((s) => s.id))
+  );
   const pageCount = Math.max(1, Math.ceil(allRows.length / rowsPerPage));
 
   const dateToX = (iso: string): number => {

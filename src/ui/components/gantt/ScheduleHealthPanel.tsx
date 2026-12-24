@@ -115,9 +115,15 @@ function severityClass(severity: HealthFinding['severity']): string {
 
 /** Side panel displaying schedule quality findings and letting the user jump to flagged tasks. */
 export const ScheduleHealthPanel: Component<ScheduleHealthPanelProps> = (props) => {
-  const [collapsed, setCollapsed] = createSignal<ReadonlySet<HealthCheckId>>(new Set());
+  const [collapsed, setCollapsed] = createSignal<ReadonlySet<HealthCheckId>>(
+    // Long and rarely urgent: closed at first.
+    new Set<HealthCheckId>(['no-elements', 'non-fs-links', 'high-float', 'long-duration'])
+  );
 
-  const findings = createMemo(() => checkScheduleHealth(props.schedule, props.stepMatchCounts));
+  const findings = createMemo(() => checkScheduleHealth(props.schedule, props.stepMatchCounts), undefined, {
+    // The same findings keep their cards, and the focus of the button just pressed.
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  });
 
   const stepNameById = createMemo(() => {
     const map = new Map<string, string>();
@@ -151,7 +157,7 @@ export const ScheduleHealthPanel: Component<ScheduleHealthPanelProps> = (props) 
   };
 
   return (
-    <aside class={styles.panel} aria-label={t('planning.health.title')}>
+    <aside class={styles.panel} data-testid="gantt-quality-panel" aria-label={t('planning.health.title')}>
       <header class={styles.header}>
         <div class={styles.titleGroup}>
           <ShieldCheck size={16} aria-hidden="true" />

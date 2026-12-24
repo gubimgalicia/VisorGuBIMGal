@@ -1,4 +1,6 @@
 import type { ModelId } from '../models/ModelRecord';
+import type { GanttPrintOptions } from './ganttPrint';
+import type { StepStations } from './timeLocation';
 import type {
   ConstructionSchedule,
   ScheduleBaseline,
@@ -36,6 +38,8 @@ export interface DetachedModelSummary {
   selectionSets: Array<{ id: string; name: string; colorHex: string }>;
 }
 
+export type GanttPrintRequest = Omit<GanttPrintOptions, 'locale' | 'title'>;
+
 /** Full read-only state snapshot pushed from the main 3D viewer window to the detached Gantt planner. */
 export interface GanttHostSnapshot {
   schedule: ConstructionSchedule | null;
@@ -55,6 +59,11 @@ export interface GanttHostSnapshot {
   issueCountsByStepId?: Record<string, { errors: number; warnings: number }>;
   modelSummary: DetachedModelSummary;
   selectedElement: DetachedSelectionSummary | null;
+  /** Alignments loaded in the viewer, for the time-location chart. */
+  alignments?: ReadonlyArray<{ id: string; name: string }>;
+  activeAlignmentId?: string | null;
+  /** Stretch of the active alignment of each task; only while the time-location chart is open. */
+  stations?: StepStations;
   locale: GanttBridgeLocale;
 }
 
@@ -98,6 +107,9 @@ export type GanttPlannerToHostMsg =
   | { kind: 'unlink-guid'; stepId: string; guid: string }
   | { kind: 'focus-step-3d'; stepId: string; isolate: boolean }
   | { kind: 'highlight-unlinked-3d' }
+  | { kind: 'print-gantt'; request: GanttPrintRequest }
+  | { kind: 'show-time-location'; open: boolean }
+  | { kind: 'set-active-alignment'; alignmentId: string }
   | { kind: 'export-schedule'; format: ScheduleExportFormat };
 
 export type GanttBridgeEnvelope =

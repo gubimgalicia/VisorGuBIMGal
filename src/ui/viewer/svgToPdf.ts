@@ -397,6 +397,16 @@ function emitPathData(
 
 /** Converts an SVG drawing (in metres by default) into a single-page landscape vector PDF 1.4. */
 export function svgToPdf(svgText: string, options: SvgToPdfOptions): Uint8Array {
+  return svgsToPdf([svgText], options);
+}
+
+/** One PDF with a sheet for each SVG, all with the same paper, scale and footer. */
+export function svgsToPdf(svgTexts: readonly string[], options: SvgToPdfOptions): Uint8Array {
+  const { widthPt, heightPt } = paperSizePt(options.paper);
+  return assemblePdf(widthPt, heightPt, svgTexts.map((svg) => pageContent(svg, options)));
+}
+
+function pageContent(svgText: string, options: SvgToPdfOptions): string {
   const { widthPt: pageW, heightPt: pageH } = paperSizePt(options.paper);
   const metresPerUnit = options.metresPerUnit ?? 1;
   // At 1:scale, 1 real metre is (1000 / scale) mm on paper.
@@ -551,13 +561,11 @@ export function svgToPdf(svgText: string, options: SvgToPdfOptions): Uint8Array 
 
   ops.push('Q');
 
-  const contentStream = ops.join('\n') + '\n';
-  return assemblePdf(pageW, pageH, contentStream);
+  return ops.join('\n') + '\n';
 }
 
-function assemblePdf(pageW: number, pageH: number, contentStream: string): Uint8Array {
+function assemblePdf(pageW: number, pageH: number, contentStreams: readonly string[]): Uint8Array {
   const encoder = new TextEncoder();
-  const contentBytes = encoder.encode(contentStream);
 
   const chunks: Uint8Array[] = [];
   let offset = 0;
@@ -572,23 +580,31 @@ function assemblePdf(pageW: number, pageH: number, contentStream: string): Uint8
   pushAscii('%PDF-1.4\n');
   pushBytes(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
 
+  // Objects 3, 4 and 5 are the first page, the font and its content; each further page adds two.
+  const pageObject = (page: number) => (page === 0 ? 3 : 4 + 2 * page);
+  const writePage = (page: number) => () =>
+    pushAscii(
+      `${pageObject(page)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageW)} ${fmt(pageH)}] ` +
+        `/Resources << /Font << /F1 4 0 R >> >> /Contents ${page === 0 ? 5 : pageObject(page) + 1} 0 R >>\nendobj\n`
+    );
+  const writeContent = (page: number) => () => {
+    const bytes = encoder.encode(contentStreams[page]);
+    pushAscii(`${page === 0 ? 5 : pageObject(page) + 1} 0 obj\n<< /Length ${bytes.length} >>\nstream\n`);
+    pushBytes(bytes);
+    pushAscii('endstream\nendobj\n');
+  };
+  const kids = contentStreams.map((_, page) => `${pageObject(page)} 0 R`).join(' ');
+
   const objects: Array<() => void> = [
     () => pushAscii('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'),
-    () => pushAscii('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'),
-    () =>
-      pushAscii(
-        `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageW)} ${fmt(pageH)}] ` +
-          `/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`
-      ),
+    () => pushAscii(`2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${contentStreams.length} >>\nendobj\n`),
+    writePage(0),
     () =>
       pushAscii(
         '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n'
       ),
-    () => {
-      pushAscii(`5 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n`);
-      pushBytes(contentBytes);
-      pushAscii('endstream\nendobj\n');
-    }
+    writeContent(0),
+    ...contentStreams.slice(1).flatMap((_, i) => [writePage(i + 1), writeContent(i + 1)])
   ];
 
   const offsets: number[] = [];

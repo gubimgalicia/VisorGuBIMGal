@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from 'solid-js';
 import {
   createGanttBridgeTransport,
   type AutoScheduleStrategyKind,
@@ -8,6 +8,7 @@ import {
 import { addDaysIso, resolveScheduleDates, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
 import { wbsParts } from '../../../domain/schedule4d/wbs';
+import { buildTimeLocation, findStationConflicts } from '../../../domain/schedule4d/timeLocation';
 import {
   moveInWbs,
   placeInWbs,
@@ -33,6 +34,8 @@ import {
 import type { GanttZoom } from './ganttLayout';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { GanttTimeline } from './GanttTimeline';
+import { ScheduleHealthPanel } from './ScheduleHealthPanel';
+import { TimeLocationChart } from './TimeLocationChart';
 import { GanttToolbar } from './GanttToolbar';
 import {
   cleanColumns,
@@ -298,6 +301,38 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     event.preventDefault();
   };
 
+  // --- Quality check and time-location chart ------------------------------
+
+  const [qualityOpen, setQualityOpen] = createSignal(false);
+  const [timeLocationOpen, setTimeLocationOpen] = createSignal(false);
+  const toggleTimeLocation = () => {
+    const open = !timeLocationOpen();
+    setTimeLocationOpen(open);
+    props.onCommand({ kind: 'show-time-location', open });
+  };
+  onCleanup(() => {
+    if (timeLocationOpen()) props.onCommand({ kind: 'show-time-location', open: false });
+  });
+  // Every snapshot brings new objects: the same contents must not draw the chart again.
+  const timeLocationItems = createMemo(
+    () => {
+      const current = schedule();
+      if (!current || !timeLocationOpen()) return [];
+      const shown = visible();
+      return buildTimeLocation(current, props.snapshot.stations ?? {}).filter((i) => !shown || shown.has(i.stepId));
+    },
+    undefined,
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
+  );
+  const stationConflicts = createMemo(() => findStationConflicts(timeLocationItems()));
+  const [revealed, setRevealed] = createSignal<{ stepId: string } | null>(null);
+  /** Selects a task from a list outside the table, and makes sure that its row can be seen. */
+  const showStep = (stepId: string) => {
+    if (visible() && !visible()!.has(stepId)) setFilter(NO_FILTER);
+    select(new Set([stepId]), stepId);
+    setRevealed({ stepId });
+  };
+
   /** A date chosen by the user stops playback. */
   const setActiveDate = (date: string) => {
     setPlaying(false);
@@ -431,6 +466,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onSpeed={setSpeed}
         onActiveDate={setActiveDate}
         onNewStep={() => setEditing({ stepId: null })}
+        qualityOpen={qualityOpen()}
+        onToggleQuality={() => setQualityOpen(!qualityOpen())}
+        timeLocationOpen={timeLocationOpen()}
+        onToggleTimeLocation={toggleTimeLocation}
         onCommand={(msg) => props.onCommand(msg)}
       />
 
@@ -459,7 +498,39 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       <div class={styles.main}>
         <Show when={schedule()} fallback={<EmptySchedule snapshot={props.snapshot} onCommand={props.onCommand} />}>
           {(current) => (
+            <Show
+              when={!timeLocationOpen()}
+              fallback={
+                <div class={styles.timeLocation} data-testid="gantt-time-location-view">
+                  <Show
+                    when={(props.snapshot.alignments ?? []).length > 0}
+                    fallback={<p class={styles.timeLocationEmpty}>{t('gantt.alignmentNone')}</p>}
+                  >
+                    <label class={styles.inlineField}>
+                      <span>{t('gantt.alignmentLabel')}</span>
+                      <select
+                        class="select"
+                        value={props.snapshot.activeAlignmentId ?? ''}
+                        data-testid="gantt-alignment"
+                        onChange={(e) =>
+                          props.onCommand({ kind: 'set-active-alignment', alignmentId: e.currentTarget.value })
+                        }
+                      >
+                        <For each={props.snapshot.alignments}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+                      </select>
+                    </label>
+                    <TimeLocationChart
+                      items={timeLocationItems()}
+                      conflicts={stationConflicts()}
+                      activeDate={props.snapshot.activeDate}
+                      onSelectStep={showStep}
+                    />
+                  </Show>
+                </div>
+              }
+            >
             <GanttTimeline
+              reveal={revealed()}
               schedule={current()}
               minDate={resolved()?.minDate ?? current().start_date}
               maxDate={resolved()?.maxDate ?? current().start_date}
@@ -494,6 +565,18 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               }}
               canReorder={canReorder()}
               onPlace={placeOutline}
+            />
+            </Show>
+          )}
+        </Show>
+        <Show when={qualityOpen() && !editing() ? schedule() : null}>
+          {(current) => (
+            <ScheduleHealthPanel
+              schedule={current()}
+              // Without a model every task would lack elements.
+              stepMatchCounts={props.snapshot.modelSummary.readyCount > 0 ? props.snapshot.stepMatchCounts : undefined}
+              onSelectStep={showStep}
+              onClose={() => setQualityOpen(false)}
             />
           )}
         </Show>

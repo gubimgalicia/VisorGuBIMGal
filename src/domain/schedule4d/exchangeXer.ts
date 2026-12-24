@@ -200,6 +200,11 @@ function findSExprSection(nodes: readonly SExprNode[], name: string): SExprNode 
   return null;
 }
 
+/** Entries of a section. P6 wraps the list in an unnamed level: `(0||DaysOfWeek()( (0||1()()) … ))`. */
+function entriesOf(section: SExprNode): SExprNode[] {
+  return section.children.flatMap((child) => (child.head === '' ? entriesOf(child) : [child]));
+}
+
 function nodeHasShift(node: SExprNode): boolean {
   if (/(?:^|\|)s\|\d{1,2}:\d{2}\|f\|\d{1,2}:\d{2}/i.test(node.head)) return true;
   return node.children.some(nodeHasShift);
@@ -220,7 +225,8 @@ function parseCalendarRow(row: XerRow): ParsedXerCalendar {
   const isDefault = (row.default_flag ?? '').trim().toUpperCase() === 'Y';
   const rawHours = finiteNumber(row.day_hr_cnt);
   const hoursPerDay = rawHours !== null && rawHours > 0 ? rawHours : DEFAULT_HOURS_PER_DAY;
-  const data = row.clndr_data ?? '';
+  // P6 writes line breaks inside the field as DEL characters.
+  const data = (row.clndr_data ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ');
 
   let workdays: number[] | undefined;
   const holidays = new Set<string>();
@@ -230,7 +236,7 @@ function parseCalendarRow(row: XerRow): ParsedXerCalendar {
     const dowSection = findSExprSection(tree, 'DaysOfWeek');
     if (dowSection) {
       const days: number[] = [];
-      for (const child of dowSection.children) {
+      for (const child of entriesOf(dowSection)) {
         const m = /\|\|([1-7])$/.exec(child.head);
         if (!m) continue;
         // P6 weekdays: 1=Sunday .. 7=Saturday -> JS UTC weekdays 0..6.
@@ -242,7 +248,7 @@ function parseCalendarRow(row: XerRow): ParsedXerCalendar {
 
     const excSection = findSExprSection(tree, 'Exceptions');
     if (excSection) {
-      for (const child of excSection.children) {
+      for (const child of entriesOf(excSection)) {
         const dateToken = child.children.find((c) => /(?:^|\|)d\|/.test(c.head)) ?? child;
         const m = /(?:^|\|)d\|([^|\s)]+)/.exec(dateToken.head);
         if (!m) continue;
@@ -478,8 +484,10 @@ export function parseXer(text: string, projectId?: string): XerImport {
 
   // P6 Data Date (`last_recalc_date`) is the start of remaining work; our `status_date` is inclusive
   // (last day of recorded progress), so it is the calendar day before.
-  const dataDate = parseP6Date(selectedProjectRow?.last_recalc_date);
-  const statusDate = dataDate ? addDaysIso(dataDate, -1) : undefined;
+  // A data date at the end of a working day leaves that whole day behind.
+  const dataTime = parseP6DateTime(selectedProjectRow?.last_recalc_date);
+  const dataDate = dataTime?.date ?? '';
+  const statusDate = dataTime ? (dataTime.time >= '17:00' ? dataDate : addDaysIso(dataDate, -1)) : undefined;
   const baseDate =
     parseP6Date(selectedProjectRow?.plan_start_date) ||
     dataDate ||

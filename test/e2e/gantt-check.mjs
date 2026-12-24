@@ -1,0 +1,267 @@
+// Browser E2E check for the Gantt planner inside the viewer: P6 import, selection, bulk edit, outline,
+// quality check, time-location chart over a LandXML alignment, and the printed PDF.
+// Usage: node gantt-check.mjs <gpu|gl2|none> <baseUrl> <outDir>
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch, connect, sleep, applyMode } from './cdp.mjs';
+
+const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = process.argv.slice(2);
+mkdirSync(outDir, { recursive: true });
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const MODEL = path.resolve(REPO, 'public/samples/SimpleWall.ifc');
+
+// Along the wall (X = -2..+2, Y = 0): the wall is between stations 108 and 112.
+const LANDXML = `<?xml version="1.0" encoding="UTF-8"?>
+<LandXML version="1.2">
+  <Units><Metric linearUnit="meter" angularUnit="grads" directionUnit="grads" /></Units>
+  <Alignments>
+    <Alignment name="EJE_L1_L2" staStart="100.0" length="20.0">
+      <CoordGeom>
+        <Line length="20.0">
+          <Start>0.0 -10.0</Start>
+          <End>0.0 10.0</End>
+        </Line>
+      </CoordGeom>
+      <Profile name="Rasante_Test">
+        <ProfAlign name="Rasante_L2">
+          <PVI>100.0 1.0</PVI>
+          <ParaCurve length="6.0">110.0 2.5</ParaCurve>
+          <PVI>120.0 2.0</PVI>
+        </ProfAlign>
+      </Profile>
+    </Alignment>
+  </Alignments>
+</LandXML>`;
+
+const XER = [
+  'ERMHDR\t19.12',
+  '%T\tPROJECT', '%F\tproj_id\tproj_short_name', '%R\t1\tNorth', '%R\t2\tSouth',
+  '%T\tPROJWBS', '%F\twbs_id\tproj_id\tproj_node_flag\twbs_name\tparent_wbs_id',
+  '%R\t10\t1\tY\tNorth\t', '%R\t11\t1\tN\tWalls\t10', '%R\t12\t1\tN\tRoof\t10', '%R\t20\t2\tY\tSouth\t',
+  '%T\tTASK', '%F\ttask_id\tproj_id\twbs_id\ttask_type\ttask_code\ttask_name\ttarget_drtn_hr_cnt\tearly_start_date',
+  '%R\t1\t1\t11\tTT_Task\tA100\tBuild wall\t40\t2026-01-05 08:00',
+  '%R\t2\t1\t11\tTT_Task\tA110\tPaint wall\t40\t2026-01-07 08:00',
+  '%R\t3\t1\t12\tTT_Task\tA200\tRoof\t80\t2026-01-12 08:00',
+  '%R\t4\t1\t12\tTT_LOE\tA900\tSupervision\t80\t2026-01-05 08:00',
+  '%R\t5\t2\t20\tTT_Task\tS100\tSouth work\t8\t2026-02-02 08:00',
+  '%E'
+].join('\r\n');
+const xmlPath = path.join(outDir, `gantt-axis-${mode}.xml`);
+const xerPath = path.join(outDir, `gantt-plan-${mode}.xer`);
+writeFileSync(xmlPath, LANDXML, 'utf8');
+writeFileSync(xerPath, XER, 'latin1');
+const downloads = path.resolve(outDir, `downloads-gantt-${mode}`);
+rmSync(downloads, { recursive: true, force: true });
+mkdirSync(downloads, { recursive: true });
+
+const results = [];
+const check = (id, ok, detail) => {
+  results.push({ id, ok: !!ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${JSON.stringify(detail)}`);
+};
+
+const port = 9450 + ({ gpu: 1, gl2: 2, none: 3 }[mode] ?? 9);
+const { proc, wsUrl } = await launch({
+  port,
+  profileDir: path.resolve(outDir, `profile-gantt-${mode}`)
+});
+const cdp = await connect(wsUrl);
+const errors = [];
+cdp.on('Runtime.consoleAPICalled', (p) => {
+  if (p.type === 'error') errors.push(p.args.map((a) => a.value ?? a.description).join(' '));
+});
+cdp.on('Runtime.exceptionThrown', (p) => {
+  errors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text);
+});
+cdp.on('Log.entryAdded', (p) => {
+  const e = p.entry;
+  if (e.level !== 'error' && e.level !== 'warning') return;
+  let local = true;
+  try {
+    const h = new URL(e.url ?? '').hostname;
+    local = !h || h === '127.0.0.1' || h === 'localhost';
+  } catch {}
+  if (e.source === 'network' && (!local || /favicon\.ico$/.test(e.url ?? ''))) return;
+  if (e.level === 'warning' && /GL Driver Message \([^,]*, Performance,/.test(e.text)) return;
+  errors.push(`log ${e.level}: ${e.text.slice(0, 300)}${e.url ? ' ' + e.url : ''}`);
+});
+await cdp.send('Log.enable');
+await cdp.send('Runtime.enable');
+await cdp.send('Page.enable');
+await applyMode(cdp.send, mode);
+await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
+
+const ev = cdp.evaluate;
+async function waitFor(expr, timeout = 45000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    try {
+      const v = await ev(expr);
+      if (v) return v;
+    } catch {}
+    await sleep(100);
+  }
+  throw new Error('timeout ' + expr);
+}
+const frames = (n = 3) =>
+  ev(
+    `new Promise((res) => { let i = 0; const f = () => (++i >= ${n} ? res(true) : requestAnimationFrame(f)); requestAnimationFrame(f); })`
+  );
+
+async function setFile(selector, filePath) {
+  const { root } = await cdp.send('DOM.getDocument');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  await cdp.send('DOM.setFileInputFiles', { nodeId, files: [filePath] });
+}
+
+
+const q = (id) => `[data-testid="${id}"]`;
+const click = (selector) => ev(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
+const setValue = (selector, value, event = 'change') =>
+  ev(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); return true; })()`);
+const steps = () =>
+  ev(`(async () => (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule.steps
+    .map((s) => [s.id, s.phase, s.start_date]))()`);
+const selected = () =>
+  ev(`[...document.querySelectorAll('[role=row][aria-selected=true]')].map((r) => r.dataset.stepId)`);
+async function mouse(selector, { modifiers = 0, dy = 0 } = {}) {
+  const [x, y] = await ev(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  const send = (type, at, buttons) =>
+    cdp.send('Input.dispatchMouseEvent', { type, x, y: at, button: 'left', buttons, clickCount: 1, modifiers });
+  await send('mousePressed', y, 1);
+  if (dy) {
+    await send('mouseMoved', y + dy / 2, 1);
+    await send('mouseMoved', y + dy, 1);
+  }
+  await send('mouseReleased', y + dy, 0);
+  await frames(3);
+}
+async function key(name, code, modifiers = 0) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, modifiers });
+  }
+  await frames(3);
+}
+const shot = async (name) => {
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(path.join(outDir, `gantt-${mode}-${name}.png`), Buffer.from(data, 'base64'));
+};
+const row = (id, cell = 'count') => `${q('gantt-row')}[data-step-id="${id}"] [data-column="${cell}"]`;
+
+try {
+  await cdp.send('Page.navigate', { url: base });
+  await waitFor(`!!window.__gubim_dev__ && !!window.__gubim_kernel__ && !!document.querySelector('${q('landxml-file-input')}')`);
+  await setFile('input[type=file][accept=".ifc"]', MODEL);
+  await waitFor(`document.querySelectorAll('.model-card[data-status="ready"]').length === 1`);
+  await setFile(q('landxml-file-input'), xmlPath);
+  await waitFor(`document.querySelectorAll('${q('alignment-card')}').length === 1`);
+
+  await click('.tab-s4d');
+  await setFile('.s4d-panel input[type=file]', xerPath);
+  await waitFor(`!!document.querySelector('${q('s4d-xer-project')}')`, 10000);
+  const north = await steps();
+  const notice = await ev(`document.querySelector('.s4d-panel .qto-status').textContent`);
+  await setValue(q('s4d-xer-project'), '2');
+  await frames();
+  const south = await steps();
+  await setValue(q('s4d-xer-project'), '1');
+  await frames();
+  check(
+    'G1 a P6 file loads its first project, says what it left out, and lets the user pick another',
+    north.map((s) => s[0]).join() === 'A100,A110,A200' && north[0][1] === 'Walls' && /1/.test(notice) &&
+      south.map((s) => s[0]).join() === 'S100' && (await steps()).length === 3,
+    { north, south, notice }
+  );
+
+  // Two tasks work on the wall, on dates that overlap.
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    for (const id of ['A100', 'A110']) s.upsertStep({ ...s.getState().schedule.steps.find((x) => x.id === id), ifc_classes: ['IfcWall', 'IfcWallStandardCase'] });
+    return true; })()`);
+  // Without a user gesture the browser blocks the second window, so the planner opens in the viewer.
+  await ev(`window.open = () => null; true`);
+  await click(q('s4d-detach-gantt-btn'));
+  await waitFor(`document.querySelectorAll('${q('gantt-row')}').length === 3`, 10000);
+
+  await mouse(row('A100'));
+  await mouse(row('A200'), { modifiers: 2 });
+  const two = await selected();
+  await setValue(q('gantt-bulk-days'), '7', 'input');
+  await click(q('gantt-bulk-move'));
+  await frames();
+  const moved = await steps();
+  await key('Escape', 27);
+  const one = await selected();
+  check(
+    'G2 several tasks move together, and Escape leaves one selected without closing the planner',
+    two.join() === 'A100,A200' && moved.map((s) => s[2]).join() === '2026-01-12,2026-01-07,2026-01-19' &&
+      one.join() === 'A200' && (await ev(`!!document.querySelector('${q('gantt-workspace')}')`)),
+    { two, moved, one }
+  );
+  await click(q('gantt-undo'));
+
+  await mouse(`${q('gantt-row')}[data-step-id="A110"] ${q('gantt-row-handle')}`, { dy: -40 });
+  const dragged = await steps();
+  await click(q('gantt-undo'));
+  check(
+    'G3 dragging a row by its number reorders the plan',
+    dragged.map((s) => s[0]).join() === 'A110,A100,A200',
+    dragged
+  );
+
+  await click(q('gantt-quality'));
+  await waitFor(`!!document.querySelector('${q('gantt-quality-panel')} li button')`, 5000);
+  const phase = `[class*=phaseRow] button[aria-expanded="true"]`;
+  while (await ev(`!!document.querySelector('${phase}')`)) await click(phase); // everything closed
+  await frames();
+  const closed = await ev(`document.querySelectorAll('${q('gantt-row')}').length`);
+  const target = await ev(`document.querySelector('${q('gantt-quality-panel')} li button').textContent`);
+  await click(`${q('gantt-quality-panel')} li button`);
+  await frames(4);
+  const shown = await selected();
+  await shot('quality');
+  check(
+    'G4 the quality check lists open tasks, and choosing one opens its group and selects it',
+    closed === 0 && shown.length === 1 && target.includes(shown[0]),
+    { closed, target, shown }
+  );
+  await click(q('gantt-quality'));
+
+  await click(q('gantt-time-location'));
+  await waitFor(`document.querySelectorAll('${q('gantt-time-location-view')} svg [role=button]').length === 2`, 15000);
+  const labels = await ev(`[...document.querySelectorAll('${q('gantt-time-location-view')} svg [role=button]')].map((g) => g.getAttribute('aria-label'))`);
+  const pairs = await ev(`document.querySelectorAll('${q('gantt-time-location-view')} button[title]').length`);
+  await shot('time-location');
+  check(
+    'G5 the time-location chart places the wall between stations 108 and 112 and reports the overlap',
+    labels.every((l) => /0\+108/.test(l) && /0\+112/.test(l)) && pairs === 1,
+    { labels, pairs }
+  );
+  await click(q('gantt-time-location'));
+  await waitFor(`!!document.querySelector('${q('gantt-timeline')}')`, 5000);
+
+  await click(q('gantt-print-btn'));
+  await click(q('gantt-print-go'));
+  let pdf;
+  for (let i = 0; i < 100 && !pdf; i++) {
+    const name = readdirSync(downloads).find((f) => f.endsWith('.pdf'));
+    if (name && existsSync(path.join(downloads, name))) pdf = readFileSync(path.join(downloads, name));
+    else await sleep(100);
+  }
+  const text = pdf?.toString('latin1') ?? '';
+  check(
+    'G6 printing saves a PDF with the tasks',
+    text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF') && text.includes('Build wall') && text.includes('/Count 1 '),
+    { bytes: pdf?.length }
+  );
+} catch (err) {
+  await shot('error').catch(() => {});
+  check('HARNESS', false, String(err));
+}
+check('G0 console errors', errors.length === 0, errors);
+await cdp.send('Browser.close').catch(() => proc.kill());
+const passed = results.filter((r) => r.ok).length;
+console.log(`\n${mode}: ${passed}/${results.length} pass`);
+process.exit(passed === results.length ? 0 : 1);

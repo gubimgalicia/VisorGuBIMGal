@@ -5,6 +5,11 @@ import { SpatialTreePanel } from './ui/components/SpatialTreePanel';
 import { PropertiesPanel } from './ui/components/PropertiesPanel';
 import { QtoPanel } from './ui/components/QtoPanel';
 import { Schedule4dPanel } from './ui/components/Schedule4dPanel';
+import { bindAlignmentToModel, type HorizontalAlignment } from './domain/alignment/landXml';
+import { ganttToSvgPages } from './domain/schedule4d/ganttPrint';
+import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStations';
+import type { StepStations } from './domain/schedule4d/timeLocation';
+import { svgsToPdf } from './ui/viewer/svgToPdf';
 import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
@@ -114,6 +119,7 @@ import {
   type RightTabId
 } from './ui/stores';
 import {
+  todayIsoUtc,
   build4dVisualSnapshot,
   findUnlinkedElements,
   generateScheduleFromModel
@@ -129,6 +135,7 @@ import {
   type DetachedModelSummary,
   type DetachedSelectionSummary,
   type GanttHostSnapshot,
+  type GanttPrintRequest,
   type GanttPlannerToHostMsg,
   type ScheduleExportFormat
 } from './domain/schedule4d/ganttBridge';
@@ -376,6 +383,41 @@ export default function App() {
     return counts;
   });
 
+  const [stationsWanted, setStationsWanted] = createSignal(false);
+  const ganttAlignments = createMemo(() =>
+    alignmentState().entries.map((e) => ({ id: e.id, name: e.alignment.name || e.fileName }))
+  );
+  const ganttAlignment = createMemo(
+    () => alignmentState().entries.find((e) => e.id === alignmentState().activeId) ?? alignmentState().entries[0]
+  );
+  /** Stations of each element, kept while its model and the alignment are the same. */
+  let stationCache: { alignment: HorizontalAlignment; byModel: Map<ModelId, { boxes: unknown; spans: ElementSpans }> } | null =
+    null;
+  const computeStations = (): StepStations | undefined => {
+    const alignment = ganttAlignment()?.alignment;
+    if (!stationsWanted() || !alignment) return undefined;
+    if (stationCache?.alignment !== alignment) stationCache = { alignment, byModel: new Map() };
+    const { byModel } = stationCache;
+    const bound = new Map(
+      models()
+        .filter((m) => m.status === 'ready')
+        .map((m) => [m.id, bindAlignmentToModel(alignment, m.coordinateReference, m.bounds)])
+    );
+    return stationsOfSteps(
+      stepMatches4d(),
+      (id) => bound.get(id),
+      (id) => modelsStore.getElementBoxes(id),
+      (id) => {
+        const boxes = modelsStore.getElementBoxes(id);
+        let entry = byModel.get(id);
+        if (entry?.boxes !== boxes) byModel.set(id, (entry = { boxes, spans: new Map() }));
+        return entry!.spans;
+      }
+    );
+  };
+
+  const ganttStations = createMemo(computeStations);
+
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
     const s4d = schedule4dState();
     return {
@@ -395,6 +437,9 @@ export default function App() {
       issueCountsByStepId: s4d.constructabilityReport?.byStepId,
       modelSummary: ganttModelSummary(),
       selectedElement: ganttSelectedSummary(),
+      alignments: ganttAlignments(),
+      activeAlignmentId: ganttAlignment()?.id ?? null,
+      stations: ganttStations(),
       locale: uiLocale()
     };
   }, undefined, { equals: sameFields });
@@ -520,6 +565,28 @@ export default function App() {
     }
   };
 
+  const handlePrintGantt = async (request: GanttPrintRequest): Promise<void> => {
+    const sched = schedule4dStore.getState().schedule;
+    if (!sched) return;
+    const pages = ganttToSvgPages(sched, { ...request, title: sched.project_name, locale: getIntlLocale() });
+    const filename = t('gantt.printFilename');
+    const saved = await filePort.saveFile({
+      defaultName: filename,
+      // The pages are drawn in millimetres of paper, which at 1:100 is a tenth of a metre.
+      content: svgsToPdf(pages, {
+        scale: 100,
+        metresPerUnit: 0.1,
+        paper: request.paper,
+        title: sched.project_name,
+        footerLabel: `${todayIsoUtc()} - ${request.paper}`
+      }),
+      mimeType: 'application/pdf',
+      filterName: 'PDF',
+      extensions: ['pdf']
+    });
+    if (saved) workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+  };
+
   const dispatchGanttCommand = (msg: GanttPlannerToHostMsg): void => {
     switch (msg.kind) {
       case 'set-active-date':
@@ -596,6 +663,15 @@ export default function App() {
         break;
       case 'highlight-unlinked-3d':
         handleHighlightUnlinked4d();
+        break;
+      case 'print-gantt':
+        void handlePrintGantt(msg.request);
+        break;
+      case 'show-time-location':
+        setStationsWanted(msg.open);
+        break;
+      case 'set-active-alignment':
+        alignmentStore.setActiveId(msg.alignmentId);
         break;
       case 'export-schedule':
         void handleExportSchedule4d(msg.format);
@@ -827,6 +903,7 @@ export default function App() {
       }
       if (msg.kind === 'planner-closing') {
         schedule4dStore.setDetachedOpen(false);
+        setStationsWanted(false);
         ganttPopupRef = null;
         return;
       }

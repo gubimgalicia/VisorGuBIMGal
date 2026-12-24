@@ -20,11 +20,14 @@ import {
   Play,
   Plus,
   Redo2,
+  Route,
+  ShieldCheck,
   Undo2,
   Unlink2,
   X
 } from '../icons';
 import styles from './GanttChart.module.css';
+import { PrintControl } from './PrintControl';
 import { GANTT_ZOOMS, isPlausibleDate, type GanttZoom } from './ganttLayout';
 
 export const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
@@ -62,6 +65,10 @@ export interface GanttToolbarProps {
   onSpeed: (daysPerSecond: number) => void;
   onActiveDate: (date: string) => void;
   onNewStep: () => void;
+  qualityOpen: boolean;
+  onToggleQuality: () => void;
+  timeLocationOpen: boolean;
+  onToggleTimeLocation: () => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
 }
 
@@ -516,6 +523,38 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
               <For each={PRESETS}>{(preset) => <option value={preset}>{presetLabel(preset)}</option>}</For>
             </select>
           </label>
+        </div>
+
+        <div class={styles.group}>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.qualityOpen ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            aria-pressed={props.qualityOpen}
+            title={t('gantt.qualityTitle')}
+            data-testid="gantt-quality"
+            onClick={() => props.onToggleQuality()}
+          >
+            <ShieldCheck size={12} />
+            <span>{t('gantt.qualityBtn')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.timeLocationOpen ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            aria-pressed={props.timeLocationOpen}
+            title={t('gantt.timeLocationTitle')}
+            data-testid="gantt-time-location"
+            onClick={() => props.onToggleTimeLocation()}
+          >
+            <Route size={12} />
+            <span>{t('gantt.timeLocationBtn')}</span>
+          </button>
+          <PrintControl
+            disabled={!hasSchedule()}
+            hasBaseline={Boolean(snap().schedule?.baseline)}
+            onPrint={(request) => props.onCommand({ kind: 'print-gantt', request })}
+          />
         </div>
 
         <div class={styles.group}>

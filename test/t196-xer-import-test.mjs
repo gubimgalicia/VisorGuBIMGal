@@ -73,6 +73,28 @@ const SEVEN_DAY_CAL_DATA =
   [1, 2, 3, 4, 5, 6, 7].map((d) => `(0||${d}()(0||0(s|08:00|f|18:00)()))`).join('') +
   '))';
 
+await test('the calendar layout that P6 itself writes: an unnamed level around each list, DEL as line break', () => {
+  const nl = '\x7f\x7f  ';
+  const shift = `${nl}(0||0(s|08:00|f|12:00)())${nl}(0||1(s|13:00|f|17:00)())`;
+  const data =
+    `(0||CalendarData()(${nl}(0||DaysOfWeek()(` +
+    [1, 2, 3, 4, 5, 6, 7].map((d) => `${nl}(0||${d}()(${d === 1 || d === 2 ? '' : shift}))`).join('') +
+    `))${nl}(0||VIEW(ShowTotal|N)())${nl}(0||Exceptions()(` +
+    `${nl}(0||0(d|46037)())${nl}(0||1(d|46040)(${shift}))))))`;
+  const file = (dataDate) =>
+    [
+      'ERMHDR\t19.12', '%T\tCALENDAR', '%F\tclndr_id\tdefault_flag\tday_hr_cnt\tclndr_data', `%R\t1\tY\t8\t${data}`,
+      '%T\tPROJECT', '%F\tproj_id\tproj_short_name\tclndr_id\tlast_recalc_date', `%R\t9\tP\t1\t${dataDate}`,
+      '%T\tTASK', '%F\ttask_id\tproj_id\tclndr_id\ttask_type\ttask_code\ttask_name\ttarget_drtn_hr_cnt\tearly_start_date',
+      '%R\t5\t9\t1\tTT_Task\tA\tWork\t8\t2026-01-14 08:00', '%E'
+    ].join('\r\n');
+  const { schedule } = parseXer(file('2026-01-14 08:00'));
+  // Sunday and Monday off. Serial 46037 is 2026-01-15; the other exception is worked.
+  assert.deepEqual(schedule.calendar, { mode: 'workdays', workdays: [2, 3, 4, 5, 6], holidays: ['2026-01-15'] });
+  assert.equal(schedule.status_date, '2026-01-13');
+  assert.equal(parseXer(file('2026-01-14 17:00')).schedule.status_date, '2026-01-14', 'at the end of the day');
+});
+
 await test('decodeXer handles UTF-8 (with/without BOM) and Windows-1252 bytes', () => {
   const utf8 = new TextEncoder().encode('Cimentación · Peón · 100 €');
   assert.equal(decodeXer(utf8), 'Cimentación · Peón · 100 €');
