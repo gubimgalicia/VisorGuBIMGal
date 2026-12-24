@@ -1,6 +1,7 @@
 import type { ModelId } from '../models/ModelRecord';
 import type {
   ConstructionSchedule,
+  ScheduleBaseline,
   ScheduleStep,
   StepDependency,
   Visual4dPreset,
@@ -87,6 +88,8 @@ export type GanttPlannerToHostMsg =
   | { kind: 'add-step-link'; targetStepId: string; link: StepDependency }
   | { kind: 'remove-step-link'; targetStepId: string; predId: string }
   | { kind: 'set-calendar'; calendar: WorkCalendar }
+  /** null clears a value; a missing one stays as it is. */
+  | { kind: 'set-tracking'; patch: { status_date?: string | null; baseline?: ScheduleBaseline | null } }
   | { kind: 'set-schedule'; schedule: ConstructionSchedule | null; enable?: boolean }
   | { kind: 'auto-generate'; strategy: AutoScheduleStrategyKind }
   | { kind: 'undo' }

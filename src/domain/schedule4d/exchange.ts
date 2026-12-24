@@ -1,6 +1,7 @@
 import { t } from '../../shared/i18n';
+import { buildWbsTree, wbsPartFromName, WBS_SEPARATOR, type WbsNode } from './wbs';
 import { child, children, childText, leaf, parseXml, writeXml, type XmlOut } from '../xml/xmlTree';
-import { DEFAULT_WORKDAYS } from './calendar';
+import { compileWorkCalendar, DEFAULT_WORKDAYS, diffScheduleDays, snapToWorkingDay } from './calendar';
 import {
   addDaysIso,
   diffDaysIso,
@@ -15,15 +16,20 @@ import {
   type StepInstallSpec
 } from './constructabilityTypes';
 import {
+  isValidBaseline,
   isValidIsoDate,
   isValidLinkType,
+  isValidStepConstraint,
   isValidStepKind,
   isValidWorkCalendar,
   normalizeStepLinks,
   SCHEDULE_4D_VERSION,
+  type BaselineDates,
+  type ConstraintType,
   type ConstructionSchedule,
   type LinkType,
   type ScheduleStep,
+  type StepConstraint,
   type StepDependency,
   type StepKind,
   type StepPsetFilter,
@@ -48,6 +54,11 @@ export const SCHEDULE_CSV_COLUMNS = [
   'pset_filter',
   'notes'
 ] as const;
+
+/** Added after the 13 standard columns only when some task has a constraint or a deadline. */
+const CSV_CONSTRAINT_COLUMNS = ['constraint_type', 'constraint_date', 'deadline'] as const;
+/** Likewise, only when some task has progress. */
+const CSV_PROGRESS_COLUMNS = ['percent_complete', 'actual_start', 'actual_finish'] as const;
 
 function normalizeDateString(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
@@ -191,6 +202,18 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     depends_on = [...new Set(links.map((l) => l.pred_id))];
   }
 
+  const constraint: unknown = raw.constraint ?? {
+    type: String(raw.constraint_type ?? '').trim().toUpperCase(),
+    date: normalizeDateString(raw.constraint_date, '')
+  };
+  const deadline = normalizeDateString(raw.deadline, '');
+  const percent = Math.min(100, Math.max(0, Math.round(Number(raw.percent_complete ?? 0)) || 0));
+  // Progress without dates starts on the planned day.
+  const actualStart = normalizeDateString(raw.actual_start, percent > 0 ? startDate : '');
+  const lastDay = endDate > startDate ? addDaysIso(endDate, -1) : startDate;
+  let actualFinish = actualStart ? normalizeDateString(raw.actual_finish, percent === 100 ? lastDay : '') : '';
+  if (actualFinish && actualFinish < actualStart) actualFinish = actualStart;
+
   const guidsRaw = raw.ifc_guids ?? raw.ifcGuids ?? raw.guids;
   const ifc_guids = Array.isArray(guidsRaw)
     ? guidsRaw.map((g) => String(g).trim()).filter(Boolean)
@@ -228,6 +251,10 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     depends_on,
     lag_days: links && links.length > 0 ? links[0].lag_days : lag_days,
     ...(links ? { links } : {}),
+    ...(isValidStepConstraint(constraint) ? { constraint: { type: constraint.type, date: constraint.date } } : {}),
+    ...(deadline ? { deadline } : {}),
+    ...(actualStart ? { actual_start: actualStart, percent_complete: actualFinish ? 100 : percent } : {}),
+    ...(actualFinish ? { actual_finish: actualFinish } : {}),
     color: typeof raw.color === 'string' && raw.color.trim() ? raw.color.trim() : undefined,
     ifc_guids,
     pset_filter,
@@ -267,6 +294,7 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
       .map((item, idx) => coerceRawStep(item, idx, startDate));
     const calendar = coerceCalendar(obj.calendar);
+    const statusDate = normalizeDateString(obj.status_date, '');
     const default_method = isValidConstructionMethod(obj.default_method)
       ? obj.default_method
       : undefined;
@@ -284,6 +312,8 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
           : t('schedule4d.defaultProjectName'),
       start_date: startDate,
       ...(calendar ? { calendar } : {}),
+      ...(statusDate ? { status_date: statusDate } : {}),
+      ...(isValidBaseline(obj.baseline) ? { baseline: obj.baseline } : {}),
       ...(default_method ? { default_method } : {}),
       ...(site_equipment && site_equipment.length > 0 ? { site_equipment } : {}),
       steps
@@ -308,7 +338,15 @@ function escapeCsv(val: string | number): string {
 /** Exports the 4D schedule in the 13-column CSV format (UTF-8 BOM). */
 export function exportScheduleCsv(schedule: ConstructionSchedule): string {
   const resolved = resolveScheduleDates(schedule).schedule;
-  const lines = [SCHEDULE_CSV_COLUMNS.join(',')];
+  const withConstraints = resolved.steps.some((s) => s.constraint || s.deadline);
+  const withProgress = resolved.steps.some((s) => s.actual_start);
+  const lines = [
+    [
+      ...SCHEDULE_CSV_COLUMNS,
+      ...(withConstraints ? CSV_CONSTRAINT_COLUMNS : []),
+      ...(withProgress ? CSV_PROGRESS_COLUMNS : [])
+    ].join(',')
+  ];
   for (const s of resolved.steps) {
     lines.push(
       [
@@ -324,7 +362,9 @@ export function exportScheduleCsv(schedule: ConstructionSchedule): string {
         s.color ?? '',
         s.ifc_guids.join(';'),
         formatPsetFilter(s.pset_filter),
-        s.notes ?? ''
+        s.notes ?? '',
+        ...(withConstraints ? [s.constraint?.type ?? '', s.constraint?.date ?? '', s.deadline ?? ''] : []),
+        ...(withProgress ? [s.percent_complete ?? 0, s.actual_start ?? '', s.actual_finish ?? ''] : [])
       ]
         .map(escapeCsv)
         .join(',')
@@ -410,9 +450,17 @@ export function parseScheduleCsv(
   }).schedule;
 }
 
+/**
+ * A task with neither links nor constraint keeps its own start date here, but MS Project would move
+ * it to the project start: it goes out with a "start no earlier than" that the import removes again.
+ */
+function isPinnedByStartOnly(step: ScheduleStep): boolean {
+  return !step.constraint && normalizeStepLinks(step).length === 0;
+}
+
 /** Encodes step metadata inside MS Project `<Notes>` so round-trips preserve IFC bindings. */
-function encodeMsProjectNotes(step: ScheduleStep): string | undefined {
-  const meta: Record<string, unknown> = {};
+function encodeMsProjectNotes(step: ScheduleStep, extra: Record<string, unknown> = {}): string | undefined {
+  const meta: Record<string, unknown> = { ...extra };
   if (step.kind !== 'construct') meta.kind = step.kind;
   if (step.color) meta.color = step.color;
   if (step.ifc_guids.length > 0) meta.ifc_guids = step.ifc_guids;
@@ -421,6 +469,7 @@ function encodeMsProjectNotes(step: ScheduleStep): string | undefined {
   if (step.ifc_classes && step.ifc_classes.length > 0) meta.ifc_classes = step.ifc_classes;
   if (step.storey) meta.storey = step.storey;
   if (step.install && Object.keys(step.install).length > 0) meta.install = step.install;
+  if (isPinnedByStartOnly(step)) meta.pinned_start = true;
   const metaTag = Object.keys(meta).length > 0 ? `[gubim4d:${JSON.stringify(meta)}]` : '';
   const userNotes = step.notes?.trim() ?? '';
   const combined = [userNotes, metaTag].filter(Boolean).join('\n');
@@ -456,8 +505,6 @@ const MSP_ELAPSED_FORMATS = new Set([4, 6, 8, 10, 12, 36, 38, 40, 42, 44]);
 const MSP_PERCENT_FORMATS = new Set([19, 20]);
 /** `d`, working days (8 h = 480 min/day). */
 const MSP_FORMAT_WORK_DAYS = 7;
-/** `ed`, elapsed days: the engine counts calendar days, with no working calendar. */
-const MSP_FORMAT_ELAPSED_DAYS = 8;
 /** `PredecessorLink/Type`: 0 FF, 1 FS, 2 SF, 3 SS. Absent means FS. */
 const MSP_LINK_FINISH_TO_START = 1;
 /** `LinkLag` is in tenths of a minute: one elapsed day (24 h) or one working day (8 h). */
@@ -491,6 +538,165 @@ function mspCodeToLinkType(code: number): { type: LinkType; known: boolean } {
     default:
       return { type: 'FS', known: false };
   }
+}
+
+/** `ConstraintType`: 0 as soon as possible, 1 as late as possible; the rest carry a date. */
+const MSP_CONSTRAINT_CODES: Readonly<Record<ConstraintType, number>> = {
+  MSO: 2,
+  MFO: 3,
+  SNET: 4,
+  SNLT: 5,
+  FNET: 6,
+  FNLT: 7
+};
+
+/**
+ * Last day of work meant by an MS Project finish date and time: a finish at the start of the
+ * working day (08:00 or earlier) is the end of the day before.
+ */
+function mspLastDay(raw: string | undefined, isMilestone: boolean): string {
+  const date = normalizeDateString(raw, '');
+  if (!date || isMilestone) return date;
+  const time = raw?.trim().slice(11, 16) ?? '';
+  return time && time <= '08:00' ? addDaysIso(date, -1) : date;
+}
+
+/** Start and finish as MS Project shows them: `end_date` is exclusive, so work ends the day before. */
+function mspStart(step: ScheduleStep): string {
+  return `${step.start_date}T08:00:00`;
+}
+function mspFinish(step: ScheduleStep): string {
+  return step.duration_days === 0 ? mspStart(step) : `${addDaysIso(step.end_date, -1)}T17:00:00`;
+}
+
+/**
+ * Progress of a step as MS Project counts it: its percentage is actual over total duration, so a
+ * task that runs late has a longer duration there. `plan` brings our own figures back on import.
+ */
+function mspProgress(step: ScheduleStep, calendar?: WorkCalendar) {
+  if (!step.actual_start) return { duration: step.duration_days, leaves: [], extra: {} };
+  const duration =
+    step.duration_days === 0 ? 0 : Math.max(1, diffScheduleDays(step.start_date, step.end_date, calendar));
+  const finished = Boolean(step.actual_finish);
+  const own = step.percent_complete ?? 0;
+  const remaining = finished
+    ? 0
+    : Math.min(duration, Math.max(1, step.duration_days - Math.round((step.duration_days * own) / 100)));
+  const percent = finished ? 100 : duration > 0 ? Math.min(99, Math.round(((duration - remaining) / duration) * 100)) : 0;
+  const leaves = [
+    leaf('PercentComplete', percent),
+    leaf('ActualStart', `${step.actual_start}T08:00:00`),
+    ...(finished
+      ? [leaf('ActualFinish', step.duration_days === 0 ? `${step.actual_finish}T08:00:00` : `${step.actual_finish}T17:00:00`)]
+      : []),
+    leaf('ActualDuration', `PT${(duration - remaining) * 8}H0M0S`),
+    leaf('RemainingDuration', `PT${remaining * 8}H0M0S`)
+  ];
+  const changed = duration !== step.duration_days || percent !== own;
+  return { duration, leaves, extra: changed ? { plan: [duration, percent, step.duration_days, own] } : {} };
+}
+
+function mspBaseline(planned: BaselineDates | undefined): XmlOut[] {
+  if (!planned) return [];
+  const milestone = planned.end_date <= planned.start_date;
+  return [
+    {
+      tag: 'Baseline',
+      children: [
+        leaf('Number', 0),
+        leaf('Start', `${planned.start_date}T08:00:00`),
+        leaf('Finish', milestone ? `${planned.start_date}T08:00:00` : `${addDaysIso(planned.end_date, -1)}T17:00:00`),
+        leaf('Duration', `PT${planned.duration_days * 8}H0M0S`),
+        leaf('DurationFormat', MSP_FORMAT_WORK_DAYS)
+      ]
+    }
+  ];
+}
+
+/** The constraint of a step as MS Project writes it. */
+function mspConstraintLeaves(step: ScheduleStep): Array<XmlOut | null> {
+  const constraint: StepConstraint | undefined =
+    step.constraint ?? (isPinnedByStartOnly(step) ? { type: 'SNET', date: step.start_date } : undefined);
+  const out: Array<XmlOut | null> = [];
+  if (constraint) {
+    const atEnd =
+      constraint.type === 'FNLT' ||
+      (step.duration_days > 0 && (constraint.type === 'FNET' || constraint.type === 'MFO'));
+    out.push(
+      leaf('ConstraintType', MSP_CONSTRAINT_CODES[constraint.type]),
+      leaf('ConstraintDate', `${constraint.date}T${atEnd ? '17' : '08'}:00:00`)
+    );
+  } else {
+    out.push(leaf('ConstraintType', 0));
+  }
+  if (step.deadline) out.push(leaf('Deadline', `${step.deadline}T17:00:00`));
+  return out;
+}
+
+const MSP_CALENDAR_UID = 1;
+
+/**
+ * The working calendar as a real MS Project calendar. A schedule in calendar days gets a week of
+ * seven working days, so MS Project does not stretch its tasks over the weekends.
+ */
+function mspCalendarNode(calendar: WorkCalendar | undefined): XmlOut {
+  const compiled = compileWorkCalendar(calendar);
+  const workdays = new Set(
+    compiled.isWorkdaysMode ? (calendar?.workdays ?? DEFAULT_WORKDAYS) : [0, 1, 2, 3, 4, 5, 6]
+  );
+  const holidays = compiled.isWorkdaysMode ? [...new Set(calendar?.holidays ?? [])].sort() : [];
+  const shift = (from: string, to: string): XmlOut => ({
+    tag: 'WorkingTime',
+    children: [leaf('FromTime', from), leaf('ToTime', to)]
+  });
+  return {
+    tag: 'Calendars',
+    children: [
+      {
+        tag: 'Calendar',
+        children: [
+          leaf('UID', MSP_CALENDAR_UID),
+          leaf('Name', 'GuBIM 4D'),
+          leaf('IsBaseCalendar', 1),
+          leaf('BaseCalendarUID', -1),
+          {
+            tag: 'WeekDays',
+            children: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+              tag: 'WeekDay',
+              children: [
+                leaf('DayType', day + 1),
+                leaf('DayWorking', workdays.has(day) ? 1 : 0),
+                ...(workdays.has(day)
+                  ? [{ tag: 'WorkingTimes', children: [shift('08:00:00', '12:00:00'), shift('13:00:00', '17:00:00')] }]
+                  : [])
+              ]
+            }))
+          },
+          ...(holidays.length > 0
+            ? [
+                {
+                  tag: 'Exceptions',
+                  children: holidays.map((date) => ({
+                    tag: 'Exception',
+                    children: [
+                      leaf('EnteredByOccurrences', 0),
+                      {
+                        tag: 'TimePeriod',
+                        children: [leaf('FromDate', `${date}T00:00:00`), leaf('ToDate', `${date}T23:59:00`)]
+                      },
+                      leaf('Occurrences', 1),
+                      leaf('Name', date),
+                      leaf('Type', 1),
+                      leaf('DayWorking', 0)
+                    ]
+                  }))
+                }
+              ]
+            : [])
+        ]
+      }
+    ]
+  };
 }
 
 function decodeMsProjectCalendarTag(rawNotes: string | undefined): WorkCalendar | undefined {
@@ -585,6 +791,12 @@ export interface MsProjectImportWarnings {
   nonFinishToStartLinks: number;
   /** Lags given as a percentage of the predecessor, imported as no lag. */
   percentLags: number;
+  /** Links to or from summary tasks, replaced by links between the tasks inside them. */
+  summaryLinks: number;
+  /** Constraints with no equivalent here: "as late as possible" and those of summary tasks. */
+  unsupportedConstraints: number;
+  /** Tasks that start on another date than in the file. */
+  shiftedTasks: number;
 }
 
 export interface MsProjectImport {
@@ -598,19 +810,19 @@ export interface MsProjectImport {
  */
 export function exportMsProjectXml(schedule: ConstructionSchedule): string {
   const resolved = resolveScheduleDates(schedule);
-  const { schedule: clean, minDate, maxDate, phaseGroups } = resolved;
-  const isWorkdays = clean.calendar?.mode === 'workdays';
-  const hoursPerDay = isWorkdays ? 8 : 24;
-  const durationFormat = isWorkdays ? MSP_FORMAT_WORK_DAYS : MSP_FORMAT_ELAPSED_DAYS;
-  const lagTenthsPerDay = isWorkdays ? MSP_LAG_TENTHS_PER_WORK_DAY : MSP_LAG_TENTHS_PER_ELAPSED_DAY;
+  const { schedule: clean, minDate, phaseGroups } = resolved;
+  const hoursPerDay = 8;
+  const durationFormat = MSP_FORMAT_WORK_DAYS;
+  // ISO dates and times sort as text.
+  const lastFinish = (steps: readonly ScheduleStep[]) =>
+    steps.map(mspFinish).reduce((max, f) => (f > max ? f : max), `${minDate}T08:00:00`);
+  const projectFinish = lastFinish(clean.steps);
 
-  const stepById = new Map(clean.steps.map((s) => [s.id, s]));
   const uidByStepId = new Map<string, number>();
 
   // Assign deterministic UIDs: UID 0 = project summary, then per-phase summary + phase leaf tasks.
   const taskNodes: XmlOut[] = [];
   let nextUid = 1;
-  let nextId = 1;
 
   // Project root summary (OutlineLevel 0)
   taskNodes.push({
@@ -622,93 +834,95 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
       leaf('OutlineLevel', 0),
       leaf('Summary', 1),
       leaf('Start', `${minDate}T08:00:00`),
-      leaf('Finish', `${maxDate}T17:00:00`),
+      leaf('Finish', projectFinish),
       ...(clean.calendar
         ? [leaf('Notes', `[gubim4d-cal:${JSON.stringify(clean.calendar)}]`)]
         : [])
     ]
   });
 
-  // First pass: assign UIDs so PredecessorLinks can reference forward or backward steps cleanly.
-  const phasePlan: Array<{
-    group: (typeof phaseGroups)[number];
-    summaryUid: number;
-    summaryId: number;
-    items: Array<{ step: ScheduleStep; uid: number; id: number }>;
-  }> = [];
+  // First pass: number every task and summary in outline order, so links can point forward too.
+  type Numbered = { node: WbsNode; uid: number; level: number };
+  const outline: Numbered[] = [];
+  const number = (node: WbsNode, level: number) => {
+    const uid = nextUid++;
+    outline.push({ node, uid, level });
+    if (node.kind === 'step') uidByStepId.set(node.step.id, uid);
+    else for (const childNode of node.children) number(childNode, level + 1);
+  };
+  for (const group of buildWbsTree(clean.steps)) number(group, 1);
+  const anchors = new Map(phaseGroups.map((g) => [g.phase, g]));
 
-  for (const group of phaseGroups) {
-    const summaryUid = nextUid++;
-    const summaryId = nextId++;
-    const items: Array<{ step: ScheduleStep; uid: number; id: number }> = [];
-    for (const sid of group.step_ids) {
-      const step = stepById.get(sid);
-      if (!step) continue;
-      const uid = nextUid++;
-      const id = nextId++;
-      uidByStepId.set(step.id, uid);
-      items.push({ step, uid, id });
-    }
-    phasePlan.push({ group, summaryUid, summaryId, items });
-  }
-
-  for (const entry of phasePlan) {
-    const { group, summaryUid, summaryId, items } = entry;
-    const summaryDurDays = Math.max(1, diffDaysIso(group.start_date, group.end_date));
-    taskNodes.push({
-      tag: 'Task',
-      children: [
-        leaf('UID', summaryUid),
-        leaf('ID', summaryId),
-        leaf('Name', group.phase),
-        leaf('OutlineLevel', 1),
-        leaf('Summary', 1),
-        leaf('Start', `${group.start_date}T08:00:00`),
-        leaf('Finish', `${group.end_date}T17:00:00`),
-        leaf('Duration', `PT${summaryDurDays * hoursPerDay}H0M0S`),
-        leaf('DurationFormat', durationFormat),
-        leaf(
-          'Notes',
-          `[gubim4d-phase:${JSON.stringify({ anchor_id: group.anchor_id, terminal_id: group.terminal_id })}]`
-        )
-      ]
-    });
-
-    for (const { step, uid, id } of items) {
-      const predLinks: XmlOut[] = [];
-      for (const link of normalizeStepLinks(step)) {
-        const predUid = uidByStepId.get(link.pred_id);
-        if (predUid === undefined) continue;
-        predLinks.push({
-          tag: 'PredecessorLink',
-          children: [
-            leaf('PredecessorUID', predUid),
-            leaf('Type', linkTypeToMspCode(link.type)),
-            leaf('LinkLag', link.lag_days * lagTenthsPerDay),
-            leaf('LagFormat', durationFormat)
-          ]
-        });
-      }
-
+  for (const { node, uid, level } of outline) {
+    if (node.kind === 'group') {
+      const start = node.steps.reduce((min, s) => (s.start_date < min ? s.start_date : min), node.steps[0].start_date);
+      const end = node.steps.reduce((max, s) => (s.end_date > max ? s.end_date : max), node.steps[0].end_date);
+      const days = Math.max(0, diffScheduleDays(start, end, clean.calendar));
+      const anchor = anchors.get(node.path);
       taskNodes.push({
         tag: 'Task',
         children: [
           leaf('UID', uid),
-          leaf('ID', id),
-          leaf('Name', step.name),
-          leaf('WBS', step.id),
-          leaf('OutlineLevel', 2),
-          leaf('Summary', 0),
-          leaf('Start', `${step.start_date}T08:00:00`),
-          leaf('Finish', `${step.end_date}T17:00:00`),
-          leaf('Duration', `PT${step.duration_days * hoursPerDay}H0M0S`),
+          leaf('ID', uid),
+          leaf('Name', node.name || t('schedule4d.defaultPhase')),
+          leaf('OutlineNumber', node.code),
+          leaf('OutlineLevel', level),
+          leaf('Summary', 1),
+          leaf('Start', `${start}T08:00:00`),
+          leaf('Finish', lastFinish(node.steps)),
+          leaf('Duration', `PT${days * hoursPerDay}H0M0S`),
           leaf('DurationFormat', durationFormat),
-          leaf('Milestone', step.duration_days === 0 ? 1 : 0),
-          leaf('Notes', encodeMsProjectNotes(step)),
-          ...predLinks
+          ...(anchor
+            ? [
+                leaf(
+                  'Notes',
+                  `[gubim4d-phase:${JSON.stringify({ anchor_id: anchor.anchor_id, terminal_id: anchor.terminal_id })}]`
+                )
+              ]
+            : [])
+        ]
+      });
+      continue;
+    }
+
+    const { step } = node;
+    const predLinks: XmlOut[] = [];
+    for (const link of normalizeStepLinks(step)) {
+      const predUid = uidByStepId.get(link.pred_id);
+      if (predUid === undefined) continue;
+      predLinks.push({
+        tag: 'PredecessorLink',
+        children: [
+          leaf('PredecessorUID', predUid),
+          leaf('Type', linkTypeToMspCode(link.type)),
+          leaf('LinkLag', link.lag_days * MSP_LAG_TENTHS_PER_WORK_DAY),
+          leaf('LagFormat', durationFormat)
         ]
       });
     }
+    const progress = mspProgress(step, clean.calendar);
+    taskNodes.push({
+      tag: 'Task',
+      children: [
+        leaf('UID', uid),
+        leaf('ID', uid),
+        leaf('Name', step.name),
+        leaf('WBS', step.id),
+        leaf('OutlineNumber', node.code),
+        leaf('OutlineLevel', level),
+        leaf('Summary', 0),
+        leaf('Start', mspStart(step)),
+        leaf('Finish', mspFinish(step)),
+        leaf('Duration', `PT${progress.duration * hoursPerDay}H0M0S`),
+        leaf('DurationFormat', durationFormat),
+        leaf('Milestone', step.duration_days === 0 ? 1 : 0),
+        ...progress.leaves,
+        ...mspConstraintLeaves(step),
+        leaf('Notes', encodeMsProjectNotes(step, progress.extra)),
+        ...predLinks,
+        ...mspBaseline(clean.baseline?.steps[step.id])
+      ]
+    });
   }
 
   return writeXml({
@@ -717,11 +931,125 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
     children: [
       leaf('Name', clean.project_name),
       leaf('StartDate', `${minDate}T08:00:00`),
-      leaf('FinishDate', `${maxDate}T17:00:00`),
+      leaf('FinishDate', projectFinish),
+      leaf('CalendarUID', MSP_CALENDAR_UID),
       leaf('MinutesPerDay', 480),
+      ...(clean.status_date ? [leaf('StatusDate', `${clean.status_date}T17:00:00`)] : []),
+      mspCalendarNode(clean.calendar),
       { tag: 'Tasks', children: taskNodes }
     ]
   });
+}
+
+interface MspPredLink {
+  uid: string;
+  type: LinkType;
+  lagDays: number;
+}
+
+interface MspTaskEntry {
+  step: ScheduleStep;
+  predUids: MspPredLink[];
+  /** UIDs of the summary tasks around it, outermost first. */
+  summaryUids: string[];
+  fileStart: string | undefined;
+}
+
+function readMspConstraint(code: number, rawDate: string | undefined, isMilestone: boolean): StepConstraint | undefined {
+  const type = (Object.keys(MSP_CONSTRAINT_CODES) as ConstraintType[]).find((k) => MSP_CONSTRAINT_CODES[k] === code);
+  if (!type) return undefined;
+  const isStart = type === 'SNET' || type === 'SNLT' || type === 'MSO';
+  const date = isStart ? normalizeDateString(rawDate, '') : mspLastDay(rawDate, isMilestone);
+  return date ? { type, date } : undefined;
+}
+
+/**
+ * Typed links of each task. The engine has no summary tasks, so a link to or from one becomes links
+ * between the tasks inside it: the last ones when its finish drives, the first ones when it starts.
+ */
+function resolveMspLinks(
+  entries: readonly MspTaskEntry[],
+  uidToStepId: ReadonlyMap<string, string>,
+  summaryPreds: ReadonlyMap<string, MspPredLink[]>,
+  warnings: MsProjectImportWarnings
+): Map<string, StepDependency[]> {
+  const inside = new Map<string, MspTaskEntry[]>();
+  const linksByStepId = new Map<string, StepDependency[]>();
+  for (const entry of entries) {
+    for (const uid of entry.summaryUids) {
+      const list = inside.get(uid);
+      if (list) list.push(entry);
+      else inside.set(uid, [entry]);
+    }
+    const direct: StepDependency[] = [];
+    for (const p of entry.predUids) {
+      const predId = uidToStepId.get(p.uid);
+      if (predId) direct.push({ pred_id: predId, type: p.type, lag_days: p.lagDays });
+    }
+    linksByStepId.set(entry.step.id, direct);
+  }
+
+  // Tasks that another task of the same summary already follows (or precedes) with a plain FS link
+  // add nothing, and would multiply the links. Read from the direct links only.
+  const directFs = new Map(
+    [...linksByStepId].map(([id, links]) => [
+      id,
+      links.filter((l) => l.type === 'FS' && l.lag_days >= 0).map((l) => l.pred_id)
+    ])
+  );
+  const edgeCache = new Map<string, { first: ScheduleStep[]; last: ScheduleStep[]; earliest: ScheduleStep; latest: ScheduleStep }>();
+  const edges = (uid: string) => {
+    const cached = edgeCache.get(uid);
+    if (cached) return cached;
+    const steps = (inside.get(uid) ?? []).map((e) => e.step);
+    if (steps.length === 0) return undefined;
+    const ids = new Set(steps.map((s) => s.id));
+    const followed = new Set(steps.flatMap((s) => directFs.get(s.id) ?? []));
+    const last = steps.filter((s) => !followed.has(s.id));
+    const first = steps.filter((s) => !(directFs.get(s.id) ?? []).some((id) => ids.has(id)));
+    const found = {
+      first: first.length > 0 ? first : steps,
+      last: last.length > 0 ? last : steps,
+      earliest: steps.reduce((a, b) => (b.start_date < a.start_date ? b : a)),
+      latest: steps.reduce((a, b) => (b.end_date > a.end_date ? b : a))
+    };
+    edgeCache.set(uid, found);
+    return found;
+  };
+
+  const connect = (p: MspPredLink, succUid: string | null, successor: ScheduleStep | null) => {
+    const drivenByFinish = p.type === 'FS' || p.type === 'FF';
+    const predId = uidToStepId.get(p.uid);
+    const predEdges = predId ? undefined : edges(p.uid);
+    const preds = predId ? [predId] : predEdges ? (drivenByFinish ? predEdges.last : [predEdges.earliest]).map((s) => s.id) : [];
+    const succEdges = succUid ? edges(succUid) : undefined;
+    const succs = successor
+      ? [successor]
+      : succEdges
+        ? p.type === 'FS' || p.type === 'SS'
+          ? succEdges.first
+          : [succEdges.latest]
+        : [];
+    if (preds.length === 0 || succs.length === 0) return;
+    warnings.summaryLinks++;
+    for (const succ of succs) {
+      const links = linksByStepId.get(succ.id)!;
+      for (const id of preds) {
+        if (id === succ.id) continue;
+        const same = links.find((l) => l.pred_id === id && l.type === p.type);
+        if (same) same.lag_days = Math.max(same.lag_days, p.lagDays);
+        else links.push({ pred_id: id, type: p.type, lag_days: p.lagDays });
+      }
+    }
+  };
+
+  for (const entry of entries) {
+    for (const p of entry.predUids) {
+      if (!uidToStepId.has(p.uid) && !entry.summaryUids.includes(p.uid)) connect(p, null, entry.step);
+    }
+  }
+  for (const [uid, preds] of summaryPreds) for (const p of preds) connect(p, uid, null);
+  return linksByStepId;
 }
 
 /** Parses Microsoft Project XML (`<Project><Tasks><Task>...</Task></Tasks></Project>`). */
@@ -741,20 +1069,51 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const baseDate = normalizeDateString(childText(root, 'StartDate'), todayIsoUtc());
   // Working time per day, for durations and lags not given in elapsed time.
   const minutesPerDay = Math.max(1, numberOr(childText(root, 'MinutesPerDay'), 480));
-  const warnings: MsProjectImportWarnings = { nonFinishToStartLinks: 0, percentLags: 0 };
+  const warnings: MsProjectImportWarnings = {
+    nonFinishToStartLinks: 0,
+    percentLags: 0,
+    summaryLinks: 0,
+    unsupportedConstraints: 0,
+    shiftedTasks: 0
+  };
   const tasksNode = child(root, 'Tasks');
   const taskNodes = children(tasksNode, 'Task');
 
-  let projectCalendar: WorkCalendar | undefined;
+  let calendarTag: WorkCalendar | undefined;
   let allElapsed = true;
-  let currentPhase = t('schedule4d.defaultPhase');
+  /** Summary tasks around the current one, outermost first. */
+  let summaries: Array<{ uid: string; name: string; level: number }> = [];
   const uidToStepId = new Map<string, string>();
   const usedStepIds = new Set<string>();
-  const rawEntries: Array<{
-    uid: string;
-    step: ScheduleStep;
-    predUids: Array<{ uid: string; type: LinkType; lagDays: number }>;
-  }> = [];
+  const rawEntries: MspTaskEntry[] = [];
+  const summaryPreds = new Map<string, MspPredLink[]>();
+  const baselineSteps: Record<string, BaselineDates> = {};
+
+  const readPredLinks = (tNode: (typeof taskNodes)[number]): MspPredLink[] => {
+    const predUids: MspPredLink[] = [];
+    for (const pl of children(tNode, 'PredecessorLink')) {
+      const pUid = childText(pl, 'PredecessorUID');
+      if (!pUid) continue;
+      const rawType = numberOr(childText(pl, 'Type'), MSP_LINK_FINISH_TO_START);
+      const { type, known } = mspCodeToLinkType(rawType);
+      if (!known) {
+        warnings.nonFinishToStartLinks++;
+      }
+      const lagFormat = numberOr(childText(pl, 'LagFormat'), 7);
+      const rawLag = numberOr(childText(pl, 'LinkLag'), 0);
+      let lagDays = 0;
+      if (MSP_PERCENT_FORMATS.has(lagFormat)) {
+        if (rawLag !== 0) warnings.percentLags++;
+      } else {
+        const tenthsPerDay = MSP_ELAPSED_FORMATS.has(lagFormat)
+          ? MSP_LAG_TENTHS_PER_ELAPSED_DAY
+          : minutesPerDay * 10;
+        lagDays = Math.round(rawLag / tenthsPerDay);
+      }
+      predUids.push({ uid: pUid, type, lagDays });
+    }
+    return predUids;
+  };
 
   for (const tNode of taskNodes) {
     const uid = childText(tNode, 'UID') ?? '';
@@ -763,15 +1122,23 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const outlineLevel = Number(childText(tNode, 'OutlineLevel') ?? '1');
 
     if (uid === '0' || outlineLevel === 0) {
-      const cal = decodeMsProjectCalendarTag(childText(tNode, 'Notes'));
-      if (cal) projectCalendar = cal;
+      calendarTag = decodeMsProjectCalendarTag(childText(tNode, 'Notes')) ?? calendarTag;
       continue;
     }
+    // A task without a level belongs to the summary before it.
+    if (summary || childText(tNode, 'OutlineLevel') !== undefined) {
+      summaries = summaries.filter((s) => s.level < outlineLevel);
+    }
     if (summary) {
-      if (name.trim()) currentPhase = name.trim();
+      summaries = [...summaries, { uid, name: wbsPartFromName(name), level: outlineLevel }];
+      const preds = readPredLinks(tNode);
+      if (uid && preds.length > 0) summaryPreds.set(uid, preds);
+      if (numberOr(childText(tNode, 'ConstraintType'), 0) !== 0) warnings.unsupportedConstraints++;
       continue;
     }
     if (!name.trim()) continue;
+    // The whole path: "Floor 1" of two towers are two phases.
+    const phase = summaries.map((s) => s.name).filter(Boolean).join(WBS_SEPARATOR) || t('schedule4d.defaultPhase');
 
     const wbs = childText(tNode, 'WBS');
     // WBS codes are not unique in every MS Project file: a repeated one would replace the
@@ -798,27 +1165,34 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
         (finishDate && isValidIsoDate(finishDate) ? Math.max(0, diffDaysIso(startDate, finishDate)) : 7));
 
     const { notes, meta } = decodeMsProjectNotes(childText(tNode, 'Notes'));
-    const predUids: Array<{ uid: string; type: LinkType; lagDays: number }> = [];
-    for (const pl of children(tNode, 'PredecessorLink')) {
-      const pUid = childText(pl, 'PredecessorUID');
-      if (!pUid) continue;
-      const rawType = numberOr(childText(pl, 'Type'), MSP_LINK_FINISH_TO_START);
-      const { type, known } = mspCodeToLinkType(rawType);
-      if (!known) {
-        warnings.nonFinishToStartLinks++;
-      }
-      const lagFormat = numberOr(childText(pl, 'LagFormat'), 7);
-      const rawLag = numberOr(childText(pl, 'LinkLag'), 0);
-      let lagDays = 0;
-      if (MSP_PERCENT_FORMATS.has(lagFormat)) {
-        if (rawLag !== 0) warnings.percentLags++;
-      } else {
-        const tenthsPerDay = MSP_ELAPSED_FORMATS.has(lagFormat)
-          ? MSP_LAG_TENTHS_PER_ELAPSED_DAY
-          : minutesPerDay * 10;
-        lagDays = Math.round(rawLag / tenthsPerDay);
-      }
-      predUids.push({ uid: pUid, type, lagDays });
+    const predUids = readPredLinks(tNode);
+    const constraintCode = numberOr(childText(tNode, 'ConstraintType'), 0);
+    let constraint = readMspConstraint(constraintCode, childText(tNode, 'ConstraintDate'), isMilestone || durationDays === 0);
+    if (constraintCode !== 0 && !constraint) warnings.unsupportedConstraints++;
+    // A manually scheduled task stays on its dates whatever its links say.
+    if (childText(tNode, 'Manual') === '1' && predUids.length > 0) constraint = { type: 'MSO', date: startDate };
+    // The start that this program's own export pinned comes back as the plain start date.
+    if (meta.pinned_start === true && constraint?.type === 'SNET' && constraint.date === startDate) {
+      constraint = undefined;
+    }
+    let percent = numberOr(childText(tNode, 'PercentComplete'), 0);
+    let plannedDays = durationDays;
+    // Our own export: put back the planned duration, unless the task was edited since.
+    const plan = Array.isArray(meta.plan) ? meta.plan.map(Number) : [];
+    if (plan.length === 4 && plan.every(Number.isFinite) && plan[0] === durationDays && plan[1] === percent) {
+      plannedDays = plan[2];
+      percent = plan[3];
+    }
+    const saved = children(tNode, 'Baseline').find((b) => numberOr(childText(b, 'Number'), 0) === 0);
+    const savedStart = normalizeDateString(childText(saved, 'Start'), '');
+    if (savedStart) {
+      const days = parseMsProjectDurationDays(childText(saved, 'Duration'), hoursPerDay) ?? durationDays;
+      const savedLast = mspLastDay(childText(saved, 'Finish'), days === 0) || savedStart;
+      baselineSteps[stepId] = {
+        start_date: savedStart,
+        end_date: days === 0 ? savedStart : addDaysIso(savedLast < savedStart ? savedStart : savedLast, 1),
+        duration_days: days
+      };
     }
 
     const step = coerceRawStep(
@@ -826,11 +1200,16 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
         ...meta,
         id: stepId,
         name,
-        phase: currentPhase,
+        phase,
         start_date: startDate,
         end_date: finishDate || addDaysIso(startDate, durationDays),
-        duration_days: durationDays,
+        duration_days: plannedDays,
+        percent_complete: percent,
+        actual_start: childText(tNode, 'ActualStart'),
+        actual_finish: mspLastDay(childText(tNode, 'ActualFinish'), durationDays === 0),
         lag_days: predUids[0]?.lagDays ?? 0,
+        constraint,
+        deadline: mspLastDay(childText(tNode, 'Deadline'), durationDays === 0),
         notes
       },
       rawEntries.length,
@@ -838,19 +1217,26 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     );
 
     if (uid) uidToStepId.set(uid, step.id);
-    rawEntries.push({ uid, step, predUids });
+    rawEntries.push({
+      step,
+      predUids,
+      summaryUids: summaries.map((s) => s.uid),
+      fileStart: childText(tNode, 'Start')
+    });
   }
 
   // Elapsed durations ("10 ed") already count every day.
-  if (!projectCalendar && !allElapsed) projectCalendar = parseMsProjectCalendar(root);
+  const fileCalendar = allElapsed ? undefined : parseMsProjectCalendar(root);
+  // The file's own calendar wins over the note, since it may have been edited in MS Project. The
+  // note still decides in older exports, which had no calendar, and keeps the holidays of a
+  // schedule in calendar days.
+  const useTag = !child(root, 'Calendars') || (calendarTag?.mode === 'calendar' && !fileCalendar);
+  const projectCalendar = useTag ? (calendarTag ?? fileCalendar) : fileCalendar;
 
-  const steps = rawEntries.map(({ step, predUids }) => {
-    const resolvedLinks: StepDependency[] = [];
-    for (const p of predUids) {
-      const predId = uidToStepId.get(p.uid);
-      if (!predId) continue;
-      resolvedLinks.push({ pred_id: predId, type: p.type, lag_days: p.lagDays });
-    }
+  const statusDate = normalizeDateString(childText(root, 'StatusDate'), '');
+  const linksByStepId = resolveMspLinks(rawEntries, uidToStepId, summaryPreds, warnings);
+  const steps = rawEntries.map(({ step }) => {
+    const resolvedLinks = linksByStepId.get(step.id) ?? [];
     return {
       ...step,
       depends_on: [...new Set(resolvedLinks.map((l) => l.pred_id))],
@@ -864,7 +1250,19 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     project_name: projectName,
     start_date: steps[0]?.start_date ?? baseDate,
     ...(projectCalendar ? { calendar: projectCalendar } : {}),
+    ...(statusDate ? { status_date: statusDate } : {}),
+    ...(Object.keys(baselineSteps).length > 0 ? { baseline: { steps: baselineSteps } } : {}),
     steps
   }).schedule;
+  schedule.steps.forEach((step, i) => {
+    const raw = rawEntries[i].fileStart;
+    const date = normalizeDateString(raw, '');
+    if (!date || step.start_date === date) return;
+    // A milestone at the end of a day is the start of the next working day here.
+    const nextDay = snapToWorkingDay(addDaysIso(date, 1), projectCalendar, 'forward');
+    const endOfDay = (raw?.trim().slice(11, 16) ?? '') >= '17:00';
+    if (endOfDay && step.start_date >= date && step.start_date <= nextDay) return;
+    warnings.shiftedTasks++;
+  });
   return { schedule, warnings };
 }

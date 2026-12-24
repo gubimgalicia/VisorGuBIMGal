@@ -23,6 +23,7 @@ import {
   type ConstructionSchedule,
   type CpmStepMetrics,
   type PhaseAnchorGroup,
+  type ScheduleBaseline,
   type ScheduleStep,
   type StepDependency,
   type StepMatchesMap,
@@ -79,6 +80,60 @@ function sanitizeCalendar(cal?: WorkCalendar): WorkCalendar | undefined {
   };
 }
 
+/** Start of a task whose last day of work is `lastDay`. A milestone sits on that day. */
+function startForLastDay(lastDay: string, durationDays: number, calendar?: WorkCalendar): string {
+  if (durationDays === 0) return lastDay;
+  return subtractWorkDuration(addDaysIso(lastDay, 1), durationDays, calendar);
+}
+
+/** Start imposed by a constraint, or null for the types that only limit the float. */
+function constraintStart(step: ScheduleStep, calendar?: WorkCalendar): string | null {
+  const c = step.constraint;
+  if (!c) return null;
+  if (c.type === 'SNET' || c.type === 'MSO') return c.date;
+  if (c.type === 'FNET' || c.type === 'MFO') return startForLastDay(c.date, step.duration_days, calendar);
+  return null;
+}
+
+/** An actual finish counts only after an actual start. */
+function isFinished(step: ScheduleStep): boolean {
+  return Boolean(step.actual_start && step.actual_finish && step.actual_finish >= step.actual_start);
+}
+
+/**
+ * End of a task that has started: its actual finish, or the forecast from what is left. Work left
+ * is done after the status date; without one, the task takes its planned duration.
+ */
+function startedEnd(step: ScheduleStep, statusDate: string | undefined, calendar?: WorkCalendar): string {
+  const start = step.actual_start!;
+  if (step.duration_days === 0) return start;
+  if (isFinished(step)) return addDaysIso(step.actual_finish!, 1);
+  if (!statusDate) return addWorkDuration(start, step.duration_days, calendar);
+  const done = Math.round((step.duration_days * (step.percent_complete ?? 0)) / 100);
+  const dayAfter = addDaysIso(statusDate, 1);
+  return addWorkDuration(dayAfter > start ? dayAfter : start, Math.max(1, step.duration_days - done), calendar);
+}
+
+/** Latest starts allowed by the task's own constraint and deadline. */
+function latestStartLimits(
+  step: ScheduleStep,
+  earlyStart: string,
+  durationDays: number,
+  calendar?: WorkCalendar
+): string[] {
+  const limits: string[] = [];
+  // The end of a day is the start of the next one, so a milestone right after the last day is on time.
+  const finishBy = (lastDay: string) =>
+    subtractWorkDuration(addDaysIso(lastDay, 1), durationDays, calendar);
+  const c = step.constraint;
+  const started = Boolean(step.actual_start);
+  if (!started && (c?.type === 'MSO' || c?.type === 'MFO')) limits.push(earlyStart);
+  if (!started && c?.type === 'SNLT') limits.push(snapToWorkingDay(c.date, calendar, 'backward'));
+  if (c?.type === 'FNLT') limits.push(finishBy(c.date));
+  if (step.deadline) limits.push(finishBy(step.deadline));
+  return limits;
+}
+
 /**
  * Resolves typed dependencies (`FS`/`SS`/`FF`/`SF` + per-link lag) in topological order
  * under the schedule's calendar (calendar days or working days), detects cycles safely,
@@ -88,6 +143,7 @@ function sanitizeCalendar(cal?: WorkCalendar): WorkCalendar | undefined {
 export function resolveScheduleDates(input: ConstructionSchedule): ResolvedScheduleResult {
   const baseStart = isValidIsoDate(input.start_date) ? input.start_date : todayIsoUtc();
   const calendar = sanitizeCalendar(input.calendar);
+  const statusDate = isValidIsoDate(input.status_date) ? input.status_date : undefined;
   const byId = new Map<string, ScheduleStep>();
   const linksById = new Map<string, StepDependency[]>();
 
@@ -108,6 +164,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       depends_on: [...new Set(normalizedLinks.map((l) => l.pred_id))],
       links: normalizedLinks,
       ifc_guids: [...s.ifc_guids],
+      ...(s.constraint ? { constraint: { ...s.constraint } } : {}),
       ...(s.install ? { install: { ...s.install } } : {})
     };
     byId.set(copy.id, copy);
@@ -214,10 +271,22 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       startIso = addScheduleDays(baseStart, step.lag_days, calendar, 'forward');
     }
 
+    const imposed = constraintStart(step, calendar);
+    if (imposed) {
+      const mandatory = step.constraint?.type === 'MSO' || step.constraint?.type === 'MFO';
+      // Without links the constraint alone sets the date; with them, the later of the two wins.
+      if (mandatory || validLinks.length === 0 || imposed > startIso) startIso = imposed;
+    }
+
     if (calendar?.mode === 'workdays' && step.duration_days > 0) {
       startIso = snapToWorkingDay(startIso, calendar, 'forward');
     }
-    const endIso = addWorkDuration(startIso, step.duration_days, calendar);
+    let endIso = addWorkDuration(startIso, step.duration_days, calendar);
+    if (step.actual_start) {
+      // A finished milestone happened on its finish day.
+      startIso = step.duration_days === 0 && isFinished(step) ? step.actual_finish! : step.actual_start;
+      endIso = step.duration_days === 0 ? startIso : startedEnd(step, statusDate, calendar);
+    }
     step.start_date = startIso;
     step.end_date = endIso;
     esById.set(step.id, startIso);
@@ -239,7 +308,8 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   // Backward pass (CPM): compute Late Start (LS), Late Finish (LF), totalFloatDays, freeFloatDays.
   const outgoingById = new Map<string, Array<{ succId: string; link: StepDependency }>>();
   for (const step of cloned) {
-    if (cyclicSet.has(step.id)) continue;
+    // A task that has started no longer waits for anything, so it limits none of its predecessors.
+    if (cyclicSet.has(step.id) || step.actual_start) continue;
     for (const link of linksById.get(step.id) ?? []) {
       if (!byId.has(link.pred_id) || cyclicSet.has(link.pred_id)) continue;
       let list = outgoingById.get(link.pred_id);
@@ -266,6 +336,10 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   const lfById = new Map<string, string>();
   const cpmByStepId: Record<string, CpmStepMetrics> = {};
   const criticalStepIds: string[] = [];
+  // Only a limit or a mandatory date can make a schedule late against itself.
+  const canBeLate = cloned.some(
+    (s) => s.deadline || (s.constraint && s.constraint.type !== 'SNET' && s.constraint.type !== 'FNET')
+  );
 
   for (let i = order.length - 1; i >= 0; i--) {
     const step = order[i];
@@ -285,11 +359,37 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       continue;
     }
 
-    let bestLs = subtractWorkDuration(projFinishIso, step.duration_days, calendar);
-    if (calendar?.mode === 'workdays' && step.duration_days > 0) {
+    if (isFinished(step)) {
+      // Nothing left to delay: no float, and never critical.
+      cpmByStepId[step.id] = {
+        earlyStart: es,
+        earlyFinish: ef,
+        lateStart: es,
+        lateFinish: ef,
+        totalFloatDays: 0,
+        freeFloatDays: 0,
+        isCritical: false
+      };
+      continue;
+    }
+
+    // A started task takes as long as its forecast says, not its planned duration.
+    const duration = step.actual_start
+      ? Math.max(step.duration_days > 0 ? 1 : 0, diffScheduleDays(es, ef, calendar))
+      : step.duration_days;
+    let bestLs = subtractWorkDuration(projFinishIso, duration, calendar);
+    if (calendar?.mode === 'workdays' && duration > 0) {
       bestLs = snapToWorkingDay(bestLs, calendar, 'backward');
     }
     let bestLsMs = parseIsoDateUtc(bestLs);
+
+    for (const limit of latestStartLimits(step, es, duration, calendar)) {
+      const limitMs = parseIsoDateUtc(limit);
+      if (limitMs < bestLsMs) {
+        bestLsMs = limitMs;
+        bestLs = limit;
+      }
+    }
 
     const outgoing = outgoingById.get(step.id) ?? [];
     for (const { succId, link } of outgoing) {
@@ -301,20 +401,20 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
         case 'SS': {
           const raw = addScheduleDays(succLs, -link.lag_days, calendar, 'none');
           candLs =
-            calendar?.mode === 'workdays' && step.duration_days > 0
+            calendar?.mode === 'workdays' && duration > 0
               ? snapToWorkingDay(raw, calendar, 'backward')
               : raw;
           break;
         }
         case 'FF': {
           const candLf = addScheduleDays(succLf, -link.lag_days, calendar, 'none');
-          candLs = subtractWorkDuration(candLf, step.duration_days, calendar);
+          candLs = subtractWorkDuration(candLf, duration, calendar);
           break;
         }
         case 'SF': {
           const raw = addScheduleDays(succLf, -link.lag_days, calendar, 'none');
           candLs =
-            calendar?.mode === 'workdays' && step.duration_days > 0
+            calendar?.mode === 'workdays' && duration > 0
               ? snapToWorkingDay(raw, calendar, 'backward')
               : raw;
           break;
@@ -322,7 +422,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
         case 'FS':
         default: {
           const candLf = addScheduleDays(succLs, -link.lag_days, calendar, 'none');
-          candLs = subtractWorkDuration(candLf, step.duration_days, calendar);
+          candLs = subtractWorkDuration(candLf, duration, calendar);
           break;
         }
       }
@@ -333,11 +433,13 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       }
     }
 
-    const bestLf = addWorkDuration(bestLs, step.duration_days, calendar);
+    const bestLf = addWorkDuration(bestLs, duration, calendar);
     lsById.set(step.id, bestLs);
     lfById.set(step.id, bestLf);
 
-    const totalFloatDays = Math.max(0, diffScheduleDays(es, bestLs, calendar));
+    // `|| 0` turns -0 (only non-working days between both dates) into 0.
+    const rawFloat = diffScheduleDays(es, bestLs, calendar) || 0;
+    const totalFloatDays = canBeLate ? rawFloat : Math.max(0, rawFloat);
     let freeFloatDays = totalFloatDays;
     if (outgoing.length > 0) {
       let minSlack = Infinity;
@@ -364,6 +466,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       }
       freeFloatDays = Number.isFinite(minSlack) ? Math.max(0, Math.min(totalFloatDays, minSlack)) : totalFloatDays;
     }
+    freeFloatDays = Math.max(0, freeFloatDays);
 
     const isCritical = totalFloatDays <= 0;
     cpmByStepId[step.id] = {
@@ -421,6 +524,8 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       project_name: input.project_name || t('schedule4d.defaultProjectName'),
       start_date: baseStart,
       ...(calendar ? { calendar } : {}),
+      ...(statusDate ? { status_date: statusDate } : {}),
+      ...(input.baseline ? { baseline: input.baseline } : {}),
       ...(input.default_method ? { default_method: input.default_method } : {}),
       ...(input.site_equipment
         ? {
@@ -688,6 +793,8 @@ export async function resolveScheduleElementMatches(
 export interface Visual4dOptions {
   ghostPending?: boolean;
   colorCompletedOriginal?: boolean;
+  /** Colours by comparison with the baseline instead of by state. Needs `schedule.baseline`. */
+  variance?: boolean;
   useTaskColors?: boolean;
   unscheduledMode?: 'show' | 'ghost' | 'hide';
   labels?: {
@@ -718,6 +825,33 @@ const COLOR_ACTIVE_HEX = '#f59e0b';
 const COLOR_DEMOLISH_HEX = '#ef4444';
 const COLOR_COMPLETED_HEX = '#22c55e';
 const COLOR_PENDING_HEX = '#64748b';
+
+const COLOR_AHEAD_HEX = '#38bdf8';
+
+type BaselineTrack = 'behind' | 'ahead' | 'on-plan';
+
+/** Before, during or after a task on a date, whatever its kind. */
+function progressRank(dates: Pick<ScheduleStep, 'start_date' | 'end_date'>, currentDate: string): number {
+  if (currentDate < dates.start_date) return 0;
+  return currentDate < dates.end_date ? 1 : 2;
+}
+
+/** An element is behind as soon as one of its tasks is. Tasks added after the baseline say nothing. */
+function baselineTrack(
+  entries: readonly ElementStepState[],
+  baseline: ScheduleBaseline,
+  currentDate: string
+): BaselineTrack {
+  let ahead = false;
+  for (const { step } of entries) {
+    const planned = baseline.steps[step.id];
+    if (!planned) continue;
+    const delta = progressRank(step, currentDate) - progressRank(planned, currentDate);
+    if (delta < 0) return 'behind';
+    if (delta > 0) ahead = true;
+  }
+  return ahead ? 'ahead' : 'on-plan';
+}
 
 interface ElementStepState {
   step: ScheduleStep;
@@ -884,6 +1018,7 @@ export function build4dVisualSnapshot(
   const ghostPending = options.ghostPending ?? true;
   const colorCompletedOriginal = options.colorCompletedOriginal ?? false;
   const useTaskColors = options.useTaskColors ?? false;
+  const baseline = options.variance ? schedule.baseline : undefined;
   const unscheduledMode = options.unscheduledMode ?? 'ghost';
   const labels = options.labels ?? {
     active: t('schedule4d.stateActive'),
@@ -963,6 +1098,22 @@ export function build4dVisualSnapshot(
     if (stateMap) {
       for (const [expressId, info] of stateMap.entries()) {
         counts[info.state]++;
+        const track = baseline
+          ? baselineTrack(stepsByModel.get(modelId)!.get(expressId)!, baseline, currentDate)
+          : 'on-plan';
+        if (track !== 'on-plan') {
+          // Late work shows even where nothing has been built yet: that is where to look.
+          const gone = info.state === 'removed' && track === 'ahead';
+          entries.set(expressId, gone ? 'hidden' : 'visible');
+          if (info.state === 'active' || info.state === 'completed') present.push(expressId);
+          if (!gone) {
+            const hex = track === 'behind' ? COLOR_DEMOLISH_HEX : COLOR_AHEAD_HEX;
+            const rgba = hexToPackedRgba(hex);
+            colorMap.set(expressId, rgba);
+            bumpTaskLegend(hex, rgba, t(track === 'behind' ? 'schedule4d.stateBehind' : 'schedule4d.stateAhead'));
+          }
+          continue;
+        }
         switch (info.state) {
           case 'pending':
             entries.set(expressId, ghostPending ? 'ghost' : 'hidden');
@@ -1014,7 +1165,7 @@ export function build4dVisualSnapshot(
   }
 
   const legend: Visual4dSnapshot['legend'] = [];
-  if (useTaskColors && taskLegendMap.size > 0) {
+  if (taskLegendMap.size > 0) {
     for (const item of taskLegendMap.values()) {
       legend.push(item);
     }

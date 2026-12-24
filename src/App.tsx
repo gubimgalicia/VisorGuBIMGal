@@ -282,7 +282,8 @@ export default function App() {
         ghostPending: s.ghostPending,
         colorCompletedOriginal: s.colorCompletedOriginal,
         useTaskColors: s.useTaskColors,
-        unscheduledMode: s.unscheduledMode
+        unscheduledMode: s.unscheduledMode,
+        visualPreset: s.visualPreset
       };
     },
     undefined,
@@ -305,6 +306,7 @@ export default function App() {
       colorCompletedOriginal: s4d.colorCompletedOriginal,
       useTaskColors: s4d.useTaskColors,
       unscheduledMode: s4d.unscheduledMode,
+      variance: s4d.visualPreset === 'variance',
       labels: {
         active: t('schedule4d.stateActive'),
         demolishing: t('schedule4d.stateDemolishing'),
@@ -562,6 +564,9 @@ export default function App() {
         break;
       case 'set-calendar':
         schedule4dStore.setCalendar(msg.calendar);
+        break;
+      case 'set-tracking':
+        schedule4dStore.setTracking(msg.patch);
         break;
       case 'set-schedule':
         schedule4dStore.setSchedule(msg.schedule, { enable: msg.enable });

@@ -15,14 +15,17 @@ import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBrid
 import { evaluateStepState, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import {
   normalizeStepLinks,
+  type ConstraintType,
   type ConstructionSchedule,
   type CpmStepMetrics,
   type LinkType,
   type ScheduleStep
 } from '../../../domain/schedule4d/types';
+import { finishVariance, lastDayOf, percentOf, withPercent } from '../../../domain/schedule4d/tracking';
+import { renameWbsGroup } from '../../../domain/schedule4d/wbs';
 import { getIntlLocale, t } from '../../i18n';
 import { dismissable } from '../dismissable';
-import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Trash2, X } from '../icons';
+import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Pin, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import {
   addLinkCommand,
@@ -31,8 +34,10 @@ import {
   buildLinkShapes,
   buildShading,
   buildTicks,
+  countScheduleDays,
   createGanttScale,
   dateCenterPx,
+  dateToPx,
   dayNumber,
   dependentStepIds,
   flattenRows,
@@ -40,6 +45,7 @@ import {
   isoFromDayNumber,
   isPlausibleDate,
   linkDropTargetAt,
+  linkedStart,
   linkTypeFromSides,
   previewBarDrag,
   pxToDate,
@@ -73,6 +79,33 @@ export function linkTypeLabel(type: LinkType): string {
     default:
       return t('gantt.linkTypeFS');
   }
+}
+
+export function constraintLabel(type: ConstraintType): string {
+  switch (type) {
+    case 'SNET':
+      return t('gantt.constraintSNET');
+    case 'SNLT':
+      return t('gantt.constraintSNLT');
+    case 'FNET':
+      return t('gantt.constraintFNET');
+    case 'FNLT':
+      return t('gantt.constraintFNLT');
+    case 'MSO':
+      return t('gantt.constraintMSO');
+    default:
+      return t('gantt.constraintMFO');
+  }
+}
+
+/** The constraint and deadline of a task as one line of text; empty without either. */
+function dateLimitsText(step: ScheduleStep): string {
+  return [
+    step.constraint ? `${constraintLabel(step.constraint.type)}: ${step.constraint.date}` : '',
+    step.deadline ? `${t('gantt.deadlineLabel')}: ${step.deadline}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export interface GanttTimelineProps {
@@ -170,7 +203,33 @@ function trackPointer(
   return () => finish(false);
 }
 
-const phaseLabel = (row: GanttPhaseRow): string => row.phase || t('schedule4d.defaultPhase');
+const phaseLabel = (row: GanttPhaseRow): string => row.name || t('schedule4d.defaultPhase');
+
+/** Pixels per level of the outline. */
+const INDENT_PX = 14;
+
+/** Days against the baseline: late in red, early or on time plain. */
+const Variance: Component<{ days: number | undefined }> = (p) => (
+  <Show when={p.days !== undefined} fallback="—">
+    <span class={classes(p.days! > 0 && styles.criticalText)}>
+      {p.days! > 0
+        ? t('gantt.varianceLate', { days: p.days! })
+        : p.days! < 0
+          ? t('gantt.varianceEarly', { days: -p.days! })
+          : t('gantt.varianceNone')}
+    </span>
+  </Show>
+);
+
+/** Commits a text field on Enter and restores it on Escape. */
+const restoreOnEscape = (saved: () => string) => (event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
+  if (event.key !== 'Enter' && event.key !== 'Escape') return;
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    event.currentTarget.value = saved();
+  }
+  event.currentTarget.blur();
+};
 
 const classes = (...names: Array<string | false | undefined>): string => names.filter(Boolean).join(' ');
 
@@ -194,10 +253,28 @@ const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const row = useRow<GanttPhaseRow>(p.ctx, p.rowKey);
   const elements = () =>
     row().stepIds.reduce((sum, id) => sum + (p.ctx.props.stepMatchCounts[id] ?? 0), 0);
+  const steps = createMemo(() => {
+    const ids = new Set(row().stepIds);
+    return p.ctx.props.schedule.steps.filter((s) => ids.has(s.id));
+  });
+  /** Finish of the group against the last finish its tasks have in the baseline. */
+  const variance = () => {
+    const { baseline, calendar } = p.ctx.props.schedule;
+    const planned = steps().flatMap((s) => baseline?.steps[s.id]?.end_date ?? []);
+    if (planned.length === 0) return undefined;
+    const last = planned.reduce((a, b) => (b > a ? b : a));
+    return countScheduleDays(last, row().end_date, calendar) || 0;
+  };
+  const rename = (input: HTMLInputElement) => {
+    const { schedule, onCommand } = p.ctx.props;
+    const next = input.value.trim() === phaseLabel(row()) ? schedule.steps : renameWbsGroup(schedule.steps, row().phase, input.value);
+    if (next !== schedule.steps) onCommand({ kind: 'batch-update-steps', steps: next });
+    else input.value = phaseLabel(row());
+  };
   const toggleTitle = () => (row().collapsed ? t('gantt.expandPhaseTitle') : t('gantt.collapsePhaseTitle'));
   return (
     <div class={classes(styles.tableRow, styles.phaseRow)} role="row" style={{ top: `${row().index * ROW_HEIGHT}px` }}>
-      <div class={styles.cellName} role="cell">
+      <div class={styles.cellName} role="cell" style={{ 'padding-left': `${8 + (row().level - 1) * INDENT_PX}px` }}>
         <button
           type="button"
           class={styles.iconBtn}
@@ -210,14 +287,33 @@ const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
             <ChevronRight size={14} />
           </Show>
         </button>
-        <span class={styles.phaseName} title={phaseLabel(row())}>
-          {phaseLabel(row())}
-        </span>
+        <span class={styles.wbsCode}>{row().code}</span>
+        <input
+          class={classes(styles.cellInput, styles.phaseName)}
+          value={phaseLabel(row())}
+          title={row().phase || phaseLabel(row())}
+          aria-label={t('gantt.renameGroupLabel')}
+          data-testid="gantt-group-name"
+          onChange={(e) => rename(e.currentTarget)}
+          onKeyDown={(e) => restoreOnEscape(() => phaseLabel(row()))(e)}
+        />
       </div>
       <div class={styles.cellStart} role="cell">
         <span class={styles.cellText}>{row().start_date}</span>
       </div>
-      <div class={styles.cellDuration} role="cell" />
+      <div class={styles.cellDuration} role="cell">
+        <span class={styles.cellText}>
+          {countScheduleDays(row().start_date, row().end_date, p.ctx.props.schedule.calendar)}
+        </span>
+      </div>
+      <div class={styles.cellPercent} role="cell">
+        <span class={styles.cellText}>{percentOf(steps())}</span>
+      </div>
+      <Show when={p.ctx.props.schedule.baseline}>
+        <div class={styles.cellFloat} role="cell">
+          <Variance days={variance()} />
+        </div>
+      </Show>
       <div class={styles.cellFloat} role="cell" />
       <div class={styles.cellCount} role="cell">
         {elements()}
@@ -249,7 +345,26 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   };
   const commitStart = (input: HTMLInputElement) => {
     if (!isPlausibleDate(input.value)) return;
-    save(rescheduleStep(row().step, input.value, duration(), p.ctx.props.schedule.calendar));
+    const { schedule } = p.ctx.props;
+    save(
+      rescheduleStep(row().step, input.value, duration(), schedule.calendar, linkedStart(schedule, row().step.id))
+    );
+  };
+  const percent = createMemo(() => row().step.percent_complete ?? 0);
+  const commitPercent = (input: HTMLInputElement) => {
+    const value = Number(input.value);
+    if (input.value.trim() && Number.isFinite(value)) {
+      save(withPercent(row().step, value, p.ctx.props.schedule.status_date));
+    }
+    input.value = String(percent());
+  };
+  const variance = () =>
+    finishVariance(row().step, p.ctx.props.schedule.baseline, p.ctx.props.schedule.calendar);
+  const varianceTitle = () => {
+    const planned = p.ctx.props.schedule.baseline?.steps[row().step.id];
+    return planned
+      ? t('gantt.varianceTitle', { planned: lastDayOf(planned), current: lastDayOf(row().step) })
+      : undefined;
   };
   const commitDuration = (input: HTMLInputElement) => {
     const value = Number(input.value);
@@ -258,16 +373,6 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
     }
     input.value = String(duration());
   };
-  /** Enter commits through the change event; Escape puts the saved value back. */
-  const onKey = (saved: string) => (event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
-    if (event.key !== 'Enter' && event.key !== 'Escape') return;
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      event.currentTarget.value = saved;
-    }
-    event.currentTarget.blur();
-  };
-
   return (
     <div
       class={classes(styles.tableRow, selected() && styles.rowSelected)}
@@ -278,7 +383,8 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
       onPointerDown={select}
       onFocusIn={select}
     >
-      <div class={styles.cellName} role="cell">
+      <div class={styles.cellName} role="cell" style={{ 'padding-left': `${26 + (row().level - 1) * INDENT_PX}px` }}>
+        <span class={styles.wbsCode}>{row().code}</span>
         <span class={styles.swatch} style={{ background: row().step.color ?? 'var(--border-strong)' }} />
         <input
           class={styles.cellInput}
@@ -286,8 +392,21 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           aria-label={t('schedule4d.stepNameLabel')}
           title={name()}
           onChange={(e) => commitName(e.currentTarget)}
-          onKeyDown={(e) => onKey(name())(e)}
+          onKeyDown={(e) => restoreOnEscape(() => name())(e)}
         />
+        <Show when={dateLimitsText(row().step)}>
+          {(text) => (
+            <span
+              class={styles.constraintBadge}
+              role="img"
+              title={text()}
+              aria-label={text()}
+              data-testid="gantt-constraint-badge"
+            >
+              <Pin size={11} />
+            </span>
+          )}
+        </Show>
         <Show when={p.ctx.props.issueCounts?.[row().step.id]}>
           {(counts) => {
             const text = () => t('constructability.stepIssuesBadge', counts());
@@ -320,6 +439,7 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           type="date"
           class={styles.cellInput}
           value={start()}
+          disabled={Boolean(row().step.actual_start)}
           min="1900-01-01"
           max="2200-12-31"
           aria-label={`${t('gantt.colStart')}: ${name()}`}
@@ -327,7 +447,7 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           onBlur={(e) => {
             e.currentTarget.value = start();
           }}
-          onKeyDown={(e) => onKey(start())(e)}
+          onKeyDown={(e) => restoreOnEscape(() => start())(e)}
         />
       </div>
       <div class={styles.cellDuration} role="cell">
@@ -336,17 +456,46 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           min={0}
           step={1}
           class={styles.cellInput}
+          disabled={Boolean(row().step.actual_finish)}
           value={duration()}
           aria-label={`${t('schedule4d.stepDurationLabel')}: ${name()}`}
           onChange={(e) => commitDuration(e.currentTarget)}
-          onKeyDown={(e) => onKey(String(duration()))(e)}
+          onKeyDown={(e) => restoreOnEscape(() => String(duration()))(e)}
         />
       </div>
+      <div class={styles.cellPercent} role="cell">
+        <input
+          type="number"
+          min={0}
+          max={100}
+          step={5}
+          class={styles.cellInput}
+          value={percent()}
+          aria-label={`${t('gantt.percentLabel')}: ${name()}`}
+          data-testid="gantt-percent"
+          onChange={(e) => commitPercent(e.currentTarget)}
+          onKeyDown={(e) => restoreOnEscape(() => String(percent()))(e)}
+        />
+      </div>
+      <Show when={p.ctx.props.schedule.baseline}>
+        <div class={styles.cellFloat} role="cell" title={varianceTitle()} data-testid="gantt-variance">
+          <Variance days={variance()} />
+        </div>
+      </Show>
       <div class={styles.cellFloat} role="cell">
-        <Show when={cpm()} fallback="—">
+        <Show when={cpm() && !row().step.actual_finish ? cpm() : undefined} fallback="—">
           {(metrics) => (
-            <Show when={critical()} fallback={t('gantt.floatDays', { days: Math.max(0, metrics().totalFloatDays) })}>
-              <span class={styles.criticalText}>{t('gantt.criticalBadge')}</span>
+            <Show
+              when={metrics().totalFloatDays >= 0}
+              fallback={
+                <span class={styles.criticalText} title={t('gantt.floatLateTitle')}>
+                  {t('gantt.floatLate', { days: -metrics().totalFloatDays })}
+                </span>
+              }
+            >
+              <Show when={critical()} fallback={t('gantt.floatDays', { days: metrics().totalFloatDays })}>
+                <span class={styles.criticalText}>{t('gantt.criticalBadge')}</span>
+              </Show>
             </Show>
           )}
         </Show>
@@ -404,10 +553,16 @@ const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const label = () =>
     `${step().name}: ${dates()}${box().milestone ? ` · ${t('gantt.milestoneLabel')}` : ''}${
       critical() ? ` · ${t('gantt.criticalBadge')}` : ''
-    }`;
+    }${dateLimitsText(step()) ? ` · ${dateLimitsText(step())}` : ''}`;
   const drop = () => {
     const draft = p.ctx.linkDraft();
     return draft?.drop?.stepId === row().step.id ? draft : null;
+  };
+  /** Part of the bar already done: up to the status date in a task under way. */
+  const doneWidth = () => {
+    const { percent_complete: pct = 0, actual_start, actual_finish } = step();
+    if (!actual_start || box().milestone) return 0;
+    return actual_finish ? 100 : pct;
   };
   const handleWidth = () => Math.min(7, box().width / 3);
 
@@ -442,6 +597,9 @@ const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
         onDblClick={() => p.ctx.props.onEditStep(row().step.id)}
         onKeyDown={(e) => activateOnKey(e, () => p.ctx.props.onEditStep(row().step.id))}
       />
+      <Show when={doneWidth() > 0}>
+        <span class={styles.barDone} style={{ width: `${doneWidth()}%` }} data-testid="gantt-bar-done" />
+      </Show>
       <Show when={!box().milestone}>
         <span
           class={styles.resizeHandle}
@@ -470,6 +628,30 @@ const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
       />
       <span class={styles.barLabel}>{preview() ? dates() : step().name}</span>
     </div>
+  );
+};
+
+/** The dates a task has in the baseline, as a thin bar under it. */
+const BaselineBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
+  const row = useRow<GanttTaskRow>(p.ctx, p.rowKey);
+  const planned = () => p.ctx.props.schedule.baseline?.steps[row().step.id];
+  return (
+    <Show when={planned()}>
+      {(dates) => {
+        const box = createMemo(() => barBox(p.ctx.scale(), dates()));
+        return (
+          <div
+            class={styles.baselineBar}
+            data-testid="gantt-baseline-bar"
+            style={{
+              left: `${box().x}px`,
+              width: `${box().width}px`,
+              top: `${(row().index + 1) * ROW_HEIGHT - 6}px`
+            }}
+          />
+        );
+      }}
+    </Show>
   );
 };
 
@@ -506,7 +688,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   let popoverRef: HTMLDivElement | undefined;
 
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set<string>());
-  const [tableWidth, setTableWidth] = createSignal(470);
+  const [tableWidth, setTableWidth] = createSignal(600);
   const [viewport, setViewport] = createSignal({ width: 1200, height: 600 });
   const [scroll, setScroll] = createSignal({ left: 0, top: 0 });
   const [barPreview, setBarPreview] = createSignal<ScheduleStep | null>(null);
@@ -524,7 +706,11 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
         zoom: props.zoom,
         minDate: props.minDate,
         maxDate: props.maxDate,
-        include: [props.activeDate],
+        include: [
+          props.activeDate,
+          ...(props.schedule.status_date ? [props.schedule.status_date] : []),
+          ...Object.values(props.schedule.baseline?.steps ?? {}).flatMap((b) => [b.start_date, b.end_date])
+        ],
         viewportWidth: chartViewport()
       }),
     undefined,
@@ -588,6 +774,13 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     return day >= 0 && day < scale().days;
   };
 
+  /** The status date closes at the end of its day. */
+  const statusLine = () => {
+    const status = props.schedule.status_date;
+    const day = status ? isoFromDayNumber(dayNumber(status) + 1) : undefined;
+    return day && isInRange(day) ? day : undefined;
+  };
+
   const togglePhase = (phase: string) => {
     setCollapsed((previous) => {
       const next = new Set(previous);
@@ -624,6 +817,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     event.stopPropagation();
     const originX = chartPoint(event).x;
     let moved = false;
+    const linkStart = linkedStart(props.schedule, step.id);
     if (props.selectedStepId !== step.id) props.onCommand({ kind: 'select-step', stepId: step.id });
     beginDrag(
       event,
@@ -631,7 +825,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
         const dx = chartPoint(e).x - originX;
         if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
         moved = true;
-        setBarPreview(previewBarDrag(step, mode, pxToDeltaDays(scale(), dx), props.schedule.calendar));
+        setBarPreview(previewBarDrag(step, mode, pxToDeltaDays(scale(), dx), props.schedule.calendar, linkStart));
       },
       (commit) => {
         const next = barPreview();
@@ -642,7 +836,8 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
             current,
             next.start_date,
             next.duration_days,
-            props.schedule.calendar
+            props.schedule.calendar,
+            linkedStart(props.schedule, step.id)
           );
           if (result !== current) props.onCommand({ kind: 'upsert-step', step: result });
         }
@@ -877,6 +1072,12 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
               <div class={styles.cellName}>{t('gantt.colTask')}</div>
               <div class={styles.cellStart}>{t('gantt.colStart')}</div>
               <div class={styles.cellDuration}>{t('gantt.colDuration')}</div>
+              <div class={styles.cellPercent}>%</div>
+              <Show when={props.schedule.baseline}>
+                <div class={styles.cellFloat} title={t('gantt.colVarianceTitle')}>
+                  {t('gantt.colVariance')}
+                </div>
+              </Show>
               <div class={styles.cellFloat}>{t('gantt.colFloat')}</div>
               <div class={styles.cellCount}>{t('gantt.colElements')}</div>
             </div>
@@ -982,8 +1183,20 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
               </svg>
 
               <For each={visiblePhases()}>{(key) => <PhaseBar ctx={ctx} rowKey={key} />}</For>
+              <Show when={props.schedule.baseline}>
+                <For each={visibleTasks()}>{(key) => <BaselineBar ctx={ctx} rowKey={key} />}</For>
+              </Show>
               <For each={visibleTasks()}>{(key) => <TaskBar ctx={ctx} rowKey={key} />}</For>
 
+              <Show when={statusLine()}>
+                {(day) => (
+                  <div
+                    class={styles.statusLine}
+                    data-testid="gantt-status-line"
+                    style={{ left: `${dateToPx(scale(), day())}px` }}
+                  />
+                )}
+              </Show>
               <Show when={isInRange(today)}>
                 <div class={styles.todayLine} style={{ left: `${dateCenterPx(scale(), today)}px` }} />
               </Show>

@@ -362,8 +362,17 @@
   padding: 0 var(--space-1) 0 var(--space-2);
 }
 
-.tableRow:not(.phaseRow) .cellName {
-  padding-left: 26px;
+.wbsCode {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  font-variant-numeric: var(--font-numeric);
+}
+
+.cellPercent {
+  flex: 0 0 58px;
+  padding: 0 var(--space-1);
 }
 
 .cellStart {
@@ -412,6 +421,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.constraintBadge {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
 .issueBadgeError {
   color: var(--status-danger);
 }
@@ -426,12 +440,6 @@
 .criticalText {
   color: var(--status-danger);
   font-weight: 600;
-}
-
-.phaseName {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .swatch {
@@ -491,6 +499,57 @@
 .tableRow:focus-within .rowAction,
 .rowSelected .rowAction {
   opacity: 1;
+}
+
+.cellInput:disabled {
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.phaseName {
+  font-weight: 600;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px var(--space-2);
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.summary dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: var(--font-numeric);
+}
+
+/* Work done: a dark band through the bar, readable on every bar colour. */
+.barDone {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: 4px;
+  margin-top: -2px;
+  background: var(--text-inverse);
+  pointer-events: none;
+}
+
+.baselineBar {
+  position: absolute;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  pointer-events: none;
+}
+
+.statusLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed var(--status-warn);
+  pointer-events: none;
 }
 
 .splitter {

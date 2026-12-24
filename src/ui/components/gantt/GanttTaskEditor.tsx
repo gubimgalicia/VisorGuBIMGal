@@ -7,10 +7,13 @@ import type {
   TiltDirection
 } from '../../../domain/schedule4d/constructabilityTypes';
 import type { DetachedModelSummary, DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
-import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { addDaysIso, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { withPercent } from '../../../domain/schedule4d/tracking';
 import {
+  CONSTRAINT_TYPES,
   normalizeStepLinks,
   STEP_COLORS,
+  type ConstraintType,
   type LinkType,
   type ScheduleStep,
   type StepDependency,
@@ -29,13 +32,14 @@ import {
   parsePsetFilter,
   withStepLinks
 } from './ganttLayout';
-import { LINK_TYPES, linkTypeLabel } from './GanttTimeline';
+import { constraintLabel, LINK_TYPES, linkTypeLabel } from './GanttTimeline';
 
 export interface GanttTaskEditorProps {
   /** Task to edit, or null to create one. Mount the form again to switch tasks. */
   step: ScheduleStep | null;
   steps: readonly ScheduleStep[];
   calendar?: WorkCalendar;
+  statusDate?: string;
   equipment?: readonly SiteEquipment[];
   modelSummary: DetachedModelSummary;
   selectedElement: DetachedSelectionSummary | null;
@@ -89,6 +93,12 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const [ifcClasses, setIfcClasses] = createSignal(initialClasses);
   const [storey, setStorey] = createSignal(initial.storey ?? '');
   const [pset, setPset] = createSignal(initialPset);
+  const [constraintType, setConstraintType] = createSignal<ConstraintType | ''>(initial.constraint?.type ?? '');
+  const [constraintDate, setConstraintDate] = createSignal(initial.constraint?.date ?? '');
+  const [deadline, setDeadline] = createSignal(initial.deadline ?? '');
+  const [percent, setPercent] = createSignal(String(initial.percent_complete ?? 0));
+  const [actualStart, setActualStart] = createSignal(initial.actual_start ?? '');
+  const [actualFinish, setActualFinish] = createSignal(initial.actual_finish ?? '');
   const [newGuids, setNewGuids] = createSignal<string[]>([]);
 
   // Optional 4D Constructability installation overrides
@@ -126,7 +136,66 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   };
 
   const durationDays = () => (duration().trim() === '' ? NaN : Math.round(Number(duration())));
-  const valid = () => name().trim() !== '' && isPlausibleDate(start()) && durationDays() >= 0;
+  const valid = () =>
+    name().trim() !== '' &&
+    isPlausibleDate(start()) &&
+    durationDays() >= 0 &&
+    (constraintType() === '' || isPlausibleDate(constraintDate())) &&
+    (deadline() === '' || isPlausibleDate(deadline())) &&
+    percentValue() >= 0 &&
+    percentValue() <= 100 &&
+    (actualStart() === '' || isPlausibleDate(actualStart())) &&
+    (actualFinish() === '' || (isPlausibleDate(actualFinish()) && actualStart() !== '' && actualFinish() >= actualStart()));
+
+  const percentValue = () => (percent().trim() === '' ? NaN : Math.round(Number(percent())));
+  const draftStep = (): ScheduleStep => ({
+    ...initial,
+    percent_complete: undefined,
+    actual_start: actualStart() || undefined,
+    actual_finish: undefined
+  });
+  /** The percentage and the actual dates follow each other, so they never disagree. */
+  const changePercent = (raw: string) => {
+    setPercent(raw);
+    const value = percentValue();
+    if (!(value >= 0 && value <= 100)) return;
+    const next = value === 0 ? undefined : withPercent(draftStep(), value, props.statusDate);
+    setActualStart(next?.actual_start ?? '');
+    setActualFinish(next?.actual_finish ?? '');
+  };
+  const changeActualStart = (date: string) => {
+    setActualStart(date);
+    if (date) return;
+    setActualFinish('');
+    setPercent('0');
+  };
+  const changeActualFinish = (date: string) => {
+    setActualFinish(date);
+    if (date) {
+      if (!actualStart()) setActualStart(initial.start_date < date ? initial.start_date : date);
+      setPercent('100');
+    } else if (percentValue() === 100) {
+      setPercent('99');
+    }
+  };
+
+  /** Links and these constraints decide the start, so the start field has nothing to say. */
+  const startIsDerived = () =>
+    actualStart() !== '' || links().length > 0 || ['SNET', 'FNET', 'MSO', 'MFO'].includes(constraintType());
+  /** A new constraint starts from the dates the task has now. */
+  const chooseConstraint = (type: ConstraintType | '') => {
+    const wasFinish = constraintType().startsWith('F') || constraintType() === 'MFO';
+    const isFinish = type.startsWith('F') || type === 'MFO';
+    if (type && (!constraintDate() || constraintType() === '' || wasFinish !== isFinish)) {
+      const days = durationDays();
+      const lastDay =
+        days > 0 && isPlausibleDate(start())
+          ? addDaysIso(addScheduleDays(start(), days, props.calendar), -1)
+          : start();
+      setConstraintDate(isFinish ? lastDay : start());
+    }
+    setConstraintType(type);
+  };
 
   const patchLink = (index: number, patch: Partial<StepDependency>) =>
     setLinks((list) => list.map((l, i) => (i === index ? { ...l, ...patch } : l)));
@@ -177,6 +246,26 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
         ? { workspace_margin_m: parseOptNum(installWorkspaceMargin()) }
         : {})
     };
+    const constraintTouched =
+      constraintType() !== (initial.constraint?.type ?? '') ||
+      (constraintType() !== '' && constraintDate() !== initial.constraint?.date);
+    const type = constraintType();
+    const nextConstraint = constraintTouched
+      ? type
+        ? { type, date: constraintDate() }
+        : undefined
+      : current.constraint;
+    const progressTouched =
+      percentValue() !== (initial.percent_complete ?? 0) ||
+      actualStart() !== (initial.actual_start ?? '') ||
+      actualFinish() !== (initial.actual_finish ?? '');
+    const progress = progressTouched
+      ? {
+          percent_complete: actualStart() ? percentValue() : undefined,
+          actual_start: actualStart() || undefined,
+          actual_finish: actualFinish() || undefined
+        }
+      : {};
     const hasInstall = Object.keys(builtInstall).length > 0;
     const next: ScheduleStep = {
       ...current,
@@ -186,6 +275,9 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       start_date: startDate,
       duration_days: days,
       end_date: datesKept ? current.end_date : addScheduleDays(startDate, days, props.calendar),
+      constraint: nextConstraint,
+      ...progress,
+      deadline: keep(deadline(), initial.deadline ?? '', current.deadline ?? '') || undefined,
       color: color() === (initial.color ?? STEP_COLORS[0]) ? current.color : color(),
       notes: keep(notes(), initial.notes ?? '', current.notes ?? '').trim() || undefined,
       selection_set_id: keep(setId(), initial.selection_set_id ?? '', current.selection_set_id ?? '') || undefined,
@@ -262,13 +354,12 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
           </label>
           <label class={styles.field}>
             <span>{t('schedule4d.stepStartLabel')}</span>
-            {/* The start of a linked task comes from its predecessors and their lags. */}
             <input
               type="date"
               class="input"
               min="1900-01-01"
               max="2200-12-31"
-              disabled={links().length > 0}
+              disabled={startIsDerived()}
               value={start()}
               onInput={(e) => setStart(e.currentTarget.value)}
             />
@@ -366,6 +457,95 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
             <Plus size={12} />
             <span>{t('gantt.addLinkBtn')}</span>
           </button>
+        </fieldset>
+
+        <fieldset class={styles.fieldset}>
+          <legend>{t('gantt.progressHeading')}</legend>
+          <div class={styles.fieldGrid}>
+            <label class={styles.field}>
+              <span>{t('gantt.percentLabel')}</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                class="input"
+                value={percent()}
+                data-testid="gantt-editor-percent"
+                onInput={(e) => changePercent(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.field}>
+              <span>{t('gantt.actualStartLabel')}</span>
+              <input
+                type="date"
+                class="input"
+                min="1900-01-01"
+                max="2200-12-31"
+                value={actualStart()}
+                data-testid="gantt-editor-actual-start"
+                onChange={(e) => changeActualStart(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.field}>
+              <span>{t('gantt.actualFinishLabel')}</span>
+              <input
+                type="date"
+                class="input"
+                min={actualStart() || '1900-01-01'}
+                max="2200-12-31"
+                value={actualFinish()}
+                data-testid="gantt-editor-actual-finish"
+                onChange={(e) => changeActualFinish(e.currentTarget.value)}
+              />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class={styles.fieldset}>
+          <legend>{t('gantt.constraintHeading')}</legend>
+          <div class={styles.fieldGrid}>
+            <label class={styles.field}>
+              <span>{t('gantt.constraintLabel')}</span>
+              <select
+                class="select"
+                value={constraintType()}
+                data-testid="gantt-editor-constraint"
+                onChange={(e) => chooseConstraint(e.currentTarget.value as ConstraintType | '')}
+              >
+                <option value="">{t('gantt.constraintNone')}</option>
+                <For each={CONSTRAINT_TYPES}>
+                  {(type) => <option value={type}>{constraintLabel(type)}</option>}
+                </For>
+              </select>
+            </label>
+            <label class={styles.field}>
+              <span>{t('gantt.constraintDateLabel')}</span>
+              <input
+                type="date"
+                class="input"
+                min="1900-01-01"
+                max="2200-12-31"
+                disabled={constraintType() === ''}
+                value={constraintType() === '' ? '' : constraintDate()}
+                data-testid="gantt-editor-constraint-date"
+                onInput={(e) => setConstraintDate(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.field}>
+              <span>{t('gantt.deadlineLabel')}</span>
+              <input
+                type="date"
+                class="input"
+                min="1900-01-01"
+                max="2200-12-31"
+                value={deadline()}
+                data-testid="gantt-editor-deadline"
+                onInput={(e) => setDeadline(e.currentTarget.value)}
+              />
+            </label>
+          </div>
+          <div class={styles.hint}>{t('gantt.constraintHint')}</div>
         </fieldset>
 
         <fieldset class={styles.fieldset}>

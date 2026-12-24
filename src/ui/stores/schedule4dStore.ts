@@ -17,6 +17,7 @@ import {
   isValidVisual4dPreset,
   normalizeStepLinks,
   type ConstructionSchedule,
+  type ScheduleBaseline,
   type ScheduleStep,
   type StepDependency,
   type StepMatchesMap,
@@ -83,7 +84,7 @@ function presetVisualFlags(preset: Visual4dPreset): Pick<
       };
     default:
       return {
-        visualPreset: 'status',
+        visualPreset: preset,
         ghostPending: true,
         colorCompletedOriginal: false,
         useTaskColors: false,
@@ -364,6 +365,15 @@ export function createSchedule4dStore() {
           ...(calendar.holidays ? { holidays: [...calendar.holidays] } : {})
         }
       });
+    },
+
+    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null }): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const next: ConstructionSchedule = { ...prev.schedule };
+      if (patch.status_date !== undefined) next.status_date = patch.status_date ?? undefined;
+      if (patch.baseline !== undefined) next.baseline = patch.baseline ?? undefined;
+      commitSchedule(next);
     },
 
     setDefaultMethod(method: ConstructionMethod): void {

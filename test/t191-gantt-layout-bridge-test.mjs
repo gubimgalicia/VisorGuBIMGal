@@ -234,22 +234,45 @@ test('dragging on a working calendar lands on working days and counts only them'
   assert.deepEqual([shrunk.start_date, shrunk.duration_days], ['2026-01-09', 1]);
 });
 
-test('a dragged FS task stays where it was dropped once the engine resolves the schedule', () => {
-  const a = step('a', '2026-01-05', 5);
-  const b = step('b', '2026-01-10', 5, { depends_on: ['a'] });
-  const dropped = L.previewBarDrag(b, 'move', 4);
-  assert.deepEqual([dropped.lag_days, dropped.links[0].lag_days, dropped.depends_on], [4, 4, ['a']]);
-  const resolved = resolveScheduleDates({ version: '1.0', project_name: 'x', start_date: a.start_date, steps: [a, dropped] });
-  assert.equal(resolved.schedule.steps[1].start_date, dropped.start_date);
+test('dragging a linked task pins its start and leaves every link alone', () => {
+  const steps = [
+    step('a', '2026-01-05', 10),
+    step('b', '2026-01-05', 2),
+    step('c', '2026-01-15', 3, { links: [{ pred_id: 'a', type: 'FS', lag_days: 0 }, { pred_id: 'b', type: 'FS', lag_days: 0 }] })
+  ];
+  const plan = (c) => ({ version: '1.0', project_name: 'x', start_date: '2026-01-05', steps: [steps[0], steps[1], c] });
+  const settle = (c) => resolveScheduleDates(plan(c)).schedule.steps[2];
+  const c = settle(steps[2]);
+  const from = L.linkedStart(plan(c), 'c');
+  assert.equal(from, '2026-01-15');
+  assert.equal(L.linkedStart(plan(c), 'a'), undefined, 'no links, nothing holds it');
+
+  const dropped = L.previewBarDrag(c, 'move', 5, undefined, from);
+  assert.deepEqual(dropped.links, c.links);
+  assert.deepEqual(dropped.constraint, { type: 'SNET', date: '2026-01-20' });
+  const pinned = settle(dropped);
+  assert.equal(pinned.start_date, '2026-01-20');
+  assert.equal(L.linkedStart(plan(pinned), 'c'), from, 'its own pin does not count');
+
+  assert.equal(L.previewBarDrag(c, 'move', -4, undefined, from), c, 'its predecessor is not over yet');
+  const back = L.previewBarDrag(pinned, 'move', -30, undefined, from);
+  assert.deepEqual([back.start_date, back.constraint], ['2026-01-15', undefined], 'dragged back: no pin');
+
+  const longer = L.previewBarDrag(c, 'resize-end', 2, undefined, from);
+  assert.deepEqual([longer.duration_days, longer.constraint, longer.links], [5, undefined, c.links]);
+  const shorter = L.previewBarDrag(c, 'resize-start', 1, undefined, from);
+  assert.deepEqual([shorter.duration_days, shorter.constraint.date], [2, '2026-01-16']);
 });
 
-test('lags follow the side each link type drives', () => {
-  const links = ['FS', 'SS', 'FF', 'SF'].map((type, i) => ({ pred_id: `p${i}`, type, lag_days: 1 }));
-  const s = step('s', '2026-01-10', 5, { links });
-  const lags = (r) => r.links.map((l) => l.lag_days);
-  assert.deepEqual(lags(L.previewBarDrag(s, 'move', 2)), [3, 3, 3, 3]);
-  assert.deepEqual(lags(L.previewBarDrag(s, 'resize-end', 2)), [1, 1, 3, 3]);
-  assert.deepEqual(lags(L.previewBarDrag(s, 'resize-start', 2)), [3, 3, 1, 1]);
+test('dragging a task with a constraint moves its date, and keeps a finish limit as the deadline', () => {
+  const drag = (constraint, extra = {}) =>
+    L.previewBarDrag(step('c', '2026-01-15', 3, { constraint, ...extra }), 'move', 5, undefined, extra.links && '2026-01-15');
+  const links = [{ pred_id: 'a', type: 'FS', lag_days: 0 }];
+  assert.deepEqual(drag({ type: 'MSO', date: '2026-01-15' }, { links }).constraint, { type: 'MSO', date: '2026-01-20' });
+  assert.deepEqual(drag({ type: 'MFO', date: '2026-01-17' }).constraint, { type: 'MFO', date: '2026-01-22' });
+  assert.deepEqual(drag({ type: 'FNLT', date: '2026-01-30' }).constraint, { type: 'FNLT', date: '2026-01-30' });
+  const limited = drag({ type: 'FNLT', date: '2026-01-30' }, { links });
+  assert.deepEqual([limited.constraint, limited.deadline], [{ type: 'SNET', date: '2026-01-20' }, '2026-01-30']);
 });
 
 test('link commands never drop another link between the same two tasks', () => {

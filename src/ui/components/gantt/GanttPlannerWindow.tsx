@@ -238,6 +238,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               step={steps().find((s) => s.id === target.stepId) ?? null}
               steps={steps()}
               calendar={schedule()?.calendar}
+              statusDate={schedule()?.status_date}
               equipment={schedule()?.site_equipment ?? []}
               modelSummary={props.snapshot.modelSummary}
               selectedElement={props.snapshot.selectedElement}

@@ -256,7 +256,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         ghostPending: st.ghostPending,
         colorCompletedOriginal: st.colorCompletedOriginal,
         useTaskColors: st.useTaskColors,
-        unscheduledMode: st.unscheduledMode
+        unscheduledMode: st.unscheduledMode,
+        variance: st.visualPreset === 'variance'
       }
     );
   });
@@ -288,6 +289,17 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         }
         if (imported.warnings.percentLags > 0) {
           notices.push(t('schedule4d.importPercentLags', { count: imported.warnings.percentLags }));
+        }
+        if (imported.warnings.summaryLinks > 0) {
+          notices.push(t('schedule4d.importSummaryLinks', { count: imported.warnings.summaryLinks }));
+        }
+        if (imported.warnings.unsupportedConstraints > 0) {
+          notices.push(
+            t('schedule4d.importConstraints', { count: imported.warnings.unsupportedConstraints })
+          );
+        }
+        if (imported.warnings.shiftedTasks > 0) {
+          notices.push(t('schedule4d.importShifted', { count: imported.warnings.shiftedTasks }));
         }
         if (notices.length > 0) setStatusMsg(notices.join(' '));
       } else if (lower.endsWith('.csv')) {
@@ -526,6 +538,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               }
               steps={resolved()?.schedule.steps ?? []}
               calendar={resolved()?.schedule.calendar}
+              statusDate={resolved()?.schedule.status_date}
               equipment={resolved()?.schedule.site_equipment ?? []}
               modelSummary={activeModelSummary()}
               selectedElement={props.selectedElement ?? null}
@@ -728,6 +741,9 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                     }
                   >
                     <option value="status">{t('gantt.presetStatus')}</option>
+                    <option value="variance" disabled={!res().schedule.baseline}>
+                      {t('gantt.presetVariance')}
+                    </option>
                     <option value="as-built">{t('gantt.presetAsBuilt')}</option>
                     <option value="task-colors">{t('gantt.presetTaskColors')}</option>
                   </select>
