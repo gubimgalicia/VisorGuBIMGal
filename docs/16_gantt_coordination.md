@@ -184,7 +184,7 @@ export function findStationConflicts(items: readonly TimeLocationItem[]): Array<
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
 | G1 | Hecho | `feat(schedule4d): schedule quality check (G1)` | Test: `t195` |
-| G2 | Pendiente | | |
+| G2 | Hecho | `feat(schedule4d): Primavera P6 XER import (G2)` | Test: `t196` |
 | G3 | Pendiente | | |
 | G4 | Pendiente | | |
 
