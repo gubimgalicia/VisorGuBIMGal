@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
+import { AlertTriangle, ChevronDown, ChevronRight } from './icons';
 import type { KernelDiagnostic } from '../../domain/kernel/KernelPort';
 import type { ElementRef, ModelId } from '../../domain/models/ModelRecord';
 import { t } from '../i18n';
@@ -54,69 +54,80 @@ function groupDiagnostics(diagnostics: readonly KernelDiagnostic[]): Group[] {
 }
 
 /** Load diagnostics of one model: a count by severity that opens a list grouped by code. */
-export const ModelDiagnostics: React.FC<ModelDiagnosticsProps> = ({ modelId, diagnostics, onSelectElement }) => {
-  const [open, setOpen] = useState(false);
-  // A large model has thousands: count and group them once per list, not on every render.
-  const counts = useMemo(
-    () =>
-      SEVERITIES.map((severity) => ({
-        severity,
-        count: diagnostics.filter((item) => item.severity === severity).length
-      })).filter(({ count }) => count > 0),
-    [diagnostics]
-  );
-  const groups = useMemo(() => (open ? groupDiagnostics(diagnostics) : []), [open, diagnostics]);
-  if (diagnostics.length === 0) return null;
+export const ModelDiagnostics: Component<ModelDiagnosticsProps> = (props) => {
+  const [open, setOpen] = createSignal(false);
 
-  // Severity comes from the Worker as data: a value outside the three still shows, uncounted.
-  const worst = counts[0]?.severity ?? 'info';
-  const summary =
-    counts.map(({ severity, count }) => t(SEVERITY_KEYS[severity], { count })).join(' · ') ||
-    t('diagnostics.summaryFallback', { count: diagnostics.length });
+  const counts = createMemo(() =>
+    SEVERITIES.map((severity) => ({
+      severity,
+      count: props.diagnostics.filter((item) => item.severity === severity).length
+    })).filter(({ count }) => count > 0)
+  );
+
+  const groups = createMemo(() => (open() ? groupDiagnostics(props.diagnostics) : []));
+  const worst = () => counts()[0]?.severity ?? 'info';
+  const summary = () =>
+    counts()
+      .map(({ severity, count }) => t(SEVERITY_KEYS[severity], { count }))
+      .join(' · ') || t('diagnostics.summaryFallback', { count: props.diagnostics.length });
 
   return (
-    <div className="model-diagnostics">
-      <button
-        type="button"
-        className="model-diagnostics-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        title={open ? t('diagnostics.hideTitle') : t('diagnostics.showTitle')}
-      >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <AlertTriangle size={12} color={COLORS[worst]} />
-        <span>{summary}</span>
-      </button>
+    <Show when={props.diagnostics.length > 0}>
+      <div class="model-diagnostics">
+        <button
+          type="button"
+          class="model-diagnostics-toggle"
+          aria-expanded={open()}
+          onClick={() => setOpen((prev) => !prev)}
+          title={open() ? t('diagnostics.hideTitle') : t('diagnostics.showTitle')}
+        >
+          <Show when={open()} fallback={<ChevronRight size={12} />}>
+            <ChevronDown size={12} />
+          </Show>
+          <AlertTriangle size={12} color={COLORS[worst()]} />
+          <span>{summary()}</span>
+        </button>
 
-      {open &&
-        groups.map((group) => (
-          <div key={`${group.severity}:${group.code}`} className="model-diagnostics-group">
-            <div className="model-diagnostics-code" style={{ color: COLORS[group.severity] }}>
-              <code>{group.code}</code>
-              <span>{group.items.length}</span>
-            </div>
-            {group.items.slice(0, ENTRIES_PER_GROUP).map((item, index) => (
-              <div key={index} className="model-diagnostics-item">
-                {item.expressId !== undefined && (
-                  <button
-                    type="button"
-                    className="model-diagnostics-element"
-                    onClick={() => onSelectElement({ modelId, expressId: item.expressId! })}
-                    title={t('diagnostics.selectElementTitle')}
-                  >
-                    #{item.expressId}
-                  </button>
-                )}
-                <span>{item.message}</span>
-              </div>
-            ))}
-            {group.items.length > ENTRIES_PER_GROUP && (
-              <div className="model-diagnostics-more">
-                {t('common.andMore', { count: group.items.length - ENTRIES_PER_GROUP })}
+        <Show when={open()}>
+          <For each={groups()}>
+            {(group) => (
+              <div class="model-diagnostics-group">
+                <div class="model-diagnostics-code" style={{ color: COLORS[group.severity] }}>
+                  <code>{group.code}</code>
+                  <span>{group.items.length}</span>
+                </div>
+                <For each={group.items.slice(0, ENTRIES_PER_GROUP)}>
+                  {(item) => (
+                    <div class="model-diagnostics-item">
+                      <Show when={item.expressId !== undefined}>
+                        <button
+                          type="button"
+                          class="model-diagnostics-element"
+                          onClick={() =>
+                            props.onSelectElement({
+                              modelId: props.modelId,
+                              expressId: item.expressId!
+                            })
+                          }
+                          title={t('diagnostics.selectElementTitle')}
+                        >
+                          #{item.expressId}
+                        </button>
+                      </Show>
+                      <span>{item.message}</span>
+                    </div>
+                  )}
+                </For>
+                <Show when={group.items.length > ENTRIES_PER_GROUP}>
+                  <div class="model-diagnostics-more">
+                    {t('common.andMore', { count: group.items.length - ENTRIES_PER_GROUP })}
+                  </div>
+                </Show>
               </div>
             )}
-          </div>
-        ))}
-    </div>
+          </For>
+        </Show>
+      </div>
+    </Show>
   );
 };

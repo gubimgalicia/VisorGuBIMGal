@@ -1,8 +1,51 @@
-import type { ElementDetails, ElementMesh, SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
-import type { ModelId } from '../../domain/models/ModelRecord';
+import type { ElementDetails, SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
+import type { AttributeValue, ModelId, PropertySetItem } from '../../domain/models/ModelRecord';
 import { formatFixed, getIntlLocale, t } from '../i18n';
+import type { ElementQuantities, VolumeSource } from './elementQuantities';
 
-export type CsvGroupBy = 'class' | 'storey';
+export {
+  computeMeshQuantities,
+  extractDeclaredQuantities,
+  resolveElementQuantities,
+  type ElementQuantities,
+  type VolumeSource
+} from './elementQuantities';
+
+/** One row per group (`class`, `storey`) or one row per element (`element`). */
+export type CsvGroupBy = 'class' | 'storey' | 'element';
+
+/** What names each element in a per-element CSV. */
+export type CsvLabelField =
+  | 'name'
+  | 'tag'
+  | 'globalId'
+  | 'objectType'
+  | 'typeName'
+  | 'description'
+  | 'expressId'
+  | 'property';
+
+export const CSV_LABEL_FIELDS: readonly CsvLabelField[] = [
+  'name',
+  'tag',
+  'globalId',
+  'objectType',
+  'typeName',
+  'description',
+  'expressId',
+  'property'
+];
+
+export interface CsvLabelSpec {
+  field: CsvLabelField;
+  /** Property, quantity or attribute name when `field` is `'property'`, any set, case ignored. */
+  propertyName?: string;
+}
+
+export interface CsvExportOptions {
+  groupBy: CsvGroupBy;
+  label: CsvLabelSpec;
+}
 
 export interface SpatialElementEntry {
   modelId: ModelId;
@@ -13,13 +56,11 @@ export interface SpatialElementEntry {
   storey: string;
 }
 
-export interface ElementQuantities {
-  length: number;
-  area: number;
-  volume: number;
+export interface ElementQuantityRow extends SpatialElementEntry, ElementQuantities {
+  globalId?: string;
+  /** The value chosen by the export's `CsvLabelSpec`; empty when the element has none. */
+  label?: string;
 }
-
-export interface ElementQuantityRow extends SpatialElementEntry, ElementQuantities {}
 
 export interface MedicionGroupRow {
   group: string;
@@ -27,29 +68,9 @@ export interface MedicionGroupRow {
   length: number;
   area: number;
   volume: number;
+  /** Elements whose volume came from an open mesh or no geometry at all. */
+  unreliable: number;
 }
-
-const LENGTH_KEYS: readonly string[] = [
-  'netlength',
-  'length',
-  'grosslength',
-  'height',
-  'depth',
-  'width',
-  'perimeter'
-];
-
-const AREA_KEYS: readonly string[] = [
-  'netarea',
-  'netsidearea',
-  'netfootprintarea',
-  'area',
-  'grossarea',
-  'grosssidearea',
-  'grossfootprintarea'
-];
-
-const VOLUME_KEYS: readonly string[] = ['netvolume', 'volume', 'grossvolume'];
 
 /**
  * Walks the spatial tree of a model and returns every primary (`via === 'contains'`) element
@@ -103,134 +124,102 @@ export function extractSpatialElements(
   return entries;
 }
 
-/**
- * Computes exact surface area (m²) and signed volume (m³) from an element's evaluated f64 mesh.
- */
-export function computeMeshQuantities(
-  mesh: ElementMesh | null | undefined
-): { area: number; volume: number } {
-  if (!mesh || mesh.positions.length < 9 || mesh.indices.length < 3) {
-    return { area: 0, volume: 0 };
+function scalarText(val: AttributeValue | undefined): string {
+  if (val === undefined || val === null) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return String(val).trim();
   }
-  const pos = mesh.positions;
-  const idx = mesh.indices;
-  const refX = pos[0];
-  const refY = pos[1];
-  const refZ = pos[2];
-
-  let area = 0;
-  let sixVolume = 0;
-
-  for (let i = 0; i + 2 < idx.length; i += 3) {
-    const a = idx[i] * 3;
-    const b = idx[i + 1] * 3;
-    const c = idx[i + 2] * 3;
-
-    const ax = pos[a];
-    const ay = pos[a + 1];
-    const az = pos[a + 2];
-    const bx = pos[b];
-    const by = pos[b + 1];
-    const bz = pos[b + 2];
-    const cx = pos[c];
-    const cy = pos[c + 1];
-    const cz = pos[c + 2];
-
-    const abx = bx - ax;
-    const aby = by - ay;
-    const abz = bz - az;
-    const acx = cx - ax;
-    const acy = cy - ay;
-    const acz = cz - az;
-
-    const crossX = aby * acz - abz * acy;
-    const crossY = abz * acx - abx * acz;
-    const crossZ = abx * acy - aby * acx;
-    area += 0.5 * Math.hypot(crossX, crossY, crossZ);
-
-    const rax = ax - refX;
-    const ray = ay - refY;
-    const raz = az - refZ;
-    const rbx = bx - refX;
-    const rby = by - refY;
-    const rbz = bz - refZ;
-    const rcx = cx - refX;
-    const rcy = cy - refY;
-    const rcz = cz - refZ;
-
-    sixVolume +=
-      rax * (rby * rcz - rbz * rcy) +
-      ray * (rbz * rcx - rbx * rcz) +
-      raz * (rbx * rcy - rby * rcx);
-  }
-
-  return {
-    area,
-    volume: Math.abs(sixVolume) / 6.0
-  };
+  if (Array.isArray(val)) return val.map(scalarText).filter(Boolean).join(', ');
+  if ('enum' in val) return val.enum;
+  if ('value' in val) return scalarText(val.value);
+  return '';
 }
 
-function pickByPriority(
-  candidates: ReadonlyMap<string, number>,
-  priorityKeys: readonly string[]
-): number | undefined {
-  for (const key of priorityKeys) {
-    const value = candidates.get(key);
-    if (value !== undefined) return value;
+function attributeText(details: Partial<ElementDetails> | null | undefined, name: string): string {
+  const attrs = details?.attributes;
+  if (!attrs) return '';
+  if (name in attrs) return scalarText(attrs[name]);
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key.toLowerCase() === target) return scalarText(value);
   }
-  return undefined;
+  return '';
 }
 
 /**
- * Extracts explicit IFC quantities (`kind === 'quantity'`) from an element's property sets,
- * preferring Net over Gross quantities.
+ * The value of a property, quantity or attribute by name, case ignored, in any of the element's
+ * sets (its type's included). The first non-empty one wins, as in colour by property.
  */
-export function extractExplicitQuantities(
-  details: Pick<ElementDetails, 'propertySets'> | null | undefined
-): Partial<ElementQuantities> {
-  if (!details?.propertySets) return {};
-  const byName = new Map<string, number>();
-
-  for (const pset of details.propertySets) {
+export function namedPropertyText(
+  details: Partial<ElementDetails> | null | undefined,
+  propertyName: string
+): string {
+  const target = propertyName.trim().toLowerCase();
+  if (!target || !details) return '';
+  const sets: PropertySetItem[] = [
+    ...(details.propertySets ?? []),
+    ...((details as { typePropertySets?: PropertySetItem[] }).typePropertySets ?? [])
+  ];
+  for (const pset of sets) {
     for (const prop of pset.properties) {
-      if (prop.kind !== 'quantity') continue;
-      if (typeof prop.value !== 'number' || !Number.isFinite(prop.value) || prop.value < 0) continue;
-      const key = prop.name.trim().toLowerCase();
-      if (!byName.has(key)) {
-        byName.set(key, prop.value);
-      }
+      if (prop.name.trim().toLowerCase() !== target) continue;
+      if (prop.value === null || prop.value === undefined) continue;
+      const text = String(prop.value).trim();
+      if (text) return text;
     }
   }
-
-  const result: Partial<ElementQuantities> = {};
-  const length = pickByPriority(byName, LENGTH_KEYS);
-  const area = pickByPriority(byName, AREA_KEYS);
-  const volume = pickByPriority(byName, VOLUME_KEYS);
-  if (length !== undefined) result.length = length;
-  if (area !== undefined) result.area = area;
-  if (volume !== undefined) result.volume = volume;
-  return result;
+  return attributeText(details, propertyName.trim());
 }
 
-/**
- * Resolves an element's length, area, and volume, preferring explicit IFC quantities when
- * declared and falling back to the evaluated 3D mesh surface area and volume.
- */
-export function resolveElementQuantities(
-  details: Pick<ElementDetails, 'propertySets'> | null | undefined,
-  mesh: ElementMesh | null | undefined
-): ElementQuantities {
-  const explicit = extractExplicitQuantities(details);
-  const fromMesh =
-    explicit.area === undefined || explicit.volume === undefined
-      ? computeMeshQuantities(mesh)
-      : { area: 0, volume: 0 };
+/** The label `spec` picks for one element; empty when the element has no such value. */
+export function resolveElementLabel(
+  entry: Pick<SpatialElementEntry, 'expressId' | 'name'>,
+  details: Partial<ElementDetails> | null | undefined,
+  spec: CsvLabelSpec
+): string {
+  switch (spec.field) {
+    case 'name':
+      return (details?.name ?? entry.name ?? '').trim();
+    case 'tag':
+      return attributeText(details, 'Tag');
+    case 'globalId':
+      return (details?.globalId ?? '').trim();
+    case 'objectType':
+      return attributeText(details, 'ObjectType');
+    case 'typeName':
+      return (details?.typeObject?.name ?? '').trim();
+    case 'description':
+      return attributeText(details, 'Description');
+    case 'expressId':
+      return `#${entry.expressId}`;
+    case 'property':
+      return namedPropertyText(details, spec.propertyName ?? '');
+  }
+}
 
-  return {
-    length: explicit.length ?? 0,
-    area: explicit.area ?? fromMesh.area,
-    volume: explicit.volume ?? fromMesh.volume
-  };
+/** Column heading for the label a per-element CSV uses. */
+export function labelColumnTitle(spec: CsvLabelSpec): string {
+  if (spec.field === 'property') return spec.propertyName?.trim() || t('csv.labels.property');
+  return t(`csv.labels.${spec.field}`);
+}
+
+function isUnreliable(source: VolumeSource): boolean {
+  return source === 'open-mesh' || source === 'none';
+}
+
+export function volumeSourceText(source: VolumeSource): string {
+  switch (source) {
+    case 'ifc':
+      return t('csv.sourceIfc');
+    case 'mesh':
+      return t('csv.sourceMesh');
+    case 'mesh-ifc-rejected':
+      return t('csv.sourceMeshIfcRejected');
+    case 'open-mesh':
+      return t('csv.sourceOpenMesh');
+    case 'none':
+      return t('csv.sourceNone');
+  }
 }
 
 /**
@@ -238,25 +227,28 @@ export function resolveElementQuantities(
  */
 export function aggregateMediciones(
   rows: readonly ElementQuantityRow[],
-  groupBy: CsvGroupBy
+  groupBy: Exclude<CsvGroupBy, 'element'>
 ): MedicionGroupRow[] {
   const map = new Map<string, MedicionGroupRow>();
 
   for (const row of rows) {
     const key = (groupBy === 'class' ? row.ifcClass : row.storey).trim() || t('csv.unclassified');
+    const unreliable = isUnreliable(row.volumeSource) ? 1 : 0;
     const existing = map.get(key);
     if (existing) {
       existing.count += 1;
       existing.length += row.length;
       existing.area += row.area;
       existing.volume += row.volume;
+      existing.unreliable += unreliable;
     } else {
       map.set(key, {
         group: key,
         count: 1,
         length: row.length,
         area: row.area,
-        volume: row.volume
+        volume: row.volume,
+        unreliable
       });
     }
   }
@@ -273,57 +265,123 @@ export function escapeCsvCell(value: string | number): string {
   return str;
 }
 
-/**
- * Formats aggregated element quantities as a UTF-8 CSV document (with BOM) grouped by class or storey.
- */
-export function buildMedicionesCsv(
+const line = (cells: ReadonlyArray<string | number>) => cells.map(escapeCsvCell).join(',');
+
+function buildGroupedCsv(
   rows: readonly ElementQuantityRow[],
-  groupBy: CsvGroupBy
-): string {
+  groupBy: Exclude<CsvGroupBy, 'element'>
+): string[] {
   const groups = aggregateMediciones(rows, groupBy);
   const firstCol = groupBy === 'class' ? t('csv.colClass') : t('csv.colStorey');
-  const lines: string[] = [
-    [
+  const lines = [
+    line([
       firstCol,
       t('csv.colElements'),
       t('csv.colLength'),
       t('csv.colArea'),
-      t('csv.colVolume')
-    ]
-      .map(escapeCsvCell)
-      .join(',')
+      t('csv.colVolume'),
+      t('csv.colUnreliable')
+    ])
   ];
 
-  let totalCount = 0;
-  let totalLength = 0;
-  let totalArea = 0;
-  let totalVolume = 0;
-
+  const total = { count: 0, length: 0, area: 0, volume: 0, unreliable: 0 };
   for (const g of groups) {
-    totalCount += g.count;
-    totalLength += g.length;
-    totalArea += g.area;
-    totalVolume += g.volume;
+    total.count += g.count;
+    total.length += g.length;
+    total.area += g.area;
+    total.volume += g.volume;
+    total.unreliable += g.unreliable;
     lines.push(
-      [
-        escapeCsvCell(g.group),
-        String(g.count),
+      line([
+        g.group,
+        g.count,
         formatFixed(g.length, 3),
         formatFixed(g.area, 3),
-        formatFixed(g.volume, 3)
-      ].join(',')
+        formatFixed(g.volume, 3),
+        g.unreliable
+      ])
     );
   }
-
   lines.push(
-    [
+    line([
       t('csv.totalRow'),
-      String(totalCount),
-      formatFixed(totalLength, 3),
-      formatFixed(totalArea, 3),
-      formatFixed(totalVolume, 3)
-    ].join(',')
+      total.count,
+      formatFixed(total.length, 3),
+      formatFixed(total.area, 3),
+      formatFixed(total.volume, 3),
+      total.unreliable
+    ])
+  );
+  return lines;
+}
+
+function buildPerElementCsv(rows: readonly ElementQuantityRow[], label: CsvLabelSpec): string[] {
+  const showName = label.field !== 'name';
+  const showGlobalId = label.field !== 'globalId';
+  const showModel = new Set(rows.map((r) => r.modelId)).size > 1;
+
+  const header = [labelColumnTitle(label), t('csv.colClass')];
+  if (showName) header.push(t('csv.labels.name'));
+  if (showGlobalId) header.push(t('csv.labels.globalId'));
+  header.push(t('csv.colStorey'));
+  if (showModel) header.push(t('csv.colModel'));
+  header.push(t('csv.colLength'), t('csv.colArea'), t('csv.colVolume'), t('csv.colVolumeSource'));
+
+  const intlLocale = getIntlLocale();
+  const sorted = [...rows].sort(
+    (a, b) =>
+      (a.label ?? '').localeCompare(b.label ?? '', intlLocale, { numeric: true }) ||
+      a.ifcClass.localeCompare(b.ifcClass, intlLocale) ||
+      a.expressId - b.expressId
   );
 
-  return `\uFEFF${lines.join('\r\n')}`;
+  const lines = [line(header)];
+  const total = { length: 0, area: 0, volume: 0 };
+  for (const row of sorted) {
+    total.length += row.length;
+    total.area += row.area;
+    total.volume += row.volume;
+    const cells: Array<string | number> = [
+      row.label || t('csv.noLabel', { id: row.expressId }),
+      row.ifcClass
+    ];
+    if (showName) cells.push(row.name);
+    if (showGlobalId) cells.push(row.globalId ?? '');
+    cells.push(row.storey);
+    if (showModel) cells.push(row.modelName);
+    cells.push(
+      formatFixed(row.length, 3),
+      formatFixed(row.area, 3),
+      formatFixed(row.volume, 4),
+      volumeSourceText(row.volumeSource)
+    );
+    lines.push(line(cells));
+  }
+
+  const totalCells: Array<string | number> = [t('csv.totalRow'), String(rows.length)];
+  if (showName) totalCells.push('');
+  if (showGlobalId) totalCells.push('');
+  totalCells.push('');
+  if (showModel) totalCells.push('');
+  totalCells.push(
+    formatFixed(total.length, 3),
+    formatFixed(total.area, 3),
+    formatFixed(total.volume, 4),
+    ''
+  );
+  lines.push(line(totalCells));
+  return lines;
+}
+
+/**
+ * Formats element quantities as a UTF-8 CSV document (with BOM): one row per IFC class or
+ * storey, or one row per element named by `label`.
+ */
+export function buildMedicionesCsv(
+  rows: readonly ElementQuantityRow[],
+  groupBy: CsvGroupBy,
+  label: CsvLabelSpec = { field: 'name' }
+): string {
+  const lines = groupBy === 'element' ? buildPerElementCsv(rows, label) : buildGroupedCsv(rows, groupBy);
+  return `﻿${lines.join('\r\n')}`;
 }

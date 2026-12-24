@@ -11,8 +11,8 @@ import type { SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import type { BcfTopic, BcfViewpoint } from './bcf';
 import type { DisplayTarget } from './displayRule';
-
-export type ClashPresetId = 'all-vs-all' | 'pipes-vs-structure' | 'custom';
+export type { ClashPresetId } from '../../domain/clash/ClashTypes';
+import type { ClashPresetId } from '../../domain/clash/ClashTypes';
 
 export const PIPE_CLASH_CLASSES: readonly string[] = [
   'IfcFlowSegment',

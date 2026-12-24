@@ -712,3 +712,89 @@ fn the_hash_secret_does_not_change_a_shell() {
         assert_eq!((evaluate(&body), evaluate(&holed)), expected);
     }
 }
+
+#[test]
+fn indexed_colour_map_colours_each_triangulated_face_set_and_respects_opacity() {
+    let text = "\
+ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
+#1=IFCPROJECT('p',$,$,$,$,$,$,$,$);
+#2=IFCBUILDINGELEMENTPROXY('e',$,'Proxy',$,$,$,#3,$,$);
+#3=IFCPRODUCTDEFINITIONSHAPE($,$,(#4));
+#4=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#5,#6,#7));
+#20=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));
+#5=IFCTRIANGULATEDFACESET(#20,$,.F.,((1,2,3)),$);
+#50=IFCCOLOURRGBLIST(((0.749019607843,0.,0.)));
+#51=IFCINDEXEDCOLOURMAP(#5,1.,#50,(1));
+#6=IFCTRIANGULATEDFACESET(#20,$,.F.,((1,2,4)),$);
+#60=IFCCOLOURRGBLIST(((1.,1.,1.)));
+#61=IFCINDEXEDCOLOURMAP(#6,$,#60,(1));
+#7=IFCTRIANGULATEDFACESET(#20,$,.F.,((1,3,4)),$);
+#70=IFCCOLOURRGBLIST(((0.,0.5,1.)));
+#71=IFCINDEXEDCOLOURMAP(#7,0.5,#70,(1));
+ENDSEC;END-ISO-10303-21;";
+    let file = index(text.as_bytes()).unwrap();
+    let mut evaluator = ModelEvaluator::new(&file).unwrap();
+    let element = evaluator.evaluate(2).expect("element evaluates");
+    assert_eq!(element.meshes.len(), 3);
+    assert_eq!(element.meshes[0].rgba, 0xBF00_00FF);
+    assert_eq!(element.meshes[1].rgba, 0xFFFF_FFFF);
+    assert_eq!(element.meshes[2].rgba, 0x0080_FF80);
+}
+
+#[test]
+fn indexed_colour_map_splits_per_face_colours_and_falls_back_on_invalid_indices() {
+    let text = format!(
+        "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n\
+         #1=IFCPROJECT('p',$,$,$,$,$,$,$,$);\n\
+         #2=IFCBUILDINGELEMENTPROXY('e',$,'Proxy',$,$,$,#3,$,$);\n\
+         #3=IFCPRODUCTDEFINITIONSHAPE($,$,(#4));\n\
+         #4=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#5));\n\
+         {CUBE_POINTS}\
+         #5=IFCTRIANGULATEDFACESET(#20,$,.T.,((1,2,3),(1,3,4),(5,7,6),(5,8,7)),$);\n\
+         #30=IFCCOLOURRGBLIST(((1.,0.,0.),(0.,0.,1.)));\n\
+         #31=IFCINDEXEDCOLOURMAP(#5,1.,#30,(1,2,1,99));\n\
+         #40=IFCCOLOURRGB($,0.,1.,0.);\n\
+         #41=IFCSURFACESTYLESHADING(#40,0.);\n\
+         #42=IFCSURFACESTYLE($,.BOTH.,(#41));\n\
+         #43=IFCSTYLEDITEM(#5,(#42),$);\n\
+         ENDSEC;END-ISO-10303-21;"
+    );
+    let file = index(text.as_bytes()).unwrap();
+    let mut evaluator = ModelEvaluator::new(&file).unwrap();
+    let element = evaluator.evaluate(2).expect("element evaluates");
+    let summary: Vec<(u32, usize)> = element
+        .meshes
+        .iter()
+        .map(|part| (part.rgba, part.mesh.triangles.len()))
+        .collect();
+    // Face 0 & 2 -> red (palette #1), face 1 -> blue (palette #2), face 3 (out of range 99) -> green styled fallback.
+    assert_eq!(summary, vec![(0xFF00_00FF, 2), (0x0000_FFFF, 1), (0x00FF_00FF, 1)]);
+}
+
+#[test]
+fn indexed_colour_map_supports_per_face_colours_on_polygonal_face_set() {
+    let text = format!(
+        "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n\
+         #1=IFCPROJECT('p',$,$,$,$,$,$,$,$);\n\
+         #2=IFCBUILDINGELEMENTPROXY('e',$,'Proxy',$,$,$,#3,$,$);\n\
+         #3=IFCPRODUCTDEFINITIONSHAPE($,$,(#4));\n\
+         #4=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#5));\n\
+         {CUBE_POINTS}\
+         #30=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n\
+         #31=IFCINDEXEDPOLYGONALFACE((5,8,7,6));\n\
+         #5=IFCPOLYGONALFACESET(#20,.F.,(#30,#31),$);\n\
+         #40=IFCCOLOURRGBLIST(((0.749019607843,0.,0.),(0.,0.5,0.)));\n\
+         #41=IFCINDEXEDCOLOURMAP(#5,1.,#40,(1,2));\n\
+         ENDSEC;END-ISO-10303-21;"
+    );
+    let file = index(text.as_bytes()).unwrap();
+    let mut evaluator = ModelEvaluator::new(&file).unwrap();
+    let element = evaluator.evaluate(2).expect("element evaluates");
+    let summary: Vec<(u32, usize)> = element
+        .meshes
+        .iter()
+        .map(|part| (part.rgba, part.mesh.triangles.len()))
+        .collect();
+    // Each quad triangulates to 2 triangles carrying its face's colour.
+    assert_eq!(summary, vec![(0xBF00_00FF, 2), (0x0080_00FF, 2)]);
+}

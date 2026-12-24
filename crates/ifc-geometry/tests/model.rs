@@ -181,6 +181,31 @@ fn hostile_models_never_panic() {
     }
 }
 
+/// A kept shape reports the same `closed` hint on its first use as on every later one, so the
+/// hint does not depend on which element (or, on the parallel path, which worker chunk) used it
+/// first.
+#[test]
+fn a_kept_shape_reports_closed_on_its_first_use_too() {
+    let text = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n\
+        #1=IFCWALL('a',$,$,$,$,#2,#3,$,$);\n#4=IFCWALL('b',$,$,$,$,#2,#3,$,$);\n\
+        #2=IFCLOCALPLACEMENT($,#7);\n#7=IFCAXIS2PLACEMENT3D(#8,$,$);\n#8=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #3=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n\
+        #10=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#11));\n\
+        #11=IFCMAPPEDITEM(#12,$);\n#12=IFCREPRESENTATIONMAP(#7,#13);\n\
+        #13=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#14));\n\
+        #14=IFCTRIANGULATEDFACESET(#15,$,.T.,((1,3,2),(1,2,4),(1,4,3),(2,3,4)),$);\n\
+        #15=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));\n\
+        ENDSEC;END-ISO-10303-21;";
+    let file = index(text.as_bytes()).unwrap();
+    let mut evaluator = ModelEvaluator::new(&file).unwrap();
+    let first = evaluator.evaluate(1).unwrap();
+    let second = evaluator.evaluate(4).unwrap();
+    assert_eq!(first.meshes.len(), 1);
+    assert!(first.meshes[0].mesh.is_closed_outward(), "the fixture must be a closed shape");
+    assert_eq!(first.meshes[0].closed, Some(true), "first use");
+    assert_eq!(second.meshes[0].closed, Some(true), "second use");
+}
+
 /// Thirty levels of maps that each map the next twice: 2^30 expansions from 90 entities.
 #[test]
 fn shared_maps_do_not_multiply_the_work() {

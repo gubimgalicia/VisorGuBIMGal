@@ -38,6 +38,15 @@ pub fn to_svg(drawing: &Drawing) -> String {
     to_svg_with(drawing, &SvgOptions::default())
 }
 
+/// ` stroke="#rrggbb"` for a layer coloured by property, nothing for a plain one. The value is
+/// computed here from three bytes, never taken from the file (§5 whitelist).
+fn stroke_attr(layer: &crate::Layer) -> String {
+    layer
+        .colour
+        .map(|[r, g, b]| format!(" stroke=\"#{r:02x}{g:02x}{b:02x}\""))
+        .unwrap_or_default()
+}
+
 pub fn to_svg_with(drawing: &Drawing, options: &SvgOptions) -> String {
     let (mut low, high) = bounds(drawing);
     let dim_layout = drawing.dimensions.map(|dims| dims.layout());
@@ -90,7 +99,7 @@ pub fn to_svg_with(drawing: &Drawing, options: &SvgOptions) -> String {
             push_segment(&mut path, segment, place);
         }
         if !path.is_empty() {
-            out.push_str(&format!("<path d=\"{path}\"/>\n"));
+            out.push_str(&format!("<path d=\"{path}\"{}/>\n", stroke_attr(layer)));
         }
     }
     out.push_str("</g>\n");
@@ -119,10 +128,16 @@ pub fn to_svg_with(drawing: &Drawing, options: &SvgOptions) -> String {
             "<g fill=\"none\" stroke=\"#555555\" stroke-width=\"{}\">\n",
             number(stroke * 0.6)
         ));
+        // Plain layers share one path; a coloured one keeps its own, in its colour.
         let mut path = String::new();
         for layer in &named {
+            let mut own = String::new();
+            let target = if layer.colour.is_some() { &mut own } else { &mut path };
             for segment in &layer.hatch {
-                push_segment(&mut path, segment, place);
+                push_segment(target, segment, place);
+            }
+            if !own.is_empty() {
+                out.push_str(&format!("<path d=\"{own}\"{}/>\n", stroke_attr(layer)));
             }
         }
         if !path.is_empty() {

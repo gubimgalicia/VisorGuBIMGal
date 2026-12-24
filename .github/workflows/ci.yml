@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - 'feat/**'
+      - 'fix/**'
 
 permissions:
   contents: read
@@ -34,8 +35,21 @@ jobs:
       - name: Cargo test
         run: cargo test --workspace
 
+      # The workspace build leaves `parallel` off, so parallel_determinism.rs compiles to zero
+      # tests there. Build and test the multi-core path the desktop shell ships (E8).
+      - name: Clippy, parallel kernel (E8)
+        run: cargo clippy -p kernel-core --all-targets --features parallel -- -D warnings
+
+      - name: Parallel geometry is byte-identical to sequential (E8)
+        run: cargo test -p kernel-core --features parallel --test parallel_determinism
+
       - name: Cargo build wasm-api
         run: cargo build -p wasm-api --release --target wasm32-unknown-unknown
+
+      - name: Desktop shell (E9), platform-independent part
+        run: |
+          cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path desktop/Cargo.toml
 
   licences:
     runs-on: ubuntu-latest
@@ -50,6 +64,9 @@ jobs:
 
       - name: Run cargo deny check
         run: cargo deny check
+
+      - name: Run cargo deny check on the desktop shell (E9)
+        run: cargo deny --manifest-path desktop/Cargo.toml --config deny.toml check
 
   web:
     runs-on: ubuntu-latest

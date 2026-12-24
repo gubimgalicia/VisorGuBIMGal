@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n';
 import type { ElementMesh, SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ElementDisplay } from '../../domain/kernel/RendererPort';
 import type { ModelId } from '../../domain/models/ModelRecord';
@@ -573,7 +574,7 @@ export function buildGlb(elements: readonly GlbElementInput[]): Uint8Array {
 }
 
 function createAbortError(): Error {
-  const err = new Error('Exportación GLB cancelada.');
+  const err = new Error(t('app.statusGlbCancelled'));
   err.name = 'AbortError';
   return err;
 }

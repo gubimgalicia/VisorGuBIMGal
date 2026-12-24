@@ -11,7 +11,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { takeBatch } from '../lib/take-batch.mjs';
-import { drawingRequest } from '../../src/infrastructure/kernel/drawingRequest.ts';
+import { registerTsResolve } from '../lib/ts-resolve.mjs';
+
+// drawingRequest imports the shared i18n folder: register the resolve hook, then import it.
+registerTsResolve();
+const { drawingRequest } = await import('../../src/infrastructure/kernel/drawingRequest.ts');
 
 const args = process.argv.slice(2);
 const workerMode = args.includes('--worker');
@@ -77,8 +81,8 @@ function runPass(workload, fileBuffers) {
         : options.cut;
     const request = drawingRequest({ ...options, cut });
     const sheet = time('drawing', () => {
-      model.startDrawing(new Float64Array(request));
-      const s = new Sheet(new Float64Array(request));
+      model.startDrawing(new Float64Array(request), [], new Uint32Array(0), new Uint32Array(0));
+      const s = new Sheet(new Float64Array(request), [], new Uint32Array(0));
       for (;;) {
         const chunk = model.nextDrawingChunk(65536);
         if (!chunk) break;

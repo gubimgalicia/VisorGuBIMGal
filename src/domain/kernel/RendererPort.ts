@@ -6,8 +6,6 @@ export type ViewPreset = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'side' | 
 
 export type CameraProjection = 'perspective' | 'orthographic';
 
-export type NavigationMode = 'orbit' | 'first-person';
-
 export interface RendererDebugStats {
   modelCount: number;
   batchCount: number;
@@ -18,6 +16,8 @@ export interface RendererDebugStats {
   lastFrameCpuMs: number;
   drawnBatches: number;
   pickedBatches: number;
+  /** Frames in the antialiasing average on screen (antialias.ts); 0 with antialiasing off. */
+  antialiasSamples?: number;
 }
 
 export interface CameraPose {
@@ -49,6 +49,18 @@ export const MAX_SECTION_PLANES = 6;
 
 /** 'measure': a click reports a point instead of selecting, and the mouse is followed. */
 export type PointerMode = 'select' | 'measure';
+
+export interface OrthoCaptureOptions {
+  /** When provided, only this model is drawn; otherwise all visible models. */
+  modelId?: ModelId;
+  target: readonly [number, number, number];
+  halfWidthM: number;
+  halfHeightM: number;
+  /** Camera azimuth in radians (top-down view looking along -Z). */
+  azimuthRad: number;
+  width: number;
+  height: number;
+}
 
 /** Canvas positions are CSS pixels from the canvas's top left. */
 export interface RendererEventHandlers {
@@ -114,15 +126,20 @@ export interface RendererPort {
   getEdges(): boolean;
 
   /**
-   * C24, walking a storey: switches to first person with the eye at `eye` (model coordinates),
-   * looking level, and holds it at that height until fitting, a view preset, a pose or `null`
+   * C25: smooths the stair-stepped edges of polygons and lines: FXAA while the view moves, then an
+   * average of sub-pixel shifted frames once it stops. On by default; off spares weak GPUs.
+   */
+  setAntialias(on: boolean): void;
+  getAntialias(): boolean;
+
+  /**
+   * C24, walking a storey: stands the eye at `eye` (model coordinates), looking level, and
+   * holds it at that height (a drag then looks around rather than orbits) until fitting, a view preset, a pose or `null`
    * releases it. `null` releases it where the camera stands.
    */
   walkAt(eye: { x: number; y: number; z: number } | null): void;
   /** C24: the height the eye is held at, or null. */
   getEyeLock(): number | null;
-  getNavigationMode(): NavigationMode;
-  setNavigationMode(mode: NavigationMode): void;
   getDebugStats(): RendererDebugStats;
 
   /** 'select' until changed. */
@@ -145,6 +162,12 @@ export interface RendererPort {
   rayAt(x: number, y: number): Ray | null;
   /** Where an absolute point shows on the canvas; null behind the eye or before initialize. */
   project(point: Vec3): { x: number; y: number } | null;
+
+  /**
+   * Renders an offscreen transparent-background orthographic top-down PNG (`data:image/png;base64,...`)
+   * without disturbing the visible 3D viewport camera (G1 GIS zenithal overlay).
+   */
+  captureOrthoTopDown?(options: OrthoCaptureOptions): Promise<string | null>;
 
   /** Releases GPU resources and removes every listener it added. */
   destroy(): void;

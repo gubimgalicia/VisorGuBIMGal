@@ -5,7 +5,7 @@ import type {
   CameraPose,
   CameraProjection,
   ElementDisplay,
-  NavigationMode,
+  OrthoCaptureOptions,
   PointerMode,
   RendererEventHandlers,
   RendererPort,
@@ -14,6 +14,7 @@ import type {
 } from '../../domain/kernel/RendererPort';
 import { WebGpuRenderer, type RendererDebugStats } from './WebGpuRenderer';
 import { WebGl2Renderer } from './WebGl2Renderer';
+import { t } from '../../shared/i18n';
 
 export type BackendType = 'webgpu' | 'webgl2';
 
@@ -28,7 +29,7 @@ export class AutoRenderer implements RendererPort {
   private pointerMode: PointerMode = 'select';
   private projection: CameraProjection = 'perspective';
   private edges = true;
-  private navigationMode: NavigationMode = 'orbit';
+  private antialias = true;
   private preInitQueue: Array<(r: RendererPort) => void> = [];
   private backendListeners: Set<(backend: BackendType | null) => void> = new Set();
 
@@ -118,9 +119,7 @@ export class AutoRenderer implements RendererPort {
       }
       if (!chosenRenderer) {
         this.notifyBackendChange(null);
-        throw new Error(
-          'Ni WebGPU ni WebGL2 están disponibles en este navegador o equipo. Por favor, utiliza un navegador compatible (Chrome o Edge) con aceleración gráfica habilitada.'
-        );
+        throw new Error(t('infra.noGraphicsBackend'));
       }
       chosenBackend = 'webgl2';
     }
@@ -128,7 +127,7 @@ export class AutoRenderer implements RendererPort {
     chosenRenderer.setPointerMode(this.pointerMode);
     chosenRenderer.setProjection(this.projection);
     chosenRenderer.setEdges(this.edges);
-    chosenRenderer.setNavigationMode(this.navigationMode);
+    chosenRenderer.setAntialias(this.antialias);
     this.activeRenderer = chosenRenderer;
     this.activeBackend = chosenBackend;
     this.notifyBackendChange(chosenBackend);
@@ -291,22 +290,21 @@ export class AutoRenderer implements RendererPort {
     return this.activeRenderer?.getEdges() ?? this.edges;
   }
 
+  setAntialias(on: boolean): void {
+    this.antialias = on;
+    this.activeRenderer?.setAntialias(on);
+  }
+
+  getAntialias(): boolean {
+    return this.activeRenderer?.getAntialias() ?? this.antialias;
+  }
+
   walkAt(eye: { x: number; y: number; z: number } | null): void {
-    if (eye !== null) this.navigationMode = 'first-person';
     this.activeRenderer?.walkAt(eye);
   }
 
   getEyeLock(): number | null {
     return this.activeRenderer?.getEyeLock() ?? null;
-  }
-
-  getNavigationMode(): NavigationMode {
-    return this.activeRenderer?.getNavigationMode() ?? this.navigationMode;
-  }
-
-  setNavigationMode(mode: NavigationMode): void {
-    this.navigationMode = mode;
-    this.activeRenderer?.setNavigationMode(mode);
   }
 
   setPointerMode(mode: PointerMode): void {
@@ -332,6 +330,12 @@ export class AutoRenderer implements RendererPort {
 
   project(point: Vec3): { x: number; y: number } | null {
     return this.activeRenderer?.project(point) ?? null;
+  }
+
+  captureOrthoTopDown(options: OrthoCaptureOptions): Promise<string | null> {
+    return this.activeRenderer?.captureOrthoTopDown
+      ? this.activeRenderer.captureOrthoTopDown(options)
+      : Promise.resolve(null);
   }
 
   destroy(): void {

@@ -77,6 +77,40 @@ export function svgPlanSheet(svg: string): SvgPlanSheet | null {
   return { width, height, margin };
 }
 
+/**
+ * What the drawing draws, in model coordinates, from the `$EXTMIN` and `$EXTMAX` header of a DXF
+ * from `exportDrawing` with `units: 'm'`, or null when either is missing or not finite. The
+ * writer in crates/cad-slicer/src/dxf.rs computes them as svg.rs computes the SVG's own low and
+ * high corner, so they say where the SVG sheet sits in the model. The SVG alone cannot: its
+ * viewBox starts at 0 0 whatever the drawing's position, and a storey's plan rarely fills, or is
+ * centred in, the bounds of the whole model.
+ */
+export function dxfExtents(dxf: string | Uint8Array): { min: { x: number; y: number }; max: { x: number; y: number } } | null {
+  const text = typeof dxf === 'string' ? dxf : new TextDecoder('latin1').decode(dxf);
+  const lines = text.split(/\r?\n/);
+  const point = (name: string): { x: number; y: number } | null => {
+    for (let i = 0; i + 1 < lines.length; i += 2) {
+      const code = lines[i].trim();
+      const value = lines[i + 1].trim();
+      if (code === '0' && value === 'ENDSEC') return null; // The header is over.
+      if (code !== '9' || value !== name) continue;
+      let x = NaN;
+      let y = NaN;
+      for (let j = i + 2; j + 1 < lines.length; j += 2) {
+        const group = lines[j].trim();
+        if (group === '9' || group === '0') break;
+        if (group === '10') x = Number(lines[j + 1].trim());
+        else if (group === '20') y = Number(lines[j + 1].trim());
+      }
+      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+    }
+    return null;
+  };
+  const min = point('$EXTMIN');
+  const max = point('$EXTMAX');
+  return min && max && min.x <= max.x && min.y <= max.y ? { min, max } : null;
+}
+
 export interface MinimapFrame {
   /** Pixels per metre, the same on both axes. */
   scale: number;
@@ -113,6 +147,24 @@ export function minimapFrame(
     offsetY: height / 2 + scale * centreY,
     width,
     height
+  };
+}
+
+/**
+ * The frame of an exported plan sheet, as svg.rs places a point: `x - low.x + margin` across and
+ * `high.y - y + margin` down, one drawing unit (a metre) per sheet unit. `extents` is the
+ * drawing's own low and high corner, from `dxfExtents`.
+ */
+export function sheetFrame(
+  sheet: SvgPlanSheet,
+  extents: { min: { x: number; y: number }; max: { x: number; y: number } }
+): MinimapFrame {
+  return {
+    scale: 1,
+    offsetX: sheet.margin - extents.min.x,
+    offsetY: sheet.margin + extents.max.y,
+    width: sheet.width,
+    height: sheet.height
   };
 }
 

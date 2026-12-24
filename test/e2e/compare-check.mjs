@@ -161,6 +161,8 @@ try {
   }
 
   // Enable colour-by-class BEFORE comparison so C5 verifies restoring a non-default colour mode.
+  await ev(`if (!document.querySelector('.color-by-select')) document.querySelector('[data-testid="dock-color"]')?.click(); true`);
+  await waitFor(`!!document.querySelector('.color-by-select')`);
   await setSelect('.color-by-select', 'class');
   await waitFor(`document.querySelectorAll('.color-legend-item').length > 0`);
   await frames(3);

@@ -499,4 +499,102 @@ impl Bvh3 {
             }
         }
     }
+
+    /// Branch-and-bound traversal finding the closest leaf item(s) to point `p`.
+    /// Calls `leaf_dist_sq(item, best_sq)` which may tighten `best_sq`.
+    pub fn visit_closest_to_point(
+        &self,
+        p: DVec3,
+        max_dist_sq: f64,
+        mut leaf_dist_sq: impl FnMut(u32, &mut f64),
+    ) -> f64 {
+        if self.nodes.is_empty() {
+            return max_dist_sq;
+        }
+        let mut best_sq = max_dist_sq;
+        let root_d = self.nodes[0].bounds.point_dist_sq(p);
+        if root_d >= best_sq {
+            return best_sq;
+        }
+        let mut stack = Vec::with_capacity(64);
+        stack.push((0usize, root_d));
+
+        while let Some((idx, lower_bound)) = stack.pop() {
+            if lower_bound >= best_sq {
+                continue;
+            }
+            let node = self.nodes[idx];
+            if node.count > 0 {
+                let start = node.start as usize;
+                let end = start + node.count as usize;
+                for &item in &self.items[start..end] {
+                    leaf_dist_sq(item, &mut best_sq);
+                    if best_sq == 0.0 {
+                        return 0.0;
+                    }
+                }
+            } else {
+                let l = node.start as usize;
+                let r = l + 1;
+                let dl = self.nodes[l].bounds.point_dist_sq(p);
+                let dr = self.nodes[r].bounds.point_dist_sq(p);
+                if dl <= dr {
+                    if dr < best_sq {
+                        stack.push((r, dr));
+                    }
+                    if dl < best_sq {
+                        stack.push((l, dl));
+                    }
+                } else {
+                    if dl < best_sq {
+                        stack.push((l, dl));
+                    }
+                    if dr < best_sq {
+                        stack.push((r, dr));
+                    }
+                }
+            }
+        }
+        best_sq
+    }
+
+    /// Branch-and-bound traversal finding the closest leaf item(s) to any query shape.
+    /// `lower_bound_sq(bounds)` must never exceed the squared distance from the shape to anything
+    /// inside `bounds`. Calls `leaf_dist_sq(item, best_sq)` which may tighten `best_sq`.
+    pub(crate) fn visit_closest_by(
+        &self,
+        max_dist_sq: f64,
+        lower_bound_sq: impl Fn(&Aabb3) -> f64,
+        mut leaf_dist_sq: impl FnMut(u32, &mut f64),
+    ) -> f64 {
+        let mut best_sq = max_dist_sq;
+        let Some(root) = self.nodes.first() else {
+            return best_sq;
+        };
+        let mut stack = Vec::with_capacity(64);
+        stack.push((0usize, lower_bound_sq(&root.bounds)));
+        while let Some((idx, lower_bound)) = stack.pop() {
+            if lower_bound >= best_sq {
+                continue;
+            }
+            let node = self.nodes[idx];
+            let start = node.start as usize;
+            if node.count > 0 {
+                for &item in &self.items[start..start + node.count as usize] {
+                    leaf_dist_sq(item, &mut best_sq);
+                    if best_sq == 0.0 {
+                        return 0.0;
+                    }
+                }
+            } else {
+                let left = (start, lower_bound_sq(&self.nodes[start].bounds));
+                let right = (start + 1, lower_bound_sq(&self.nodes[start + 1].bounds));
+                // Push the farther child first so the nearer one is popped first.
+                let (near, far) = if left.1 <= right.1 { (left, right) } else { (right, left) };
+                stack.push(far);
+                stack.push(near);
+            }
+        }
+        best_sq
+    }
 }

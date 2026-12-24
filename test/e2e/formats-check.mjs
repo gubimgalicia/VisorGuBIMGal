@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, connect, sleep, applyMode } from './cdp.mjs';
+import { launch, connect, sleep, applyMode, AA_SETTLED } from './cdp.mjs';
 
 const [mode, base, outDir] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
@@ -61,6 +61,7 @@ const frames = (n) => ev(`new Promise((res) => { let i = 0; const f = () => (++i
 async function canvasLit(file) {
   await ev(`(() => { let s = document.getElementById('__fmt_hide'); if (!s) { s = document.createElement('style'); s.id = '__fmt_hide'; document.head.appendChild(s); } s.textContent = 'body * { visibility: hidden !important; transition: none !important; animation: none !important; } canvas.bim-viewport { visibility: visible !important; }'; return true; })()`);
   await frames(4);
+  await waitFor(AA_SETTLED, 10000);
   const r = await ev(`(() => { const b = document.querySelector('canvas.bim-viewport').getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), width: Math.round(b.width), height: Math.round(b.height) }; })()`);
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } });
   await ev(`document.getElementById('__fmt_hide').textContent = ''`);
@@ -142,7 +143,8 @@ try {
 } catch (error) {
   check('HARNESS', false, String(error?.stack ?? error));
 } finally {
-  try { await cdp.send('Browser.close'); } catch {}
+  // The browser may close before it answers: never wait on that reply for long.
+  await Promise.race([cdp.send('Browser.close').catch(() => {}), sleep(2000)]);
   try { proc.kill(); } catch {}
 }
 const passed = results.filter(Boolean).length;

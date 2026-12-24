@@ -1,11 +1,10 @@
 // Checks the pure part of the drawing path, with no browser or kernel.
 // usage: node --experimental-strip-types scripts/check-drawing-request.mjs
 import assert from 'node:assert/strict';
-import {
-  drawingRequest,
-  frameExcludesAll,
-  frameModels
-} from '../src/infrastructure/kernel/drawingRequest.ts';
+import { registerTsResolve } from './lib/ts-resolve.mjs';
+
+registerTsResolve();
+const { drawingRequest, frameExcludesAll, frameModels } = await import('../src/infrastructure/kernel/drawingRequest.ts');
 
 const plan = (depth) => ({
   cut: { kind: 'plan', elevation: 1.2, depth },

@@ -225,3 +225,38 @@ fn overall_dimensions_render_whitelisted_lines_and_bounding_box_text() {
         assert!(ATTRIBUTES.contains(&name.as_str()), "attribute {name} is not whitelisted");
     }
 }
+#[test]
+fn a_coloured_layer_strokes_cut_and_hatch_in_its_colour_and_keeps_hidden_grey() {
+    let mut slab = DrawingMesh::new(1, 1, "Deck", cuboid(v(0.0, 0.0, 1.5), v(4.0, 4.0, 2.5)));
+    slab.hatch = vec![cad_slicer::HatchStyle::new(45.0, 0.2)];
+    let pier = DrawingMesh::new(1, 2, "Pier", cuboid(v(1.0, 1.0, 0.0), v(2.0, 2.0, 1.0)));
+    let options = DrawingOptions {
+        cut: Cut::Plan { z: 2.0 },
+        depth: None,
+        include_projection: true,
+        include_hatching: true,
+    };
+    let mut drawing = draw(&[slab, pier], &options);
+    for layer in &mut drawing.layers {
+        layer.colour = Some(if layer.name == "Deck" { [249, 115, 22] } else { [56, 189, 248] });
+    }
+    let svg = to_svg(&drawing);
+    // Cut outline and hatch of the deck, each on a path of its own colour.
+    assert_eq!(svg.matches("stroke=\"#f97316\"").count(), 2, "{svg}");
+    // Hidden lines keep the shared grey dashed group, with no colour of their own.
+    assert!(svg.contains("stroke=\"#8a8a8a\""));
+    let hidden_group = svg.split("stroke-dasharray").nth(1).unwrap();
+    let hidden_group = hidden_group.split("</g>").next().unwrap();
+    assert!(!hidden_group.contains("#38bdf8"), "{hidden_group}");
+    for name in attributes(&svg) {
+        assert!(ATTRIBUTES.contains(&name.as_str()), "attribute {name} is not whitelisted");
+    }
+}
+
+#[test]
+fn a_plain_drawing_writes_no_colour() {
+    let svg = to_svg(&drawing_with("Muros"));
+    for line in svg.lines().filter(|line| line.starts_with("<path")) {
+        assert!(!line.contains("stroke="), "{line}");
+    }
+}

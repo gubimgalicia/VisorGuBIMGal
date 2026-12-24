@@ -15,11 +15,15 @@ permissions:
   pages: write
   id-token: write
 
+# Build and deploy are separate jobs, as in GitHub's own Pages template.
+# With both in one job, deploy-pages asked for the run's artifacts about a
+# second after the upload and sometimes found none (runs 49929888425 and
+# 49930861868 on 43b9ff6). A rerun then uploaded a second "github-pages"
+# artifact into the same run, and deploy-pages refuses two. Now a rerun of a
+# failed deploy job reuses the one artifact, and the deploy job waits until
+# the artifact is listed before deploying.
 jobs:
-  build-and-deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -55,6 +59,34 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ./dist
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Wait for the Pages artifact to be listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 30); do
+            n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages" --jq '.total_count' || echo 0)
+            echo "attempt $i: $n github-pages artifact(s)"
+            if [ "$n" = "1" ]; then exit 0; fi
+            if [ "$n" -gt 1 ] 2>/dev/null; then
+              echo "::error::$n github-pages artifacts in this run; rerun the deploy job only, not the build job"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "::error::github-pages artifact still not listed after 60 s"
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment

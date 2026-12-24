@@ -1,7 +1,13 @@
 name: Release Desktop (Windows)
 
-# E6: builds an unsigned Windows NSIS installer ONLY on version tags (never on branch pushes/PRs).
-# Code signing (paid certificate) is intentionally deferred to the project owner.
+# E6, E9: builds the Windows NSIS installer of the own Win32 + WebView2 shell (desktop/)
+# and signs `latest.json` with Ed25519 ONLY on version tags (`v*`).
+# - On `gubimgalicia/VisorGuBIMGal`: channel = `stable` (published as draft for maintainer review).
+# - On forks (e.g. `NickNunes26/VisorGuBIMGal`): channel = `beta` (published immediately so
+#   `/releases/latest/download/latest.json` serves Beta users right away).
+# Required secret per repo: `UPDATER_SIGNING_KEY` (32-byte Base64 Ed25519 private seed from
+# `node scripts/updater-sign.mjs keygen`). Public keys may be committed in `desktop/src/updater.rs`
+# or supplied via repo variables `UPDATER_STABLE_PUBKEY` / `UPDATER_BETA_PUBKEY`.
 on:
   push:
     tags:
@@ -16,6 +22,20 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          $repo = "${{ github.repository }}"
+          $channel = if ($repo -ieq "gubimgalicia/VisorGuBIMGal") { "stable" } else { "beta" }
+          $draft = if ($channel -eq "stable") { "true" } else { "false" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "channel=$channel" >> $env:GITHUB_OUTPUT
+          "draft=$draft" >> $env:GITHUB_OUTPUT
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -37,18 +57,59 @@ jobs:
       - name: Install JS dependencies
         run: npm ci
 
-      - name: Build unsigned Windows installer (NSIS)
+      - name: Install NSIS if the runner lacks it
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis -y --no-progress }
+          if (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe') {
+            'C:\Program Files (x86)\NSIS' >> $env:GITHUB_PATH
+          }
+
+      - name: Build Windows installer (NSIS)
+        env:
+          GUBIM_APP_VERSION: ${{ steps.meta.outputs.version }}
+          GUBIM_UPDATER_STABLE_PUBKEY: ${{ vars.UPDATER_STABLE_PUBKEY }}
+          GUBIM_UPDATER_BETA_PUBKEY: ${{ vars.UPDATER_BETA_PUBKEY }}
         run: npm run desktop:build
 
-      - name: Upload installer artifact
+      - name: Sign update manifest (Ed25519)
+        shell: pwsh
+        env:
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+          $channel = "${{ steps.meta.outputs.channel }}"
+          $repo = "${{ github.repository }}"
+          $setup = "desktop/target/release/bundle/VisorGuBIMGal_${version}_x64-setup.exe"
+          if (-not (Test-Path $setup)) { throw "Installer not found: $setup" }
+          if ([string]::IsNullOrWhiteSpace($env:UPDATER_SIGNING_KEY)) {
+            throw "UPDATER_SIGNING_KEY secret is not configured for $repo. Run 'node scripts/updater-sign.mjs keygen' and add the private key to GitHub Actions Secrets."
+          }
+          $fileName = Split-Path $setup -Leaf
+          $url = "https://github.com/$repo/releases/download/$tag/$fileName"
+          node scripts/updater-sign.mjs manifest `
+            --channel $channel `
+            --version $version `
+            --tag $tag `
+            --file $setup `
+            --url $url `
+            --out desktop/target/release/bundle/latest.json
+
+      - name: Upload installer and signed manifest artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visorgubimgal-windows-nsis
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: |
+            desktop/target/release/bundle/*-setup.exe
+            desktop/target/release/bundle/latest.json
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          files: src-tauri/target/release/bundle/nsis/*.exe
-          draft: true
+          files: |
+            desktop/target/release/bundle/*-setup.exe
+            desktop/target/release/bundle/latest.json
+          draft: ${{ steps.meta.outputs.draft }}
+          prerelease: false
           generate_release_notes: true

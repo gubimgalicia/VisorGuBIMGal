@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { takeBatch } from './lib/take-batch.mjs';
+import { registerTsResolve } from './lib/ts-resolve.mjs';
+
+registerTsResolve();
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 const HERE = path.dirname(THIS_FILE);
@@ -237,8 +240,8 @@ if (process.argv[2] === '--child') {
       includeHatching: true
     };
     const reqWords = new Float64Array(drawingRequest(options));
-    model.startDrawing(reqWords);
-    const sheet = new Sheet(reqWords);
+    model.startDrawing(reqWords, [], new Uint32Array(0), new Uint32Array(0));
+    const sheet = new Sheet(reqWords, [], new Uint32Array(0));
     for (;;) {
       const chunk = model.nextDrawingChunk(MAX_TRIANGLES_PER_CHUNK);
       if (!chunk) break;

@@ -7,7 +7,13 @@
 // Prints the median and quartiles. To compare formats, run it with each kernel package in
 // src/infrastructure/kernel/pkg.
 //
-//   node scripts/bench/frame-time.mjs <gpu|gl2> <file.ifc> [--frames 60] [--port 5180] [--out <dir>] [--edges]
+// --aa chooses the antialiasing (src/infrastructure/renderer/antialias.ts): off (the default, the
+// still frame at full resolution, copied to the canvas), moving (what orbiting costs: the frame of
+// a camera moving under input, no antialiasing, and in WebGL2 one pixel per CSS pixel stretched to
+// the canvas; the same as off in WebGPU and on a 1x screen) or still (the frames cycle through the average of jittered
+// samples, what a view that has stopped costs while it refines).
+//
+//   node scripts/bench/frame-time.mjs <gpu|gl2> <file.ifc> [--frames 60] [--port 5180] [--out <dir>] [--edges] [--aa off|moving|still]
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import os from 'node:os';
@@ -22,8 +28,9 @@ const FRAMES = Number(opt('--frames', 60));
 const PORT = Number(opt('--port', 5180));
 const OUT = opt('--out', path.join(os.tmpdir(), 'gubim-frame-time'));
 const EDGES = args.includes('--edges');
-if (!['gpu', 'gl2'].includes(mode) || !file) {
-  console.error('usage: frame-time.mjs <gpu|gl2> <file.ifc> [--frames 60]');
+const AA = opt('--aa', 'off');
+if (!['gpu', 'gl2'].includes(mode) || !file || !['off', 'moving', 'still'].includes(AA)) {
+  console.error('usage: frame-time.mjs <gpu|gl2> <file.ifc> [--frames 60] [--edges] [--aa off|moving|still]');
   process.exit(2);
 }
 mkdirSync(OUT, { recursive: true });
@@ -74,7 +81,13 @@ try {
     R.fitToView();
     R.setViewPreset('iso');
     R.setEdges(${EDGES});
+    R.setAntialias(${JSON.stringify(AA)} !== 'off');
+    // Let the frames those changes asked for (up to a full antialiasing average) finish first.
+    while (R.rafId !== null || (R.getAntialias() && R.getAntialiasSamples() < 16)) await new Promise((res) => requestAnimationFrame(res));
+    // R.viewMoving: what input sets while the camera moves (private, reached through the dev hook).
+    const prepare = () => { if (${JSON.stringify(AA)} === 'moving') R.viewMoving = true; };
     const stats = R.getDebugStats();
+    const canvas = [R.canvas.width, R.canvas.height];
     const formats = {};
     for (const m of R.models.values()) for (const b of m.batches) formats[b.vertexFormat] = (formats[b.vertexFormat] ?? 0) + 1;
     const times = [];
@@ -85,6 +98,7 @@ try {
       if (!ext) return { error: 'no EXT_disjoint_timer_query_webgl2' };
       for (let i = 0; i < ${FRAMES} + 5; i++) {
         const q = gl.createQuery();
+        prepare();
         gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
         R.renderFrame();
         gl.endQuery(ext.TIME_ELAPSED_EXT);
@@ -94,16 +108,17 @@ try {
         if (!disjoint && i >= 5) times.push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6);
         gl.deleteQuery(q);
       }
-      return { backend: 'WebGL2, timer query', times, formats, stats };
+      return { backend: 'WebGL2, timer query', times, formats, stats, canvas };
     }
     for (let i = 0; i < ${FRAMES} + 5; i++) {
       await R.device.queue.onSubmittedWorkDone();
+      prepare();
       const t0 = performance.now();
       R.renderFrame();
       await R.device.queue.onSubmittedWorkDone();
       if (i >= 5) times.push(performance.now() - t0);
     }
-    return { backend: 'WebGPU, start to onSubmittedWorkDone', times, formats, stats };
+    return { backend: 'WebGPU, start to onSubmittedWorkDone', times, formats, stats, canvas };
   })()`);
   if (result.error) throw new Error(result.error);
   const sorted = [...result.times].sort((a, b) => a - b);
@@ -111,6 +126,9 @@ try {
   console.log(JSON.stringify({
     model: path.basename(file),
     backend: result.backend,
+    edges: EDGES,
+    antialias: AA,
+    canvas: result.canvas,
     batches: result.formats,
     gpuBytes: result.stats.allocatedGpuBytes,
     frames: sorted.length,

@@ -10,6 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { takeBatch } from '../lib/take-batch.mjs';
+import { registerTsResolve } from '../lib/ts-resolve.mjs';
+
+// drawingRequest imports the shared i18n folder.
+registerTsResolve();
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
@@ -39,8 +43,8 @@ if (process.argv[2] === '--child') {
   const bounds = JSON.parse(finished).bounds;
   const z = bounds ? (bounds.min.z + bounds.max.z) / 2 : 1;
   const request = drawingRequest({ cut: { kind: 'plan', elevation: z }, frame: { kind: 'project' }, includeProjection: true, includeHiddenLines: true, includeHatching: true });
-  model.startDrawing(new Float64Array(request));
-  const sheet = new Sheet(new Float64Array(request));
+  model.startDrawing(new Float64Array(request), [], new Uint32Array(0), new Uint32Array(0));
+  const sheet = new Sheet(new Float64Array(request), [], new Uint32Array(0));
   for (;;) {
     const chunk = model.nextDrawingChunk(65536);
     if (!chunk) break;

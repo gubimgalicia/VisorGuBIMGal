@@ -11,7 +11,14 @@ registerHooks({
     try {
       return next(specifier, context);
     } catch (error) {
-      if (specifier.startsWith('.') && !path.extname(specifier)) return next(specifier + '.ts', context);
+      if (specifier.startsWith('.') && !path.extname(specifier)) {
+        // A file, or a folder with an index (../../shared/i18n).
+        try {
+          return next(specifier + '.ts', context);
+        } catch {
+          return next(specifier + '/index.ts', context);
+        }
+      }
       throw error;
     }
   }
