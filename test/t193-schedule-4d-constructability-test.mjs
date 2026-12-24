@@ -869,4 +869,41 @@ await test('19. Suggested cranes pass the audit; the nearest one able to lift is
   assert.equal((store.getState().schedule.site_equipment ?? []).length, 0, 'one undo removes them all');
 });
 
+await test('20. A mobile crane whose boom is too short for the radius and height together is reported', async () => {
+  // 45 m out and 45 m up: each within the 100 t crane's limits, but the boom would need 64.4 m of its 60.
+  const scene = makeModelAndTree([
+    { id: 1, type: 'IfcBeam', name: 'Far and high', box: [44, -1, 44, 46, 1, 45] },
+    { id: 2, type: 'IfcBeam', name: 'Within reach', box: [19, -1, 19, 21, 1, 20] }
+  ]);
+  const steps = [step('S', '2026-01-01', '2026-01-06')];
+  const { issues } = await audit(scene, steps, { S: { m1: [1, 2] } }, { checkEquipment: true }, { schedule: { site_equipment: [craneOf(100)] } });
+  const boom = issues.filter((i) => i.code === 'crane-boom-too-short');
+  assert.deepEqual(boom.map((i) => [i.primaryElement.ref.expressId, i.severity]), [[1, 'error']]);
+  assert.ok(Math.abs(boom[0].measuredM - 64.35) < 0.01, String(boom[0].measuredM));
+  assert.equal(boom[0].limitM, 60);
+  assert.match(formatConstructabilityIssueTitle(boom[0]), /100 t.*Far and high.*64/);
+});
+
+await test('21. An assigned crane that cannot serve is reported, never swapped for another', async () => {
+  const scene = makeModelAndTree([{ id: 1, type: 'IfcBeam', name: 'B', box: [9, -1, 5, 11, 1, 6] }]);
+  const mc1 = { ...craneOf(60), id: 'MC1', name: 'Crane one', activeFrom: '2026-06-01' };
+  const mc2 = { ...craneOf(60), id: 'MC2', name: 'Crane two' };
+  const pump = {
+    id: 'CP1', name: 'Pump', kind: 'concrete-pump', pumpType: 'boom-truck', base: [0, 0, 0], verticalReachM: 30,
+    horizontalReachM: 30, minReachM: 3, boomPivotHeightM: 3.5, hoseDropLengthM: 4, boomClearanceRadiusM: 0.45
+  };
+  const run = async (equipment_id) =>
+    (await audit(
+      scene, [step('S', '2026-01-01', '2026-01-06', { install: { method: 'precast', equipment_id } })],
+      { S: { m1: [1] } }, { checkEquipment: true }, { schedule: { site_equipment: [mc1, mc2, pump] } }
+    )).issues;
+  for (const [id, name] of [['MC1', 'Crane one'], ['CP1', 'Pump'], ['GONE', 'GONE']]) {
+    const issues = await run(id);
+    assert.deepEqual(issues.map((i) => [i.code, i.severity, i.equipmentName]), [['assigned-equipment-unavailable', 'warning', name]]);
+    assert.ok(formatConstructabilityIssueTitle(issues[0]).includes(name));
+  }
+  assert.deepEqual(await run('MC2'), [], 'the assigned crane works');
+  assert.deepEqual(await run(undefined), [], 'with none assigned, the nearest active one is used');
+});
+
 console.log(`\nALL ${passed} constructability tests passed.`);

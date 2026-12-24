@@ -43,9 +43,11 @@ export function formatConstructabilityIssueTitle(issue: ConstructabilityIssue): 
   const keyMap: Record<ConstructabilityIssueCode, string> = {
     'no-crane-configured': 'constructability.issues.noCrane',
     'no-pump-configured': 'constructability.issues.noPump',
+    'assigned-equipment-unavailable': 'constructability.issues.assignedUnavailable',
     'crane-out-of-reach': 'constructability.issues.craneOutOfReach',
     'crane-too-close': 'constructability.issues.craneTooClose',
     'crane-height-exceeded': 'constructability.issues.craneHeightExceeded',
+    'crane-boom-too-short': 'constructability.issues.craneBoomTooShort',
     'crane-overload': 'constructability.issues.craneOverload',
     'crane-boom-collision': 'constructability.issues.craneBoomCollision',
     'crane-hoist-collision': 'constructability.issues.craneHoistCollision',

@@ -1154,6 +1154,8 @@ export const gl: I18nCatalogue = {
     importNonFsLinks:
       'Vínculos de tipo descoñecido: {count}. Importáronse como Fin–Comezo (FC): revisa as súas datas.',
     importPercentLags: 'Demoras en porcentaxe: {count}. Importáronse sen demora.',
+    importMovedTasks:
+      'Tarefas con vínculos que comezan noutra data que no ficheiro: {count} ({names}). As restricións de data non se importan: revisa as súas datas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarefa(s); ignoráronse os ciclos.',
     jsonFilename: 'construction_steps.json',
@@ -1350,9 +1352,11 @@ export const gl: I18nCatalogue = {
     issues: {
       noCrane: 'Non hai guindastre activo en obra para izar {elem} ({step}).',
       noPump: 'Non hai bomba de formigón activa para formigonar {elem} ({step}).',
+      assignedUnavailable: '{equipment}, asignado a {step}, non está activo nesa data ou non serve para {elem}: non se comprobou o izado ou o formigonado.',
       craneOutOfReach: '{equipment} non alcanza {elem}: {measured} m > {limit} m de raio máx.',
       craneTooClose: '{elem} queda dentro do raio mínimo de {equipment} ({measured} m < {limit} m).',
       craneHeightExceeded: 'Altura baixo gancho insuficiente de {equipment} para {elem} ({measured} m > {limit} m).',
+      craneBoomTooShort: 'A pluma de {equipment} é curta para {elem}: precisa {measured} m e ten {limit} m.',
       craneOverload: '{elem} supera a capacidade de {equipment} a este raio ({measured} kg > {limit} kg).',
       craneBoomCollision: 'A pluma de {equipment} colisiona con {obstacle} ({penMm} mm) ao servir {elem}.',
       craneHoistCollision: 'O cable de izado de {equipment} colisiona con {obstacle} ({penMm} mm) sobre {elem}.',
