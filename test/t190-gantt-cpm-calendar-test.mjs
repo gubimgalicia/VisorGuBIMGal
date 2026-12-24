@@ -340,7 +340,7 @@ await test('MS Project XML, CSV, and JSON round-trips preserve SS/FF/SF links, p
   assert.ok(xml.includes('<Type>0</Type>'), 'FF link exports as MSP Type 0');
   assert.ok(xml.includes('gubim4d-cal'), 'WorkCalendar metadata embedded in root task Notes');
   const { schedule: fromXml, warnings } = parseMsProjectXmlDetailed(xml);
-  assert.ok(Object.values(warnings).every((n) => n === 0), JSON.stringify(warnings));
+  assert.ok(Object.values(warnings).flat().every((n) => n === 0), JSON.stringify(warnings));
   assert.deepEqual(fromXml.calendar, original.calendar);
   const xmlById = new Map(fromXml.steps.map((s) => [s.id, s]));
   assert.deepEqual(xmlById.get('S2').links, [{ pred_id: 'S1', type: 'SS', lag_days: 2 }]);
@@ -520,7 +520,7 @@ await test('constraints and deadlines survive JSON, CSV, MS Project XML and the 
     const xml = parseMsProjectXmlDetailed(exportMsProjectXml(original));
     assert.deepEqual(pick(xml.schedule), pick(original));
     assert.deepEqual(xml.schedule.calendar, calendar);
-    assert.ok(Object.values(xml.warnings).every((n) => n === 0), JSON.stringify(xml.warnings));
+    assert.ok(Object.values(xml.warnings).flat().every((n) => n === 0), JSON.stringify(xml.warnings));
     assert.deepEqual(pick(sanitizeSchedule4dPayload({ version, data: { schedule: original } }).schedule), pick(original));
     if (!calendar) assert.deepEqual(pick(parseScheduleCsv(exportScheduleCsv(original), 'C')), pick(original));
   }
@@ -580,13 +580,13 @@ await test('MS Project import: constraints, nested summaries, links to summaries
     percentLags: 0,
     summaryLinks: 2,
     unsupportedConstraints: 1,
-    shiftedTasks: 0
+    movedTasks: []
   });
 
   const manual = read(task(1, 'A', 1, 0, D5) + task(2, 'B', 1, 0, D5, link(1) + '<Manual>1</Manual>'));
-  assert.deepEqual([manual.schedule.steps[1].start_date, manual.warnings.shiftedTasks], ['2026-01-05', 0]);
+  assert.deepEqual([manual.schedule.steps[1].start_date, manual.warnings.movedTasks], ['2026-01-05', []]);
   const shifted = read(task(1, 'A', 1, 0, D5) + task(2, 'B', 1, 0, D5, link(1)));
-  assert.equal(shifted.warnings.shiftedTasks, 1);
+  assert.equal(shifted.warnings.movedTasks.length, 1);
 });
 
 console.log(`ALL T190 GANTT ENGINE TESTS PASSED (${passed})`);

@@ -1164,6 +1164,8 @@ export const en: I18nCatalogue = {
     xerSkipped: 'Level-of-effort and summary activities left out: {count}.',
     xerExternalLinks: 'Links to other projects left out: {count}.',
     xerCalendars: 'Other calendars in the file: {count}. Every task uses the calendar of the project.',
+    importMovedTasks:
+      'Tasks that start on another date than in the file: {count} ({names}). Check their dates.',
     exportedStatus: '4D schedule exported to {filename}.',
     cycleWarning: 'Circular dependency detected in {count} task(s); cycles were ignored.',
     jsonFilename: 'construction_steps.json',
@@ -1471,9 +1473,11 @@ export const en: I18nCatalogue = {
     issues: {
       noCrane: 'No active crane on site to lift {elem} ({step}).',
       noPump: 'No active concrete pump on site to pour {elem} ({step}).',
+      assignedUnavailable: '{equipment}, assigned to {step}, is not active on that date or cannot serve {elem}: the lift or pour was not checked.',
       craneOutOfReach: '{equipment} cannot reach {elem}: {measured} m > {limit} m max radius.',
       craneTooClose: '{elem} is inside {equipment} minimum radius ({measured} m < {limit} m).',
       craneHeightExceeded: '{equipment} hook height insufficient for {elem} ({measured} m > {limit} m).',
+      craneBoomTooShort: '{equipment} boom is too short for {elem}: it needs {measured} m and has {limit} m.',
       craneOverload: '{elem} exceeds {equipment} capacity at radius ({measured} kg > {limit} kg).',
       craneBoomCollision: '{equipment} boom collides with {obstacle} ({penMm} mm) while serving {elem}.',
       craneHoistCollision: '{equipment} hoist cable collides with {obstacle} ({penMm} mm) above {elem}.',

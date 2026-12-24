@@ -17,6 +17,7 @@ import {
   isEquipmentActiveOnDate,
   isEquipmentCompatible,
   maxElementWeightKg,
+  requiredBoomLengthM,
   resolveConstructionMethod,
   resolveInstallManeuver,
   SUPPORT_REQUIRED_CLASSES
@@ -153,6 +154,10 @@ async function selectCraneForLift(
   return strongest?.crane ?? byDistance[0].crane;
 }
 
+/**
+ * The equipment assigned to the step, or null when it cannot serve: another one in its place would
+ * pass lifts that nobody planned. With none assigned, the nearest compatible and active one.
+ */
 function selectEquipmentForElement(
   equipment: readonly SiteEquipment[],
   method: ResolvedConstructionMethod,
@@ -162,9 +167,9 @@ function selectEquipmentForElement(
 ): SiteEquipment | null {
   if (explicitId) {
     const found = equipment.find((e) => e.id === explicitId);
-    if (found && isEquipmentCompatible(found, method) && isEquipmentActiveOnDate(found, dateIso)) {
-      return found;
-    }
+    return found && isEquipmentCompatible(found, method) && isEquipmentActiveOnDate(found, dateIso)
+      ? found
+      : null;
   }
   const candidates = equipment.filter(
     (e) => isEquipmentCompatible(e, method) && isEquipmentActiveOnDate(e, dateIso)
@@ -461,17 +466,28 @@ export async function runConstructabilityAudit(
           const warnKey = `${step.id}:${method}`;
           if (!missingEquipmentWarned.has(warnKey)) {
             missingEquipmentWarned.add(warnKey);
+            const assignedId = step.install?.equipment_id;
             issues.push({
               id: `eq-none:${step.id}:${method}`,
               severity: 'warning',
               category: 'equipment',
-              code: method === 'cast-in-situ' ? 'no-pump-configured' : 'no-crane-configured',
+              code: assignedId
+                ? 'assigned-equipment-unavailable'
+                : method === 'cast-in-situ'
+                  ? 'no-pump-configured'
+                  : 'no-crane-configured',
               date: checkDate,
               stepId: step.id,
               stepName: step.name,
               method,
               maneuver,
               primaryElement: el,
+              ...(assignedId
+                ? {
+                    equipmentId: assignedId,
+                    equipmentName: equipment.find((e) => e.id === assignedId)?.name ?? assignedId
+                  }
+                : {}),
               point: [center[0], center[1], el.box[5]]
             });
           }
@@ -541,6 +557,28 @@ export async function runConstructabilityAudit(
               measuredM: requiredHookZ - eq.base[2],
               limitM: maxHookZ - eq.base[2]
             });
+          } else if (inReach && eq.kind === 'mobile-crane') {
+            // Radius and height can each be within limits and still need a longer boom together.
+            const boomM = requiredBoomLengthM(eq, horizDist, el.box[5]);
+            if (boomM > eq.maxBoomLengthM) {
+              issues.push({
+                id: `crane-boom:${step.id}:${elemKey(el.ref.modelId, el.ref.expressId)}`,
+                severity: 'error',
+                category: 'equipment',
+                code: 'crane-boom-too-short',
+                date: checkDate,
+                stepId: step.id,
+                stepName: step.name,
+                method,
+                maneuver,
+                primaryElement: el,
+                equipmentId: eq.id,
+                equipmentName: eq.name,
+                point: [center[0], center[1], el.box[5]],
+                measuredM: boomM,
+                limitM: eq.maxBoomLengthM
+              });
+            }
           }
 
           // Load capacity check

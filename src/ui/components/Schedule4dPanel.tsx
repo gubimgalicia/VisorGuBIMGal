@@ -330,8 +330,10 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
             t('schedule4d.importConstraints', { count: imported.warnings.unsupportedConstraints })
           );
         }
-        if (imported.warnings.shiftedTasks > 0) {
-          notices.push(t('schedule4d.importShifted', { count: imported.warnings.shiftedTasks }));
+        const moved = imported.warnings.movedTasks;
+        if (moved.length > 0) {
+          const names = moved.slice(0, 3).join(', ') + (moved.length > 3 ? '…' : '');
+          notices.push(t('schedule4d.importMovedTasks', { count: moved.length, names }));
         }
         if (notices.length > 0) setStatusMsg(notices.join(' '));
       } else if (lower.endsWith('.csv')) {

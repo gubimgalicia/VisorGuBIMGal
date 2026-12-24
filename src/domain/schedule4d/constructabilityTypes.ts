@@ -128,9 +128,11 @@ export type ConstructabilityIssueCategory = 'equipment' | 'swept' | 'sequence' |
 export type ConstructabilityIssueCode =
   | 'no-crane-configured'
   | 'no-pump-configured'
+  | 'assigned-equipment-unavailable'
   | 'crane-out-of-reach'
   | 'crane-too-close'
   | 'crane-height-exceeded'
+  | 'crane-boom-too-short'
   | 'crane-overload'
   | 'crane-boom-collision'
   | 'crane-hoist-collision'

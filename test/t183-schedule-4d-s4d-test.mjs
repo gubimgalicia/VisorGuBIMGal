@@ -515,14 +515,15 @@ await test('MS Project import reads working vs elapsed time, MinutesPerDay, and 
   assert.equal(byName.get('Percent lag').lag_days, 0);
   assert.equal(warnings.percentLags, 1);
   assert.equal(warnings.nonFinishToStartLinks, 0);
-  assert.equal(warnings.shiftedTasks, 3, 'the file puts every linked task on the first day');
+  // Every task says it starts on 2 March, but the links put the last three later.
+  assert.deepEqual(warnings.movedTasks, ['Elapsed 2d', 'SS link', 'Percent lag']);
 
   // A project with 10-hour working days.
   const tenHours = parseMsProjectXmlDetailed(
     xml('<MinutesPerDay>600</MinutesPerDay>', task(1, 'Work 2d', '<Duration>PT20H0M0S</Duration>'))
   );
   assert.equal(tenHours.schedule.steps[0].duration_days, 2);
-  assert.ok(Object.values(tenHours.warnings).every((n) => n === 0));
+  assert.ok(Object.values(tenHours.warnings).flat().every((n) => n === 0));
 
   // Files written before elapsed days (8 h days, LagFormat 7) still read the same.
   const legacy = parseMsProjectXml(
@@ -536,6 +537,33 @@ await test('MS Project import reads working vs elapsed time, MinutesPerDay, and 
   assert.equal(legacy.steps[0].duration_days, 3);
   assert.equal(legacy.steps[1].duration_days, 2);
   assert.equal(legacy.steps[1].lag_days, -2);
+});
+
+await test('MS Project import names the linked tasks whose start date it could not keep', () => {
+  const task = (uid, name, start, duration, inner = '') =>
+    `<Task><UID>${uid}</UID><ID>${uid}</ID><Name>${name}</Name><OutlineLevel>1</OutlineLevel><Summary>0</Summary>` +
+    `<Start>${start}</Start><Duration>${duration}</Duration><DurationFormat>7</DurationFormat>${inner}</Task>`;
+  const after = (uid) => `<PredecessorLink><PredecessorUID>${uid}</PredecessorUID><Type>1</Type></PredecessorLink>`;
+  const { schedule, warnings } = parseMsProjectXmlDetailed(
+    '<Project xmlns="http://schemas.microsoft.com/project"><Name>Obra</Name><StartDate>2026-01-05T08:00:00</StartDate>' +
+      '<CalendarUID>1</CalendarUID><Calendars><Calendar><UID>1</UID><IsBaseCalendar>1</IsBaseCalendar><WeekDays>' +
+      '<WeekDay><DayType>1</DayType><DayWorking>0</DayWorking></WeekDay><WeekDay><DayType>7</DayType><DayWorking>0</DayWorking></WeekDay>' +
+      '</WeekDays></Calendar></Calendars><Tasks>' +
+      task(1, 'A', '2026-01-05T08:00:00', 'PT40H0M0S') +
+      task(2, 'Follows A', '2026-01-12T08:00:00', 'PT8H0M0S', after(1)) +
+      // MS Project puts a milestone at the end of the last day, not at the start of the next one.
+      task(3, 'A done', '2026-01-09T17:00:00', 'PT0H0M0S', '<Milestone>1</Milestone>' + after(1)) +
+      // Start no earlier than 2 March.
+      task(4, 'Constrained', '2026-03-02T08:00:00', 'PT8H0M0S',
+        '<ConstraintType>4</ConstraintType><ConstraintDate>2026-03-02T08:00:00</ConstraintDate>' + after(1)) +
+      // Neither its link nor a constraint explains this date.
+      task(5, 'Moved', '2026-04-01T08:00:00', 'PT8H0M0S', after(1)) +
+      '</Tasks></Project>'
+  );
+  assert.equal(schedule.steps[1].start_date, '2026-01-12');
+  assert.equal(schedule.steps[3].start_date, '2026-03-02', 'the constraint is imported');
+  assert.deepEqual(warnings.movedTasks, ['Moved']);
+  assert.deepEqual(parseMsProjectXmlDetailed(exportMsProjectXml(schedule)).warnings.movedTasks, [], 'own files keep their dates');
 });
 
 await test('4D element state follows its steps in time order (build then demolish, demolish then rebuild)', () => {

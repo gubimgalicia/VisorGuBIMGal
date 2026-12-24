@@ -195,7 +195,7 @@ await test('progress, status date and baseline survive JSON, CSV, MS Project XML
       assert.equal(back.status_date, s.status_date);
       assert.deepEqual(back.baseline.steps, s.baseline.steps);
     }
-    assert.ok(Object.values(xml.warnings).every((n) => n === 0), JSON.stringify(xml.warnings));
+    assert.ok(Object.values(xml.warnings).flat().every((n) => n === 0), JSON.stringify(xml.warnings));
     if (!calendar) {
       const csv = X.parseScheduleCsv(X.exportScheduleCsv(s));
       assert.deepEqual(csv.steps.map((v) => [v.actual_start, v.actual_finish, v.percent_complete ?? 0]), s.steps.map((v) => [v.actual_start, v.actual_finish, v.percent_complete ?? 0]));

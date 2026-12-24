@@ -799,8 +799,8 @@ export interface MsProjectImportWarnings {
   summaryLinks: number;
   /** Constraints with no equivalent here: "as late as possible" and those of summary tasks. */
   unsupportedConstraints: number;
-  /** Tasks that start on another date than in the file. */
-  shiftedTasks: number;
+  /** Names of the tasks that start on another date than in the file. */
+  movedTasks: string[];
 }
 
 export interface MsProjectImport {
@@ -1078,7 +1078,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     percentLags: 0,
     summaryLinks: 0,
     unsupportedConstraints: 0,
-    shiftedTasks: 0
+    movedTasks: []
   };
   const tasksNode = child(root, 'Tasks');
   const taskNodes = children(tasksNode, 'Task');
@@ -1266,7 +1266,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const nextDay = snapToWorkingDay(addDaysIso(date, 1), projectCalendar, 'forward');
     const endOfDay = (raw?.trim().slice(11, 16) ?? '') >= '17:00';
     if (endOfDay && step.start_date >= date && step.start_date <= nextDay) return;
-    warnings.shiftedTasks++;
+    warnings.movedTasks.push(step.name);
   });
   return { schedule, warnings };
 }
