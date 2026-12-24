@@ -1549,6 +1549,21 @@ export const es = {
         noElementsTitle: 'Tareas sin elementos BIM',
         noElementsHint: 'Tareas (no hitos) que no enlazan ningún elemento del modelo 3D.'
       }
+    },
+    print: {
+      colTask: 'Tarea',
+      colStart: 'Inicio',
+      colFinish: 'Fin',
+      colDays: 'Días',
+      pageOf: 'Pág. {page}/{total}',
+      legendTask: 'Tarea',
+      legendCritical: 'Crítica (rayada)',
+      legendProgress: 'Avance',
+      legendMilestone: 'Hito',
+      legendBaseline: 'Línea base',
+      legendStatusDate: 'Fecha de estado',
+      emptySchedule: 'No hay tareas en este intervalo.',
+      daysSuffix: 'd'
     }
   }
 } as const;

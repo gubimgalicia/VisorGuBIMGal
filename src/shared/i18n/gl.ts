@@ -1549,6 +1549,21 @@ export const gl: I18nCatalogue = {
         noElementsTitle: 'Tarefas sen elementos BIM',
         noElementsHint: 'Tarefas (non fitos) que non enlazan ningún elemento do modelo 3D.'
       }
+    },
+    print: {
+      colTask: 'Tarefa',
+      colStart: 'Inicio',
+      colFinish: 'Fin',
+      colDays: 'Días',
+      pageOf: 'Páx. {page}/{total}',
+      legendTask: 'Tarefa',
+      legendCritical: 'Crítica (raiada)',
+      legendProgress: 'Avance',
+      legendMilestone: 'Fito',
+      legendBaseline: 'Liña base',
+      legendStatusDate: 'Data de estado',
+      emptySchedule: 'Non hai tarefas neste intervalo.',
+      daysSuffix: 'd'
     }
   }
 };

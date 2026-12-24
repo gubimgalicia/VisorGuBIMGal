@@ -1549,6 +1549,21 @@ export const en: I18nCatalogue = {
         noElementsTitle: 'Tasks without BIM elements',
         noElementsHint: 'Non-milestone tasks with no linked 3D model elements.'
       }
+    },
+    print: {
+      colTask: 'Task',
+      colStart: 'Start',
+      colFinish: 'Finish',
+      colDays: 'Days',
+      pageOf: 'Page {page}/{total}',
+      legendTask: 'Task',
+      legendCritical: 'Critical (hatched)',
+      legendProgress: 'Progress',
+      legendMilestone: 'Milestone',
+      legendBaseline: 'Baseline',
+      legendStatusDate: 'Status date',
+      emptySchedule: 'No tasks fall within this date range.',
+      daysSuffix: 'd'
     }
   }
 };
