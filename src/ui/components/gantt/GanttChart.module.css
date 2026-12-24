@@ -424,6 +424,46 @@
   color-scheme: dark;
 }
 
+/* Under the chart: a bar above it would push the rows down in the middle of a selection. */
+.bulkBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-4);
+  padding: 6px var(--space-2);
+  background: var(--surface-panel);
+  border-top: 1px solid var(--border-strong);
+}
+
+.bulkBar :global(.input),
+.bulkBar :global(.select) {
+  padding: 3px 6px;
+  font-size: var(--text-sm);
+  color-scheme: dark;
+}
+
+.bulkBar input[type='number'] {
+  width: 72px;
+}
+
+.bulkBar .bulkPhase {
+  width: 200px;
+}
+
+.wbsCodeBtn {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wbsCodeBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 .viewBarEnd {
   margin-left: auto;
 }

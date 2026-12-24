@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Component } from 'solid-js';
 import {
   createGanttBridgeTransport,
   type AutoScheduleStrategyKind,
@@ -10,6 +10,17 @@ import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedul
 import { getIntlLocale, setLocale, t } from '../../i18n';
 import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, X } from '../icons';
 import styles from './GanttChart.module.css';
+import { GanttBulkBar } from './GanttBulkBar';
+import {
+  changeSteps,
+  pasteSteps,
+  removeSteps,
+  shiftSteps,
+  TASKS_MIME,
+  tasksFromClipboard,
+  tasksToClipboard,
+  type BulkResult
+} from './ganttBulk';
 import type { GanttZoom } from './ganttLayout';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { GanttTimeline } from './GanttTimeline';
@@ -65,6 +76,16 @@ type EditorTarget = { stepId: string | null };
 const isTextField = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+/** Copy and paste belong to a field with selected text, and to any field outside the task table. */
+const ownsClipboard = (target: EventTarget | null, copying: boolean): boolean => {
+  const text = () => window.getSelection()?.toString() !== '';
+  if (!isTextField(target)) return copying && text();
+  if (!(target as HTMLElement).closest('[role="row"]')) return true;
+  if (!copying) return false;
+  const { selectionStart, selectionEnd } = target as HTMLInputElement; // null in date and number fields
+  return selectionStart !== selectionEnd || text();
+};
 
 const EmptySchedule: Component<{ snapshot: GanttHostSnapshot; onCommand: GanttWorkspaceProps['onCommand'] }> = (
   props
@@ -142,6 +163,90 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   });
   const drawnColumns = createMemo(() => shownColumns(columns(), Boolean(schedule()?.baseline)));
 
+  // --- Selection and bulk edits -------------------------------------------
+
+  const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const [notice, setNotice] = createSignal('');
+  const primaryId = createMemo(() => props.snapshot.selectedStepId);
+  // A task selected elsewhere (3D panel, other window) replaces the selection.
+  createEffect(
+    on(primaryId, (id) => {
+      if (id === null) setPicked(new Set<string>());
+      else if (!picked().has(id)) setPicked(new Set([id]));
+    })
+  );
+  /** Only tasks that exist and pass the filter: nobody should change what they cannot see. */
+  const selection = createMemo<ReadonlySet<string>>(() => {
+    const ids = picked();
+    const shown = visible();
+    return new Set(steps().flatMap((s) => (ids.has(s.id) && (!shown || shown.has(s.id)) ? [s.id] : [])));
+  });
+  const select = (ids: ReadonlySet<string>, primary: string | null) => {
+    setNotice('');
+    setPicked(ids);
+    if (primary !== primaryId()) props.onCommand({ kind: 'select-step', stepId: primary });
+  };
+  const applyBulk = (result: BulkResult) => {
+    const total = selection().size;
+    if (result.changed) props.onCommand({ kind: 'batch-update-steps', steps: result.steps });
+    setNotice(result.done < total ? t('gantt.bulkPartial', { done: result.done, total }) : '');
+  };
+  const moveSelection = (days: number) => {
+    const current = schedule();
+    if (current && selection().size > 0) applyBulk(shiftSteps(current, selection(), days));
+  };
+  const deleteSelection = () => {
+    if (selection().size === 0) return;
+    props.onCommand({ kind: 'batch-update-steps', steps: removeSteps(steps(), selection()) });
+    select(new Set<string>(), null);
+  };
+  const addCopies = (copied: readonly ScheduleStep[]) => {
+    if (copied.length === 0) return;
+    const equipment = new Set((schedule()?.site_equipment ?? []).map((e) => e.id));
+    const next = pasteSteps(steps(), copied, selection(), equipment);
+    props.onCommand({ kind: 'batch-update-steps', steps: next.steps });
+    setFilter(NO_FILTER);
+    select(new Set(next.added), next.added[0]);
+    setNotice(t('gantt.bulkPasted', { count: next.added.length }));
+  };
+  const handleCopy = (event: ClipboardEvent) => {
+    if (editing() || selection().size === 0 || ownsClipboard(event.target, true)) return;
+    if (!event.clipboardData || rootRef.closest('[inert]')) return;
+    const { tasks, text } = tasksToClipboard(steps(), selection());
+    event.clipboardData.setData(TASKS_MIME, tasks);
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const handlePaste = (event: ClipboardEvent) => {
+    if (editing() || ownsClipboard(event.target, false) || rootRef.closest('[inert]')) return;
+    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '');
+    if (copied.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    addCopies(copied);
+  };
+  const handleSelectionKey = (event: KeyboardEvent) => {
+    if (editing() || event.defaultPrevented || event.altKey || isTextField(event.target)) return;
+    if (rootRef.closest('[inert]')) return;
+    const command = event.ctrlKey || event.metaKey;
+    if (command && !event.shiftKey && event.key.toLowerCase() === 'a' && steps().length > 0) {
+      const shown = visible();
+      const all = steps().filter((s) => !shown || shown.has(s.id)).map((s) => s.id);
+      const primary = primaryId();
+      select(new Set(all), primary && all.includes(primary) ? primary : (all[0] ?? null));
+    } else if (event.key === 'Delete' && !command && selection().size > 0) {
+      deleteSelection();
+    } else if (event.key === 'Escape' && selection().size > 1) {
+      const primary = primaryId();
+      select(new Set(primary ? [primary] : []), primary);
+      event.stopPropagation(); // the next one may close the planner
+    } else {
+      return;
+    }
+    event.preventDefault();
+  };
+
   /** A date chosen by the user stops playback. */
   const setActiveDate = (date: string) => {
     setPlaying(false);
@@ -196,8 +301,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   onMount(() => {
     if (!props.standalone) return;
     // Keys pressed inside the workspace are handled, and stopped, by its own listener.
-    window.addEventListener('keydown', handleHistoryKey);
-    onCleanup(() => window.removeEventListener('keydown', handleHistoryKey));
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener('keydown', handleHistoryKey, { signal });
+    window.addEventListener('keydown', handleSelectionKey, { signal });
+    window.addEventListener('copy', handleCopy, { signal });
+    window.addEventListener('paste', handlePaste, { signal });
+    onCleanup(() => listeners.abort());
   });
 
   const saveStep = (step: ScheduleStep) => {
@@ -218,10 +328,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       data-testid="gantt-workspace"
       onKeyDown={(event) => {
         handleHistoryKey(event);
+        handleSelectionKey(event);
         // The viewer's one-letter CAD shortcuts must not fire from the planner. Escape goes on, so
         // the dialog around an embedded planner can close.
         if (event.key !== 'Escape') event.stopPropagation();
       }}
+      onCopy={handleCopy}
+      onPaste={handlePaste}
     >
       <Show when={props.onDetach || props.onClose}>
         <div class={styles.titleBar}>
@@ -311,6 +424,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               sort={sort()}
               onSort={(key) => setSort(nextSort(sort(), key))}
               onClearFilter={() => setFilter(NO_FILTER)}
+              selection={selection()}
+              onSelect={(ids, primary, extended) => {
+                select(ids, primary);
+                // Out of the field being edited, which commits it, so keys act on the tasks.
+                if (extended) rootRef.focus({ preventScroll: true });
+              }}
+              onMoveSelection={moveSelection}
             />
           )}
         </Show>
@@ -337,6 +457,22 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           )}
         </Show>
       </div>
+
+      <Show when={selection().size > 1 || (notice() !== '' && selection().size > 0)}>
+        <GanttBulkBar
+          count={selection().size}
+          notice={notice()}
+          phases={[...new Set(steps().map((s) => s.phase).filter(Boolean))]}
+          onMove={moveSelection}
+          onChange={(change) => {
+            const current = schedule();
+            if (current) applyBulk(changeSteps(current, selection(), change));
+          }}
+          onDuplicate={() => addCopies(steps().filter((s) => selection().has(s.id)))}
+          onDelete={deleteSelection}
+          onClear={() => select(new Set<string>(), null)}
+        />
+      </Show>
     </div>
   );
 };

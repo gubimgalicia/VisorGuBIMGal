@@ -13,7 +13,7 @@ import {
   type JSX
 } from 'solid-js';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
-import { evaluateStepState, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { addDaysIso, evaluateStepState, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import {
   normalizeStepLinks,
   type ConstraintType,
@@ -37,6 +37,7 @@ import {
   type GanttSort,
   type GanttSortKey
 } from './ganttView';
+import { previewShift } from './ganttBulk';
 import { columnLabel, columnTitle } from './GanttViewBar';
 import {
   addLinkCommand,
@@ -69,6 +70,7 @@ import {
   type BarDragMode,
   type GanttLinkShape,
   type GanttPhaseRow,
+  snapToWorkingDay,
   type GanttRow,
   type GanttRowView,
   type GanttScale,
@@ -145,7 +147,16 @@ export interface GanttTimelineProps {
   sort: GanttSort | null;
   onSort: (key: GanttSortKey) => void;
   onClearFilter: () => void;
+  /** Selected tasks; `selectedStepId` is the one that the 3D window follows. */
+  selection: ReadonlySet<string>;
+  /** `extended`: picked with Ctrl or Shift, so the keyboard should act on the tasks from now on. */
+  onSelect: (ids: ReadonlySet<string>, primary: string | null, extended: boolean) => void;
+  /** Schedule days, after dragging one of several selected bars. */
+  onMoveSelection: (days: number) => void;
 }
+
+type PickKeys = Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>;
+const isExtending = (e: PickKeys): boolean => e.ctrlKey || e.metaKey || e.shiftKey;
 
 const DRAG_THRESHOLD_PX = 3;
 const TABLE_MIN_WIDTH = 160;
@@ -181,7 +192,10 @@ interface GanttContext {
   rowByKey: Accessor<Map<string, GanttRow>>;
   /** Outline number of every task, shown or not. */
   codes: Accessor<Map<string, string>>;
-  barPreview: Accessor<ScheduleStep | null>;
+  /** Dragged tasks as they would be. */
+  barPreview: Accessor<ReadonlyMap<string, ScheduleStep>>;
+  pickStep: (event: PickKeys, stepId: string) => void;
+  pickGroup: (event: PickKeys, stepIds: readonly string[]) => void;
   linkDraft: Accessor<LinkDraft | null>;
   togglePhase: (phase: string) => void;
   startBarDrag: (event: PointerEvent, step: ScheduleStep, mode: BarDragMode) => void;
@@ -391,7 +405,16 @@ const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
             <ChevronRight size={14} />
           </Show>
         </button>
-        <span class={styles.wbsCode}>{row().code}</span>
+        <button
+          type="button"
+          class={classes(styles.wbsCode, styles.wbsCodeBtn)}
+          title={t('gantt.selectGroupTitle')}
+          aria-label={`${t('gantt.selectGroupTitle')}: ${phaseLabel(row())}`}
+          data-testid="gantt-select-group"
+          onClick={(e) => p.ctx.pickGroup(e, row().stepIds)}
+        >
+          {row().code}
+        </button>
         <input
           class={classes(styles.cellInput, styles.phaseName)}
           value={phaseLabel(row())}
@@ -415,11 +438,7 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const duration = createMemo(() => row().step.duration_days);
   const cpm = () => p.ctx.props.cpmByStepId?.[row().step.id];
   const critical = () => p.ctx.props.showCriticalPath && Boolean(cpm()?.isCritical);
-  const selected = () => p.ctx.props.selectedStepId === row().step.id;
-
-  const select = () => {
-    if (!selected()) p.ctx.props.onCommand({ kind: 'select-step', stepId: row().step.id });
-  };
+  const selected = () => p.ctx.props.selection.has(row().step.id);
   const save = (next: ScheduleStep) => {
     if (next !== row().step) p.ctx.props.onCommand({ kind: 'upsert-step', step: next });
   };
@@ -562,8 +581,17 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
       data-testid="gantt-row"
       data-step-id={row().step.id}
       style={{ top: `${row().index * ROW_HEIGHT}px` }}
-      onPointerDown={select}
-      onFocusIn={select}
+      aria-selected={selected()}
+      onPointerDown={(e) => {
+        if (e.button === 0) p.ctx.pickStep(e, row().step.id);
+      }}
+      onMouseDown={(e) => {
+        // Otherwise the field under the pointer takes the focus, or the browser selects text.
+        if (isExtending(e)) e.preventDefault();
+      }}
+      onFocusIn={() => {
+        if (!selected()) p.ctx.pickStep({ ctrlKey: false, metaKey: false, shiftKey: false }, row().step.id);
+      }}
     >
       <div class={styles.cellName} role="cell" style={{ 'padding-left': `${26 + (row().level - 1) * INDENT_PX}px` }}>
         <span class={styles.wbsCode}>{row().code}</span>
@@ -649,10 +677,7 @@ const PhaseBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
 
 const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const row = useRow<GanttTaskRow>(p.ctx, p.rowKey);
-  const preview = () => {
-    const step = p.ctx.barPreview();
-    return step && step.id === row().step.id ? step : null;
-  };
+  const preview = () => p.ctx.barPreview().get(row().step.id) ?? null;
   const step = () => preview() ?? row().step;
   const box = createMemo(() => barBox(p.ctx.scale(), step()));
   const state = () => evaluateStepState(step(), p.ctx.props.activeDate);
@@ -687,7 +712,7 @@ const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
         box().milestone && styles.milestone,
         styles[`state_${state()}`],
         critical() && styles.critical,
-        p.ctx.props.selectedStepId === row().step.id && styles.barSelected,
+        p.ctx.props.selection.has(row().step.id) && styles.barSelected,
         preview() !== null && styles.barDragging,
         drop() !== null && (drop()!.invalid ? styles.dropInvalid : styles.dropValid)
       )}
@@ -709,7 +734,13 @@ const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
         title={label()}
         onPointerDown={(e) => p.ctx.startBarDrag(e, row().step, 'move')}
         onDblClick={() => p.ctx.props.onEditStep(row().step.id)}
-        onKeyDown={(e) => activateOnKey(e, () => p.ctx.props.onEditStep(row().step.id))}
+        onKeyDown={(e) =>
+          activateOnKey(e, () =>
+            e.key === ' ' && isExtending(e)
+              ? p.ctx.pickStep(e, row().step.id)
+              : p.ctx.props.onEditStep(row().step.id)
+          )
+        }
       />
       <Show when={doneWidth() > 0}>
         <span class={styles.barDone} style={{ width: `${doneWidth()}%` }} data-testid="gantt-bar-done" />
@@ -818,7 +849,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   );
   const [viewport, setViewport] = createSignal({ width: 1200, height: 600 });
   const [scroll, setScroll] = createSignal({ left: 0, top: 0 });
-  const [barPreview, setBarPreview] = createSignal<ScheduleStep | null>(null);
+  const [barPreview, setBarPreview] = createSignal<ReadonlyMap<string, ScheduleStep>>(new Map());
   const [linkDraft, setLinkDraft] = createSignal<LinkDraft | null>(null);
   const [scrubDate, setScrubDate] = createSignal<string | null>(null);
   const [linkEditor, setLinkEditor] = createSignal<LinkEditorState | null>(null);
@@ -885,9 +916,12 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   );
   /** Rows with the dragged bar in its new place, so its links follow it. */
   const previewRows = createMemo(() => {
-    const step = barPreview();
-    if (!step) return rows();
-    return rows().map((r) => (r.kind === 'task' && r.step.id === step.id ? { ...r, step } : r));
+    const moved = barPreview();
+    if (moved.size === 0) return rows();
+    return rows().map((r) => {
+      const step = r.kind === 'task' ? moved.get(r.step.id) : undefined;
+      return r.kind === 'task' && step ? { ...r, step } : r;
+    });
   });
   const links = createMemo(() => buildLinkShapes(scale(), previewRows()));
   const visibleLinks = createMemo(() =>
@@ -916,6 +950,39 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     });
   };
 
+  // --- Selection ----------------------------------------------------------
+
+  /** Where a range picked with Shift starts. */
+  let anchorId: string | null = null;
+  const pickStep = (event: PickKeys, stepId: string) => {
+    const drawn = rows().flatMap((r) => (r.kind === 'task' ? [r.step.id] : []));
+    const from = drawn.indexOf(anchorId ?? props.selectedStepId ?? '');
+    const to = drawn.indexOf(stepId);
+    if (event.shiftKey && from >= 0 && to >= 0) {
+      const range = drawn.slice(Math.min(from, to), Math.max(from, to) + 1);
+      const keep = event.ctrlKey || event.metaKey ? props.selection : [];
+      props.onSelect(new Set([...keep, ...range]), stepId, true);
+      return;
+    }
+    anchorId = stepId;
+    if (!event.ctrlKey && !event.metaKey) {
+      props.onSelect(new Set([stepId]), stepId, false);
+      return;
+    }
+    const next = new Set(props.selection);
+    if (!next.delete(stepId)) next.add(stepId);
+    const primary = props.selectedStepId;
+    const kept = primary && next.has(primary) ? primary : ([...next].at(-1) ?? null);
+    props.onSelect(next, next.has(stepId) ? stepId : kept, true);
+  };
+  const pickGroup = (event: PickKeys, stepIds: readonly string[]) => {
+    const { visible } = props.view;
+    const ids = stepIds.filter((id) => !visible || visible.has(id));
+    if (ids.length === 0) return;
+    anchorId = ids[0];
+    props.onSelect(new Set([...(isExtending(event) ? props.selection : []), ...ids]), ids[0], true);
+  };
+
   // --- Dragging -----------------------------------------------------------
 
   let cancelDrag: (() => void) | null = null;
@@ -942,20 +1009,50 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   const startBarDrag = (event: PointerEvent, step: ScheduleStep, mode: BarDragMode) => {
     if (event.button !== 0) return;
     event.stopPropagation();
+    if (isExtending(event)) {
+      pickStep(event, step.id);
+      return;
+    }
     const originX = chartPoint(event).x;
     let moved = false;
+    if (mode === 'move' && props.selection.size > 1 && props.selection.has(step.id)) {
+      const { steps, calendar } = props.schedule;
+      const ids = props.selection;
+      let days = 0;
+      beginDrag(
+        event,
+        (e) => {
+          const dx = chartPoint(e).x - originX;
+          if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
+          moved = true;
+          const target = snapToWorkingDay(addDaysIso(step.start_date, pxToDeltaDays(scale(), dx)), calendar);
+          const next = countScheduleDays(step.start_date, target, calendar);
+          if (next === days) return;
+          days = next;
+          setBarPreview(previewShift(steps, ids, days, calendar));
+        },
+        (commit) => {
+          setBarPreview(new Map());
+          if (commit && days !== 0) props.onMoveSelection(days);
+          // A plain click on one of several leaves only that one.
+          else if (commit && !moved) pickStep(event, step.id);
+        }
+      );
+      return;
+    }
     const linkStart = linkedStart(props.schedule, step.id);
-    if (props.selectedStepId !== step.id) props.onCommand({ kind: 'select-step', stepId: step.id });
+    pickStep(event, step.id);
     beginDrag(
       event,
       (e) => {
         const dx = chartPoint(e).x - originX;
         if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
         moved = true;
-        setBarPreview(previewBarDrag(step, mode, pxToDeltaDays(scale(), dx), props.schedule.calendar, linkStart));
+        const next = previewBarDrag(step, mode, pxToDeltaDays(scale(), dx), props.schedule.calendar, linkStart);
+        setBarPreview(new Map([[step.id, next]]));
       },
       (commit) => {
-        const next = barPreview();
+        const next = barPreview().get(step.id);
         // A new version of the step may have arrived meanwhile: apply the drag's dates to it.
         const current = stepById().get(step.id);
         if (commit && next && next !== step && current) {
@@ -968,7 +1065,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
           );
           if (result !== current) props.onCommand({ kind: 'upsert-step', step: result });
         }
-        setBarPreview(null);
+        setBarPreview(new Map());
       }
     );
   };
@@ -1179,6 +1276,8 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     scale,
     rowByKey,
     barPreview,
+    pickStep,
+    pickGroup,
     linkDraft,
     togglePhase,
     startBarDrag,
@@ -1300,11 +1399,11 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
               <For each={ticks().minor}>
                 {(tick) => <div class={styles.gridLine} style={{ left: `${tick.x}px` }} />}
               </For>
-              <Show when={rows().findIndex((r) => r.kind === 'task' && r.step.id === props.selectedStepId) + 1}>
-                {(position) => (
-                  <div class={styles.selectedBand} style={{ top: `${(position() - 1) * ROW_HEIGHT}px` }} />
+              <For each={visibleTasks().filter((key) => props.selection.has(key.slice(2)))}>
+                {(key) => (
+                  <div class={styles.selectedBand} style={{ top: `${(rowByKey().get(key)?.index ?? 0) * ROW_HEIGHT}px` }} />
                 )}
-              </Show>
+              </For>
 
               <svg
                 class={styles.links}
