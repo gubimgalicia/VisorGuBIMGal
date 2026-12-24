@@ -289,6 +289,11 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         if (imported.warnings.percentLags > 0) {
           notices.push(t('schedule4d.importPercentLags', { count: imported.warnings.percentLags }));
         }
+        const moved = imported.warnings.movedTasks;
+        if (moved.length > 0) {
+          const names = moved.slice(0, 3).join(', ') + (moved.length > 3 ? '…' : '');
+          notices.push(t('schedule4d.importMovedTasks', { count: moved.length, names }));
+        }
         if (notices.length > 0) setStatusMsg(notices.join(' '));
       } else if (lower.endsWith('.csv')) {
         parsed = parseScheduleCsv(text, file.name.replace(/\.csv$/i, ''));

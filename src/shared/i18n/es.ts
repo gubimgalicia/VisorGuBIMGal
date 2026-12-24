@@ -1154,6 +1154,8 @@ export const es = {
     importNonFsLinks:
       'Vínculos de tipo desconocido: {count}. Se han importado como Fin–Comienzo (FC): revisa sus fechas.',
     importPercentLags: 'Posposiciones en porcentaje: {count}. Se han importado sin posposición.',
+    importMovedTasks:
+      'Tareas con vínculos que empiezan en otra fecha que en el archivo: {count} ({names}). Las restricciones de fecha no se importan: revisa sus fechas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarea(s); se han ignorado los ciclos.',
     jsonFilename: 'construction_steps.json',
@@ -1350,9 +1352,11 @@ export const es = {
     issues: {
       noCrane: 'No hay grúa activa en obra para izar {elem} ({step}).',
       noPump: 'No hay bomba de hormigón activa para hormigonar {elem} ({step}).',
+      assignedUnavailable: '{equipment}, asignado a {step}, no está activo en esa fecha o no sirve para {elem}: no se ha comprobado el izado o el hormigonado.',
       craneOutOfReach: '{equipment} no alcanza {elem}: {measured} m > {limit} m de radio máx.',
       craneTooClose: '{elem} queda dentro del radio mínimo de {equipment} ({measured} m < {limit} m).',
       craneHeightExceeded: 'Altura bajo gancho insuficiente de {equipment} para {elem} ({measured} m > {limit} m).',
+      craneBoomTooShort: 'La pluma de {equipment} es corta para {elem}: necesita {measured} m y tiene {limit} m.',
       craneOverload: '{elem} supera la capacidad de {equipment} a este radio ({measured} kg > {limit} kg).',
       craneBoomCollision: 'La pluma de {equipment} colisiona con {obstacle} ({penMm} mm) al servir {elem}.',
       craneHoistCollision: 'El cable de izado de {equipment} colisiona con {obstacle} ({penMm} mm) sobre {elem}.',

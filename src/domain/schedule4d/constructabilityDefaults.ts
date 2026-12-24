@@ -264,6 +264,12 @@ export function mobileCraneOfClass(
   };
 }
 
+/** Boom length (m) a mobile crane needs to hang a load whose top is at `topZ`, `radiusM` away. */
+export function requiredBoomLengthM(crane: MobileCraneSpec, radiusM: number, topZ: number): number {
+  const rise = topZ + HOOK_CLEARANCE_M - crane.base[2] - crane.boomPivotHeightM;
+  return Math.hypot(radiusM, Math.max(0, rise));
+}
+
 /** Whether a crane reaches a load at `center`, gets over its top and holds its weight there. */
 export function craneCanLift(
   crane: TowerCraneSpec | MobileCraneSpec,
@@ -276,9 +282,8 @@ export function craneCanLift(
   if (crane.kind === 'tower-crane') {
     if (radius > crane.jibLengthM || topZ + 1.5 > crane.base[2] + crane.mastHeightM) return false;
   } else {
-    const rise = topZ + HOOK_CLEARANCE_M - crane.base[2] - crane.boomPivotHeightM;
     if (radius > crane.maxRadiusM || topZ + 1.5 > crane.base[2] + crane.maxTipHeightM) return false;
-    if (Math.hypot(radius, Math.max(0, rise)) > crane.maxBoomLengthM) return false;
+    if (requiredBoomLengthM(crane, radius, topZ) > crane.maxBoomLengthM) return false;
   }
   const capacityKg = interpolateCraneCapacityKg(crane, radius);
   return capacityKg === null || weightKg <= capacityKg;

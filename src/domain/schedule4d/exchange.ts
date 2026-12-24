@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n';
 import { child, children, childText, leaf, parseXml, writeXml, type XmlOut } from '../xml/xmlTree';
-import { DEFAULT_WORKDAYS } from './calendar';
+import { DEFAULT_WORKDAYS, diffScheduleDays } from './calendar';
 import {
   addDaysIso,
   diffDaysIso,
@@ -585,6 +585,11 @@ export interface MsProjectImportWarnings {
   nonFinishToStartLinks: number;
   /** Lags given as a percentage of the predecessor, imported as no lag. */
   percentLags: number;
+  /**
+   * Linked tasks that start on another date than in the file. Dates come from the links alone, so a
+   * constraint ("start no earlier than") or a manually scheduled date is lost.
+   */
+  movedTasks: string[];
 }
 
 export interface MsProjectImport {
@@ -741,7 +746,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const baseDate = normalizeDateString(childText(root, 'StartDate'), todayIsoUtc());
   // Working time per day, for durations and lags not given in elapsed time.
   const minutesPerDay = Math.max(1, numberOr(childText(root, 'MinutesPerDay'), 480));
-  const warnings: MsProjectImportWarnings = { nonFinishToStartLinks: 0, percentLags: 0 };
+  const warnings: MsProjectImportWarnings = { nonFinishToStartLinks: 0, percentLags: 0, movedTasks: [] };
   const tasksNode = child(root, 'Tasks');
   const taskNodes = children(tasksNode, 'Task');
 
@@ -753,6 +758,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const rawEntries: Array<{
     uid: string;
     step: ScheduleStep;
+    hasStart: boolean;
     predUids: Array<{ uid: string; type: LinkType; lagDays: number }>;
   }> = [];
 
@@ -838,7 +844,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     );
 
     if (uid) uidToStepId.set(uid, step.id);
-    rawEntries.push({ uid, step, predUids });
+    rawEntries.push({ uid, step, hasStart: Boolean(childText(tNode, 'Start')), predUids });
   }
 
   // Elapsed durations ("10 ed") already count every day.
@@ -866,5 +872,14 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     ...(projectCalendar ? { calendar: projectCalendar } : {}),
     steps
   }).schedule;
-  return { schedule, warnings };
+  const movedTasks = schedule.steps
+    .filter((step, i) => {
+      const inFile = rawEntries[i];
+      if (!inFile.hasStart || step.depends_on.length === 0) return false;
+      const days = Math.abs(diffScheduleDays(inFile.step.start_date, step.start_date, schedule.calendar));
+      // A milestone sits at the end of a day in MS Project and at the start of the next one here.
+      return days > (step.duration_days === 0 ? 1 : 0);
+    })
+    .map((step) => step.name);
+  return { schedule, warnings: { ...warnings, movedTasks } };
 }

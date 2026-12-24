@@ -340,7 +340,7 @@ await test('MS Project XML, CSV, and JSON round-trips preserve SS/FF/SF links, p
   assert.ok(xml.includes('<Type>0</Type>'), 'FF link exports as MSP Type 0');
   assert.ok(xml.includes('gubim4d-cal'), 'WorkCalendar metadata embedded in root task Notes');
   const { schedule: fromXml, warnings } = parseMsProjectXmlDetailed(xml);
-  assert.deepEqual(warnings, { nonFinishToStartLinks: 0, percentLags: 0 });
+  assert.deepEqual(warnings, { nonFinishToStartLinks: 0, percentLags: 0, movedTasks: [] });
   assert.deepEqual(fromXml.calendar, original.calendar);
   const xmlById = new Map(fromXml.steps.map((s) => [s.id, s]));
   assert.deepEqual(xmlById.get('S2').links, [{ pred_id: 'S1', type: 'SS', lag_days: 2 }]);
