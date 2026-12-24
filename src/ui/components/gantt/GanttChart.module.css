@@ -450,6 +450,25 @@
   width: 200px;
 }
 
+/* The outline number is the handle that drags the row. */
+.rowHandle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.rowHandle:active {
+  cursor: grabbing;
+}
+
+.rowDrop {
+  position: absolute;
+  right: 0;
+  z-index: 3;
+  height: 2px;
+  background: var(--accent-text);
+  pointer-events: none;
+}
+
 .wbsCodeBtn {
   padding: 2px 4px;
   border: 0;

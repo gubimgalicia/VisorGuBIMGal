@@ -36,6 +36,10 @@ export { default as GitCompareArrows } from 'lucide-solid/icons/git-compare-arro
 export { default as Globe } from 'lucide-solid/icons/globe';
 export { default as Hash } from 'lucide-solid/icons/hash';
 export { default as Copy } from 'lucide-solid/icons/copy';
+export { default as ArrowDown } from 'lucide-solid/icons/arrow-down';
+export { default as ArrowUp } from 'lucide-solid/icons/arrow-up';
+export { default as ListIndentDecrease } from 'lucide-solid/icons/list-indent-decrease';
+export { default as ListIndentIncrease } from 'lucide-solid/icons/list-indent-increase';
 export { default as Columns3 } from 'lucide-solid/icons/columns-3';
 export { default as Flag } from 'lucide-solid/icons/flag';
 export { default as Info } from 'lucide-solid/icons/info';

@@ -4,6 +4,7 @@
  * No DOM and no SolidJS, so it runs under plain Node (`test/t191-gantt-layout-bridge-test.mjs`).
  */
 import { buildWbsTree, type WbsGroup, type WbsStepNode } from '../../../domain/schedule4d/wbs';
+import type { WbsPlace } from '../../../domain/schedule4d/wbsMove';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import {
   addDaysIso,
@@ -438,6 +439,31 @@ export function flattenRows(
   };
   for (const group of buildWbsTree(steps)) add(group);
   return rows;
+}
+
+/** Where a dragged row would land, and where to draw it: a line above row `line`, or inside a group. */
+export interface RowDrop {
+  place: WbsPlace;
+  line: number;
+  level: number;
+}
+
+/** `position` is in rows from the top: its half of a row decides between before and after. */
+export function rowDropAt(rows: readonly GanttRow[], position: number): RowDrop | null {
+  if (rows.length === 0) return null;
+  const index = Math.floor(Math.max(0, position));
+  const row = rows[index];
+  if (!row) return { place: { at: 'end', path: null }, line: rows.length, level: 1 };
+  const upper = position - index < 0.5;
+  if (row.kind === 'task') {
+    return {
+      place: { at: upper ? 'before' : 'after', stepId: row.step.id },
+      line: index + (upper ? 0 : 1),
+      level: row.level + 1
+    };
+  }
+  if (upper) return { place: { at: 'before', path: row.phase }, line: index, level: row.level };
+  return { place: { at: row.collapsed ? 'end' : 'start', path: row.phase }, line: index + 1, level: row.level + 1 };
 }
 
 export interface BarBox {

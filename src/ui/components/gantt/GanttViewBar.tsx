@@ -1,7 +1,9 @@
 import { createSignal, createUniqueId, For, Show, type Component } from 'solid-js';
 import { t } from '../../i18n';
+import { Dynamic } from 'solid-js/web';
+import type { WbsMove } from '../../../domain/schedule4d/wbsMove';
 import { dismissable } from '../dismissable';
-import { ChevronDown, Columns3, Search, X } from '../icons';
+import { ArrowDown, ArrowUp, ChevronDown, Columns3, ListIndentDecrease, ListIndentIncrease, Search, X } from '../icons';
 import styles from './GanttChart.module.css';
 import {
   DEFAULT_COLUMNS,
@@ -76,6 +78,27 @@ export interface GanttViewBarProps {
   columns: readonly GanttColumnId[];
   onColumns: (columns: GanttColumnId[]) => void;
   hasBaseline: boolean;
+  /** Something is selected that can move in the outline. */
+  canMove: boolean;
+  /** Rows are in the order of the plan. */
+  canReorder: boolean;
+  onMove: (move: WbsMove) => void;
+}
+
+const MOVES: readonly WbsMove[] = ['up', 'down', 'outdent', 'indent'];
+const MOVE_ICONS = { up: ArrowUp, down: ArrowDown, outdent: ListIndentDecrease, indent: ListIndentIncrease };
+
+function moveLabel(move: WbsMove): string {
+  switch (move) {
+    case 'up':
+      return t('gantt.moveUp');
+    case 'down':
+      return t('gantt.moveDown');
+    case 'indent':
+      return t('gantt.moveIndent');
+    default:
+      return t('gantt.moveOutdent');
+  }
 }
 
 /** Search, filters and columns of the table. They change what is shown, never the schedule. */
@@ -168,7 +191,24 @@ export const GanttViewBar: Component<GanttViewBarProps> = (props) => {
         </button>
       </Show>
 
-      <div class={`${styles.popoverAnchor} ${styles.viewBarEnd}`} ref={rootRef}>
+      <div class={`${styles.group} ${styles.viewBarEnd}`} role="group" aria-label={t('gantt.outlineLabel')}>
+        <For each={MOVES}>
+          {(move) => (
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              disabled={!props.canMove || !props.canReorder}
+              title={props.canReorder ? moveLabel(move) : t('gantt.reorderBlocked')}
+              aria-label={moveLabel(move)}
+              data-testid={`gantt-move-${move}`}
+              onClick={() => props.onMove(move)}
+            >
+              <Dynamic component={MOVE_ICONS[move]} size={12} />
+            </button>
+          )}
+        </For>
+      </div>
+      <div class={styles.popoverAnchor} ref={rootRef}>
         <button
           type="button"
           ref={buttonRef}

@@ -37,6 +37,7 @@ import {
   type GanttSort,
   type GanttSortKey
 } from './ganttView';
+import { placeInWbs, type WbsPlace, type WbsSource } from '../../../domain/schedule4d/wbsMove';
 import { previewShift } from './ganttBulk';
 import { columnLabel, columnTitle } from './GanttViewBar';
 import {
@@ -70,7 +71,9 @@ import {
   type BarDragMode,
   type GanttLinkShape,
   type GanttPhaseRow,
+  rowDropAt,
   snapToWorkingDay,
+  type RowDrop,
   type GanttRow,
   type GanttRowView,
   type GanttScale,
@@ -151,6 +154,12 @@ export interface GanttTimelineProps {
   selection: ReadonlySet<string>;
   /** `extended`: picked with Ctrl or Shift, so the keyboard should act on the tasks from now on. */
   onSelect: (ids: ReadonlySet<string>, primary: string | null, extended: boolean) => void;
+  /** Group picked by its number: outline moves take it whole. */
+  selectedGroup: string | null;
+  onSelectGroup: (path: string, ids: ReadonlySet<string>, primary: string) => void;
+  /** False while the rows are sorted or filtered, when their order is not that of the plan. */
+  canReorder: boolean;
+  onPlace: (source: WbsSource, place: WbsPlace) => void;
   /** Schedule days, after dragging one of several selected bars. */
   onMoveSelection: (days: number) => void;
 }
@@ -195,7 +204,8 @@ interface GanttContext {
   /** Dragged tasks as they would be. */
   barPreview: Accessor<ReadonlyMap<string, ScheduleStep>>;
   pickStep: (event: PickKeys, stepId: string) => void;
-  pickGroup: (event: PickKeys, stepIds: readonly string[]) => void;
+  pickGroup: (event: PickKeys, path: string, stepIds: readonly string[]) => void;
+  startRowDrag: (event: PointerEvent, row: GanttRow) => void;
   linkDraft: Accessor<LinkDraft | null>;
   togglePhase: (phase: string) => void;
   startBarDrag: (event: PointerEvent, step: ScheduleStep, mode: BarDragMode) => void;
@@ -391,7 +401,7 @@ const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   };
   const toggleTitle = () => (row().collapsed ? t('gantt.expandPhaseTitle') : t('gantt.collapsePhaseTitle'));
   return (
-    <div class={classes(styles.tableRow, styles.phaseRow)} role="row" style={{ top: `${row().index * ROW_HEIGHT}px` }}>
+    <div class={classes(styles.tableRow, styles.phaseRow, p.ctx.props.selectedGroup === row().phase && styles.rowSelected)} role="row" style={{ top: `${row().index * ROW_HEIGHT}px` }}>
       <div class={styles.cellName} role="cell" style={{ 'padding-left': `${8 + (row().level - 1) * INDENT_PX}px` }}>
         <button
           type="button"
@@ -407,11 +417,12 @@ const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
         </button>
         <button
           type="button"
-          class={classes(styles.wbsCode, styles.wbsCodeBtn)}
-          title={t('gantt.selectGroupTitle')}
+          class={classes(styles.wbsCode, styles.wbsCodeBtn, p.ctx.props.canReorder && styles.rowHandle)}
+          title={p.ctx.props.canReorder ? t('gantt.dragGroupTitle') : t('gantt.selectGroupTitle')}
           aria-label={`${t('gantt.selectGroupTitle')}: ${phaseLabel(row())}`}
           data-testid="gantt-select-group"
-          onClick={(e) => p.ctx.pickGroup(e, row().stepIds)}
+          onPointerDown={(e) => p.ctx.startRowDrag(e, row())}
+          onClick={(e) => p.ctx.pickGroup(e, row().phase, row().stepIds)}
         >
           {row().code}
         </button>
@@ -594,7 +605,14 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
       }}
     >
       <div class={styles.cellName} role="cell" style={{ 'padding-left': `${26 + (row().level - 1) * INDENT_PX}px` }}>
-        <span class={styles.wbsCode}>{row().code}</span>
+        <span
+          class={classes(styles.wbsCode, p.ctx.props.canReorder && styles.rowHandle)}
+          title={p.ctx.props.canReorder ? t('gantt.dragRowTitle') : undefined}
+          data-testid="gantt-row-handle"
+          onPointerDown={(e) => p.ctx.startRowDrag(e, row())}
+        >
+          {row().code}
+        </span>
         <span class={styles.swatch} style={{ background: row().step.color ?? 'var(--border-strong)' }} />
         <input
           class={styles.cellInput}
@@ -850,6 +868,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   const [viewport, setViewport] = createSignal({ width: 1200, height: 600 });
   const [scroll, setScroll] = createSignal({ left: 0, top: 0 });
   const [barPreview, setBarPreview] = createSignal<ReadonlyMap<string, ScheduleStep>>(new Map());
+  const [rowDrop, setRowDrop] = createSignal<RowDrop | null>(null);
   const [linkDraft, setLinkDraft] = createSignal<LinkDraft | null>(null);
   const [scrubDate, setScrubDate] = createSignal<string | null>(null);
   const [linkEditor, setLinkEditor] = createSignal<LinkEditorState | null>(null);
@@ -975,12 +994,13 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     const kept = primary && next.has(primary) ? primary : ([...next].at(-1) ?? null);
     props.onSelect(next, next.has(stepId) ? stepId : kept, true);
   };
-  const pickGroup = (event: PickKeys, stepIds: readonly string[]) => {
+  const pickGroup = (event: PickKeys, path: string, stepIds: readonly string[]) => {
     const { visible } = props.view;
     const ids = stepIds.filter((id) => !visible || visible.has(id));
     if (ids.length === 0) return;
     anchorId = ids[0];
-    props.onSelect(new Set([...(isExtending(event) ? props.selection : []), ...ids]), ids[0], true);
+    if (isExtending(event)) props.onSelect(new Set([...props.selection, ...ids]), ids[0], true);
+    else props.onSelectGroup(path, new Set(ids), ids[0]);
   };
 
   // --- Dragging -----------------------------------------------------------
@@ -1066,6 +1086,41 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
           if (result !== current) props.onCommand({ kind: 'upsert-step', step: result });
         }
         setBarPreview(new Map());
+      }
+    );
+  };
+
+  /** Drags a row by its number: a group whole, a selected task with the rest of the selection. */
+  const startRowDrag = (event: PointerEvent, row: GanttRow) => {
+    if (event.button !== 0 || !props.canReorder || isExtending(event)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const many = row.kind === 'task' && props.selection.size > 1 && props.selection.has(row.step.id);
+    const source: WbsSource =
+      row.kind === 'phase'
+        ? { kind: 'group', path: row.phase }
+        : { kind: 'steps', ids: many ? props.selection : new Set([row.step.id]) };
+    const originY = event.clientY;
+    let moved = false;
+    beginDrag(
+      event,
+      (e) => {
+        if (!moved && Math.abs(e.clientY - originY) < DRAG_THRESHOLD_PX) return;
+        moved = true;
+        const view = scrollRef.getBoundingClientRect();
+        if (e.clientY > view.bottom - ROW_HEIGHT) scrollRef.scrollTop += ROW_HEIGHT / 2;
+        else if (e.clientY < view.top + HEADER_HEIGHT + ROW_HEIGHT / 2) scrollRef.scrollTop -= ROW_HEIGHT / 2;
+        const drop = rowDropAt(rows(), chartPoint(e).y / ROW_HEIGHT);
+        const previous = rowDrop();
+        if (drop && previous && JSON.stringify(previous.place) === JSON.stringify(drop.place)) return;
+        // A place that changes nothing, or a group inside itself, shows no line.
+        setRowDrop(drop && placeInWbs(props.schedule.steps, source, drop.place) ? drop : null);
+      },
+      (commit) => {
+        const drop = rowDrop();
+        setRowDrop(null);
+        if (commit && drop) props.onPlace(source, drop.place);
+        else if (commit && !moved && row.kind === 'task') pickStep(event, row.step.id);
       }
     );
   };
@@ -1278,6 +1333,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     barPreview,
     pickStep,
     pickGroup,
+    startRowDrag,
     linkDraft,
     togglePhase,
     startBarDrag,
@@ -1385,6 +1441,15 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
                   </Show>
                 )}
               </For>
+              <Show when={rowDrop()}>
+                {(drop) => (
+                  <div
+                    class={styles.rowDrop}
+                    data-testid="gantt-row-drop"
+                    style={{ top: `${drop().line * ROW_HEIGHT - 1}px`, left: `${(drop().level - 1) * INDENT_PX + 8}px` }}
+                  />
+                )}
+              </Show>
             </div>
 
             <div class={styles.timeline} ref={chartRef} style={{ width: `${scale().width}px` }}>

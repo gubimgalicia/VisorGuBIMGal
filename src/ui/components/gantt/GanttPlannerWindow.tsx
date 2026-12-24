@@ -7,6 +7,15 @@ import {
 } from '../../../domain/schedule4d/ganttBridge';
 import { addDaysIso, resolveScheduleDates, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
+import { wbsParts } from '../../../domain/schedule4d/wbs';
+import {
+  moveInWbs,
+  placeInWbs,
+  type WbsMove,
+  type WbsMoveResult,
+  type WbsPlace,
+  type WbsSource
+} from '../../../domain/schedule4d/wbsMove';
 import { getIntlLocale, setLocale, t } from '../../i18n';
 import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, X } from '../icons';
 import styles from './GanttChart.module.css';
@@ -76,6 +85,10 @@ type EditorTarget = { stepId: string | null };
 const isTextField = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+const isInGroup = (step: ScheduleStep, source: WbsSource): boolean =>
+  source.kind === 'group' &&
+  wbsParts(source.path).every((part, i) => wbsParts(step.phase)[i] === part);
 
 /** Copy and paste belong to a field with selected text, and to any field outside the task table. */
 const ownsClipboard = (target: EventTarget | null, copying: boolean): boolean => {
@@ -172,7 +185,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   createEffect(
     on(primaryId, (id) => {
       if (id === null) setPicked(new Set<string>());
-      else if (!picked().has(id)) setPicked(new Set([id]));
+      else if (!picked().has(id)) {
+        setPicked(new Set([id]));
+        setPickedGroup(null);
+      }
     })
   );
   /** Only tasks that exist and pass the filter: nobody should change what they cannot see. */
@@ -181,8 +197,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const shown = visible();
     return new Set(steps().flatMap((s) => (ids.has(s.id) && (!shown || shown.has(s.id)) ? [s.id] : [])));
   });
-  const select = (ids: ReadonlySet<string>, primary: string | null) => {
+  const [pickedGroup, setPickedGroup] = createSignal<string | null>(null);
+  const select = (ids: ReadonlySet<string>, primary: string | null, group: string | null = null) => {
     setNotice('');
+    setPickedGroup(group);
     setPicked(ids);
     if (primary !== primaryId()) props.onCommand({ kind: 'select-step', stepId: primary });
   };
@@ -190,6 +208,39 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const total = selection().size;
     if (result.changed) props.onCommand({ kind: 'batch-update-steps', steps: result.steps });
     setNotice(result.done < total ? t('gantt.bulkPartial', { done: result.done, total }) : '');
+  };
+  const canReorder = () => sort() === null && !isFiltering(filter());
+  const applyOutline = (result: WbsMoveResult | null) => {
+    if (!result) return;
+    props.onCommand({ kind: 'batch-update-steps', steps: result.steps });
+    if (result.path !== undefined) setPickedGroup(result.path);
+  };
+  const moveOutline = (move: WbsMove) => {
+    if (!canReorder() || selection().size === 0) return;
+    const path = pickedGroup();
+    applyOutline(
+      moveInWbs(steps(), path === null ? { kind: 'steps', ids: selection() } : { kind: 'group', path }, move)
+    );
+  };
+  const placeOutline = (source: WbsSource, place: WbsPlace) => {
+    const result = placeInWbs(steps(), source, place);
+    if (result?.path !== undefined) {
+      const ids = steps().filter((s) => isInGroup(s, source)).map((s) => s.id);
+      select(new Set(ids), ids[0] ?? null);
+    } else if (source.kind === 'steps') {
+      select(source.ids, primaryId() && source.ids.has(primaryId()!) ? primaryId() : [...source.ids][0]);
+    }
+    applyOutline(result);
+  };
+  /** Alt+Shift+arrows, as in other planners. They work from the fields of a row too. */
+  const handleOutlineKey = (event: KeyboardEvent) => {
+    if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || editing()) return;
+    const move = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'outdent', ArrowRight: 'indent' } as const)[event.key];
+    if (!move || rootRef.closest('[inert]')) return;
+    if (isTextField(event.target) && !(event.target as HTMLElement).closest('[role="row"]')) return;
+    event.preventDefault();
+    rootRef.focus({ preventScroll: true }); // commits the field, whose row is about to move
+    moveOutline(move);
   };
   const moveSelection = (days: number) => {
     const current = schedule();
@@ -305,6 +356,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const { signal } = listeners;
     window.addEventListener('keydown', handleHistoryKey, { signal });
     window.addEventListener('keydown', handleSelectionKey, { signal });
+    window.addEventListener('keydown', handleOutlineKey, { signal });
     window.addEventListener('copy', handleCopy, { signal });
     window.addEventListener('paste', handlePaste, { signal });
     onCleanup(() => listeners.abort());
@@ -329,6 +381,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       onKeyDown={(event) => {
         handleHistoryKey(event);
         handleSelectionKey(event);
+        handleOutlineKey(event);
         // The viewer's one-letter CAD shortcuts must not fire from the planner. Escape goes on, so
         // the dialog around an embedded planner can close.
         if (event.key !== 'Escape') event.stopPropagation();
@@ -390,6 +443,9 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           columns={columns()}
           onColumns={changeColumns}
           hasBaseline={Boolean(schedule()?.baseline)}
+          canMove={selection().size > 0}
+          canReorder={canReorder()}
+          onMove={moveOutline}
         />
       </Show>
 
@@ -431,6 +487,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 if (extended) rootRef.focus({ preventScroll: true });
               }}
               onMoveSelection={moveSelection}
+              selectedGroup={pickedGroup()}
+              onSelectGroup={(path, ids, primary) => {
+                select(ids, primary, path);
+                rootRef.focus({ preventScroll: true });
+              }}
+              canReorder={canReorder()}
+              onPlace={placeOutline}
             />
           )}
         </Show>

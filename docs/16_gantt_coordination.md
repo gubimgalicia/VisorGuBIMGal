@@ -193,9 +193,9 @@ export function findStationConflicts(items: readonly TimeLocationItem[]): Array<
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
 | C1 | Hecho | `2feacc9` | Test: `t199` |
-| C2 | Hecho, sin commit | | Test: `t200` |
-| C3 | Pendiente | | |
-| C4 | Espera a G1–G4 | | |
+| C2 | Hecho | `0c51c2d` | Test: `t200` |
+| C3 | Hecho | `feat(gantt): reorder…` | Test: `t201` |
+| C4 | En curso | | |
 
 ## 7. Preguntas, errores y cambios de contrato
 
