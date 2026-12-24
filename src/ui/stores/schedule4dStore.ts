@@ -367,12 +367,13 @@ export function createSchedule4dStore() {
       });
     },
 
-    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null }): void {
+    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; crew_distance_m?: number }): void {
       const prev = store.getState();
       if (!prev.schedule) return;
       const next: ConstructionSchedule = { ...prev.schedule };
       if (patch.status_date !== undefined) next.status_date = patch.status_date ?? undefined;
       if (patch.baseline !== undefined) next.baseline = patch.baseline ?? undefined;
+      if (patch.crew_distance_m !== undefined) next.crew_distance_m = patch.crew_distance_m || undefined;
       commitSchedule(next);
     },
 

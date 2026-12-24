@@ -33,7 +33,8 @@ import {
 } from './ganttBulk';
 import type { GanttZoom } from './ganttLayout';
 import { GanttTaskEditor } from './GanttTaskEditor';
-import { GanttTimeline } from './GanttTimeline';
+import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
+import { advanceLabel, GanttTimeline } from './GanttTimeline';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
 import { TimeLocationChart } from './TimeLocationChart';
 import { GanttToolbar } from './GanttToolbar';
@@ -324,7 +325,14 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     undefined,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
   );
-  const stationConflicts = createMemo(() => findStationConflicts(timeLocationItems()));
+  const stationConflicts = createMemo(() =>
+    findStationConflicts(timeLocationItems(), schedule()?.crew_distance_m)
+  );
+  /** The one selected task, to say on the chart how it advances. */
+  const advancing = createMemo(() => {
+    const [id] = selection();
+    return selection().size === 1 ? steps().find((s) => s.id === id) : undefined;
+  });
   const [revealed, setRevealed] = createSignal<{ stepId: string } | null>(null);
   /** Selects a task from a list outside the table, and makes sure that its row can be seen. */
   const showStep = (stepId: string) => {
@@ -506,66 +514,104 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                     when={(props.snapshot.alignments ?? []).length > 0}
                     fallback={<p class={styles.timeLocationEmpty}>{t('gantt.alignmentNone')}</p>}
                   >
-                    <label class={styles.inlineField}>
-                      <span>{t('gantt.alignmentLabel')}</span>
-                      <select
-                        class="select"
-                        value={props.snapshot.activeAlignmentId ?? ''}
-                        data-testid="gantt-alignment"
-                        onChange={(e) =>
-                          props.onCommand({ kind: 'set-active-alignment', alignmentId: e.currentTarget.value })
-                        }
-                      >
-                        <For each={props.snapshot.alignments}>{(a) => <option value={a.id}>{a.name}</option>}</For>
-                      </select>
-                    </label>
+                    <div class={styles.group}>
+                      <label class={styles.inlineField}>
+                        <span>{t('gantt.alignmentLabel')}</span>
+                        <select
+                          class="select"
+                          value={props.snapshot.activeAlignmentId ?? ''}
+                          data-testid="gantt-alignment"
+                          onChange={(e) =>
+                            props.onCommand({ kind: 'set-active-alignment', alignmentId: e.currentTarget.value })
+                          }
+                        >
+                          <For each={props.snapshot.alignments}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+                        </select>
+                      </label>
+                      <label class={styles.inlineField} title={t('gantt.crewDistanceTitle')}>
+                        <span>{t('gantt.crewDistance')}</span>
+                        <input
+                          type="number"
+                          class="input"
+                          min={0}
+                          step="any"
+                          value={schedule()?.crew_distance_m ?? 0}
+                          data-testid="gantt-crew-distance"
+                          onChange={(e) => {
+                            const metres = e.currentTarget.valueAsNumber;
+                            if (metres >= 0) props.onCommand({ kind: 'set-tracking', patch: { crew_distance_m: metres } });
+                            else e.currentTarget.value = String(schedule()?.crew_distance_m ?? 0);
+                          }}
+                        />
+                      </label>
+                      <Show when={advancing()} fallback={<span>{t('gantt.advanceHint')}</span>}>
+                        {(step) => (
+                          <label class={styles.inlineField} title={t('gantt.advanceTitle')}>
+                            <span>{t('gantt.advanceOf', { name: step().name })}</span>
+                            <select
+                              class="select"
+                              value={step().station_advance ?? 'forward'}
+                              data-testid="gantt-advance"
+                              onChange={(e) => {
+                                const current = schedule();
+                                const value = e.currentTarget.value as StationAdvance;
+                                if (current) applyBulk(changeSteps(current, selection(), { field: 'advance', value }));
+                              }}
+                            >
+                              <For each={STATION_ADVANCES}>{(id) => <option value={id}>{advanceLabel(id)}</option>}</For>
+                            </select>
+                          </label>
+                        )}
+                      </Show>
+                    </div>
                     <TimeLocationChart
                       items={timeLocationItems()}
                       conflicts={stationConflicts()}
                       activeDate={props.snapshot.activeDate}
+                      selectedStepId={advancing()?.id}
                       onSelectStep={showStep}
                     />
                   </Show>
                 </div>
               }
             >
-            <GanttTimeline
-              reveal={revealed()}
-              schedule={current()}
-              minDate={resolved()?.minDate ?? current().start_date}
-              maxDate={resolved()?.maxDate ?? current().start_date}
-              activeDate={props.snapshot.activeDate}
-              zoom={zoom()}
-              selectedStepId={props.snapshot.selectedStepId}
-              showCriticalPath={props.snapshot.showCriticalPath}
-              useTaskColors={props.snapshot.useTaskColors}
-              stepMatchCounts={props.snapshot.stepMatchCounts}
-              issueCounts={props.snapshot.issueCountsByStepId}
-              cpmByStepId={resolved()?.cpmByStepId}
-              onCommand={(msg) => props.onCommand(msg)}
-              onActiveDate={setActiveDate}
-              onEditStep={(stepId) => setEditing({ stepId })}
-              columns={drawnColumns()}
-              view={{ visible: visible(), compare: compare() }}
-              filterKey={isFiltering(filter()) ? JSON.stringify(filter()) : ''}
-              sort={sort()}
-              onSort={(key) => setSort(nextSort(sort(), key))}
-              onClearFilter={() => setFilter(NO_FILTER)}
-              selection={selection()}
-              onSelect={(ids, primary, extended) => {
-                select(ids, primary);
-                // Out of the field being edited, which commits it, so keys act on the tasks.
-                if (extended) rootRef.focus({ preventScroll: true });
-              }}
-              onMoveSelection={moveSelection}
-              selectedGroup={pickedGroup()}
-              onSelectGroup={(path, ids, primary) => {
-                select(ids, primary, path);
-                rootRef.focus({ preventScroll: true });
-              }}
-              canReorder={canReorder()}
-              onPlace={placeOutline}
-            />
+              <GanttTimeline
+                reveal={revealed()}
+                schedule={current()}
+                minDate={resolved()?.minDate ?? current().start_date}
+                maxDate={resolved()?.maxDate ?? current().start_date}
+                activeDate={props.snapshot.activeDate}
+                zoom={zoom()}
+                selectedStepId={props.snapshot.selectedStepId}
+                showCriticalPath={props.snapshot.showCriticalPath}
+                useTaskColors={props.snapshot.useTaskColors}
+                stepMatchCounts={props.snapshot.stepMatchCounts}
+                issueCounts={props.snapshot.issueCountsByStepId}
+                cpmByStepId={resolved()?.cpmByStepId}
+                onCommand={(msg) => props.onCommand(msg)}
+                onActiveDate={setActiveDate}
+                onEditStep={(stepId) => setEditing({ stepId })}
+                columns={drawnColumns()}
+                view={{ visible: visible(), compare: compare() }}
+                filterKey={isFiltering(filter()) ? JSON.stringify(filter()) : ''}
+                sort={sort()}
+                onSort={(key) => setSort(nextSort(sort(), key))}
+                onClearFilter={() => setFilter(NO_FILTER)}
+                selection={selection()}
+                onSelect={(ids, primary, extended) => {
+                  select(ids, primary);
+                  // Out of the field being edited, which commits it, so keys act on the tasks.
+                  if (extended) rootRef.focus({ preventScroll: true });
+                }}
+                onMoveSelection={moveSelection}
+                selectedGroup={pickedGroup()}
+                onSelectGroup={(path, ids, primary) => {
+                  select(ids, primary, path);
+                  rootRef.focus({ preventScroll: true });
+                }}
+                canReorder={canReorder()}
+                onPlace={placeOutline}
+              />
             </Show>
           )}
         </Show>

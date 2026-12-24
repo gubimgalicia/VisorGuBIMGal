@@ -41,6 +41,14 @@ export interface StepConstraint {
   date: string;
 }
 
+/**
+ * How a task occupies its stretch of the alignment: a crew that advances through it, towards higher
+ * (`forward`) or lower stations, or a work that takes all of it all the time, such as a bridge.
+ */
+export type StationAdvance = 'forward' | 'backward' | 'fixed';
+
+export const STATION_ADVANCES: readonly StationAdvance[] = ['forward', 'backward', 'fixed'];
+
 /** Calendar configuration controlling whether durations/lags count calendar days or working days. */
 export interface WorkCalendar {
   mode: 'calendar' | 'workdays';
@@ -104,6 +112,8 @@ export interface ScheduleStep {
   actual_start?: string;
   /** Real last day of work (inclusive). Only with `actual_start`. */
   actual_finish?: string;
+  /** Forward when absent. Only for the time-location chart. */
+  station_advance?: StationAdvance;
   color?: string;
   ifc_guids: string[];
   pset_filter?: StepPsetFilter;
@@ -142,6 +152,8 @@ export interface ConstructionSchedule {
   /** Last day whose progress is recorded; remaining work is forecast from the next one. */
   status_date?: string;
   baseline?: ScheduleBaseline;
+  /** Metres to keep between two crews that advance along the alignment. None when absent. */
+  crew_distance_m?: number;
   /** Optional project-wide default construction method (precast vs. cast-in-situ). */
   default_method?: ConstructionMethod;
   /** Optional site cranes and concrete pumps placed on the construction site. */
@@ -210,6 +222,14 @@ export function isValidStepConstraint(raw: unknown): raw is StepConstraint {
   return isRecord(raw) && CONSTRAINT_TYPES.includes(raw.type as ConstraintType) && isValidIsoDate(raw.date);
 }
 
+export function isValidStationAdvance(raw: unknown): raw is StationAdvance {
+  return STATION_ADVANCES.includes(raw as StationAdvance);
+}
+
+export function isValidCrewDistance(raw: unknown): raw is number {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0;
+}
+
 export function isValidWorkCalendar(raw: unknown): raw is WorkCalendar {
   if (!isRecord(raw)) return false;
   if (raw.mode !== 'calendar' && raw.mode !== 'workdays') return false;
@@ -267,6 +287,7 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   }
   if (raw.constraint !== undefined && !isValidStepConstraint(raw.constraint)) return false;
   if (raw.deadline !== undefined && !isValidIsoDate(raw.deadline)) return false;
+  if (raw.station_advance !== undefined && !isValidStationAdvance(raw.station_advance)) return false;
   if (raw.actual_start !== undefined && !isValidIsoDate(raw.actual_start)) return false;
   if (raw.actual_finish !== undefined && !isValidIsoDate(raw.actual_finish)) return false;
   if (
@@ -304,6 +325,7 @@ export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSc
   if (!isValidIsoDate(raw.start_date)) return false;
   if (raw.calendar !== undefined && !isValidWorkCalendar(raw.calendar)) return false;
   if (raw.status_date !== undefined && !isValidIsoDate(raw.status_date)) return false;
+  if (raw.crew_distance_m !== undefined && !isValidCrewDistance(raw.crew_distance_m)) return false;
   if (raw.baseline !== undefined && !isValidBaseline(raw.baseline)) return false;
   if (raw.default_method !== undefined && !isValidConstructionMethod(raw.default_method)) return false;
   if (

@@ -1,13 +1,14 @@
 import { createSignal, createUniqueId, For, Match, Show, Switch, type Component } from 'solid-js';
-import type { StepKind } from '../../../domain/schedule4d/types';
-import { STEP_COLORS } from '../../../domain/schedule4d/types';
+import type { StationAdvance, StepKind } from '../../../domain/schedule4d/types';
+import { STATION_ADVANCES, STEP_COLORS } from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
 import { Copy, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import type { BulkChange } from './ganttBulk';
+import { advanceLabel } from './GanttTimeline';
 
 type BulkField = BulkChange['field'];
-const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color'];
+const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color', 'advance'];
 const KINDS: readonly StepKind[] = ['construct', 'demolish', 'temporary'];
 
 function fieldLabel(field: BulkField): string {
@@ -20,6 +21,8 @@ function fieldLabel(field: BulkField): string {
       return t('schedule4d.stepPhaseLabel');
     case 'kind':
       return t('schedule4d.stepKindLabel');
+    case 'advance':
+      return t('gantt.advanceLabel');
     default:
       return t('gantt.bulkColor');
   }
@@ -51,6 +54,7 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
   const [phase, setPhase] = createSignal('');
   const [kind, setKind] = createSignal<StepKind>('construct');
   const [color, setColor] = createSignal(STEP_COLORS[0]);
+  const [advance, setAdvance] = createSignal<StationAdvance>('fixed');
 
   const parse = (raw: string) => (raw.trim() === '' ? NaN : Math.round(Number(raw)));
   const canMove = () => Number.isFinite(parse(days())) && parse(days()) !== 0;
@@ -58,6 +62,7 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
     const which = field();
     if (which === 'phase') return phase().trim() ? { field: which, value: phase() } : null;
     if (which === 'kind') return { field: which, value: kind() };
+    if (which === 'advance') return { field: which, value: advance() };
     if (which === 'color') return { field: which, value: color() };
     const value = parse(number());
     return value >= 0 && (which === 'duration' || value <= 100) ? { field: which, value } : null;
@@ -142,6 +147,17 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
               onChange={(e) => setKind(e.currentTarget.value as StepKind)}
             >
               <For each={KINDS}>{(id) => <option value={id}>{kindLabel(id)}</option>}</For>
+            </select>
+          </Match>
+          <Match when={field() === 'advance'}>
+            <select
+              class="select"
+              aria-label={fieldLabel(field())}
+              value={advance()}
+              data-testid="gantt-bulk-value"
+              onChange={(e) => setAdvance(e.currentTarget.value as StationAdvance)}
+            >
+              <For each={STATION_ADVANCES}>{(id) => <option value={id}>{advanceLabel(id)}</option>}</For>
             </select>
           </Match>
           <Match when={field() === 'color'}>

@@ -2,15 +2,16 @@ import { createMemo, createSignal, For, onCleanup, Show, type Component } from '
 import { formatStationPk } from '../../../domain/alignment/landXml';
 import { addDaysIso, diffDaysIso } from '../../../domain/schedule4d/schedule';
 import { lastDayOf } from '../../../domain/schedule4d/tracking';
-import type { TimeLocationItem } from '../../../domain/schedule4d/timeLocation';
+import { dayNumber, type StationConflict, type TimeLocationItem } from '../../../domain/schedule4d/timeLocation';
 import { t } from '../../i18n';
 import { AlertTriangle, CheckCircle2 } from '../icons';
 import styles from './TimeLocationChart.module.css';
 
 export interface TimeLocationChartProps {
   items: readonly TimeLocationItem[];
-  conflicts: ReadonlyArray<{ a: string; b: string }>;
+  conflicts: readonly StationConflict[];
   activeDate?: string;
+  selectedStepId?: string;
   onSelectStep: (stepId: string) => void;
 }
 
@@ -135,30 +136,20 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
   };
 
   const conflictRects = createMemo(() => {
-    const byId = itemById();
-    const out: Array<{ key: string; x: number; y: number; w: number; h: number }> = [];
-    for (const c of props.conflicts.slice(0, MAX_CONFLICTS)) {
-      const a = byId.get(c.a);
-      const b = byId.get(c.b);
-      if (!a || !b) continue;
-      const loPk = Math.max(Math.min(a.fromStation, a.toStation), Math.min(b.fromStation, b.toStation));
-      const hiPk = Math.min(Math.max(a.fromStation, a.toStation), Math.max(b.fromStation, b.toStation));
-      const loDate = a.start_date > b.start_date ? a.start_date : b.start_date;
-      const hiDate = a.end_date < b.end_date ? a.end_date : b.end_date;
-      if (hiDate <= loDate || hiPk < loPk) continue;
-      const x1 = xOf(loPk);
-      const x2 = xOf(hiPk);
-      const y1 = yOf(loDate);
-      const y2 = yOf(hiDate);
-      out.push({
-        key: `${c.a}:${c.b}`,
-        x: Math.min(x1, x2) - (x1 === x2 ? 4 : 0),
-        y: y1,
-        w: Math.max(8, Math.abs(x2 - x1)),
-        h: Math.max(4, y2 - y1)
-      });
-    }
-    return out;
+    const b = bounds();
+    if (!b) return [];
+    const firstDay = dayNumber(b.minDate);
+    const yOfDay = (day: number) => MARGIN.top + ((day - firstDay) / b.totalDays) * plotH();
+    return props.conflicts.slice(0, MAX_CONFLICTS).map(({ zone }) => {
+      const x1 = xOf(zone.fromStation);
+      const x2 = xOf(zone.toStation);
+      const y1 = yOfDay(zone.fromDay);
+      const y2 = yOfDay(zone.toDay);
+      // Two crews that cross meet at a point: it still has to be seen.
+      const w = Math.max(12, x2 - x1);
+      const h = Math.max(12, y2 - y1);
+      return { x: (x1 + x2 - w) / 2, y: (y1 + y2 - h) / 2, w, h };
+    });
   });
 
   const onKeyActivate = (e: KeyboardEvent, stepId: string) => {
@@ -349,12 +340,12 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                       onClick={() => props.onSelectStep(item.stepId)}
                       onKeyDown={(e) => onKeyActivate(e, item.stepId)}
                     >
-                      <Show when={!isMilestone() && footW() > 2 && footH() > 2}>
+                      <Show when={!isMilestone() && item.fixed}>
                         <rect
-                          class={`${styles.taskFootprint} ${item.critical ? styles.taskFootprintCritical : ''}`}
+                          class={`${styles.taskFootprint} ${item.critical ? styles.taskFootprintCritical : ''} ${item.stepId === props.selectedStepId ? styles.taskSelected : ''}`}
                           x={footX()}
                           y={y1()}
-                          width={footW()}
+                          width={Math.max(3, footW())}
                           height={footH()}
                         />
                       </Show>
@@ -368,25 +359,28 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                           />
                         }
                       >
-                        <line
-                          class={`${styles.taskLine} ${item.critical ? styles.taskLineCritical : ''} ${hasConflict() ? styles.taskLineConflict : ''}`}
-                          x1={x1()}
-                          y1={y1()}
-                          x2={x2()}
-                          y2={y2()}
-                        />
-                        <circle
-                          class={item.critical ? styles.taskMarkerCritical : styles.taskMarker}
-                          cx={x1()}
-                          cy={y1()}
-                          r={3.2}
-                        />
-                        <circle
-                          class={item.critical ? styles.taskMarkerCritical : styles.taskMarker}
-                          cx={x2()}
-                          cy={y2()}
-                          r={3.2}
-                        />
+                        <Show when={!item.fixed}>
+                          <line class={styles.taskHit} x1={x1()} y1={y1()} x2={x2()} y2={y2()} />
+                          <line
+                            class={`${styles.taskLine} ${item.critical ? styles.taskLineCritical : ''} ${hasConflict() ? styles.taskLineConflict : ''} ${item.stepId === props.selectedStepId ? styles.taskSelected : ''}`}
+                            x1={x1()}
+                            y1={y1()}
+                            x2={x2()}
+                            y2={y2()}
+                          />
+                          <circle
+                            class={item.critical ? styles.taskMarkerCritical : styles.taskMarker}
+                            cx={x1()}
+                            cy={y1()}
+                            r={3.2}
+                          />
+                          <circle
+                            class={item.critical ? styles.taskMarkerCritical : styles.taskMarker}
+                            cx={x2()}
+                            cy={y2()}
+                            r={3.2}
+                          />
+                        </Show>
                       </Show>
 
                       <text class={styles.taskLabel} x={midX() + 6} y={midY() - 4}>

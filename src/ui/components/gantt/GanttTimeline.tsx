@@ -22,6 +22,7 @@ import {
   type LinkType,
   type ScheduleStep
 } from '../../../domain/schedule4d/types';
+import type { StationAdvance } from '../../../domain/schedule4d/types';
 import { finishVariance, lastDayOf, percentOf, withPercent } from '../../../domain/schedule4d/tracking';
 import { wbsParts, WBS_SEPARATOR, renameWbsGroup } from '../../../domain/schedule4d/wbs';
 import { getIntlLocale, t } from '../../i18n';
@@ -96,6 +97,11 @@ export function linkTypeLabel(type: LinkType): string {
     default:
       return t('gantt.linkTypeFS');
   }
+}
+
+export function advanceLabel(advance: StationAdvance): string {
+  if (advance === 'fixed') return t('gantt.advanceFixed');
+  return advance === 'backward' ? t('gantt.advanceBackward') : t('gantt.advanceForward');
 }
 
 export function constraintLabel(type: ConstraintType): string {

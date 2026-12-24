@@ -232,13 +232,28 @@ try {
   await click(q('gantt-time-location'));
   await waitFor(`document.querySelectorAll('${q('gantt-time-location-view')} svg [role=button]').length === 2`, 15000);
   const labels = await ev(`[...document.querySelectorAll('${q('gantt-time-location-view')} svg [role=button]')].map((g) => g.getAttribute('aria-label'))`);
-  const pairs = await ev(`document.querySelectorAll('${q('gantt-time-location-view')} button[title]').length`);
+  // The painters follow the masons 1.6 m behind: no conflict until more distance is asked for, or
+  // until one of the works is fixed.
+  const pairCount = () => ev(`document.querySelectorAll('${q('gantt-time-location-view')} button[title]').length`);
+  const pairs = [await pairCount()];
+  await setValue(q('gantt-crew-distance'), '3');
+  await frames();
+  pairs.push(await pairCount());
+  await setValue(q('gantt-crew-distance'), '0');
+  await frames();
+  pairs.push(await pairCount());
+  await ev(`document.querySelector('${q('gantt-time-location-view')} svg [aria-label^="Paint wall"]')
+    .dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+  await waitFor(`!!document.querySelector('${q('gantt-advance')}')`, 5000);
+  await setValue(q('gantt-advance'), 'fixed');
+  await frames();
+  pairs.push(await pairCount());
   await shot('time-location');
   const axisInView = await ev(`(() => { const svg = document.querySelector('${q('gantt-time-location-view')} svg[role=group]');
     return svg.getBoundingClientRect().bottom <= svg.parentElement.getBoundingClientRect().bottom + 1; })()`);
   check(
-    'G5 the time-location chart places the wall between stations 108 and 112 and reports the overlap',
-    labels.every((l) => /0\+108/.test(l) && /0\+112/.test(l)) && pairs === 1 && axisInView,
+    'G5 the time-location chart places the wall between stations 108 and 112 and reports crews too near and fixed works',
+    labels.every((l) => /0\+108/.test(l) && /0\+112/.test(l)) && pairs.join() === '0,1,0,1' && axisInView,
     { labels, pairs, axisInView }
   );
   await click(q('gantt-time-location'));

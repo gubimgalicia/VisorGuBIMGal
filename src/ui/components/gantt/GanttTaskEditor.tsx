@@ -12,10 +12,12 @@ import { withPercent } from '../../../domain/schedule4d/tracking';
 import {
   CONSTRAINT_TYPES,
   normalizeStepLinks,
+  STATION_ADVANCES,
   STEP_COLORS,
   type ConstraintType,
   type LinkType,
   type ScheduleStep,
+  type StationAdvance,
   type StepDependency,
   type StepKind,
   type WorkCalendar
@@ -32,7 +34,7 @@ import {
   parsePsetFilter,
   withStepLinks
 } from './ganttLayout';
-import { constraintLabel, LINK_TYPES, linkTypeLabel } from './GanttTimeline';
+import { advanceLabel, constraintLabel, LINK_TYPES, linkTypeLabel } from './GanttTimeline';
 
 export interface GanttTaskEditorProps {
   /** Task to edit, or null to create one. Mount the form again to switch tasks. */
@@ -96,6 +98,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const [constraintType, setConstraintType] = createSignal<ConstraintType | ''>(initial.constraint?.type ?? '');
   const [constraintDate, setConstraintDate] = createSignal(initial.constraint?.date ?? '');
   const [deadline, setDeadline] = createSignal(initial.deadline ?? '');
+  const [advance, setAdvance] = createSignal<StationAdvance>(initial.station_advance ?? 'forward');
   const [percent, setPercent] = createSignal(String(initial.percent_complete ?? 0));
   const [actualStart, setActualStart] = createSignal(initial.actual_start ?? '');
   const [actualFinish, setActualFinish] = createSignal(initial.actual_finish ?? '');
@@ -278,6 +281,8 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       constraint: nextConstraint,
       ...progress,
       deadline: keep(deadline(), initial.deadline ?? '', current.deadline ?? '') || undefined,
+      station_advance:
+        advance() === (initial.station_advance ?? 'forward') ? current.station_advance : advance(),
       color: color() === (initial.color ?? STEP_COLORS[0]) ? current.color : color(),
       notes: keep(notes(), initial.notes ?? '', current.notes ?? '').trim() || undefined,
       selection_set_id: keep(setId(), initial.selection_set_id ?? '', current.selection_set_id ?? '') || undefined,
@@ -543,6 +548,17 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
                 data-testid="gantt-editor-deadline"
                 onInput={(e) => setDeadline(e.currentTarget.value)}
               />
+            </label>
+            <label class={styles.field} title={t('gantt.advanceTitle')}>
+              <span>{t('gantt.advanceLabel')}</span>
+              <select
+                class="select"
+                value={advance()}
+                data-testid="gantt-editor-advance"
+                onChange={(e) => setAdvance(e.currentTarget.value as StationAdvance)}
+              >
+                <For each={STATION_ADVANCES}>{(id) => <option value={id}>{advanceLabel(id)}</option>}</For>
+              </select>
             </label>
           </div>
           <div class={styles.hint}>{t('gantt.constraintHint')}</div>

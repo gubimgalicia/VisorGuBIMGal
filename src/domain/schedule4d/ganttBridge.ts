@@ -98,7 +98,7 @@ export type GanttPlannerToHostMsg =
   | { kind: 'remove-step-link'; targetStepId: string; predId: string }
   | { kind: 'set-calendar'; calendar: WorkCalendar }
   /** null clears a value; a missing one stays as it is. */
-  | { kind: 'set-tracking'; patch: { status_date?: string | null; baseline?: ScheduleBaseline | null } }
+  | { kind: 'set-tracking'; patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; crew_distance_m?: number } }
   | { kind: 'set-schedule'; schedule: ConstructionSchedule | null; enable?: boolean }
   | { kind: 'auto-generate'; strategy: AutoScheduleStrategyKind }
   | { kind: 'undo' }

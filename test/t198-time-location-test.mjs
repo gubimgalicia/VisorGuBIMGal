@@ -60,6 +60,7 @@ const step = (id, days, extra = {}) => ({
   ...extra
 });
 
+const pairs = (items, distance) => findStationConflicts(items, distance).map(({ a, b }) => ({ a, b }));
 const fs = (pred_id) => ({ pred_id, type: 'FS', lag_days: 0 });
 
 const scheduleOf = (steps, extra = {}) => ({
@@ -130,7 +131,7 @@ await test('findStationConflicts ignores boundary touches and milestones, detect
     { stepId: 'M', name: 'M', critical: false, fromStation: 250, toStation: 250, start_date: '2026-01-07', end_date: '2026-01-07' }
   ];
 
-  assert.deepEqual(findStationConflicts(items), [
+  assert.deepEqual(pairs(items), [
     { a: 'A', b: 'D' },
     { a: 'C', b: 'D' }
   ]);
@@ -146,7 +147,7 @@ await test('point stations (same pier) conflict when dates overlap and dependenc
     P1: { from: 300, to: 300 },
     P2: { from: 300, to: 300 }
   });
-  assert.deepEqual(findStationConflicts(pierItems), [{ a: 'P1', b: 'P2' }]);
+  assert.deepEqual(pairs(pierItems), [{ a: 'P1', b: 'P2' }]);
 
   // Dependency cycle with SS links resolves safely without infinite loops and detects overlap.
   const cyc = scheduleOf([
@@ -158,7 +159,51 @@ await test('point stations (same pier) conflict when dates overlap and dependenc
     C2: { from: 300, to: 300 }
   });
   assert.equal(cycItems.length, 2);
-  assert.deepEqual(findStationConflicts(cycItems), [{ a: 'C1', b: 'C2' }]);
+  assert.deepEqual(pairs(cycItems), [{ a: 'C1', b: 'C2' }]);
+});
+
+const crew = (stepId, start_date, end_date, fromStation = 0, toStation = 1000, extra = {}) => ({
+  stepId, name: stepId, critical: false, fromStation, toStation, start_date, end_date, ...extra
+});
+
+await test('crews that follow each other do not conflict, unless one catches up or comes too near', () => {
+  // 20 days each, a week apart: 350 m between one and the next.
+  const train = [
+    crew('excavation', '2026-01-05', '2026-01-25'),
+    crew('base', '2026-01-12', '2026-02-01'),
+    crew('asphalt', '2026-01-19', '2026-02-08')
+  ];
+  assert.deepEqual(pairs(train), []);
+  assert.deepEqual(pairs(train, 350), [], 'exactly the distance');
+  assert.deepEqual(pairs(train, 351), [{ a: 'excavation', b: 'base' }, { a: 'base', b: 'asphalt' }]);
+
+  // Leaves 5 days later at double speed: both at 500 m on day 10.
+  const [catchUp] = findStationConflicts([crew('slow', '2026-01-05', '2026-01-25'), crew('fast', '2026-01-10', '2026-01-20')]);
+  const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-3, `${x} ${y}`);
+  near(catchUp.zone.fromStation, 500);
+  near(catchUp.zone.toStation, 500);
+  near(catchUp.zone.fromDay, Date.UTC(2026, 0, 15) / 864e5);
+  // With 100 m between them: from 2 days before to 2 days after, 50 m/day nearer each day.
+  const [close] = findStationConflicts([crew('slow', '2026-01-05', '2026-01-25'), crew('fast', '2026-01-10', '2026-01-20')], 100);
+  near(close.zone.toDay - close.zone.fromDay, 4);
+});
+
+await test('direction and fixed works count, and survive the JSON file and the resolver', async () => {
+  const { parseScheduleJson, serializeScheduleJson } = await import('../src/domain/schedule4d/exchange.ts');
+  const { isValidConstructionSchedule } = await import('../src/domain/schedule4d/types.ts');
+  const plan = scheduleOf(
+    [step('A', 20), step('B', 20, { start_date: '2026-01-12', station_advance: 'backward' }), step('F', 3, { start_date: '2026-01-06', station_advance: 'fixed' })],
+    { crew_distance_m: 25 }
+  );
+  assert.ok(isValidConstructionSchedule(plan));
+  assert.ok(!isValidConstructionSchedule({ ...plan, crew_distance_m: -1 }));
+  const again = parseScheduleJson(serializeScheduleJson(parseScheduleJson(JSON.stringify(plan))));
+  assert.equal(again.crew_distance_m, 25);
+  assert.deepEqual(again.steps.map((s) => s.station_advance), [undefined, 'backward', 'fixed']);
+  const items = buildTimeLocation(again, { A: { from: 0, to: 1000 }, B: { from: 0, to: 1000 }, F: { from: 800, to: 820 } });
+  assert.deepEqual([items[1].fromStation, items[1].toStation, items[2].fixed], [1000, 0, true]);
+  // They meet head on; and the fixed work holds its stretch from its first day, before A arrives.
+  assert.deepEqual(pairs(items), [{ a: 'A', b: 'B' }, { a: 'A', b: 'F' }]);
 });
 
 await test('TimeLocationChart.module.css uses only tokens.css colours with WCAG AA text contrast', () => {

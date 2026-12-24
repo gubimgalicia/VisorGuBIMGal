@@ -17,6 +17,8 @@ import {
 } from './constructabilityTypes';
 import {
   isValidBaseline,
+  isValidCrewDistance,
+  isValidStationAdvance,
   isValidIsoDate,
   isValidLinkType,
   isValidStepConstraint,
@@ -253,6 +255,7 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     ...(links ? { links } : {}),
     ...(isValidStepConstraint(constraint) ? { constraint: { type: constraint.type, date: constraint.date } } : {}),
     ...(deadline ? { deadline } : {}),
+    ...(isValidStationAdvance(raw.station_advance) ? { station_advance: raw.station_advance } : {}),
     ...(actualStart ? { actual_start: actualStart, percent_complete: actualFinish ? 100 : percent } : {}),
     ...(actualFinish ? { actual_finish: actualFinish } : {}),
     color: typeof raw.color === 'string' && raw.color.trim() ? raw.color.trim() : undefined,
@@ -314,6 +317,7 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
       ...(calendar ? { calendar } : {}),
       ...(statusDate ? { status_date: statusDate } : {}),
       ...(isValidBaseline(obj.baseline) ? { baseline: obj.baseline } : {}),
+      ...(isValidCrewDistance(obj.crew_distance_m) ? { crew_distance_m: obj.crew_distance_m } : {}),
       ...(default_method ? { default_method } : {}),
       ...(site_equipment && site_equipment.length > 0 ? { site_equipment } : {}),
       steps

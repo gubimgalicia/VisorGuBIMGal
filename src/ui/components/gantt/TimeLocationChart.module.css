@@ -138,6 +138,22 @@
   stroke-width: 4.5;
 }
 
+/* Wider than the line, to point at it easily. */
+.taskHit {
+  stroke: transparent;
+  stroke-width: 14;
+}
+
+.taskGroup .taskSelected {
+  stroke: var(--text-primary);
+}
+
+.taskGroup:focus-visible .taskFootprint,
+.taskGroup:hover .taskFootprint {
+  stroke: var(--accent-text);
+  stroke-width: 2;
+}
+
 .taskFootprint {
   fill: var(--surface-elevated);
   fill-opacity: 0.45;

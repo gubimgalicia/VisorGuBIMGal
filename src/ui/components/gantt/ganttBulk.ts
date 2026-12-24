@@ -10,6 +10,7 @@ import {
   normalizeStepLinks,
   type ConstructionSchedule,
   type ScheduleStep,
+  type StationAdvance,
   type StepKind,
   type WorkCalendar
 } from '../../../domain/schedule4d/types';
@@ -126,7 +127,8 @@ export function previewShift(
 export type BulkChange =
   | { field: 'duration' | 'percent'; value: number }
   | { field: 'phase' | 'color'; value: string }
-  | { field: 'kind'; value: StepKind };
+  | { field: 'kind'; value: StepKind }
+  | { field: 'advance'; value: StationAdvance };
 
 /** Gives the same value to every task. Finished tasks keep their duration. */
 export function changeSteps(schedule: ConstructionSchedule, ids: Ids, change: BulkChange): BulkResult {
@@ -146,6 +148,8 @@ export function changeSteps(schedule: ConstructionSchedule, ids: Ids, change: Bu
         return change.value === step.color ? step : { ...step, color: change.value };
       case 'kind':
         return change.value === step.kind ? step : { ...step, kind: change.value };
+      case 'advance':
+        return change.value === (step.station_advance ?? 'forward') ? step : { ...step, station_advance: change.value };
     }
   };
   const steps = schedule.steps.map((step) => {
