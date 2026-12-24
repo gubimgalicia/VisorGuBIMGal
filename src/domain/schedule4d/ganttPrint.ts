@@ -77,12 +77,27 @@ function escapeXml(text: string): string {
     .replace(/'/g, '&apos;');
 }
 
+/** Advance widths of Helvetica, the font of the PDF, for the characters from space to `~`, in 1/1000 em. */
+const HELVETICA_WIDTHS = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+  556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+  611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+  667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+  222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584
+];
+
+function textWidthMm(text: string, fontSizeMm: number): number {
+  let units = 0;
+  // An accented letter is as wide as its base letter; what is not in the table counts as a whole em.
+  for (const char of text) units += HELVETICA_WIDTHS[char.normalize('NFD').charCodeAt(0) - 32] ?? 1000;
+  return (units * fontSizeMm) / 1000;
+}
+
 function truncateText(text: string, maxWidthMm: number, fontSizeMm: number): string {
-  // Helvetica average glyph width is ~0.55 em.
-  const maxChars = Math.max(1, Math.floor(maxWidthMm / (fontSizeMm * 0.55)));
-  if (text.length <= maxChars) return text;
-  if (maxChars <= 2) return text.slice(0, maxChars);
-  return `${text.slice(0, maxChars - 1)}…`;
+  if (textWidthMm(text, fontSizeMm) <= maxWidthMm) return text;
+  const chars = [...text];
+  while (chars.length > 1 && textWidthMm(`${chars.join('')}…`, fontSizeMm) > maxWidthMm) chars.pop();
+  return `${chars.join('').trimEnd()}…`;
 }
 
 /** Emits a rectangle as a `<polygon>` because `svgToPdf.ts` does not support `<rect>`. */
@@ -328,6 +343,11 @@ export function ganttToSvgPages(schedule: ConstructionSchedule, options: GanttPr
   let chartMin = windowStart ?? resolved.minDate;
   let chartMax = windowEndExcl ?? resolved.maxDate;
   if (filteredSteps.length > 0 && !windowStart && !windowEndExcl) {
+    // A milestone after the last task needs its own day, or half of it falls outside the frame.
+    for (const s of filteredSteps) {
+      const dayAfter = addDaysIso(s.start_date, 1);
+      if (dayAfter > chartMax) chartMax = dayAfter;
+    }
     // Include baseline extents when baseline bars are shown so they stay visible.
     if (showBaseline && resolvedSchedule.baseline) {
       for (const s of filteredSteps) {
@@ -401,7 +421,7 @@ export function ganttToSvgPages(schedule: ConstructionSchedule, options: GanttPr
       .replace('{page}', String(pageIdx + 1))
       .replace('{total}', String(pageCount));
     const rightInfo = `${rangeLabel}  |  ${pageLabel}`;
-    const rightW = rightInfo.length * 2.5 * 0.54;
+    const rightW = textWidthMm(rightInfo, 2.5);
     el.push(textEl(Math.max(widthMm * 0.55, widthMm - pad - rightW), titleY, rightInfo, 2.5, PALETTE.inkMuted));
 
     // Compact visual legend (pattern + shape + color, never color alone).

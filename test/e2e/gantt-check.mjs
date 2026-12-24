@@ -234,10 +234,12 @@ try {
   const labels = await ev(`[...document.querySelectorAll('${q('gantt-time-location-view')} svg [role=button]')].map((g) => g.getAttribute('aria-label'))`);
   const pairs = await ev(`document.querySelectorAll('${q('gantt-time-location-view')} button[title]').length`);
   await shot('time-location');
+  const axisInView = await ev(`(() => { const svg = document.querySelector('${q('gantt-time-location-view')} svg[role=group]');
+    return svg.getBoundingClientRect().bottom <= svg.parentElement.getBoundingClientRect().bottom + 1; })()`);
   check(
     'G5 the time-location chart places the wall between stations 108 and 112 and reports the overlap',
-    labels.every((l) => /0\+108/.test(l) && /0\+112/.test(l)) && pairs === 1,
-    { labels, pairs }
+    labels.every((l) => /0\+108/.test(l) && /0\+112/.test(l)) && pairs === 1 && axisInView,
+    { labels, pairs, axisInView }
   );
   await click(q('gantt-time-location'));
   await waitFor(`!!document.querySelector('${q('gantt-timeline')}')`, 5000);

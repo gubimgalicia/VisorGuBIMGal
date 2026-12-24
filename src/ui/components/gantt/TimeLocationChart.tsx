@@ -1,4 +1,4 @@
-import { createMemo, For, Show, type Component } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
 import { formatStationPk } from '../../../domain/alignment/landXml';
 import { addDaysIso, diffDaysIso } from '../../../domain/schedule4d/schedule';
 import { lastDayOf } from '../../../domain/schedule4d/tracking';
@@ -14,13 +14,12 @@ export interface TimeLocationChartProps {
   onSelectStep: (stepId: string) => void;
 }
 
-const SVG_W = 860;
-const SVG_H = 440;
+/** Smallest drawing; a smaller window scrolls. */
+const MIN_W = 640;
+const MIN_H = 280;
 const MARGIN = { top: 32, right: 24, bottom: 44, left: 96 };
 /** Drawn at most: works that share one place can conflict in thousands of pairs. */
 const MAX_CONFLICTS = 100;
-const PLOT_W = SVG_W - MARGIN.left - MARGIN.right;
-const PLOT_H = SVG_H - MARGIN.top - MARGIN.bottom;
 
 function niceStationTicks(minPk: number, maxPk: number): number[] {
   const span = Math.max(1, maxPk - minPk);
@@ -29,11 +28,9 @@ function niceStationTicks(minPk: number, maxPk: number): number[] {
   const norm = rough / pow;
   const step = norm <= 1 ? pow : norm <= 2 ? 2 * pow : norm <= 5 ? 5 * pow : 10 * pow;
   const first = Math.ceil(minPk / step) * step;
-  const ticks: number[] = [minPk];
-  for (let v = first; v < maxPk; v += step) {
-    if (v > minPk + step * 0.15 && v < maxPk - step * 0.15) ticks.push(v);
-  }
-  if (maxPk > minPk) ticks.push(maxPk);
+  // Round stations only: the ends are padding, where nothing is.
+  const ticks: number[] = [];
+  for (let v = first; v <= maxPk; v += step) ticks.push(v);
   return ticks;
 }
 
@@ -50,6 +47,18 @@ function dateTicks(minDate: string, totalDays: number): string[] {
 
 /** Interactive linear-project time-location (PK × date) diagram highlighting space-time conflicts. */
 export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
+  // Drawn at the size of its box, not scaled to it, so that the text keeps its size.
+  const [size, setSize] = createSignal({ w: MIN_W, h: MIN_H }, { equals: (a, b) => a.w === b.w && a.h === b.h });
+  const observer = new ResizeObserver(([entry]) =>
+    setSize({
+      w: Math.max(MIN_W, Math.floor(entry.contentRect.width)),
+      h: Math.max(MIN_H, Math.floor(entry.contentRect.height))
+    })
+  );
+  onCleanup(() => observer.disconnect());
+  const plotW = () => size().w - MARGIN.left - MARGIN.right;
+  const plotH = () => size().h - MARGIN.top - MARGIN.bottom;
+
   const itemById = createMemo(() => {
     const map = new Map<string, TimeLocationItem>();
     for (const item of props.items) map.set(item.stepId, item);
@@ -116,13 +125,13 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
   const xOf = (pk: number): number => {
     const b = bounds();
     if (!b) return MARGIN.left;
-    return MARGIN.left + ((pk - b.minPk) / b.pkSpan) * PLOT_W;
+    return MARGIN.left + ((pk - b.minPk) / b.pkSpan) * plotW();
   };
 
   const yOf = (iso: string): number => {
     const b = bounds();
     if (!b) return MARGIN.top;
-    return MARGIN.top + (diffDaysIso(b.minDate, iso) / b.totalDays) * PLOT_H;
+    return MARGIN.top + (diffDaysIso(b.minDate, iso) / b.totalDays) * plotH();
   };
 
   const conflictRects = createMemo(() => {
@@ -184,7 +193,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
         </div>
       </header>
 
-      <div class={styles.canvasWrap}>
+      <div class={styles.canvasWrap} ref={(el) => observer.observe(el)}>
         <Show
           when={bounds()}
           fallback={<div class={styles.empty}>{t('planning.timeLocation.empty')}</div>}
@@ -192,7 +201,8 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
           {(b) => (
             <svg
               class={styles.svg}
-              viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+              width={size().w}
+              height={size().h}
               role="group"
               aria-label={t('planning.timeLocation.chartAria')}
             >
@@ -200,8 +210,8 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                 class={styles.plotBg}
                 x={MARGIN.left}
                 y={MARGIN.top}
-                width={PLOT_W}
-                height={PLOT_H}
+                width={plotW()}
+                height={plotH()}
               />
 
               {/* Horizontal PK axis grid & labels */}
@@ -215,12 +225,12 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                         x1={x()}
                         y1={MARGIN.top}
                         x2={x()}
-                        y2={MARGIN.top + PLOT_H}
+                        y2={MARGIN.top + plotH()}
                       />
                       <text
                         class={styles.axisLabel}
                         x={x()}
-                        y={MARGIN.top + PLOT_H + 16}
+                        y={MARGIN.top + plotH() + 16}
                         text-anchor="middle"
                       >
                         {formatStationPk(pk, b().decimals)}
@@ -231,8 +241,8 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
               </For>
               <text
                 class={styles.axisTitle}
-                x={MARGIN.left + PLOT_W / 2}
-                y={SVG_H - 8}
+                x={MARGIN.left + plotW() / 2}
+                y={size().h - 8}
                 text-anchor="middle"
               >
                 {t('planning.timeLocation.axisStation')}
@@ -248,7 +258,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                         class={styles.gridLine}
                         x1={MARGIN.left}
                         y1={y()}
-                        x2={MARGIN.left + PLOT_W}
+                        x2={MARGIN.left + plotW()}
                         y2={y()}
                       />
                       <text
@@ -290,7 +300,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                         class={styles.activeDateLine}
                         x1={MARGIN.left}
                         y1={y()}
-                        x2={MARGIN.left + PLOT_W}
+                        x2={MARGIN.left + plotW()}
                         y2={y()}
                       />
                       <text

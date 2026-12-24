@@ -104,4 +104,19 @@ test('printing a period keeps the outline numbers of the plan', () => {
   assert.ok(page.includes('1.2 Tarea B') && page.includes('2.1 Tarea C') && !page.includes('Tarea A'));
 });
 
+test('long names in capitals stop before the dates, and a last milestone stays inside the frame', () => {
+  const name = 'Ó'.repeat(90);
+  const steps = [{ ...step('A', 'P', '2026-01-05', '2026-01-10'), name }, { ...step('M', 'P', '2026-02-02', '2026-02-02'), duration_days: 0 }];
+  for (const [paper, column, right] of [['A4', 54, 275.5], ['A3', 76, 398.5]]) {
+    const [page] = ganttToSvgPages({ version: '1', project_name: 'x', start_date: '2026-01-05', steps }, { paper, locale: 'es' });
+    const [, x, size, text] = /<text x="([\d.]+)" y="[\d.]+" font-size="([\d.]+)"[^>]*>(1\.1 Ó[^<]*)/.exec(page);
+    assert.ok(text.endsWith('…') && text.length > 20, text);
+    // In Helvetica `Ó` is 0.778 em wide, `1.1 ` 1.668 em and the ellipsis 1 em.
+    const width = (1.668 + 0.778 * (text.length - 5) + 1) * Number(size);
+    assert.ok(Number(x) + width < column, `${paper}: ${text}`);
+    const corners = [...page.matchAll(/<polygon points="([\d., ]+)"[^>]*stroke-width="0\.(?:32|5)"/g)].map((m) => m[1].split(' ').map((p) => Number(p.split(',')[0])));
+    assert.ok(corners.length > 0 && corners.flat().every((cx) => cx <= right), `${paper}: ${JSON.stringify(corners)}`);
+  }
+});
+
 console.log(`t202-planning-integration-test: ${passed} passed`);

@@ -37,9 +37,9 @@ export interface HealthOptions {
   longDurationDays?: number;
 }
 
-const DEFAULT_LONG_LAG_DAYS = 10;
-const DEFAULT_HIGH_FLOAT_DAYS = 44;
-const DEFAULT_LONG_DURATION_DAYS = 44;
+export const DEFAULT_LONG_LAG_DAYS = 10;
+export const DEFAULT_HIGH_FLOAT_DAYS = 44;
+export const DEFAULT_LONG_DURATION_DAYS = 44;
 
 /** Matches `schedule.ts`: an actual finish only closes a task when actual start is on or before it. */
 function isFinished(step: ScheduleStep): boolean {

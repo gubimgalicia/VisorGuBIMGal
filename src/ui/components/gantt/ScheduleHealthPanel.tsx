@@ -1,6 +1,9 @@
 import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import {
   checkScheduleHealth,
+  DEFAULT_HIGH_FLOAT_DAYS,
+  DEFAULT_LONG_DURATION_DAYS,
+  DEFAULT_LONG_LAG_DAYS,
   type HealthCheckId,
   type HealthFinding
 } from '../../../domain/schedule4d/scheduleHealth';
@@ -71,7 +74,7 @@ function checkHint(check: HealthCheckId): string {
     case 'lead':
       return t('planning.health.checks.leadHint');
     case 'long-lag':
-      return t('planning.health.checks.longLagHint');
+      return t('planning.health.checks.longLagHint', { days: DEFAULT_LONG_LAG_DAYS });
     case 'non-fs-links':
       return t('planning.health.checks.nonFsLinksHint');
     case 'mandatory-date':
@@ -79,9 +82,9 @@ function checkHint(check: HealthCheckId): string {
     case 'negative-float':
       return t('planning.health.checks.negativeFloatHint');
     case 'high-float':
-      return t('planning.health.checks.highFloatHint');
+      return t('planning.health.checks.highFloatHint', { days: DEFAULT_HIGH_FLOAT_DAYS });
     case 'long-duration':
-      return t('planning.health.checks.longDurationHint');
+      return t('planning.health.checks.longDurationHint', { days: DEFAULT_LONG_DURATION_DAYS });
     case 'invalid-actual':
       return t('planning.health.checks.invalidActualHint');
     case 'missed-start':

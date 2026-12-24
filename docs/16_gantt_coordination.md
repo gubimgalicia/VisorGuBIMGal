@@ -205,6 +205,8 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
   - 2026-12-24 — Claude — Resuelto en C4: `svgsToPdf(pages, options)`; `svgToPdf` la usa con una sola hoja.
 - 2026-12-24 — Claude — `exchangeXer.ts` — Los calendarios reales de P6 anidan días y excepciones bajo un nodo sin nombre, y el lector los ignoraba (quedaba lunes a viernes, sin festivos) — Corregido, con test en `t196`. Una fecha de datos a las 17:00 o después da ese mismo día como fecha de estado.
 - 2026-12-24 — Claude — `ganttPrint.ts` — Al imprimir un periodo se renumeraba el esquema — Corregido, con test en `t202`.
+- 2026-12-24 — Claude — Segunda revisión de G1–G4 — Corregido: nombres en mayúsculas que pisaban la fecha de inicio y último hito fuera del marco (`ganttPrint.ts`, test en `t202`); eje de PK fuera de la vista y lista de conflictos sin límite de altura (`TimeLocationChart`); umbrales sin decir y «solapes negativos» (textos de calidad).
+- 2026-12-24 — Claude — `findStationConflicts` — Cumple el contrato de §4, pero el contrato marca como conflicto los tajos que avanzan uno detrás de otro por el mismo tramo — Pendiente de que Nick decida la regla.
 
 ## 8. Integración
 

@@ -81,9 +81,6 @@
 
 .svg {
   display: block;
-  width: 100%;
-  height: auto;
-  min-width: 640px;
 }
 
 .plotBg {
@@ -189,6 +186,9 @@
 }
 
 .conflictsBar {
+  flex: none;
+  max-height: 96px;
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
