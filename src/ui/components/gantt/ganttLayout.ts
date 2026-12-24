@@ -3,7 +3,7 @@
  * calendar ticks and shading, row flattening, dependency routing, and drag previews.
  * No DOM and no SolidJS, so it runs under plain Node (`test/t191-gantt-layout-bridge-test.mjs`).
  */
-import { buildWbsTree, type WbsGroup } from '../../../domain/schedule4d/wbs';
+import { buildWbsTree, type WbsGroup, type WbsStepNode } from '../../../domain/schedule4d/wbs';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import {
   addDaysIso,
@@ -385,11 +385,24 @@ export interface GanttTaskRow {
 
 export type GanttRow = GanttPhaseRow | GanttTaskRow;
 
+/** Which tasks to draw and in what order; outline numbers and group totals stay those of the plan. */
+export interface GanttRowView {
+  /** Only these tasks, and the groups that hold one of them. */
+  visible?: ReadonlySet<string>;
+  /** Order of the tasks inside each group, before its subgroups. */
+  compare?: (a: ScheduleStep, b: ScheduleStep) => number;
+}
+
 /** Groups in order of first appearance, each followed by its contents unless it is collapsed. */
-export function flattenRows(steps: readonly ScheduleStep[], collapsed: ReadonlySet<string>): GanttRow[] {
+export function flattenRows(
+  steps: readonly ScheduleStep[],
+  collapsed: ReadonlySet<string>,
+  { visible, compare }: GanttRowView = {}
+): GanttRow[] {
   const rows: GanttRow[] = [];
   const add = (group: WbsGroup) => {
     const { path, name, level, code, steps: inside } = group;
+    if (visible && !inside.some((s) => visible.has(s.id))) return;
     const isCollapsed = collapsed.has(path);
     // ISO dates sort as text.
     rows.push({
@@ -406,10 +419,19 @@ export function flattenRows(steps: readonly ScheduleStep[], collapsed: ReadonlyS
       end_date: inside.reduce((max, s) => (s.end_date > max ? s.end_date : max), inside[0].end_date)
     });
     if (isCollapsed) return;
-    for (const node of group.children) {
+    const children = compare
+      ? [
+          ...group.children
+            .filter((n): n is WbsStepNode => n.kind === 'step')
+            .sort((a, b) => compare(a.step, b.step)),
+          ...group.children.filter((n) => n.kind === 'group')
+        ]
+      : group.children;
+    for (const node of children) {
       if (node.kind === 'group') add(node);
       else {
         const { step } = node;
+        if (visible && !visible.has(step.id)) continue;
         rows.push({ kind: 'task', key: `t:${step.id}`, index: rows.length, level, code: node.code, step });
       }
     }

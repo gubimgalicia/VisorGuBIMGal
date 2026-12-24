@@ -192,8 +192,8 @@ export function findStationConflicts(items: readonly TimeLocationItem[]): Array<
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| C1 | Pendiente | | |
-| C2 | Pendiente | | |
+| C1 | Hecho | `feat(gantt): search, filters…` | Test: `t199` |
+| C2 | En curso | | |
 | C3 | Pendiente | | |
 | C4 | Espera a G1–G4 | | |
 

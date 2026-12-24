@@ -370,37 +370,95 @@
   font-variant-numeric: var(--font-numeric);
 }
 
-.cellPercent {
-  flex: 0 0 58px;
-  padding: 0 var(--space-1);
-}
 
-.cellStart {
-  flex: 0 0 116px;
-  padding: 0 var(--space-1);
-}
-
-.cellDuration {
-  flex: 0 0 56px;
-  padding: 0 var(--space-1);
-}
-
-.cellFloat,
-.cellCount {
-  flex: 0 0 56px;
+.cell {
+  min-width: 0;
   padding: 0 var(--space-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cellNumber {
   text-align: right;
   color: var(--text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: var(--font-numeric);
 }
 
-.cellCount {
-  flex-basis: 48px;
-  padding-right: var(--space-2);
+.sortBtn {
+  max-width: 100%;
+  padding: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sortBtn:hover,
+.sortBtn[aria-pressed='true'] {
+  color: var(--text-primary);
+}
+
+.viewBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-3);
+  padding: 6px var(--space-2);
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.viewBar :global(.input),
+.viewBar :global(.select) {
+  padding: 3px 6px;
+  font-size: var(--text-sm);
+  color-scheme: dark;
+}
+
+.viewBarEnd {
+  margin-left: auto;
+}
+
+.viewCount {
+  color: var(--text-primary);
+  font-variant-numeric: var(--font-numeric);
+}
+
+.searchField {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 220px;
+}
+
+.searchField :global(.input) {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Over the chart and fixed to the view: the canvas may be scrolled far to the right. */
+.noMatches {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: max-content;
+  height: 0;
+  padding: 28px var(--space-3);
+  box-sizing: border-box;
+  margin-bottom: -56px;
+  color: var(--text-secondary);
 }
 
 .cellText {

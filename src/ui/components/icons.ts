@@ -35,6 +35,7 @@ export { default as GitBranch } from 'lucide-solid/icons/git-branch';
 export { default as GitCompareArrows } from 'lucide-solid/icons/git-compare-arrows';
 export { default as Globe } from 'lucide-solid/icons/globe';
 export { default as Hash } from 'lucide-solid/icons/hash';
+export { default as Columns3 } from 'lucide-solid/icons/columns-3';
 export { default as Flag } from 'lucide-solid/icons/flag';
 export { default as Info } from 'lucide-solid/icons/info';
 export { default as Layers } from 'lucide-solid/icons/layers';

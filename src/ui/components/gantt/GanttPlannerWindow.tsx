@@ -5,15 +5,48 @@ import {
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
-import { addDaysIso, resolveScheduleDates } from '../../../domain/schedule4d/schedule';
+import { addDaysIso, resolveScheduleDates, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
-import { setLocale, t } from '../../i18n';
+import { getIntlLocale, setLocale, t } from '../../i18n';
 import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, X } from '../icons';
 import styles from './GanttChart.module.css';
 import type { GanttZoom } from './ganttLayout';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { GanttTimeline } from './GanttTimeline';
 import { GanttToolbar } from './GanttToolbar';
+import {
+  cleanColumns,
+  compareSteps,
+  filterSteps,
+  isFiltering,
+  nextSort,
+  NO_FILTER,
+  shownColumns,
+  type GanttColumnId,
+  type GanttFilter,
+  type GanttSort,
+  type GanttViewContext
+} from './ganttView';
+import { GanttViewBar } from './GanttViewBar';
+
+const COLUMNS_KEY = 'gubim-gantt-columns';
+
+/** The columns are a preference of this computer, the same in both windows; storage may be blocked. */
+function loadColumns(): GanttColumnId[] {
+  try {
+    return cleanColumns(JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? 'null'));
+  } catch {
+    return cleanColumns(null);
+  }
+}
+
+function saveColumns(columns: readonly GanttColumnId[]): void {
+  try {
+    localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
+  } catch {
+    // They last until the planner closes.
+  }
+}
 
 export interface GanttWorkspaceProps {
   /** State of the 4D schedule and the 3D viewer. The workspace keeps no copy of it. */
@@ -80,6 +113,35 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   });
   const steps = (): ScheduleStep[] => schedule()?.steps ?? [];
 
+  const [filter, setFilter] = createSignal<GanttFilter>(NO_FILTER);
+  const [sort, setSort] = createSignal<GanttSort | null>(null);
+  const [columns, setColumns] = createSignal<GanttColumnId[]>(loadColumns());
+  const changeColumns = (next: GanttColumnId[]) => {
+    const clean = cleanColumns(next);
+    setColumns(clean);
+    saveColumns(clean);
+  };
+  const viewContext = createMemo<GanttViewContext | null>(() => {
+    const current = schedule();
+    return current
+      ? {
+          schedule: current,
+          cpmByStepId: resolved()?.cpmByStepId,
+          stepMatchCounts: props.snapshot.stepMatchCounts,
+          today: todayIsoUtc()
+        }
+      : null;
+  });
+  const visible = createMemo(() => {
+    const ctx = viewContext();
+    return ctx ? filterSteps(filter(), ctx) : undefined;
+  });
+  const compare = createMemo(() => {
+    const ctx = viewContext();
+    return ctx ? compareSteps(sort(), ctx, getIntlLocale()) : undefined;
+  });
+  const drawnColumns = createMemo(() => shownColumns(columns(), Boolean(schedule()?.baseline)));
+
   /** A date chosen by the user stops playback. */
   const setActiveDate = (date: string) => {
     setPlaying(false);
@@ -142,7 +204,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const created = editing()?.stepId === null;
     setEditing(null);
     props.onCommand({ kind: 'upsert-step', step });
-    if (created) props.onCommand({ kind: 'select-step', stepId: step.id });
+    if (!created) return;
+    props.onCommand({ kind: 'select-step', stepId: step.id });
+    // A detached planner gets the task later: its own filter would then hide what was just added.
+    setFilter(NO_FILTER);
   };
 
   return (
@@ -203,6 +268,18 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onCommand={(msg) => props.onCommand(msg)}
       />
 
+      <Show when={schedule()}>
+        <GanttViewBar
+          filter={filter()}
+          onFilter={setFilter}
+          shown={visible()?.size ?? steps().length}
+          total={steps().length}
+          columns={columns()}
+          onColumns={changeColumns}
+          hasBaseline={Boolean(schedule()?.baseline)}
+        />
+      </Show>
+
       <Show when={(resolved()?.cyclicStepIds.length ?? 0) > 0}>
         <div class={styles.warning} role="alert">
           <AlertTriangle size={14} />
@@ -228,6 +305,12 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               onCommand={(msg) => props.onCommand(msg)}
               onActiveDate={setActiveDate}
               onEditStep={(stepId) => setEditing({ stepId })}
+              columns={drawnColumns()}
+              view={{ visible: visible(), compare: compare() }}
+              filterKey={isFiltering(filter()) ? JSON.stringify(filter()) : ''}
+              sort={sort()}
+              onSort={(key) => setSort(nextSort(sort(), key))}
+              onClearFilter={() => setFilter(NO_FILTER)}
             />
           )}
         </Show>
