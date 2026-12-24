@@ -183,10 +183,10 @@ export function findStationConflicts(items: readonly TimeLocationItem[]): Array<
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| G1 | Pendiente | | |
-| G2 | Pendiente | | |
-| G3 | Pendiente | | |
-| G4 | Pendiente | | |
+| G1 | Hecho | `feat(schedule4d): schedule quality check (G1)` | Test: `t195` |
+| G2 | Hecho | `feat(schedule4d): Primavera P6 XER import (G2)` | Test: `t196` |
+| G3 | Hecho | `feat(schedule4d): printable Gantt SVG pages (G3)` | Test: `t197` |
+| G4 | Hecho | `feat(schedule4d): time-location chart (G4)` | Test: `t198` |
 
 ### Claude
 
@@ -201,7 +201,7 @@ export function findStationConflicts(items: readonly TimeLocationItem[]): Array<
 
 Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 
-_(vacío)_
+- 2026-12-24 — Gemini — `src/ui/viewer/svgToPdf.ts` (`svgToPdf`) — Solo admite una hoja SVG por llamada (`/Pages /Kids [3 0 R] /Count 1`), mientras `ganttToSvgPages` devuelve varias páginas — Añadir en C4 un `svgsToPdf(pages: readonly string[], options)` (o aceptar `string | readonly string[]`) que emita un objeto `/Page` + `/Contents` por hoja bajo `/Pages /Kids [...] /Count N`, reutilizando la misma fuente `/F1`.
 
 ## 8. Integración
 
