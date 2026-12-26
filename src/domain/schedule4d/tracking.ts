@@ -1,4 +1,4 @@
-import { diffScheduleDays, snapToWorkingDay } from './calendar';
+import { addWorkDuration, diffScheduleDays, snapToWorkingDay } from './calendar';
 import { addDaysIso, resolveScheduleDates } from './schedule';
 import {
   normalizeStepLinks,
@@ -36,9 +36,13 @@ export function withPercent(step: ScheduleStep, percent: number, statusDate?: st
   const pct = Math.min(100, Math.max(0, Math.round(percent)));
   if (pct === (step.percent_complete ?? 0)) return step;
   if (pct === 0) {
-    return { ...step, percent_complete: undefined, actual_start: undefined, actual_finish: undefined };
+    return { ...step, percent_complete: undefined, remaining_days: undefined, actual_start: undefined, actual_finish: undefined };
   }
-  const start = step.actual_start ?? step.start_date;
+  // Work done before its planned date started, at the latest, on the status date.
+  const planned = statusDate && step.start_date > statusDate ? statusDate : step.start_date;
+  const start = step.actual_start ?? planned;
+  // The days left that an import stated belong to the old percentage.
+  step = { ...step, remaining_days: undefined };
   if (pct < 100) return { ...step, percent_complete: pct, actual_start: start, actual_finish: undefined };
   let finish = lastDayOf(step);
   if (statusDate && finish > statusDate) finish = statusDate;
@@ -54,6 +58,24 @@ export function finishVariance(
 ): number | undefined {
   const planned = baseline?.steps[step.id];
   return planned ? diffScheduleDays(planned.end_date, step.end_date, calendar) || 0 : undefined;
+}
+
+/**
+ * The deadline that goes on with a "no later than" constraint when another one takes its place, as
+ * a task has only one. A limit on the start becomes the finish that it allows.
+ */
+export function limitAsDeadline(
+  step: ScheduleStep,
+  durationDays: number,
+  calendar?: WorkCalendar
+): Pick<ScheduleStep, 'deadline'> {
+  const c = step.constraint;
+  if (c?.type !== 'FNLT' && c?.type !== 'SNLT') return {};
+  const last =
+    c.type === 'FNLT'
+      ? c.date
+      : addDaysIso(addWorkDuration(snapToWorkingDay(c.date, calendar, 'backward'), durationDays, calendar), -1);
+  return { deadline: step.deadline && step.deadline < last ? step.deadline : last };
 }
 
 const isMandatory = (s: ScheduleStep) => s.constraint?.type === 'MSO' || s.constraint?.type === 'MFO';
@@ -88,7 +110,7 @@ export function rescheduleLateStarts(input: ConstructionSchedule): ConstructionS
           ...s,
           start_date: next,
           constraint: { type: 'SNET' as const, date: next },
-          ...(s.constraint?.type === 'FNLT' && !s.deadline ? { deadline: s.constraint.date } : {})
+          ...limitAsDeadline(s, s.duration_days, schedule.calendar)
         };
       })
     }).schedule;

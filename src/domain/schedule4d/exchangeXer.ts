@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n';
 import { DEFAULT_WORKDAYS, snapToWorkingDay } from './calendar';
-import { addDaysIso, diffDaysIso, resolveScheduleDates, todayIsoUtc } from './schedule';
+import { addDaysIso, diffDaysIso, remainingDays, resolveScheduleDates, todayIsoUtc } from './schedule';
 import {
   isValidIsoDate,
   SCHEDULE_4D_VERSION,
@@ -627,6 +627,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
     let actual_start: string | undefined;
     let actual_finish: string | undefined;
     let percent_complete: number | undefined;
+    let remaining_days: number | undefined;
 
     if (statusCode === 'TK_Complete' || (actStart && actFinish)) {
       actual_start = actStart || startDate;
@@ -643,6 +644,11 @@ export function parseXer(text: string, projectId?: string): XerImport {
         pct = Math.round(physPct);
       }
       percent_complete = Math.min(99, Math.max(0, pct));
+      // An overrun, or a physical percentage, does not say how much time is left.
+      if (remainHours !== null && durationDays > 0) {
+        const left = Math.max(1, Math.round(remainHours / hoursPerDay));
+        if (left !== remainingDays({ duration_days: durationDays, percent_complete })) remaining_days = left;
+      }
     }
 
     const step: ScheduleStep = {
@@ -659,6 +665,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
       ...(constraint ? { constraint } : {}),
       ...(deadline ? { deadline } : {}),
       ...(actual_start ? { actual_start, percent_complete } : {}),
+      ...(remaining_days !== undefined ? { remaining_days } : {}),
       ...(actual_finish ? { actual_finish } : {}),
       ifc_guids: []
     };

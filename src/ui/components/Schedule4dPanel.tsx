@@ -330,6 +330,9 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
             t('schedule4d.importConstraints', { count: imported.warnings.unsupportedConstraints })
           );
         }
+        if (imported.warnings.inactiveTasks > 0) {
+          notices.push(t('schedule4d.importInactive', { count: imported.warnings.inactiveTasks }));
+        }
         const moved = imported.warnings.movedTasks;
         if (moved.length > 0) {
           const names = moved.slice(0, 3).join(', ') + (moved.length > 3 ? '…' : '');
@@ -593,6 +596,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               steps={resolved()?.schedule.steps ?? []}
               calendar={resolved()?.schedule.calendar}
               statusDate={resolved()?.schedule.status_date}
+              baseline={resolved()?.schedule.baseline}
               equipment={resolved()?.schedule.site_equipment ?? []}
               modelSummary={activeModelSummary()}
               selectedElement={props.selectedElement ?? null}

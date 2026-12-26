@@ -5,6 +5,7 @@ import { compileWorkCalendar, DEFAULT_WORKDAYS, diffScheduleDays, snapToWorkingD
 import {
   addDaysIso,
   diffDaysIso,
+  remainingDays,
   resolveScheduleDates,
   todayIsoUtc
 } from './schedule';
@@ -25,6 +26,8 @@ import {
   isValidStepKind,
   isValidWorkCalendar,
   normalizeStepLinks,
+  rollIsoDate,
+  rollPlanDates,
   SCHEDULE_4D_VERSION,
   type BaselineDates,
   type ConstraintType,
@@ -61,16 +64,20 @@ export const SCHEDULE_CSV_COLUMNS = [
 const CSV_CONSTRAINT_COLUMNS = ['constraint_type', 'constraint_date', 'deadline'] as const;
 /** Likewise, only when some task has progress. */
 const CSV_PROGRESS_COLUMNS = ['percent_complete', 'actual_start', 'actual_finish'] as const;
+/** Likewise, only when some task states its days left. */
+const CSV_REMAINING_COLUMNS = ['remaining_days'] as const;
+/** Likewise, only when some task does not advance forward. */
+const CSV_ADVANCE_COLUMNS = ['station_advance'] as const;
 
 function normalizeDateString(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
-  const isoPrefix = trimmed.slice(0, 10);
-  if (isValidIsoDate(isoPrefix)) return isoPrefix;
+  const iso = rollIsoDate(trimmed.slice(0, 10));
+  if (iso) return iso;
   const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
   if (dmy) {
-    const candidate = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
-    if (isValidIsoDate(candidate)) return candidate;
+    const candidate = rollIsoDate(`${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`);
+    if (candidate) return candidate;
   }
   return fallback;
 }
@@ -105,20 +112,42 @@ function parsePsetFilter(raw: string): StepPsetFilter | undefined {
   return lhs ? { property: lhs, value } : undefined;
 }
 
-const TYPED_LINK_TOKEN_RE = /^([^:]+):(FS|SS|FF|SF)([+-]\d+)?$/i;
+/** Text or number: other programs write ids as either. */
+const idText = (raw: unknown): string =>
+  typeof raw === 'string' ? raw.trim() : typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : '';
+
+/** An id alone or with its link type; between quotes when it could be read as something else. */
+const TYPED_LINK_TOKEN_RE = /^("(?:[^"]|"")*"|.+):(FS|SS|FF|SF)([+-]\d+)?$/i;
+const QUOTED_ID_RE = /^"((?:[^"]|"")*)"$/;
+
+const quoteId = (id: string): string =>
+  /[;,"]/.test(id) || TYPED_LINK_TOKEN_RE.test(id) ? `"${id.replace(/"/g, '""')}"` : id;
+const unquoteId = (raw: string): string => {
+  const quoted = QUOTED_ID_RE.exec(raw.trim());
+  return quoted ? quoted[1].replace(/""/g, '"').trim() : raw.trim();
+};
+
+/**
+ * Tokens between `;` or `,` that are not inside quotes. A quote opens only at the start of an id:
+ * older exports wrote `P12";P14"` as it is.
+ */
+const splitDepends = (cell: string): string[] => cell.match(/\s*"(?:[^"]|"")*"[^;,]*|[^;,]+/g) ?? [];
+
+const isTypedToken = (token: string): boolean => !QUOTED_ID_RE.test(token) && TYPED_LINK_TOKEN_RE.test(token);
 
 function parseDependsToken(token: string, defaultLag: number): StepDependency | null {
   const trimmed = token.trim();
   if (!trimmed) return null;
-  const m = TYPED_LINK_TOKEN_RE.exec(trimmed);
+  const m = isTypedToken(trimmed) ? TYPED_LINK_TOKEN_RE.exec(trimmed) : null;
   if (m) {
-    const predId = m[1].trim();
+    const predId = unquoteId(m[1]);
     if (!predId) return null;
     const type = m[2].toUpperCase() as LinkType;
     const lag = m[3] ? Math.round(Number(m[3])) : 0;
     return { pred_id: predId, type, lag_days: Number.isFinite(lag) ? lag : 0 };
   }
-  return { pred_id: trimmed, type: 'FS', lag_days: defaultLag };
+  const predId = unquoteId(trimmed);
+  return predId ? { pred_id: predId, type: 'FS', lag_days: defaultLag } : null;
 }
 
 function formatDependsCsvCell(step: ScheduleStep): string {
@@ -126,12 +155,12 @@ function formatDependsCsvCell(step: ScheduleStep): string {
   if (links.length === 0) return '';
   const allPlainFs = links.every((l) => l.type === 'FS' && l.lag_days === step.lag_days);
   if (allPlainFs) {
-    return links.map((l) => l.pred_id).join(';');
+    return links.map((l) => quoteId(l.pred_id)).join(';');
   }
   return links
     .map((l) => {
       const lagPart = l.lag_days === 0 ? '' : l.lag_days > 0 ? `+${l.lag_days}` : `${l.lag_days}`;
-      return `${l.pred_id}:${l.type}${lagPart}`;
+      return `${quoteId(l.pred_id)}:${l.type}${lagPart}`;
     })
     .join(';');
 }
@@ -146,7 +175,7 @@ function coerceCalendar(raw: unknown): WorkCalendar | undefined {
 }
 
 function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: string): ScheduleStep {
-  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `S${idx + 1}`;
+  const id = idText(raw.id) || `S${idx + 1}`;
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : t('schedule4d.defaultStepName', { n: idx + 1 });
   const phase = typeof raw.phase === 'string' && raw.phase.trim() ? raw.phase.trim() : t('schedule4d.defaultPhase');
   const kind = normalizeStepKind(raw.kind ?? raw.type);
@@ -175,7 +204,7 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     for (const item of raw.links) {
       if (!item || typeof item !== 'object') continue;
       const rec = item as Record<string, unknown>;
-      const predId = typeof rec.pred_id === 'string' ? rec.pred_id.trim() : '';
+      const predId = idText(rec.pred_id);
       if (!predId || predId === id) continue;
       const type: LinkType = isValidLinkType(rec.type) ? rec.type : 'FS';
       const l = Number(rec.lag_days ?? 0);
@@ -190,12 +219,12 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     const rawTokens = Array.isArray(dependsRaw)
       ? dependsRaw.map((d) => String(d).trim()).filter(Boolean)
       : typeof dependsRaw === 'string'
-        ? dependsRaw.split(/[;,]/).map((d) => d.trim()).filter(Boolean)
+        ? splitDepends(dependsRaw).map((d) => d.trim()).filter(Boolean)
         : [];
     const parsedTokens = rawTokens
       .map((tok) => parseDependsToken(tok, lag_days))
       .filter((x): x is StepDependency => Boolean(x));
-    const hasTyped = rawTokens.some((tok) => TYPED_LINK_TOKEN_RE.test(tok));
+    const hasTyped = rawTokens.some(isTypedToken);
     if (hasTyped) {
       links = parsedTokens;
     }
@@ -215,6 +244,9 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
   const lastDay = endDate > startDate ? addDaysIso(endDate, -1) : startDate;
   let actualFinish = actualStart ? normalizeDateString(raw.actual_finish, percent === 100 ? lastDay : '') : '';
   if (actualFinish && actualFinish < actualStart) actualFinish = actualStart;
+
+  const remainingRaw = String(raw.remaining_days ?? '').trim();
+  const remaining = remainingRaw === '' ? NaN : Math.round(Number(remainingRaw));
 
   const guidsRaw = raw.ifc_guids ?? raw.ifcGuids ?? raw.guids;
   const ifc_guids = Array.isArray(guidsRaw)
@@ -257,6 +289,7 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     ...(deadline ? { deadline } : {}),
     ...(isValidStationAdvance(raw.station_advance) ? { station_advance: raw.station_advance } : {}),
     ...(actualStart ? { actual_start: actualStart, percent_complete: actualFinish ? 100 : percent } : {}),
+    ...(actualStart && !actualFinish && Number.isFinite(remaining) ? { remaining_days: remaining } : {}),
     ...(actualFinish ? { actual_finish: actualFinish } : {}),
     color: typeof raw.color === 'string' && raw.color.trim() ? raw.color.trim() : undefined,
     ifc_guids,
@@ -274,13 +307,14 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
 
 /** Parses `construction_steps.json` (both object envelope and bare step arrays). */
 export function parseScheduleJson(text: string): ConstructionSchedule {
-  const parsed: unknown = JSON.parse(text);
+  const parsed = rollPlanDates(JSON.parse(text));
   const baseDate = todayIsoUtc();
 
   if (Array.isArray(parsed)) {
     const steps = parsed
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
       .map((item, idx) => coerceRawStep(item, idx, baseDate));
+    if (steps.length === 0) throw new Error(t('schedule4d.errNoTasks'));
     return resolveScheduleDates({
       version: SCHEDULE_4D_VERSION,
       project_name: t('schedule4d.defaultProjectName'),
@@ -296,6 +330,8 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
     const steps = rawSteps
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
       .map((item, idx) => coerceRawStep(item, idx, startDate));
+    // Any other JSON file would replace the plan with an empty one.
+    if (steps.length === 0) throw new Error(t('schedule4d.errNoTasks'));
     const calendar = coerceCalendar(obj.calendar);
     const statusDate = normalizeDateString(obj.status_date, '');
     const default_method = isValidConstructionMethod(obj.default_method)
@@ -344,11 +380,15 @@ export function exportScheduleCsv(schedule: ConstructionSchedule): string {
   const resolved = resolveScheduleDates(schedule).schedule;
   const withConstraints = resolved.steps.some((s) => s.constraint || s.deadline);
   const withProgress = resolved.steps.some((s) => s.actual_start);
+  const withAdvance = resolved.steps.some((s) => s.station_advance && s.station_advance !== 'forward');
+  const withRemaining = resolved.steps.some((s) => s.remaining_days !== undefined);
   const lines = [
     [
       ...SCHEDULE_CSV_COLUMNS,
       ...(withConstraints ? CSV_CONSTRAINT_COLUMNS : []),
-      ...(withProgress ? CSV_PROGRESS_COLUMNS : [])
+      ...(withProgress ? CSV_PROGRESS_COLUMNS : []),
+      ...(withRemaining ? CSV_REMAINING_COLUMNS : []),
+      ...(withAdvance ? CSV_ADVANCE_COLUMNS : [])
     ].join(',')
   ];
   for (const s of resolved.steps) {
@@ -368,7 +408,9 @@ export function exportScheduleCsv(schedule: ConstructionSchedule): string {
         formatPsetFilter(s.pset_filter),
         s.notes ?? '',
         ...(withConstraints ? [s.constraint?.type ?? '', s.constraint?.date ?? '', s.deadline ?? ''] : []),
-        ...(withProgress ? [s.percent_complete ?? 0, s.actual_start ?? '', s.actual_finish ?? ''] : [])
+        ...(withProgress ? [s.percent_complete ?? 0, s.actual_start ?? '', s.actual_finish ?? ''] : []),
+        ...(withRemaining ? [s.remaining_days ?? ''] : []),
+        ...(withAdvance ? [s.station_advance ?? ''] : [])
       ]
         .map(escapeCsv)
         .join(',')
@@ -377,8 +419,16 @@ export function exportScheduleCsv(schedule: ConstructionSchedule): string {
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
+/** The separator that the header line uses most: Excel writes `;` where the decimal mark is a comma. */
+function csvSeparator(text: string): string {
+  const header = (/^\s*([^\r\n]*)/.exec(text)?.[1] ?? '').replace(/"[^"]*"/g, '');
+  const count = (separator: string) => header.split(separator).length;
+  return [',', ';', '\t'].reduce((best, s) => (count(s) > count(best) ? s : best));
+}
+
 function parseCsvRows(text: string): string[][] {
   const clean = text.replace(/^\uFEFF/, '');
+  const separator = csvSeparator(clean);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
@@ -399,7 +449,7 @@ function parseCsvRows(text: string): string[][] {
       }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === separator) {
       row.push(field);
       field = '';
     } else if (ch === '\r') {
@@ -434,6 +484,9 @@ export function parseScheduleCsv(
     throw new Error(t('schedule4d.errEmptyCsv'));
   }
   const headers = rows[0].map((h) => h.trim().toLowerCase());
+  if (!headers.includes('name') && !headers.includes('id')) {
+    throw new Error(t('schedule4d.errCsvColumns'));
+  }
   const baseDate = todayIsoUtc();
   const steps: ScheduleStep[] = [];
 
@@ -472,6 +525,7 @@ function encodeMsProjectNotes(step: ScheduleStep, extra: Record<string, unknown>
   if (step.selection_set_id) meta.selection_set_id = step.selection_set_id;
   if (step.ifc_classes && step.ifc_classes.length > 0) meta.ifc_classes = step.ifc_classes;
   if (step.storey) meta.storey = step.storey;
+  if (step.station_advance) meta.station_advance = step.station_advance;
   if (step.install && Object.keys(step.install).length > 0) meta.install = step.install;
   if (isPinnedByStartOnly(step)) meta.pinned_start = true;
   const metaTag = Object.keys(meta).length > 0 ? `[gubim4d:${JSON.stringify(meta)}]` : '';
@@ -585,7 +639,7 @@ function mspProgress(step: ScheduleStep, calendar?: WorkCalendar) {
   const own = step.percent_complete ?? 0;
   const remaining = finished
     ? 0
-    : Math.min(duration, Math.max(1, step.duration_days - Math.round((step.duration_days * own) / 100)));
+    : Math.min(duration, remainingDays(step));
   const percent = finished ? 100 : duration > 0 ? Math.min(99, Math.round(((duration - remaining) / duration) * 100)) : 0;
   const leaves = [
     leaf('PercentComplete', percent),
@@ -596,8 +650,16 @@ function mspProgress(step: ScheduleStep, calendar?: WorkCalendar) {
     leaf('ActualDuration', `PT${(duration - remaining) * 8}H0M0S`),
     leaf('RemainingDuration', `PT${remaining * 8}H0M0S`)
   ];
-  const changed = duration !== step.duration_days || percent !== own;
-  return { duration, leaves, extra: changed ? { plan: [duration, percent, step.duration_days, own] } : {} };
+  const stated = finished ? undefined : step.remaining_days;
+  const changed = duration !== step.duration_days || percent !== own || stated !== undefined;
+  return {
+    duration,
+    leaves,
+    extra: {
+      ...(changed ? { plan: [duration, percent, step.duration_days, own] } : {}),
+      ...(stated !== undefined ? { remaining_days: stated } : {})
+    }
+  };
 }
 
 function mspBaseline(planned: BaselineDates | undefined): XmlOut[] {
@@ -708,7 +770,7 @@ function decodeMsProjectCalendarTag(rawNotes: string | undefined): WorkCalendar 
   const match = /\[gubim4d-cal:(\{[\s\S]*\})\]/.exec(rawNotes);
   if (!match) return undefined;
   try {
-    return coerceCalendar(JSON.parse(match[1]));
+    return coerceCalendar(rollPlanDates(JSON.parse(match[1])));
   } catch {
     return undefined;
   }
@@ -799,6 +861,8 @@ export interface MsProjectImportWarnings {
   summaryLinks: number;
   /** Constraints with no equivalent here: "as late as possible" and those of summary tasks. */
   unsupportedConstraints: number;
+  /** Tasks made inactive in MS Project, which does not schedule them. Left out. */
+  inactiveTasks: number;
   /** Names of the tasks that start on another date than in the file. */
   movedTasks: string[];
 }
@@ -1078,6 +1142,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     percentLags: 0,
     summaryLinks: 0,
     unsupportedConstraints: 0,
+    inactiveTasks: 0,
     movedTasks: []
   };
   const tasksNode = child(root, 'Tasks');
@@ -1085,6 +1150,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
 
   let calendarTag: WorkCalendar | undefined;
   let allElapsed = true;
+  const ownCalendar = parseMsProjectCalendar(root);
   /** Summary tasks around the current one, outermost first. */
   let summaries: Array<{ uid: string; name: string; level: number }> = [];
   const uidToStepId = new Map<string, string>();
@@ -1141,6 +1207,10 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       continue;
     }
     if (!name.trim()) continue;
+    if (childText(tNode, 'Active') === '0') {
+      warnings.inactiveTasks++;
+      continue;
+    }
     // The whole path: "Floor 1" of two towers are two phases.
     const phase = summaries.map((s) => s.name).filter(Boolean).join(WBS_SEPARATOR) || t('schedule4d.defaultPhase');
 
@@ -1162,11 +1232,13 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     if (!MSP_ELAPSED_FORMATS.has(durationFormat)) allElapsed = false;
     const hoursPerDay = MSP_ELAPSED_FORMATS.has(durationFormat) ? 24 : minutesPerDay / 60;
     const parsedDur = parseMsProjectDurationDays(childText(tNode, 'Duration'), hoursPerDay);
-    const finishDate = finishRaw ? normalizeDateString(finishRaw, '') : '';
+    // The day after the last one of work. A task that ends when it starts is a milestone.
+    const lastDay = finishRaw === childText(tNode, 'Start') ? '' : mspLastDay(finishRaw, false);
+    const fileEnd = lastDay >= startDate ? addDaysIso(lastDay, 1) : startDate;
     const durationDays = isMilestone
       ? 0
       : (parsedDur ??
-        (finishDate && isValidIsoDate(finishDate) ? Math.max(0, diffDaysIso(startDate, finishDate)) : 7));
+        (!finishRaw ? 7 : fileEnd === startDate ? 0 : Math.max(1, diffScheduleDays(startDate, fileEnd, ownCalendar ?? calendarTag))));
 
     const { notes, meta } = decodeMsProjectNotes(childText(tNode, 'Notes'));
     const predUids = readPredLinks(tNode);
@@ -1181,11 +1253,13 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     }
     let percent = numberOr(childText(tNode, 'PercentComplete'), 0);
     let plannedDays = durationDays;
+    let remaining: unknown;
     // Our own export: put back the planned duration, unless the task was edited since.
     const plan = Array.isArray(meta.plan) ? meta.plan.map(Number) : [];
     if (plan.length === 4 && plan.every(Number.isFinite) && plan[0] === durationDays && plan[1] === percent) {
       plannedDays = plan[2];
       percent = plan[3];
+      remaining = meta.remaining_days;
     }
     const saved = children(tNode, 'Baseline').find((b) => numberOr(childText(b, 'Number'), 0) === 0);
     const savedStart = normalizeDateString(childText(saved, 'Start'), '');
@@ -1206,9 +1280,10 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
         name,
         phase,
         start_date: startDate,
-        end_date: finishDate || addDaysIso(startDate, durationDays),
+        end_date: finishRaw ? (durationDays === 0 ? startDate : fileEnd) : addDaysIso(startDate, durationDays),
         duration_days: plannedDays,
         percent_complete: percent,
+        remaining_days: remaining,
         actual_start: childText(tNode, 'ActualStart'),
         actual_finish: mspLastDay(childText(tNode, 'ActualFinish'), durationDays === 0),
         lag_days: predUids[0]?.lagDays ?? 0,
@@ -1229,8 +1304,10 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     });
   }
 
+  if (rawEntries.length === 0) throw new Error(t('schedule4d.errNoTasks'));
+
   // Elapsed durations ("10 ed") already count every day.
-  const fileCalendar = allElapsed ? undefined : parseMsProjectCalendar(root);
+  const fileCalendar = allElapsed ? undefined : ownCalendar;
   // The file's own calendar wins over the note, since it may have been edited in MS Project. The
   // note still decides in older exports, which had no calendar, and keeps the holidays of a
   // schedule in calendar days.

@@ -100,6 +100,14 @@ function isFinished(step: ScheduleStep): boolean {
   return Boolean(step.actual_start && step.actual_finish && step.actual_finish >= step.actual_start);
 }
 
+/** Days left of a task under way: those it states, or what its percentage leaves of the plan. */
+export function remainingDays(
+  step: Pick<ScheduleStep, 'duration_days' | 'percent_complete' | 'remaining_days'>
+): number {
+  const done = Math.round((step.duration_days * (step.percent_complete ?? 0)) / 100);
+  return Math.max(1, Math.round(step.remaining_days ?? step.duration_days - done));
+}
+
 /**
  * End of a task that has started: its actual finish, or the forecast from what is left. Work left
  * is done after the status date; without one, the task takes its planned duration.
@@ -109,9 +117,8 @@ function startedEnd(step: ScheduleStep, statusDate: string | undefined, calendar
   if (step.duration_days === 0) return start;
   if (isFinished(step)) return addDaysIso(step.actual_finish!, 1);
   if (!statusDate) return addWorkDuration(start, step.duration_days, calendar);
-  const done = Math.round((step.duration_days * (step.percent_complete ?? 0)) / 100);
   const dayAfter = addDaysIso(statusDate, 1);
-  return addWorkDuration(dayAfter > start ? dayAfter : start, Math.max(1, step.duration_days - done), calendar);
+  return addWorkDuration(dayAfter > start ? dayAfter : start, remainingDays(step), calendar);
 }
 
 /** Latest starts allowed by the task's own constraint and deadline. */

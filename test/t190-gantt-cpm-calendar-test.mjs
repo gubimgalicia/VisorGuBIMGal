@@ -577,6 +577,7 @@ await test('MS Project import: constraints, nested summaries, links to summaries
   assert.equal(by.get('Handover').start_date, '2026-03-02');
   assert.deepEqual(warnings, {
     nonFinishToStartLinks: 0,
+    inactiveTasks: 0,
     percentLags: 0,
     summaryLinks: 2,
     unsupportedConstraints: 1,

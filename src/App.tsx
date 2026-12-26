@@ -811,8 +811,10 @@ export default function App() {
 
   onMount(() => {
     const stopMeasure = measure.subscribe(() => {
+      // The next click belongs to the measurement, not to a pick that was waiting for it.
       if (measure.getState().kind !== null) {
-        sectionStore.setPickingFace(false);
+        sectionStore.clearPickModes();
+        schedule4dStore.setPickingEquipmentId(null);
       }
     });
     const stopBackend = renderer.onBackendChange((backend) => workspaceStore.setActiveBackend(backend));
@@ -927,20 +929,29 @@ export default function App() {
     });
   });
 
+  /** Picking and measuring share the pointer: back to selecting only when none is left. */
+  const restorePointerMode = () => {
+    const { isPickingFace: face, heightPick: height } = sectionStore.getState();
+    const busy = measure.getState().kind || face || height || schedule4dStore.getState().pickingEquipmentId;
+    renderer.setPointerMode(busy ? 'measure' : 'select');
+  };
+
   const handleTogglePickFace = (active?: boolean) => {
     const next = active ?? !isPickingFace();
     if (next) {
+      schedule4dStore.setPickingEquipmentId(null);
       measure.setKind(null);
       renderer.setPointerMode('measure');
       sectionStore.setPickingFace(true);
       workspaceStore.setStatusText(t('app.statusPickFace'));
     } else {
       sectionStore.setPickingFace(false);
-      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      restorePointerMode();
     }
   };
 
   const handlePickHeight = (target: 'top' | 'bottom' | null) => {
+    if (target) schedule4dStore.setPickingEquipmentId(null);
     sectionStore.setHeightPick(target);
     if (target) {
       measure.setKind(null);
@@ -949,7 +960,7 @@ export default function App() {
         target === 'top' ? t('app.statusPickHeightTop') : t('app.statusPickHeightBottom')
       );
     } else {
-      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      restorePointerMode();
     }
   };
 
@@ -963,9 +974,24 @@ export default function App() {
 
   const handleCancelPickEquipmentBase = () => {
     schedule4dStore.setPickingEquipmentId(null);
-    renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    restorePointerMode();
     workspaceStore.setStatusText('');
   };
+
+  // The store ends the picking by itself when the equipment is deleted or its creation undone.
+  createEffect(
+    on(
+      () => schedule4dState().pickingEquipmentId,
+      (id, before) => {
+        if (id || !before) return;
+        restorePointerMode();
+        // Its prompt goes too, but not the message that says where the equipment was placed.
+        if (workspaceStore.getState().statusText === t('constructability.statusPickEquipment')) {
+          workspaceStore.setStatusText('');
+        }
+      }
+    )
+  );
 
   const handleInspectConstructabilityIssue = (issue: ConstructabilityIssue) => {
     schedule4dStore.setActiveDate(issue.date);
@@ -1124,7 +1150,7 @@ export default function App() {
           );
         }
         schedule4dStore.setPickingEquipmentId(null);
-        renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+        restorePointerMode();
       }
       return;
     }
@@ -1177,7 +1203,7 @@ export default function App() {
     }
     if (curHeightPick) {
       sectionStore.recordPickedHeight(curHeightPick, hit.point[2]);
-      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      restorePointerMode();
       const value = formatLength(hit.point[2], 2);
       workspaceStore.setStatusText(
         curHeightPick === 'top'
@@ -1197,7 +1223,7 @@ export default function App() {
       }
     }));
     sectionStore.setPickingFace(false);
-    renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    restorePointerMode();
     workspaceStore.setStatusText(t('app.statusFaceCutFixed'));
   };
 

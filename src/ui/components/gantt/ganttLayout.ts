@@ -13,10 +13,13 @@ import {
   parseIsoDateUtc,
   resolveScheduleDates
 } from '../../../domain/schedule4d/schedule';
+import { limitAsDeadline } from '../../../domain/schedule4d/tracking';
+import type { StepInstallSpec } from '../../../domain/schedule4d/constructabilityTypes';
 import {
   isValidIsoDate,
   normalizeStepLinks,
   type ConstructionSchedule,
+  type ScheduleBaseline,
   type LinkType,
   type ScheduleStep,
   type StepDependency,
@@ -697,6 +700,16 @@ function clampToLinks(step: ScheduleStep, startIso: string, linkStart: string | 
 }
 
 /**
+ * Stated days left of a task whose duration changes: longer work has more left. Not limited to one
+ * day here, or shortening the task and undoing it by hand would not give the same days back.
+ */
+export function remainingAfterResize(step: ScheduleStep, durationDays: number): Pick<ScheduleStep, 'remaining_days'> {
+  return step.remaining_days === undefined
+    ? {}
+    : { remaining_days: step.remaining_days + durationDays - step.duration_days };
+}
+
+/**
  * Gives a step a new start and duration. The links and their lags never change: a linked step is
  * held at its new start by a "start no earlier than" constraint, and a constraint that already sets
  * the date moves with it. `linkStart` (see `linkedStart`) is the earliest the links allow; a step
@@ -715,7 +728,12 @@ export function rescheduleStep(
     if (step.actual_finish || duration === step.duration_days) return step;
     const span = countScheduleDays(step.start_date, step.end_date, calendar);
     const days = Math.max(1, span + duration - step.duration_days);
-    return { ...step, duration_days: duration, end_date: addScheduleDays(step.start_date, days, calendar) };
+    return {
+      ...step,
+      duration_days: duration,
+      ...remainingAfterResize(step, duration),
+      end_date: addScheduleDays(step.start_date, days, calendar)
+    };
   }
   const start = clampToLinks(step, startIso, linkStart);
   if (start === step.start_date && duration === step.duration_days) return step;
@@ -740,12 +758,45 @@ export function rescheduleStep(
   return {
     ...moved,
     constraint: { type: 'SNET', date: start },
-    // A step has one constraint: a finish limit goes on as the deadline, which means the same.
-    ...(type === 'FNLT' && !step.deadline ? { deadline: step.constraint!.date } : {})
+    ...limitAsDeadline(step, duration, calendar)
   };
 }
 
 export type BarDragMode = 'move' | 'resize-start' | 'resize-end';
+
+/**
+ * Applies the dates of a dragged bar. Dragging the finish moves a constraint on it too: otherwise
+ * the old date would hold the finish and push the start back. An FNET that the links already meet
+ * holds nothing, and stays.
+ */
+export function applyBarDrag(
+  step: ScheduleStep,
+  mode: BarDragMode,
+  startIso: string,
+  durationDays: number,
+  calendar?: WorkCalendar,
+  linkStart?: string
+): ScheduleStep {
+  const next = rescheduleStep(step, startIso, durationDays, calendar, linkStart);
+  const type = next.constraint?.type;
+  if (next === step || mode !== 'resize-end' || next.actual_start || (type !== 'MFO' && type !== 'FNET')) return next;
+  const lastDay = addDaysIso(next.end_date, -1);
+  // With FF or SF links the start would follow the new finish, so there the date has to hold it.
+  const startLinked = step.start_date === linkStart && normalizeStepLinks(step).every((l) => l.type === 'FS' || l.type === 'SS');
+  if (type === 'FNET' && startLinked && next.constraint!.date <= lastDay) return next;
+  return { ...next, constraint: { type, date: lastDay } };
+}
+
+/**
+ * A dragged step with the dates the schedule gives it once saved. They may differ from those under
+ * the pointer: an FF or SF link ties the finish, so a longer task starts earlier, and a task under
+ * way ends by the work its percentage leaves.
+ */
+export function savedStepDates(schedule: ConstructionSchedule, dragged: ScheduleStep): ScheduleStep {
+  const steps = schedule.steps.map((s) => (s.id === dragged.id ? dragged : s));
+  const saved = resolveScheduleDates({ ...schedule, steps }).schedule.steps.find((s) => s.id === dragged.id);
+  return saved ? { ...dragged, start_date: saved.start_date, end_date: saved.end_date } : dragged;
+}
 
 /** The step as it would be after dragging its bar or one of its edges by `deltaDays`. */
 export function previewBarDrag(
@@ -772,7 +823,7 @@ export function previewBarDrag(
             countScheduleDays(step.start_date, step.end_date, calendar)
         : countScheduleDays(step.start_date, end, calendar)
     );
-    return rescheduleStep(step, step.start_date, days, calendar);
+    return applyBarDrag(step, mode, step.start_date, days, calendar, linkStart);
   }
   let start = clampToLinks(
     step,
@@ -795,8 +846,27 @@ export function previewBarDrag(
 // Task form helpers
 // ---------------------------------------------------------------------------
 
-export function newStepId(steps: readonly ScheduleStep[]): string {
-  const used = new Set(steps.map((s) => s.id));
+/** Ids that a new task cannot take: a deleted task keeps its dates in the baseline. */
+export function usedStepIds(steps: readonly ScheduleStep[], baseline?: ScheduleBaseline): Set<string> {
+  return new Set([...steps.map((s) => s.id), ...Object.keys(baseline?.steps ?? {})]);
+}
+
+/** The installation data of a task with the fields of the form replaced; the others stay. */
+export function mergeInstall(
+  current: StepInstallSpec | undefined,
+  form: Omit<StepInstallSpec, 'approach_distance_m' | 'clearance_m'>
+): StepInstallSpec | undefined {
+  const { approach_distance_m, clearance_m } = current ?? {};
+  const merged: StepInstallSpec = {
+    ...form,
+    ...(approach_distance_m !== undefined ? { approach_distance_m } : {}),
+    ...(clearance_m !== undefined ? { clearance_m } : {})
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+export function newStepId(steps: readonly ScheduleStep[], baseline?: ScheduleBaseline): string {
+  const used = usedStepIds(steps, baseline);
   let n = steps.length + 1;
   while (used.has(`T${n}`)) n++;
   return `T${n}`;

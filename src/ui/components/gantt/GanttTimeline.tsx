@@ -43,6 +43,7 @@ import { previewShift } from './ganttBulk';
 import { columnLabel, columnTitle } from './GanttViewBar';
 import {
   addLinkCommand,
+  applyBarDrag,
   BAR_HEIGHT,
   barBox,
   buildLinkShapes,
@@ -67,6 +68,7 @@ import {
   removeLinkCommand,
   replaceLinkCommand,
   rescheduleStep,
+  savedStepDates,
   ROW_HEIGHT,
   sameScale,
   type BarDragMode,
@@ -1069,6 +1071,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
       return;
     }
     const linkStart = linkedStart(props.schedule, step.id);
+    let dragged = step;
     pickStep(event, step.id);
     beginDrag(
       event,
@@ -1077,17 +1080,20 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
         if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
         moved = true;
         const next = previewBarDrag(step, mode, pxToDeltaDays(scale(), dx), props.schedule.calendar, linkStart);
-        setBarPreview(new Map([[step.id, next]]));
+        // Resolving the whole plan on every pointer event would be slow: only when the days change.
+        if (next.start_date === dragged.start_date && next.duration_days === dragged.duration_days) return;
+        dragged = next;
+        setBarPreview(new Map([[step.id, next === step ? step : savedStepDates(props.schedule, next)]]));
       },
       (commit) => {
-        const next = barPreview().get(step.id);
         // A new version of the step may have arrived meanwhile: apply the drag's dates to it.
         const current = stepById().get(step.id);
-        if (commit && next && next !== step && current) {
-          const result = rescheduleStep(
+        if (commit && dragged !== step && current) {
+          const result = applyBarDrag(
             current,
-            next.start_date,
-            next.duration_days,
+            mode,
+            dragged.start_date,
+            dragged.duration_days,
             props.schedule.calendar,
             linkedStart(props.schedule, step.id)
           );

@@ -258,7 +258,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   const addCopies = (copied: readonly ScheduleStep[]) => {
     if (copied.length === 0) return;
     const equipment = new Set((schedule()?.site_equipment ?? []).map((e) => e.id));
-    const next = pasteSteps(steps(), copied, selection(), equipment);
+    const next = pasteSteps(steps(), copied, selection(), equipment, schedule()?.baseline);
     props.onCommand({ kind: 'batch-update-steps', steps: next.steps });
     setFilter(NO_FILTER);
     select(new Set(next.added), next.added[0]);
@@ -634,6 +634,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               steps={steps()}
               calendar={schedule()?.calendar}
               statusDate={schedule()?.status_date}
+              baseline={schedule()?.baseline}
               equipment={schedule()?.site_equipment ?? []}
               modelSummary={props.snapshot.modelSummary}
               selectedElement={props.snapshot.selectedElement}

@@ -9,13 +9,14 @@ import {
   isValidScheduleStep,
   normalizeStepLinks,
   type ConstructionSchedule,
+  type ScheduleBaseline,
   type ScheduleStep,
   type StationAdvance,
   type StepKind,
   type WorkCalendar
 } from '../../../domain/schedule4d/types';
 import { WBS_SEPARATOR, wbsParts } from '../../../domain/schedule4d/wbs';
-import { addScheduleDays, rescheduleStep, withStepLinks } from './ganttLayout';
+import { addScheduleDays, rescheduleStep, usedStepIds, withStepLinks } from './ganttLayout';
 
 type Ids = ReadonlySet<string>;
 
@@ -211,9 +212,10 @@ export function pasteSteps(
   steps: readonly ScheduleStep[],
   copied: readonly ScheduleStep[],
   after: Ids,
-  equipmentIds: Ids
+  equipmentIds: Ids,
+  baseline?: ScheduleBaseline
 ): { steps: ScheduleStep[]; added: string[] } {
-  const used = new Set(steps.map((s) => s.id));
+  const used = usedStepIds(steps, baseline);
   const newIds = new Map<string, string>();
   let n = steps.length;
   for (const { id } of copied) {
@@ -231,6 +233,7 @@ export function pasteSteps(
       ifc_classes: undefined,
       storey: undefined,
       percent_complete: undefined,
+      remaining_days: undefined,
       actual_start: undefined,
       actual_finish: undefined
     };

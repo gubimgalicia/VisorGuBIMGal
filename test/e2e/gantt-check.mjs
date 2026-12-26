@@ -180,6 +180,32 @@ try {
   await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
     for (const id of ['A100', 'A110']) s.upsertStep({ ...s.getState().schedule.steps.find((x) => x.id === id), ifc_classes: ['IfcWall', 'IfcWallStandardCase'] });
     return true; })()`);
+  // A measuring tool chosen while a crane waits for its place takes the next click.
+  const picks = (then) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const { workspaceStore: w } = await import('/src/ui/stores/workspaceStore.ts'); ${then}
+    return { picking: s.getState().pickingEquipmentId, pointer: __gubim_dev__.renderer.pointerMode, base: s.getState().schedule.site_equipment?.[0]?.base }; })()`);
+  await picks(`s.upsertEquipment({ id: 'E1', name: 'Crane', kind: 'mobile-crane', base: [50, 50, 0], boomPivotHeightM: 2,
+    maxBoomLengthM: 30, maxRadiusM: 25, minRadiusM: 3, maxTipHeightM: 30, boomRadiusM: 1 });
+    if (w.getState().activeDockTool !== 'measure') w.toggleDockTool('measure');`);
+  await click(q('s4d-subtab-checks'));
+  await waitFor(`!!document.querySelector('[data-eq-id="E1"] .btn-icon') && !!document.querySelector('.measure-mode')`, 5000);
+  await click('[data-eq-id="E1"] .btn-icon');
+  await frames();
+  const waiting = await picks('');
+  await setValue('.measure-mode', await ev(`document.querySelector('.measure-mode').options[1].value`));
+  await frames();
+  const measuring = await picks('');
+  await mouse('canvas');
+  await sleep(500);
+  const clicked = await picks('');
+  check(
+    'G7 choosing a measuring tool ends the placing of equipment',
+    waiting.picking === 'E1' && !measuring.picking && measuring.pointer === 'measure' && clicked.base.join() === '50,50,0',
+    { waiting, measuring, clicked }
+  );
+  await setValue('.measure-mode', '');
+  await picks(`s.removeEquipment('E1'); w.closeDockTool();`);
+
   // Without a user gesture the browser blocks the second window, so the planner opens in the viewer.
   await ev(`window.open = () => null; true`);
   await click(q('s4d-detach-gantt-btn'));
@@ -272,6 +298,36 @@ try {
     'G6 printing saves a PDF with the tasks',
     text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF') && text.includes('Build wall') && text.includes('/Count 1 '),
     { bytes: pdf?.length }
+  );
+
+  // What a drag shows is what is saved, also when an FF link or the work done decides the dates.
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const step = (id, over) => ({ id, name: id, phase: 'P', kind: 'construct', duration_days: 5, start_date: '2026-01-05',
+      end_date: '2026-01-10', depends_on: [], lag_days: 0, ifc_guids: [], ...over });
+    s.setSchedule({ version: '1.0', project_name: 'x', start_date: '2026-01-05', status_date: '2026-01-09', steps: [
+      step('A', { duration_days: 20 }), step('FF', { links: [{ pred_id: 'A', type: 'FF', lag_days: 0 }] }),
+      step('HALF', { duration_days: 10, actual_start: '2026-01-05', percent_complete: 50 })] }); return true; })()`);
+  await waitFor(`document.querySelectorAll('${q('gantt-bar')}').length === 3`, 5000);
+  const dates = (id) => ev(`document.querySelector('${q('gantt-bar')}[data-step-id="${id}"] [role=button]').title.match(/\\d{4}-\\d\\d-\\d\\d/g).slice(0, 2).join()`);
+  const drags = {};
+  for (const id of ['FF', 'HALF']) {
+    const [x, y] = await ev(`(() => { const el = document.querySelector('${q('gantt-bar')}[data-step-id="${id}"] ${q('gantt-resize-end')}');
+      el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const send = (type, dx, buttons) => cdp.send('Input.dispatchMouseEvent', { type, x: x + dx, y, button: 'left', buttons, clickCount: 1 });
+    const before = await dates(id);
+    await send('mousePressed', 0, 1);
+    await send('mouseMoved', 40, 1);
+    await send('mouseMoved', 120, 1);
+    await frames();
+    const shown = await dates(id);
+    await send('mouseReleased', 120, 0);
+    await frames();
+    drags[id] = { before, shown, saved: await dates(id) };
+  }
+  check(
+    'G8 dragging a finish shows the dates that are saved',
+    Object.values(drags).every((d) => d.shown === d.saved && d.shown !== d.before),
+    drags
   );
 } catch (err) {
   await shot('error').catch(() => {});

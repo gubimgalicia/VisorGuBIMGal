@@ -108,6 +108,11 @@ export interface ScheduleStep {
   deadline?: string;
   /** 0 to 100. */
   percent_complete?: number;
+  /**
+   * Days left after the status date, when they do not follow from the percentage (P6). Below 1 when
+   * the task was shortened by more than it had left; it counts as 1 (see `remainingDays`).
+   */
+  remaining_days?: number;
   /** Real first day. It fixes the start: links and constraints no longer move the task. */
   actual_start?: string;
   /** Real last day of work (inclusive). Only with `actual_start`. */
@@ -194,8 +199,31 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 export function isValidIsoDate(raw: unknown): raw is string {
   if (typeof raw !== 'string' || !ISO_DATE_RE.test(raw)) return false;
-  const ms = Date.parse(`${raw}T00:00:00Z`);
-  return Number.isFinite(ms);
+  return rollIsoDate(raw) === raw;
+}
+
+/** `2026-02-30` as `2026-03-02`; undefined for what is not a date at all. */
+export function rollIsoDate(raw: string): string | undefined {
+  if (!ISO_DATE_RE.test(raw)) return undefined;
+  const [month, day] = [Number(raw.slice(5, 7)), Number(raw.slice(8))];
+  if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  if (day <= 28) return raw;
+  const date = new Date(`${raw.slice(0, 8)}01T00:00:00Z`);
+  date.setUTCDate(day);
+  return date.toISOString().slice(0, 10);
+}
+
+const DATE_KEY_RE = /^(?:date|deadline|saved_on|holidays|actual_(?:start|finish)|\w+_date|\w+Date|activeFrom|activeTo)$/;
+
+/**
+ * Copy of plan data with the impossible dates of its date fields rolled over. Files, and sessions
+ * saved before those dates were refused, may hold one, and it must not cost the whole plan.
+ */
+export function rollPlanDates(raw: unknown, key = ''): unknown {
+  if (typeof raw === 'string') return DATE_KEY_RE.test(key) ? (rollIsoDate(raw) ?? raw) : raw;
+  if (Array.isArray(raw)) return raw.map((item) => rollPlanDates(item, key === 'holidays' ? key : ''));
+  if (!isRecord(raw)) return raw;
+  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, rollPlanDates(v, k)]));
 }
 
 export function isValidStepKind(raw: unknown): raw is StepKind {
@@ -293,6 +321,12 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   if (
     raw.percent_complete !== undefined &&
     !(typeof raw.percent_complete === 'number' && raw.percent_complete >= 0 && raw.percent_complete <= 100)
+  ) {
+    return false;
+  }
+  if (
+    raw.remaining_days !== undefined &&
+    !(typeof raw.remaining_days === 'number' && Number.isFinite(raw.remaining_days))
   ) {
     return false;
   }

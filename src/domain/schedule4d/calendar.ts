@@ -1,7 +1,8 @@
 import { isValidIsoDate, type WorkCalendar } from './types';
 
 const MS_PER_DAY = 86_400_000;
-const MAX_SEARCH_DAYS = 3660;
+/** A century, as in `ganttLayout.ts`: stops the search when the holidays leave no working day. */
+const MAX_SEARCH_DAYS = 36_600;
 
 export const DEFAULT_WORKDAYS: readonly number[] = [1, 2, 3, 4, 5];
 
