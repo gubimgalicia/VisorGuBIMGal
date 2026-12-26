@@ -224,38 +224,6 @@ impl IdTable {
     }
 }
 
-#[cfg(test)]
-mod id_table_tests {
-    use super::{HashMap, IdTable};
-
-    fn table(ids: &[u32]) -> IdTable {
-        let by_id: HashMap<u32, u32> = ids.iter().enumerate().map(|(at, id)| (*id, at as u32)).collect();
-        IdTable::new(by_id)
-    }
-
-    #[test]
-    fn a_table_by_id_is_kept_within_twice_the_entities_plus_1024() {
-        // Inside WASM a table up to u32::MAX would need 16 GB and kill the model.
-        assert!(matches!(table(&[7, u32::MAX]), IdTable::Sparse(_)));
-        assert!(matches!(table(&[1, 2, 5_000]), IdTable::Sparse(_)));
-        // Mostly empty, but 901 slots are 3.6 KB: any small file may use a table.
-        assert!(matches!(table(&[1, 2, 3, 900]), IdTable::Dense(_)));
-        assert!(matches!(table(&[]), IdTable::Sparse(_)));
-    }
-
-    #[test]
-    fn both_layouts_answer_none_for_an_id_they_do_not_hold() {
-        for ids in [&[1, 2, 4][..], &[1, 2, 4, 5_000]] {
-            let table = table(ids);
-            assert_eq!(table.get(2), Some(1));
-            assert_eq!(table.get(4), Some(2));
-            assert_eq!(table.get(3), None, "a gap, {table:?}");
-            assert_eq!(table.get(0), None);
-            assert_eq!(table.get(u32::MAX), None);
-        }
-    }
-}
-
 /// A lazily-decoded index over an ISO 10303-21 file.
 ///
 /// Building the index stores only identifiers, byte ranges and one interned type
@@ -408,4 +376,36 @@ impl<'a> StepIndex<'a> {
 /// parsed here.
 pub fn index(bytes: &[u8]) -> Result<StepIndex<'_>, ParseError> {
     index::build(bytes)
+}
+
+#[cfg(test)]
+mod id_table_tests {
+    use super::{HashMap, IdTable};
+
+    fn table(ids: &[u32]) -> IdTable {
+        let by_id: HashMap<u32, u32> = ids.iter().enumerate().map(|(at, id)| (*id, at as u32)).collect();
+        IdTable::new(by_id)
+    }
+
+    #[test]
+    fn a_table_by_id_is_kept_within_twice_the_entities_plus_1024() {
+        // Inside WASM a table up to u32::MAX would need 16 GB and kill the model.
+        assert!(matches!(table(&[7, u32::MAX]), IdTable::Sparse(_)));
+        assert!(matches!(table(&[1, 2, 5_000]), IdTable::Sparse(_)));
+        // Mostly empty, but 901 slots are 3.6 KB: any small file may use a table.
+        assert!(matches!(table(&[1, 2, 3, 900]), IdTable::Dense(_)));
+        assert!(matches!(table(&[]), IdTable::Sparse(_)));
+    }
+
+    #[test]
+    fn both_layouts_answer_none_for_an_id_they_do_not_hold() {
+        for ids in [&[1, 2, 4][..], &[1, 2, 4, 5_000]] {
+            let table = table(ids);
+            assert_eq!(table.get(2), Some(1));
+            assert_eq!(table.get(4), Some(2));
+            assert_eq!(table.get(3), None, "a gap, {table:?}");
+            assert_eq!(table.get(0), None);
+            assert_eq!(table.get(u32::MAX), None);
+        }
+    }
 }
