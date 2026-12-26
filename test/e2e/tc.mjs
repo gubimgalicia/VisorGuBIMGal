@@ -277,6 +277,15 @@ try {
   const expectedPsets = psetNames(simpleText, 219);
   check('TC-004 attributes and property sets', panel.text.toUpperCase().includes(wallA.type) && panel.text.includes(wallA.name) && panel.guid === wallA.globalId && expectedPsets.length > 0 && expectedPsets.every((n) => panel.headers.includes(n)), { guid: panel.guid, expectedGuid: wallA.globalId, expectedPsets, headers: panel.headers });
 
+  // A tab the user opens while the element is still loading stays open.
+  await evaluate(`(() => { const k = __t.K(), orig = k.getElementDetails; window.__held = new Promise((asked) => { k.getElementDetails = async (ref) => { k.getElementDetails = orig; const d = await orig.call(k, ref); await new Promise((go) => { window.__release = go; asked(); }); return d; }; }); })()`);
+  await canvasClick(hitA2.s.x, hitA2.s.y);
+  await evaluate(`window.__held`);
+  await evaluate(`__t.btnByText('.tab-btn', 'Planos').click(), __t.frames(2)`);
+  await evaluate(`window.__release(), __t.frames(3)`);
+  const tabAfter = await evaluate(`[...document.querySelectorAll('.tab-btn.active')].map((b) => b.textContent.trim())`);
+  check('TC-004b a tab opened while the element loads stays open', tabAfter.some((x) => x.includes('Planos')) && !tabAfter.some((x) => x.includes('Propiedades')), tabAfter);
+
   // ---- TC-005: plans and sections are reproducible.
   const svgTwice = (cut) => evaluate(`(async () => { const k = __t.K(); const out = []; for (let i = 0; i < 2; i++) { const g = await k.generateDrawing([${JSON.stringify(idA)}], { cut: ${JSON.stringify(cut)}, frame: { kind: 'project' }, includeProjection: true, includeHiddenLines: true, includeHatching: true }); const e = await k.exportDrawing(g.drawingId, { format: 'svg', fileName: 'x', units: 'm', showHiddenLines: true, showHatching: true }); await k.discardDrawing(g.drawingId); out.push(typeof e.content === 'string' ? e.content : new TextDecoder().decode(e.content)); } return out; })()`);
   const plan = await svgTwice({ kind: 'plan', elevation: 1.0 });
