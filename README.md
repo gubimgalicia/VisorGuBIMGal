@@ -40,7 +40,9 @@ Visor BIM y GIS de código abierto ejecutado íntegramente en local (client-side
 
 ## Desarrollo local y pruebas
 
-Requisitos: Node.js 22.13+, pnpm 11, Rust estable con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli` (`0.2.130`).
+Requisitos: Node.js 22.13+, pnpm 11, Rust con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli`.
+
+Cada versión se declara una sola vez y el CI la lee de ahí: Node.js, Rust y cargo-deny en `toolchain`, dentro de `package.json`; pnpm en `devEngines`, en el mismo archivo; `wasm-bindgen` en `Cargo.toml`. Para actualizar una, cambia solo ese valor.
 
 Las dependencias se gestionan solo con pnpm (`npm install -g pnpm@11`); usa automáticamente la versión exacta fijada en `package.json`. Las protecciones contra paquetes maliciosos están en `pnpm-workspace.yaml`: 7 días de espera para versiones nuevas y sin scripts de instalación.
 
