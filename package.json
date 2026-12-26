@@ -10,6 +10,11 @@
       "onFail": "download"
     }
   },
+  "toolchain": {
+    "node": "26",
+    "rust": "1.101.0",
+    "cargoDeny": "0.20.2"
+  },
   "scripts": {
     "dev": "vite",
     "kernel": "node scripts/build-kernel.mjs",
