@@ -693,6 +693,47 @@ canvas.bim-viewport:focus-visible {
   z-index: 11;
 }
 
+/* Status message under the toolbar. The slot spans the viewport so the pill can react to its width. */
+.status-slot {
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  right: 12px;
+  container-type: inline-size;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.status-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: min(280px, 100%);
+  padding: 5px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.status-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Narrow viewport: the toolbar wraps, so the message goes below it and the view cube. */
+@container (max-width: 480px) {
+  .status-pill {
+    margin-top: 114px;
+  }
+}
+
 /* View settings popover: edges, antialiasing and the performance monitor (C25 follow-up) */
 .view-settings {
   position: relative;
@@ -1374,6 +1415,8 @@ canvas.bim-viewport:focus-visible {
 }
 
 .pset-table td:last-child {
+  /* Lets long names and GlobalIds wrap; the card hides whatever sticks out. */
+  overflow-wrap: anywhere;
   color: var(--text-main);
   font-family: var(--font-mono);
   font-size: 11px;

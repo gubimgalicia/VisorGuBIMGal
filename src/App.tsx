@@ -1552,9 +1552,15 @@ export default function App() {
   };
 
   const handleRemoveModel = (id: ModelId) => {
+    const fileName = models().find((m) => m.id === id)?.fileName ?? '';
     renderer.removeModel(id);
     void kernel.closeModel(id);
     modelsStore.removeModel(id);
+    workspaceStore.setStatusText(
+      modelsStore.getState().models.length > 0
+        ? t('app.statusModelRemoved', { fileName })
+        : t('app.statusReady')
+    );
     alignmentStore.forgetModel(id);
     if (selectionStore.forgetModel(id)) {
       renderer.setSelection(null);
