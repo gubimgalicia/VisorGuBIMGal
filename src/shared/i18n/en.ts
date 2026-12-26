@@ -42,6 +42,7 @@ export const en: I18nCatalogue = {
       one: '{fileName} loaded with {count} mesh.',
       other: '{fileName} loaded with {count} meshes.'
     },
+    statusModelRemoved: '{fileName} removed.',
     statusLoadError: 'Error loading {fileName}: {message}',
     httpStatusError: 'HTTP {status}',
     statusDownloadingFile: 'Downloading {fileName}...',
