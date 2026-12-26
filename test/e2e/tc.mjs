@@ -267,6 +267,10 @@ try {
   // ---- TC-004: select the wall and show its attributes and property sets.
   await fit();
   const hitA2 = await pickWall(idA);
+  // This wall is already selected from TC-002b, so its property sets are still on screen. Leave the
+  // tab first: a selection opens «Propiedades» when it ends, and TC-006 must not start before that.
+  await evaluate(`__t.btnByText('.tab-btn', 'Planos').click(), __t.frames(2)`);
+  await waitFor(`!document.querySelector('.pset-header')`, 5000, 'properties tab closed');
   await canvasClick(hitA2.s.x, hitA2.s.y);
   await waitFor(`document.querySelectorAll('.pset-header').length > 0`, 5000, 'property sets');
   const panel = await evaluate(`({ text: document.body.innerText, headers: [...document.querySelectorAll('.pset-header > span:first-child')].map((e) => e.textContent.trim()), guid: [...document.querySelectorAll('.meta-chip')].map((e) => e.title).find((t) => t && t.length === 22) ?? '' })`);
