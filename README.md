@@ -40,23 +40,25 @@ Visor BIM y GIS de código abierto ejecutado íntegramente en local (client-side
 
 ## Desarrollo local y pruebas
 
-Requisitos: Node.js 22.12+, Rust estable con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli` (`0.2.130`).
+Requisitos: Node.js 22.13+, pnpm 11, Rust estable con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli` (`0.2.130`).
+
+Las dependencias se gestionan solo con pnpm (`npm install -g pnpm@11`); usa automáticamente la versión exacta fijada en `package.json`. Las protecciones contra paquetes maliciosos están en `pnpm-workspace.yaml`: 7 días de espera para versiones nuevas y sin scripts de instalación.
 
 ```bash
-npm install
-npm run kernel        # Compila el kernel Rust a WASM y genera bindings en src/infrastructure/kernel/pkg/
-npm run dev           # Servidor de desarrollo Vite
-npm run build         # Compila kernel + verificación TypeScript + paquete web (dist/)
-npm run typecheck     # Verificación de tipos TypeScript
+pnpm install
+pnpm run kernel        # Compila el kernel Rust a WASM y genera bindings en src/infrastructure/kernel/pkg/
+pnpm run dev           # Servidor de desarrollo Vite
+pnpm run build         # Compila kernel + verificación TypeScript + paquete web (dist/)
+pnpm run typecheck     # Verificación de tipos TypeScript
 ```
 
 ### Batería de pruebas
 
 ```bash
-npm run test:unit                                    # 31 suites unitarias en Node (t138–t183)
-npm run test:drawings                                # 31 pruebas de regresión visual y geométrica 2D (SVG/DXF/PDF)
-npm run test:e2e                                     # 39 suites E2E en navegador (13 suites × WebGPU, WebGL2 y sin adaptador)
-npm run bench                                        # Banco de rendimiento del kernel (D2)
+pnpm run test:unit                                    # 31 suites unitarias en Node (t138–t183)
+pnpm run test:drawings                                # 31 pruebas de regresión visual y geométrica 2D (SVG/DXF/PDF)
+pnpm run test:e2e                                     # 39 suites E2E en navegador (13 suites × WebGPU, WebGL2 y sin adaptador)
+pnpm run bench                                        # Banco de rendimiento del kernel (D2)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                               # >560 pruebas unitarias y de integración en Rust (+19 en desktop/)
 cargo test -p kernel-core --features parallel --test parallel_determinism   # kernel multihilo de escritorio = secuencial, byte a byte
@@ -65,9 +67,9 @@ cargo test -p kernel-core --features parallel --test parallel_determinism   # ke
 ### Escritorio (Windows)
 
 ```bash
-npm run build:desktop   # Paquete web con base relativa (./)
-npm run desktop:build   # Ejecutable e instalador NSIS sin firmar en desktop/target/release/bundle/ (necesita NSIS 3)
-npm run desktop:dev     # Servidor Vite + carcasa apuntando a él
+pnpm run build:desktop   # Paquete web con base relativa (./)
+pnpm run desktop:build   # Ejecutable e instalador NSIS sin firmar en desktop/target/release/bundle/ (necesita NSIS 3)
+pnpm run desktop:dev     # Servidor Vite + carcasa apuntando a él
 node test/e2e/desktop-check.mjs   # Comprobación de la carcasa real (tras desktop:build)
 ```
 

@@ -152,7 +152,7 @@ function buildBase(ref) {
   return { pkg: cached, sha };
 }
 
-if (!existsSync(path.join(HEAD_PKG, 'wasm_api_bg.wasm'))) { console.error('Build this kernel first: npm run kernel'); process.exit(2); }
+if (!existsSync(path.join(HEAD_PKG, 'wasm_api_bg.wasm'))) { console.error('Build this kernel first: pnpm run kernel'); process.exit(2); }
 let baseLabel = basePkg ? path.basename(basePkg) : null;
 if (baseRef) {
   const built = buildBase(baseRef);

@@ -1,0 +1,15 @@
+# Supply-chain protection: malicious npm releases usually run on install and are pulled within days.
+# Minutes a version must have been public before pnpm accepts it (7 days).
+# For an urgent security fix, after checking the release, list it in minimumReleaseAgeExclude: ['<package>@<version>'].
+minimumReleaseAge: 10080
+# No fallback to a newer version when none is old enough: fail instead.
+minimumReleaseAgeStrict: true
+# Refuse a version published with weaker proof of origin than earlier ones (a sign of a stolen token).
+trustPolicy: no-downgrade
+# Dependencies cannot run install scripts unless listed as true. esbuild's only speeds up its start.
+allowBuilds:
+  esbuild: false
+
+overrides:
+  # CVE-2026-133245 has no fix in parse5 7; remove when the plugin moves to parse5 8.
+  babel-plugin-jsx-dom-expressions>parse5: ^8.1.1

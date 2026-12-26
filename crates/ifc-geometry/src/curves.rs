@@ -296,7 +296,7 @@ impl Stationed {
                 }
             }
             let (point, tangent) = piece.at(0.5 * (low + high));
-            (tangent.x.abs() > 1e-12).then(|| (point.y, tangent.y / tangent.x))
+            (tangent.x.abs() > 1e-12).then_some((point.y, tangent.y / tangent.x))
         });
         found.or_else(|| self.height_beyond(distance))
     }

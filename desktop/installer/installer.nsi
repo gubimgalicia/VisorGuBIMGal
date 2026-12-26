@@ -1,4 +1,4 @@
-; VisorGuBIMGal Windows installer (E9). Built by `npm run desktop:build` (scripts/desktop.mjs):
+; VisorGuBIMGal Windows installer (E9). Built by `pnpm run desktop:build` (scripts/desktop.mjs):
 ;   makensis /DVERSION=0.1.0 /DSTAGE=<staged folder> /DOUTFILE=<setup.exe> installer.nsi
 ; Per-user install (no administrator rights), as the Tauri installer did. Unsigned: code signing
 ; is the owner's decision (E6).

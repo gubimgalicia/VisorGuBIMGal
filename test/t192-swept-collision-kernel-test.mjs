@@ -3,7 +3,7 @@
 // - path culling boxes and hit ordering (sweptBounds.ts)
 // - WasmKernelAdapter.detectSweptCollisions through the real kernel Worker
 // - NativeKernelAdapter message shape
-// Needs the built kernel (npm run kernel).
+// Needs the built kernel (pnpm run kernel).
 // Run: node --experimental-strip-types test/t192-swept-collision-kernel-test.mjs
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
