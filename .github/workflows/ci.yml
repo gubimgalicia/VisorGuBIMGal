@@ -74,14 +74,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Set up pnpm (version from package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -95,7 +98,7 @@ jobs:
           tool: wasm-bindgen@0.2.130
 
       - name: Build kernel bindings
-        run: npm run kernel
+        run: pnpm run kernel
 
       - name: Check the kernel binary
         run: node --experimental-strip-types scripts/check-kernel.mjs
@@ -110,10 +113,10 @@ jobs:
         run: node --experimental-strip-types scripts/check-drawings.mjs
 
       - name: Type check
-        run: npx tsc --noEmit
+        run: pnpm exec tsc --noEmit
 
       - name: Vite build
-        run: npx vite build
+        run: pnpm exec vite build
 
   # Backlog D1: TC-001..008 and the feature checks in headless Chrome (test/e2e/README.md).
   # The runner has no GPU: WebGL2, WebGPU without an adapter and WebGPU all run on SwiftShader
@@ -129,14 +132,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Set up pnpm (version from package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -150,18 +156,18 @@ jobs:
           tool: wasm-bindgen@0.2.130
 
       - name: Build kernel bindings
-        run: npm run kernel
+        run: pnpm run kernel
 
       - name: Unit tests
-        run: npm run test:unit
+        run: pnpm run test:unit
 
       - name: Browser tests, WebGL2 and WebGPU without an adapter
-        run: npm run test:e2e
+        run: pnpm run test:e2e
         env:
           E2E_MODES: gl2,none
 
       - name: Browser tests, WebGPU on SwiftShader
-        run: npm run test:e2e
+        run: pnpm run test:e2e
         env:
           E2E_MODES: gpu
 
@@ -205,7 +211,7 @@ jobs:
           tool: wasm-bindgen@0.2.130
 
       - name: Build kernel bindings
-        run: npm run kernel
+        run: node scripts/build-kernel.mjs
 
       # Real buildingSMART community models (CC BY 4.0), pinned by sha256 in scripts/models.json.
       - name: Cache real models
@@ -236,10 +242,10 @@ jobs:
 
       - name: Check banned IFClite occurrences
         run: |
-          count=$( (grep -rniE "ifc-lite|ifclite" src index.html vite.config.ts package.json package-lock.json 2>/dev/null || true) | wc -l )
+          count=$( (grep -rniE "ifc-lite|ifclite" src index.html vite.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml 2>/dev/null || true) | wc -l )
           if [ "$count" -ne 0 ]; then
             echo "Found $count banned IFClite occurrences:"
-            grep -rniE "ifc-lite|ifclite" src index.html vite.config.ts package.json package-lock.json
+            grep -rniE "ifc-lite|ifclite" src index.html vite.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml
             exit 1
           fi
           test "$count" -eq 0

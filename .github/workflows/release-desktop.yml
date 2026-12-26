@@ -37,11 +37,14 @@ jobs:
           "channel=$channel" >> $env:GITHUB_OUTPUT
           "draft=$draft" >> $env:GITHUB_OUTPUT
 
+      - name: Set up pnpm (version from package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          cache: npm
+          cache: pnpm
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -55,7 +58,7 @@ jobs:
           tool: wasm-bindgen@0.2.130
 
       - name: Install JS dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install NSIS if the runner lacks it
         shell: pwsh
@@ -70,7 +73,7 @@ jobs:
           GUBIM_APP_VERSION: ${{ steps.meta.outputs.version }}
           GUBIM_UPDATER_STABLE_PUBKEY: ${{ vars.UPDATER_STABLE_PUBKEY }}
           GUBIM_UPDATER_BETA_PUBKEY: ${{ vars.UPDATER_BETA_PUBKEY }}
-        run: npm run desktop:build
+        run: pnpm run desktop:build
 
       - name: Sign update manifest (Ed25519)
         shell: pwsh

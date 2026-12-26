@@ -1,5 +1,5 @@
 // Runs the built WASM kernel in Node over every IFC file: the real binary and bindings,
-// with the batch rules from GeometryBatch.ts. Run `npm run kernel` first.
+// with the batch rules from GeometryBatch.ts. Run `pnpm run kernel` first.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

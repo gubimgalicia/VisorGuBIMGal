@@ -1,4 +1,4 @@
-// One model in one fresh instance, as a Worker holds it. Run npm run kernel first.
+// One model in one fresh instance, as a Worker holds it. Run pnpm run kernel first.
 // usage: node scripts/measure-kernel.mjs <file.ifc>
 import { readFileSync, statSync } from 'node:fs';
 import { takeBatch } from './lib/take-batch.mjs';

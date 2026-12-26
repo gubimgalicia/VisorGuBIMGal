@@ -9,7 +9,7 @@
 //   I4 silent uninstall: folder, association, shortcut and uninstall entry gone.
 //
 // It changes this user's .ifc association while it runs, so it refuses to start if one exists.
-// Usage: node test/e2e/installer-check.mjs [outDir]   (needs npm run desktop:build first)
+// Usage: node test/e2e/installer-check.mjs [outDir]   (needs pnpm run desktop:build first)
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -24,7 +24,7 @@ if (process.platform !== 'win32') {
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BUNDLE = path.join(REPO, 'desktop', 'target', 'release', 'bundle');
 const setup = readdirSync(BUNDLE).find((n) => n.endsWith('-setup.exe'));
-if (!setup) throw new Error('no installer: run npm run desktop:build');
+if (!setup) throw new Error('no installer: run pnpm run desktop:build');
 const OUT = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'gubim-installer'));
 const INSTALL = path.join(OUT, 'instalado');
 const PORT = 9557;
