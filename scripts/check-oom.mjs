@@ -1,6 +1,6 @@
 // Runs the built kernel with its memory capped, so a real allocation failure happens: an IFC
 // too big for WASM memory must be named as that, not as a meaningless trap. Run after
-// `npm run kernel`.
+// `pnpm run kernel`.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

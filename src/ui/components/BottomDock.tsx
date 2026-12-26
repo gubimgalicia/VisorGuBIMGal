@@ -195,7 +195,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
           title={t('display.scene3dLabel')}
         >
           <Eye size={14} />
-          <span>{t('display.scene3dLabel')}</span>
+          <span class={styles.dockLabel}>{t('display.scene3dLabel')}</span>
           <Show when={hasDisplayFilter()}>
             <span class={styles.indicatorDot} />
           </Show>
@@ -210,7 +210,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
           title={t('section.title')}
         >
           <Scissors size={14} />
-          <span>{t('section.title')}</span>
+          <span class={styles.dockLabel}>{t('section.title')}</span>
           <Show when={hasSectionActive()}>
             <span class={styles.indicatorDot} />
           </Show>
@@ -225,7 +225,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
           title={t('measure.label')}
         >
           <Ruler size={14} />
-          <span>{t('measure.label')}</span>
+          <span class={styles.dockLabel}>{t('measure.label')}</span>
         </button>
 
         <button
@@ -237,7 +237,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
           title={t('colorBy.label')}
         >
           <Palette size={14} />
-          <span>{t('colorBy.label')}</span>
+          <span class={styles.dockLabel}>{t('colorBy.label')}</span>
           <Show when={hasColorActive()}>
             <span class={styles.indicatorDot} />
           </Show>
@@ -252,7 +252,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
           title={t('savedViews.label')}
         >
           <Bookmark size={14} />
-          <span>{t('savedViews.label')}</span>
+          <span class={styles.dockLabel}>{t('savedViews.label')}</span>
           <Show when={props.savedViews.length > 0}>
             <span class={styles.badgeCount}>{props.savedViews.length}</span>
           </Show>

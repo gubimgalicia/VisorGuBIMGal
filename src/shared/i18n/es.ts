@@ -42,6 +42,7 @@ export const es = {
       one: '{fileName} cargado con {count} malla.',
       other: '{fileName} cargado con {count} mallas.'
     },
+    statusModelRemoved: '{fileName} retirado.',
     statusLoadError: 'Error al cargar {fileName}: {message}',
     httpStatusError: 'HTTP {status}',
     statusDownloadingFile: 'Descargando {fileName}...',

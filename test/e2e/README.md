@@ -4,8 +4,8 @@ Backlog D1. Expected values come from the IFC text, from formulas in the tests a
 never from the app's own code paths.
 
 ```sh
-npm run test:e2e        # starts Vite, runs every suite on WebGPU, WebGL2 and WebGPU without an adapter
-npm test                # unit tests, then the browser tests
+pnpm run test:e2e        # starts Vite, runs every suite on WebGPU, WebGL2 and WebGPU without an adapter
+pnpm test                # unit tests, then the browser tests
 ```
 
 | Variable | Meaning | Default |

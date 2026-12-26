@@ -289,36 +289,13 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
 
       {/* Status pill with aria-live (A1) */}
       <Show when={props.statusText || props.isWorking}>
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="status-pill"
-          style={{
-            position: 'absolute',
-            top: '52px',
-            left: '12px',
-            background: 'rgba(15, 23, 42, 0.85)',
-            'backdrop-filter': 'blur(8px)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            padding: '5px 10px',
-            'border-radius': '6px',
-            'font-size': '11px',
-            color: 'var(--text-primary)',
-            display: 'flex',
-            'align-items': 'center',
-            gap: '6px',
-            'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
-            'z-index': 10,
-            'max-width': '280px',
-            overflow: 'hidden',
-            'text-overflow': 'ellipsis',
-            'white-space': 'nowrap'
-          }}
-        >
-          <Show when={props.isWorking}>
-            <RefreshCw size={12} class="spin" color="var(--accent-text)" />
-          </Show>
-          <span>{props.statusText}</span>
+        <div class="status-slot">
+          <div role="status" aria-live="polite" data-testid="status-pill" class="status-pill">
+            <Show when={props.isWorking}>
+              <RefreshCw size={12} class="spin" color="var(--accent-text)" />
+            </Show>
+            <span>{props.statusText}</span>
+          </div>
         </div>
       </Show>
 

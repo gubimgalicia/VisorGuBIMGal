@@ -42,6 +42,7 @@ export const gl: I18nCatalogue = {
       one: '{fileName} cargado con {count} malla.',
       other: '{fileName} cargado con {count} mallas.'
     },
+    statusModelRemoved: '{fileName} retirado.',
     statusLoadError: 'Erro ao cargar {fileName}: {message}',
     httpStatusError: 'HTTP {status}',
     statusDownloadingFile: 'Descargando {fileName}...',

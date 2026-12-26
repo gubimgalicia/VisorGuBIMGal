@@ -199,6 +199,66 @@ try {
     return { dockOpen: !!document.querySelector('[data-testid="dock-popover"]') };
   })()`);
   check('A5 Shortcut guard ignores keystrokes inside form inputs', inputGuard.dockOpen === false, inputGuard);
+
+  // A7: long property and attribute values wrap inside their card instead of being cut off
+  await ev(`document.querySelector('[data-testid="tab-models"]').click(); true`);
+  const { root: root2 } = await cdp.send('DOM.getDocument');
+  const { nodeId: input2 } = await cdp.send('DOM.querySelector', { nodeId: root2.nodeId, selector: 'input[type=file][accept=".ifc"]' });
+  await cdp.send('DOM.setFileInputFiles', { nodeId: input2, files: [path.resolve(REPO, 'test/fixtures/ifc4x3-building-structural.ifc')] });
+  await waitFor(`document.querySelectorAll('.model-card[data-status="ready"]').length === 2`);
+  await ev(`window.__gubim_dev__.renderer.fitToView(); window.__gubim_dev__.renderer.setViewPreset('iso'); true`);
+  await frames(5);
+  // #93 is the front wall of the house: click a visible triangle of it.
+  const wall = await ev(`(async () => {
+    const r = window.__gubim_dev__.renderer, id = [...window.__gubim_dev__.activeRenderer.models.keys()][1];
+    const m = await window.__gubim_kernel__.elementMesh(id, 93);
+    const b = document.querySelector('canvas.bim-viewport').getBoundingClientRect();
+    for (let i = 0; i < m.indices.length; i += 3) {
+      const c = [0, 1, 2].map((k) => (m.positions[3 * m.indices[i] + k] + m.positions[3 * m.indices[i + 1] + k] + m.positions[3 * m.indices[i + 2] + k]) / 3);
+      const p = r.project(c), hit = p && (await r.pick(p.x, p.y));
+      if (hit?.modelId === id && hit.expressId === 93) return { x: b.left + p.x, y: b.top + p.y };
+    }
+    return null;
+  })()`);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...wall, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...wall, button: 'left', clickCount: 1 });
+  await waitFor(`document.querySelectorAll('.pset-card table').length > 1`, 8000);
+  const cut = await ev(`[...document.querySelectorAll('.pset-card')].filter((c) => c.scrollWidth > c.clientWidth).map((c) => [c.querySelector('.pset-header').textContent, c.clientWidth, c.scrollWidth])`);
+  check('A7 property values are not cut off', cut.length === 0, cut);
+
+  // A8: in a narrow window the dock stays inside the viewport and nothing covers the status message
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+  await frames(5);
+  const narrow = await ev(`(() => {
+    const box = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+    const hit = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+    const view = box('.canvas-container'), dock = box('[data-testid="bottom-dock"]'), pill = box('[data-testid="status-pill"]');
+    return {
+      dockInside: dock.l >= view.l && dock.r <= view.r,
+      pillInside: pill.l >= view.l && pill.r <= view.r,
+      pillClear: !['.viewport-overlay-toolbar', '[data-testid="bottom-dock"]', '.view-cube-widget'].some((q) => hit(pill, box(q))),
+      named: [...document.querySelectorAll('[data-testid="bottom-dock"] button')].every((b) => b.title)
+    };
+  })()`);
+  const { data: narrowShot } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(path.join(outDir, `a11y-${mode}-narrow.png`), Buffer.from(narrowShot, 'base64'));
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await frames(3);
+  check('A8 narrow window keeps the dock and the status message clear', Object.values(narrow).every(Boolean), narrow);
+
+  // A9: removing a model replaces its «loaded» message
+  const status = () => ev(`document.querySelector('[data-testid="status-pill"]')?.textContent ?? ''`);
+  const messages = [await status()];
+  for (let i = 0; i < 2; i++) {
+    await ev(`[...document.querySelectorAll('.model-card button')].filter((b) => /Retirar/.test(b.title)).pop().click(); true`);
+    await frames(3);
+    messages.push(await status());
+  }
+  check('A9 removing a model updates the status message', messages[0].startsWith('ifc4x3-building-structural.ifc cargado') && messages[1] === 'ifc4x3-building-structural.ifc retirado.' && messages[2].startsWith('Listo'), messages);
+
+  // A10: the page declares an icon that exists
+  const icon = await ev(`(async () => { const l = document.querySelector('link[rel="icon"]'); if (!l) return null; const r = await fetch(l.href); return { ok: r.ok, type: r.headers.get('content-type') }; })()`);
+  check('A10 page icon', !!icon?.ok && /^image\//.test(icon.type), icon);
 } catch (err) {
   check('HARNESS', false, String(err?.stack ?? err));
 } finally {

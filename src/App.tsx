@@ -1639,13 +1639,15 @@ export default function App() {
     if (!model) return;
 
     const resolvedRef: ElementRef = { modelId: model.id, expressId: ref.expressId, globalId: ref.globalId };
+    const tabAtStart = workspaceState().rightTab;
     const details = await kernel.getElementDetails(resolvedRef);
     if (details?.globalId) {
       selectionStore.cacheGuid({ modelId: model.id, expressId: ref.expressId }, details.globalId);
     }
 
     selectionStore.setSelectedElement(details ? { ...details, modelName: model.fileName } : null);
-    if (!keepRightTab) {
+    // Leave the tab alone if the user opened another one while the details loaded.
+    if (!keepRightTab && workspaceState().rightTab === tabAtStart) {
       workspaceStore.setRightTab('props');
     }
   };
@@ -1658,9 +1660,15 @@ export default function App() {
   };
 
   const handleRemoveModel = (id: ModelId) => {
+    const fileName = models().find((m) => m.id === id)?.fileName ?? '';
     renderer.removeModel(id);
     void kernel.closeModel(id);
     modelsStore.removeModel(id);
+    workspaceStore.setStatusText(
+      modelsStore.getState().models.length > 0
+        ? t('app.statusModelRemoved', { fileName })
+        : t('app.statusReady')
+    );
     alignmentStore.forgetModel(id);
     if (selectionStore.forgetModel(id)) {
       renderer.setSelection(null);

@@ -5,8 +5,8 @@ Backlog D3 (`T-141`). `scripts/check-drawings.mjs` ejecuta el kernel WASM real e
 ## Cómo ejecutar la comprobación
 
 ```sh
-npm run kernel          # compila el kernel WASM si cambió crates/
-npm run test:drawings   # o: node --experimental-strip-types scripts/check-drawings.mjs
+pnpm run kernel          # compila el kernel WASM si cambió crates/
+pnpm run test:drawings   # o: node --experimental-strip-types scripts/check-drawings.mjs
 ```
 
 Para cada caso (`<case>`), el script genera el SVG y el DXF mediante `Model.startDrawing`, `Model.nextDrawingChunk`, `Sheet.addChunk`, `Sheet.generate` y `Sheet.export`, y los contrasta con:

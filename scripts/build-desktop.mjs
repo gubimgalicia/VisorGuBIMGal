@@ -13,9 +13,9 @@ const run = (cmd, args) => {
   if (res.status !== 0) process.exit(res.status ?? 1);
 };
 
-run('npm', ['run', 'kernel']);
-run('npx', ['tsc', '--noEmit']);
-run('npx', ['vite', 'build']);
+run('pnpm', ['run', 'kernel']);
+run('pnpm', ['exec', 'tsc', '--noEmit']);
+run('pnpm', ['exec', 'vite', 'build']);
 
 const csp = readFileSync(path.join(ROOT, 'desktop', 'content-security-policy.txt'), 'utf8').trim();
 if (/frame-ancestors/.test(csp)) throw new Error('frame-ancestors is ignored in a <meta> CSP: remove it');

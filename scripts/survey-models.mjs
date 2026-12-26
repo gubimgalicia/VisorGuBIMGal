@@ -342,7 +342,7 @@ if (resolvedOut === resolvedRepo || resolvedOut.startsWith(resolvedRepo + path.s
   process.exit(1);
 }
 if (!existsSync(path.join(PKG_DIR, 'wasm_api_bg.wasm'))) {
-  console.error('Kernel WASM package not found. Run: npm run kernel');
+  console.error('Kernel WASM package not found. Run: pnpm run kernel');
   process.exit(2);
 }
 

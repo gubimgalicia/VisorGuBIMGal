@@ -1,5 +1,5 @@
 // Desktop shell check (E9, Windows only): drives the real VisorGuBIMGal.exe through WebView2's
-// remote debugging port. Needs `npm run desktop:build` first (it reads the staged folder
+// remote debugging port. Needs `pnpm run desktop:build` first (it reads the staged folder
 // desktop/target/release/bundle/stage) and builds the debug shell for the save check.
 //
 //   D1 an .ifc passed on the command line (path with spaces and ñ) opens in the native x86-64
@@ -40,7 +40,7 @@ const EXE = path.join(STAGE, 'VisorGuBIMGal.exe');
 const DEBUG_EXE = path.join(REPO, 'desktop', 'target', 'debug', 'VisorGuBIMGal.exe');
 const OUT = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'gubim-desktop'));
 if (OUT.startsWith(REPO)) throw new Error('outDir must be outside the repo');
-if (!existsSync(EXE)) throw new Error(`missing ${EXE}: run npm run desktop:build`);
+if (!existsSync(EXE)) throw new Error(`missing ${EXE}: run pnpm run desktop:build`);
 rmSync(OUT, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 mkdirSync(OUT, { recursive: true });
 
