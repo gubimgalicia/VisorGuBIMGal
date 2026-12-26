@@ -40,7 +40,7 @@ Visor BIM y GIS de código abierto ejecutado íntegramente en local (client-side
 
 ## Desarrollo local y pruebas
 
-Requisitos: Node.js 22+, Rust estable con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli` (`0.2.130`).
+Requisitos: Node.js 22.12+, Rust estable con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli` (`0.2.130`).
 
 ```bash
 npm install
