@@ -1138,6 +1138,25 @@ canvas.bim-viewport:focus-visible {
   min-width: 0;
 }
 
+.tree-element-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tree-element-row svg {
+  flex-shrink: 0;
+}
+
+.tree-element-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tree-spatial-action {
   display: inline-flex;
   padding: 2px;

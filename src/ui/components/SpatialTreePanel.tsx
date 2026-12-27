@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
 import { ChevronRight, ChevronDown, Folder, Building, Layers, Box, Focus, EyeOff } from './icons';
 import type { ElementRef, ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import type { SpatialElement, SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
@@ -14,6 +14,10 @@ interface SpatialTreePanelProps {
   onHide: (target: DisplayTarget) => void;
 }
 
+/** Height of every element row. It is fixed so that rows not drawn still take their place. */
+const ELEMENT_ROW_PX = 22;
+const ROWS_PER_BLOCK = 50;
+
 export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
   const [expandedNodes, setExpandedNodes] = createSignal<Record<string, boolean>>({ root: true });
 
@@ -27,26 +31,71 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
     const isSelected = () =>
       props.selectedRef?.modelId === rowProps.modelId &&
       props.selectedRef?.expressId === rowProps.elem.expressId;
+    const label = () =>
+      rowProps.elem.name
+        ? t('tree.elementLabelWithName', { id: rowProps.elem.expressId, name: rowProps.elem.name })
+        : t('tree.elementLabel', { id: rowProps.elem.expressId });
     return (
       <div
+        class="tree-element-row"
+        data-testid="tree-element"
+        title={label()}
         style={{
-          padding: '2px 6px',
-          'border-radius': '4px',
-          cursor: 'pointer',
-          display: 'flex',
-          'align-items': 'center',
-          gap: '6px',
+          height: `${ELEMENT_ROW_PX}px`,
           background: isSelected() ? 'var(--accent-strong)' : 'transparent',
           color: isSelected() ? 'white' : 'var(--text-secondary)'
         }}
         onClick={() => props.onSelectElement({ modelId: rowProps.modelId, expressId: rowProps.elem.expressId })}
       >
         <Box size={11} />
-        <span>
-          {rowProps.elem.name
-            ? t('tree.elementLabelWithName', { id: rowProps.elem.expressId, name: rowProps.elem.name })
-            : t('tree.elementLabel', { id: rowProps.elem.expressId })}
-        </span>
+        <span>{label()}</span>
+      </div>
+    );
+  };
+
+  /**
+   * All the elements of a group. A storey may have tens of thousands, so they go in blocks of a
+   * known height, and only the blocks in or near the visible part of the panel draw their rows.
+   */
+  const ElementRows: Component<{ modelId: ModelId; elements: readonly SpatialElement[] }> = (listProps) => {
+    let list!: HTMLDivElement;
+    const [near, setNear] = createSignal<ReadonlySet<number>>(new Set());
+    const starts = createMemo(() =>
+      Array.from({ length: Math.ceil(listProps.elements.length / ROWS_PER_BLOCK) }, (_, i) => i * ROWS_PER_BLOCK)
+    );
+    createEffect(() => {
+      if (starts().length === 0) return;
+      const observer = new IntersectionObserver(
+        (entries) =>
+          setNear((prev) => {
+            const next = new Set(prev);
+            for (const { target, isIntersecting } of entries) {
+              const start = Number((target as HTMLElement).dataset.start);
+              if (isIntersecting) next.add(start);
+              else next.delete(start);
+            }
+            return next;
+          }),
+        // The margin only counts from the element that scrolls.
+        { root: list.closest('.panel-body'), rootMargin: '400px 0px' }
+      );
+      for (const block of list.children) observer.observe(block);
+      onCleanup(() => observer.disconnect());
+    });
+    return (
+      <div ref={list}>
+        <For each={starts()}>
+          {(start) => {
+            const rows = () => listProps.elements.slice(start, start + ROWS_PER_BLOCK);
+            return (
+              <div data-start={start} style={{ height: `${rows().length * ELEMENT_ROW_PX}px` }}>
+                <Show when={near().has(start)}>
+                  <For each={rows()}>{(elem) => <ElementRow modelId={listProps.modelId} elem={elem} />}</For>
+                </Show>
+              </div>
+            );
+          }}
+        </For>
       </div>
     );
   };
@@ -111,14 +160,7 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
             <For each={branchProps.node.children}>
               {(child) => <SpatialNodeBranch modelId={branchProps.modelId} node={child} />}
             </For>
-            <For each={branchProps.node.elements.slice(0, 50)}>
-              {(elem) => <ElementRow modelId={branchProps.modelId} elem={elem} />}
-            </For>
-            <Show when={branchProps.node.elements.length > 50}>
-              <div style={{ color: 'var(--text-muted)', 'font-size': '11px', padding: '2px 6px' }}>
-                {t('common.ellipsisAndMore', { count: branchProps.node.elements.length - 50 })}
-              </div>
-            </Show>
+            <ElementRows modelId={branchProps.modelId} elements={branchProps.node.elements} />
           </div>
         </Show>
       </div>
@@ -190,16 +232,8 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
                       {(node) => <SpatialNodeBranch modelId={model.id} node={node} />}
                     </For>
 
-                    <Show when={(rootNode()?.elements.length ?? 0) > 0}>
-                      <For each={rootNode()!.elements.slice(0, 50)}>
-                        {(elem) => <ElementRow modelId={model.id} elem={elem} />}
-                      </For>
-                    </Show>
-                    <Show when={unassigned().length > 0}>
-                      <For each={unassigned().slice(0, 50)}>
-                        {(elem) => <ElementRow modelId={model.id} elem={elem} />}
-                      </For>
-                    </Show>
+                    <ElementRows modelId={model.id} elements={rootNode()?.elements ?? []} />
+                    <ElementRows modelId={model.id} elements={unassigned()} />
                   </div>
                 </Show>
               </div>
