@@ -15,7 +15,8 @@ interface LazyRowsProps<T> {
  */
 export function LazyRows<T>(props: LazyRowsProps<T>): JSX.Element {
   let list!: HTMLDivElement;
-  const [near, setNear] = createSignal<ReadonlySet<number>>(new Set());
+  // Kept when the items change, so that the list is never blank until the observer answers.
+  const [near, setNear] = createSignal<ReadonlySet<number>>(new Set([0]));
   const blocks = createMemo(() => {
     const out: { rows: readonly T[]; height: number }[] = [];
     for (let i = 0; i < props.items.length; i += ROWS_PER_BLOCK) {
@@ -27,7 +28,6 @@ export function LazyRows<T>(props: LazyRowsProps<T>): JSX.Element {
 
   createEffect(() => {
     const current = blocks();
-    setNear(new Set<number>());
     if (current.length === 0) return;
     const indexOf = new Map<Element, number>([...list.children].map((el, i) => [el, i]));
     const observer = new IntersectionObserver(

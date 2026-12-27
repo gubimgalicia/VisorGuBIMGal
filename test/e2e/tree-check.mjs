@@ -194,10 +194,10 @@ try {
     const r = (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().constructabilityReport;
     return { swept: new Set(r.issues.filter((i) => i.category === 'swept').map((i) => i.obstacleElement.name)).size, total: r.counts.total, ms: r.elapsedMs, kernel: r.usedKernelNarrowPhase };
   })()`);
-  await ev(`[...document.querySelectorAll('.c4d-filter-row button')].find((b) => b.textContent.includes('(${BLOCKING})'))?.click(); true`);
-  await sleep(200);
+  // Another list in the same place: it may not go blank until the browser says what is visible.
+  const kept = await ev(`(() => { [...document.querySelectorAll('.c4d-filter-row button')].find((b) => b.textContent.includes('(${BLOCKING})')).click(); return document.querySelectorAll('.c4d-issue-card').length; })()`);
   const issues = await walk('.c4d-issue-card', '.c4d-issues-list', '.c4d-issue-card', "el.querySelector('.c4d-issue-sub')");
-  check('T6 the audit lists every obstacle in the way, and few are drawn at once', audit.kernel && audit.swept === BLOCKING && issues.names === BLOCKING && issues.blank === 0 && issues.most < 250, { audit, issues });
+  check('T6 the audit lists every obstacle in the way, and few are drawn at once', kept > 0 && audit.kernel && audit.swept === BLOCKING && issues.names === BLOCKING && issues.blank === 0 && issues.most < 250, { kept, audit, issues });
   const list = await cdp.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(path.join(outDir, `audit-${mode}.png`), Buffer.from(list.data, 'base64'));
 } catch (err) {
