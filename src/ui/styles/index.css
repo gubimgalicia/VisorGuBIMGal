@@ -3454,14 +3454,12 @@ canvas.bim-viewport:focus-visible {
 }
 
 .c4d-issues-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
   max-height: 290px;
   overflow-y: auto;
 }
 
 .c4d-issue-card {
+  margin-bottom: 5px;
   padding: 6px 7px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);

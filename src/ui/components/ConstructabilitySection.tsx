@@ -43,6 +43,7 @@ import { formatNumber, t } from '../i18n';
 import { schedule4dStore, useStore } from '../stores';
 import { formatConstructabilityIssueTitle } from '../viewer/constructabilityUi';
 import { enclosedVolumeM3 } from '../viewer/elementQuantities';
+import { LazyRows } from './LazyRows';
 
 export interface ConstructabilitySectionProps {
   models: ModelRecord[];
@@ -982,11 +983,12 @@ export const ConstructabilitySection: Component<ConstructabilitySectionProps> = 
               </div>
 
               <div class="c4d-issues-list">
-                <For each={filteredIssues()}>
+                <LazyRows items={filteredIssues()} rowPx={66}>
                   {(issue) => {
                     const isSelected = () => s4d().inspectedIssueId === issue.id;
                     return (
                       <div
+                        role="listitem"
                         class={`c4d-issue-card sev-${issue.severity} ${isSelected() ? 'is-selected' : ''}`}
                         data-issue-code={issue.code}
                         onClick={() => handleInspect(issue)}
@@ -1035,7 +1037,7 @@ export const ConstructabilitySection: Component<ConstructabilitySectionProps> = 
                       </div>
                     );
                   }}
-                </For>
+                </LazyRows>
               </div>
             </Show>
           </div>

@@ -692,6 +692,39 @@ await test('11. Exact geometry decides overhead blockers when the kernel can tes
   assert.equal(boxes.issues.filter((i) => i.code === 'overhead-obstruction').length, 1, 'without a kernel, boxes decide');
 });
 
+await test('11b. Every obstacle in the way is reported, not only the first three', async () => {
+  // Five slabs one above another, and a beam lowered or poured under all of them.
+  const scene = makeModelAndTree([
+    ...Array.from({ length: 5 }, (_, i) => ({ id: i + 1, type: 'IfcSlab', name: `Slab ${i + 1}`, box: [0, 0, 3 + i * 0.6, 10, 10, 3.2 + i * 0.6] })),
+    { id: 6, type: 'IfcBeam', name: 'Beam', box: [2, 2, 1, 8, 2.5, 2] }
+  ]);
+  const steps = [step('W', '2026-01-01', '2026-01-06'), step('B', '2026-01-06', '2026-01-11')];
+  const matches = { W: { m1: [1, 2, 3, 4, 5] }, B: { m1: [6] } };
+  // Cuts at the limit asked for, as the real kernels do.
+  const hitsOf = (queries, max) => queries.flatMap((q) =>
+    q.obstacles.slice(0, max > 0 ? max : undefined).map((obstacle, i) => ({
+      queryId: q.queryId, obstacle, kind: 'hard', tOrSegment: 0, penetrationM: 0.1 * (i + 1), gapM: 0, point: [3, 2, 3]
+    })));
+  const kernel = {
+    ...noopKernel,
+    async detectSweptCollisions(req) {
+      return { sweptHits: hitsOf(req.sweptQueries, req.maxHitsPerQuery), capsuleHits: hitsOf(req.capsuleQueries, req.maxHitsPerQuery), elapsedMs: 1 };
+    }
+  };
+  const crane = suggestSiteEquipment('tower-crane', scene.models[0].bounds, []);
+  const names = (report, code) => report.issues.filter((i) => code.test(i.code)).map((i) => i.obstacleElement.name).sort();
+  const all = ['Slab 1', 'Slab 2', 'Slab 3', 'Slab 4', 'Slab 5'];
+  for (const extra of [{ kernel }, {}]) {
+    const swept = await audit(scene, steps, matches, { checkSwept: true }, extra);
+    assert.deepEqual(names(swept, /swept-path/), all, `swept, kernel=${!!extra.kernel}`);
+    const lifted = await audit(scene, steps, matches, { checkEquipment: true }, { ...extra, schedule: { site_equipment: [crane] } });
+    assert.deepEqual(names(lifted, /crane-(boom|hoist)-collision/), all, `crane, kernel=${!!extra.kernel}`);
+  }
+  const poured = await audit(scene, steps, matches, { checkSequence: true }, { kernel, schedule: { default_method: 'cast-in-situ' } });
+  assert.deepEqual(names(poured, /overhead-obstruction/), all, 'poured under them');
+  assert.equal(new Set(poured.issues.map((i) => i.id)).size, poured.issues.length, 'ids are unique');
+});
+
 await test('12. Crane loads use the measured solid and the material, not the bounding box', async () => {
   const box = [0, 0, 0, 100, 40, 2]; // a curved rail: huge box, little steel
   assert.equal(Math.round(estimateElementWeightKg('IfcRailing', box, null, 0.5)), 3925);
