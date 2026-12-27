@@ -1,8 +1,9 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
+import { createSignal, For, Show, type Component } from 'solid-js';
 import { ChevronRight, ChevronDown, Folder, Building, Layers, Box, Focus, EyeOff } from './icons';
 import type { ElementRef, ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import type { SpatialElement, SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { DisplayTarget } from '../viewer/displayRule';
+import { LazyRows } from './LazyRows';
 import { t } from '../i18n';
 
 interface SpatialTreePanelProps {
@@ -14,9 +15,7 @@ interface SpatialTreePanelProps {
   onHide: (target: DisplayTarget) => void;
 }
 
-/** Height of every element row. It is fixed so that rows not drawn still take their place. */
 const ELEMENT_ROW_PX = 22;
-const ROWS_PER_BLOCK = 50;
 
 export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
   const [expandedNodes, setExpandedNodes] = createSignal<Record<string, boolean>>({ root: true });
@@ -26,6 +25,8 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
   };
 
   const makeModelKey = (modelId: ModelId) => `model-${modelId}`;
+  /** The project starts open, so what is kept is that it was closed. */
+  const makeProjectClosedKey = (modelId: ModelId) => `project-closed-${modelId}`;
 
   const ElementRow: Component<{ modelId: ModelId; elem: SpatialElement }> = (rowProps) => {
     const isSelected = () =>
@@ -38,6 +39,7 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
     return (
       <div
         class="tree-element-row"
+        role="listitem"
         data-testid="tree-element"
         title={label()}
         style={{
@@ -53,52 +55,11 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
     );
   };
 
-  /**
-   * All the elements of a group. A storey may have tens of thousands, so they go in blocks of a
-   * known height, and only the blocks in or near the visible part of the panel draw their rows.
-   */
-  const ElementRows: Component<{ modelId: ModelId; elements: readonly SpatialElement[] }> = (listProps) => {
-    let list!: HTMLDivElement;
-    const [near, setNear] = createSignal<ReadonlySet<number>>(new Set());
-    const starts = createMemo(() =>
-      Array.from({ length: Math.ceil(listProps.elements.length / ROWS_PER_BLOCK) }, (_, i) => i * ROWS_PER_BLOCK)
-    );
-    createEffect(() => {
-      if (starts().length === 0) return;
-      const observer = new IntersectionObserver(
-        (entries) =>
-          setNear((prev) => {
-            const next = new Set(prev);
-            for (const { target, isIntersecting } of entries) {
-              const start = Number((target as HTMLElement).dataset.start);
-              if (isIntersecting) next.add(start);
-              else next.delete(start);
-            }
-            return next;
-          }),
-        // The margin only counts from the element that scrolls.
-        { root: list.closest('.panel-body'), rootMargin: '400px 0px' }
-      );
-      for (const block of list.children) observer.observe(block);
-      onCleanup(() => observer.disconnect());
-    });
-    return (
-      <div ref={list}>
-        <For each={starts()}>
-          {(start) => {
-            const rows = () => listProps.elements.slice(start, start + ROWS_PER_BLOCK);
-            return (
-              <div data-start={start} style={{ height: `${rows().length * ELEMENT_ROW_PX}px` }}>
-                <Show when={near().has(start)}>
-                  <For each={rows()}>{(elem) => <ElementRow modelId={listProps.modelId} elem={elem} />}</For>
-                </Show>
-              </div>
-            );
-          }}
-        </For>
-      </div>
-    );
-  };
+  const ElementRows: Component<{ modelId: ModelId; elements: readonly SpatialElement[] }> = (listProps) => (
+    <LazyRows items={listProps.elements} rowPx={ELEMENT_ROW_PX}>
+      {(elem) => <ElementRow modelId={listProps.modelId} elem={elem} />}
+    </LazyRows>
+  );
 
   const SpatialNodeBranch: Component<{ modelId: ModelId; node: SpatialNode }> = (branchProps) => {
     const nodeKey = () => `${branchProps.modelId}-node-${branchProps.node.expressId}`;
@@ -181,9 +142,9 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
           {(model) => {
             const tree = () => props.spatialTrees[model.id];
             const rootNode = () => tree()?.root;
-            const storeys = () => rootNode()?.children ?? [];
             const unassigned = () => tree()?.unassigned ?? [];
             const modelKey = () => makeModelKey(model.id);
+            const closedKey = () => makeProjectClosedKey(model.id);
 
             return (
               <div style={{ 'margin-bottom': '12px' }}>
@@ -212,27 +173,28 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
                       {(root) => (
                         <div style={{ padding: '2px 0', color: 'var(--text-secondary)' }}>
                           <div
+                            class="tree-project-row"
                             style={{ display: 'flex', 'align-items': 'center', gap: '6px', cursor: 'pointer' }}
-                            onClick={() => toggleNode(`${model.id}-proj-${root().expressId}`)}
+                            onClick={() => toggleNode(closedKey())}
                           >
-                            <Show
-                              when={expandedNodes()[`${model.id}-proj-${root().expressId}`]}
-                              fallback={<ChevronRight size={12} />}
-                            >
+                            <Show when={!expandedNodes()[closedKey()]} fallback={<ChevronRight size={12} />}>
                               <ChevronDown size={12} />
                             </Show>
                             <Folder size={13} color="#f59e0b" />
                             <span>{root().name || t('tree.projectFallback')}</span>
                           </div>
+                          <Show when={!expandedNodes()[closedKey()]}>
+                            <div style={{ 'padding-left': '18px' }}>
+                              <For each={root().children}>
+                                {(node) => <SpatialNodeBranch modelId={model.id} node={node} />}
+                              </For>
+                              <ElementRows modelId={model.id} elements={root().elements} />
+                            </div>
+                          </Show>
                         </div>
                       )}
                     </Show>
 
-                    <For each={storeys()}>
-                      {(node) => <SpatialNodeBranch modelId={model.id} node={node} />}
-                    </For>
-
-                    <ElementRows modelId={model.id} elements={rootNode()?.elements ?? []} />
                     <ElementRows modelId={model.id} elements={unassigned()} />
                   </div>
                 </Show>
