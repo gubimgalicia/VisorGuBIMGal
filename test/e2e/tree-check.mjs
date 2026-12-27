@@ -108,6 +108,8 @@ try {
   check('HARNESS', false, String(err));
 }
 check('T0 console errors', errors.length === 0, errors.slice(0, 5));
-await cdp.send('Browser.close').catch(() => proc.kill());
+// The browser may close before it answers: never wait on that reply for long.
+await Promise.race([cdp.send('Browser.close').catch(() => {}), sleep(2000)]);
+try { proc.kill(); } catch {}
 console.log(`\n${mode}: ${results.filter(Boolean).length}/${results.length} pass`);
 process.exit(results.every(Boolean) ? 0 : 1);

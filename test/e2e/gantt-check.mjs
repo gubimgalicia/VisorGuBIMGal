@@ -334,7 +334,9 @@ try {
   check('HARNESS', false, String(err));
 }
 check('G0 console errors', errors.length === 0, errors);
-await cdp.send('Browser.close').catch(() => proc.kill());
+// The browser may close before it answers: never wait on that reply for long.
+await Promise.race([cdp.send('Browser.close').catch(() => {}), sleep(2000)]);
+try { proc.kill(); } catch {}
 const passed = results.filter((r) => r.ok).length;
 console.log(`\n${mode}: ${passed}/${results.length} pass`);
 process.exit(passed === results.length ? 0 : 1);
