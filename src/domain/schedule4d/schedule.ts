@@ -86,8 +86,39 @@ function startForLastDay(lastDay: string, durationDays: number, calendar?: WorkC
   return subtractWorkDuration(addDaysIso(lastDay, 1), durationDays, calendar);
 }
 
+/**
+ * Earliest start that a link allows, given the resolved dates of its predecessor. The forward pass
+ * takes the latest one of the task's links.
+ */
+export function linkCandidateStart(
+  link: StepDependency,
+  pred: Pick<ScheduleStep, 'start_date' | 'end_date'>,
+  durationDays: number,
+  calendar?: WorkCalendar
+): string {
+  switch (link.type) {
+    case 'SS':
+      return addScheduleDays(pred.start_date, link.lag_days, calendar, 'forward');
+    case 'FF':
+      return subtractWorkDuration(
+        addScheduleDays(pred.end_date, link.lag_days, calendar, 'none'),
+        durationDays,
+        calendar
+      );
+    case 'SF':
+      return subtractWorkDuration(
+        addScheduleDays(pred.start_date, link.lag_days, calendar, 'none'),
+        durationDays,
+        calendar
+      );
+    case 'FS':
+    default:
+      return addScheduleDays(pred.end_date, link.lag_days, calendar, 'forward');
+  }
+}
+
 /** Start imposed by a constraint, or null for the types that only limit the float. */
-function constraintStart(step: ScheduleStep, calendar?: WorkCalendar): string | null {
+export function constraintStart(step: ScheduleStep, calendar?: WorkCalendar): string | null {
   const c = step.constraint;
   if (!c) return null;
   if (c.type === 'SNET' || c.type === 'MSO') return c.date;
@@ -243,28 +274,8 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       let latestStartMs = -Infinity;
       let latestStartIso = baseStart;
       for (const link of validLinks) {
-        const predEs = esById.get(link.pred_id)!;
-        const predEf = efById.get(link.pred_id)!;
-        let candStart: string;
-        switch (link.type) {
-          case 'SS':
-            candStart = addScheduleDays(predEs, link.lag_days, calendar, 'forward');
-            break;
-          case 'FF': {
-            const candFinish = addScheduleDays(predEf, link.lag_days, calendar, 'none');
-            candStart = subtractWorkDuration(candFinish, step.duration_days, calendar);
-            break;
-          }
-          case 'SF': {
-            const candFinish = addScheduleDays(predEs, link.lag_days, calendar, 'none');
-            candStart = subtractWorkDuration(candFinish, step.duration_days, calendar);
-            break;
-          }
-          case 'FS':
-          default:
-            candStart = addScheduleDays(predEf, link.lag_days, calendar, 'forward');
-            break;
-        }
+        const pred = { start_date: esById.get(link.pred_id)!, end_date: efById.get(link.pred_id)! };
+        const candStart = linkCandidateStart(link, pred, step.duration_days, calendar);
         const candMs = parseIsoDateUtc(candStart);
         if (candMs > latestStartMs) {
           latestStartMs = candMs;

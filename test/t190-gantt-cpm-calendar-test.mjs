@@ -38,7 +38,9 @@ const {
 } = await import('../src/domain/schedule4d/calendar.ts');
 const {
   build4dVisualSnapshot,
+  constraintStart,
   findUnlinkedElements,
+  linkCandidateStart,
   resolveScheduleDates
 } = await import('../src/domain/schedule4d/schedule.ts');
 const {
@@ -588,6 +590,51 @@ await test('MS Project import: constraints, nested summaries, links to summaries
   assert.deepEqual([manual.schedule.steps[1].start_date, manual.warnings.movedTasks], ['2026-01-05', []]);
   const shifted = read(task(1, 'A', 1, 0, D5) + task(2, 'B', 1, 0, D5, link(1)));
   assert.equal(shifted.warnings.movedTasks.length, 1);
+});
+
+await test('linkCandidateStart and constraintStart give the start that the engine sets', () => {
+  const calendar = { mode: 'workdays', holidays: ['2026-01-06'] };
+  const solve = (steps) =>
+    Object.fromEntries(plan(steps, { calendar }).schedule.steps.map((s) => [s.id, s]));
+
+  // Tue 6 January is a holiday: A works from Mon 5 to Fri 9.
+  const a = makeStep('A', { duration_days: 4, start_date: '2026-01-05' });
+  const expected = [
+    ['FS', 0, '2026-01-12'],
+    ['FS', 2, '2026-01-14'],
+    ['FS', -2, '2026-01-08'],
+    ['SS', 1, '2026-01-07'],
+    ['FF', 0, '2026-01-07'],
+    ['FF', 2, '2026-01-09'],
+    ['SF', 5, '2026-01-08']
+  ];
+  for (const [type, lag_days, start] of expected) {
+    const link = { pred_id: 'A', type, lag_days };
+    const by = solve([a, makeStep('B', { duration_days: 3, links: [link] })]);
+    const label = `${type} ${lag_days}`;
+    assert.equal(linkCandidateStart(link, by.A, 3, calendar), start, label);
+    assert.equal(by.B.start_date, start, label);
+  }
+
+  // Of several links, the latest candidate wins.
+  const links = [
+    { pred_id: 'A', type: 'SS', lag_days: 1 },
+    { pred_id: 'A', type: 'FS', lag_days: 0 }
+  ];
+  const by = solve([a, makeStep('B', { duration_days: 3, links })]);
+  const candidates = links.map((l) => linkCandidateStart(l, by.A, 3, calendar));
+  assert.deepEqual(candidates, ['2026-01-07', '2026-01-12']);
+  assert.equal(by.B.start_date, '2026-01-12');
+
+  // Finish constraints count back from their last day; the "no later than" ones impose no start.
+  const constrained = (type) =>
+    makeStep('C', { duration_days: 3, start_date: '2026-01-05', constraint: { type, date: '2026-01-16' } });
+  for (const [type, start] of [['SNET', '2026-01-16'], ['MSO', '2026-01-16'], ['FNET', '2026-01-14'], ['MFO', '2026-01-14']]) {
+    assert.equal(constraintStart(constrained(type), calendar), start, type);
+    assert.equal(solve([constrained(type)]).C.start_date, start, type);
+  }
+  for (const type of ['SNLT', 'FNLT']) assert.equal(constraintStart(constrained(type), calendar), null, type);
+  assert.equal(constraintStart(a, calendar), null);
 });
 
 console.log(`ALL T190 GANTT ENGINE TESTS PASSED (${passed})`);
