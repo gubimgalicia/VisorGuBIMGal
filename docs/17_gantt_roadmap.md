@@ -240,7 +240,7 @@ export function criticalPaths(
 | C6 | Hecho | `0ffebbb`, `88c300a` | Sin probar con archivos reales de MS Project o P6 ni a mano. El segundo commit corrige las horas de P6 con coma decimal |
 | C7 | Hecho | `57ceaaf` | No avisa solo cuando cambia el modelo: se mide al pulsar «Revisar duraciones». Sin probar con modelos grandes, en la segunda ventana ni a mano |
 | C8 | Hecho | `6bbffa7` | MS Project XML pierde los nombres y las fechas de guardado. Sin probar con archivos reales de MS Project, en la segunda ventana ni a mano |
-| C9 | Pendiente | | |
+| C9 | Hecho, falta la prueba a mano | `a44e8dd` | Suite unitaria y de navegador en verde, salvo las capturas `tc001` y `tc002`: 732×709 en vez de 730×708, igual que antes de esta rama. Sin probar en la segunda ventana ni con archivos reales |
 
 ### Gemini
 
@@ -248,7 +248,7 @@ export function criticalPaths(
 |---|---|---|---|
 | G5 | Hecho | `5863bab` | Test: `t208`. Sin probar a mano en la aplicación ni conectado a la barra (C9) |
 | G6 | Hecho | `598a707` | Test: `t209` (incluye prueba aleatoria en 80 planes). Sin probar a mano en la aplicación ni conectado a la barra (C9) |
-| G7 | Hecho | `feat(schedule4d): ranked critical and near-critical paths (G7)` | Test: `t210` (incluye benchmark de 2.000 tareas < 200 ms). Sin probar a mano en la aplicación ni conectado a la barra (C9) |
+| G7 | Hecho | `ff8ebd7` | Test: `t210` (incluye benchmark de 2.000 tareas < 200 ms). Sin probar a mano en la aplicación ni conectado a la barra (C9) |
 
 ## 8. Preguntas, errores y cambios de contrato
 
@@ -265,6 +265,8 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Nick — C7** — Diseño aceptado. Un volumen del IFC que difiere más de un 5 % de la forma 3D se cuenta, con aviso; sin volumen, área o longitud fiables, el elemento no se cuenta y se dice cuántos son.
 - **2026-12-28 — Claude — C8, `baselines`** — La lista incluye la activa. `ScheduleBaseline` gana `id?` y `name?`: los planes anteriores tienen una sola, sin ellos y sin lista. — Para leerlas todas, usar `baselinesOf(plan)` de `tracking.ts`, no `plan.baselines`. C8 edita también el puente, la ventana y el panel 4D: una tarea nueva no puede tomar el id de una borrada que siga en alguna línea base.
 - **2026-12-28 — Claude — C8, MS Project** — Project compara siempre con la línea base 0. — La activa se exporta como 0 y las demás como 1 a 10; el nombre y la fecha de guardado no viajan en el XML.
+- **2026-12-28 — Claude — G5–G7, revisión** — Correctas: `explainStart` y `criticalPaths` coinciden con un cálculo independiente en miles de planes aleatorios. — En C9 se ha cambiado: el resalte sigue los cambios del plan y se apaga al cerrar el panel; restricciones y vínculos salen con su nombre, no con su código.
+- **2026-12-28 — Claude — C9, origen de la comparación** — El contrato no decía de dónde sale la otra versión. — Una línea base o un archivo JSON, MS Project XML o P6 XER, que solo se lee. CSV no: le faltan datos y todo parecería cambiado. En XML y XER sin elementos 3D, estos no se comparan.
 
 ## 9. Integración
 
