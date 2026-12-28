@@ -20,6 +20,10 @@ export interface XerImportWarnings {
   skippedActivities: number;
   otherCalendars: number;
   shiftedTasks: number;
+  /** Resources of the file, and roles assigned with no resource. */
+  droppedResources: number;
+  /** Activities, and WBS levels with a budget, of the imported project. Only the cost is left out. */
+  droppedCosts: number;
 }
 
 export interface XerImport {
@@ -372,6 +376,39 @@ function mapP6LinkType(raw: string | undefined): LinkType | null {
   }
 }
 
+function countXerResources(tables: Map<string, XerRow[]>): number {
+  const ids = new Set<string>();
+  for (const table of ['RSRC', 'TASKRSRC']) {
+    for (const row of tables.get(table) ?? []) {
+      const resource = (row.rsrc_id ?? '').trim();
+      const role = (row.role_id ?? '').trim();
+      if (resource) ids.add(resource);
+      // In RSRC the role is only the usual one of that resource.
+      else if (role && table === 'TASKRSRC') ids.add(`role:${role}`);
+    }
+  }
+  return ids.size;
+}
+
+function countXerCosts(
+  tables: Map<string, XerRow[]>,
+  projectTasks: readonly XerRow[],
+  inProject: (row: XerRow) => boolean
+): number {
+  const hasCost = (row: XerRow, fields: readonly string[]) =>
+    // Files written with a decimal comma.
+    fields.some((field) => (finiteNumber(row[field]?.replace(',', '.')) ?? 0) > 0);
+  const withCost = new Set<string>();
+  for (const row of tables.get('TASKRSRC') ?? []) {
+    if (hasCost(row, ['target_cost', 'act_reg_cost', 'act_ot_cost', 'remain_cost'])) withCost.add((row.task_id ?? '').trim());
+  }
+  for (const row of tables.get('PROJCOST') ?? []) {
+    if (hasCost(row, ['target_cost', 'act_cost', 'remain_cost'])) withCost.add((row.task_id ?? '').trim());
+  }
+  const levels = (tables.get('PROJWBS') ?? []).filter((row) => inProject(row) && hasCost(row, ['orig_cost']));
+  return projectTasks.filter((row) => withCost.has((row.task_id ?? '').trim())).length + levels.length;
+}
+
 /** Parses a decoded Primavera P6 `.xer` text into a `ConstructionSchedule` with import warnings. */
 export function parseXer(text: string, projectId?: string): XerImport {
   const warnings: XerImportWarnings = {
@@ -379,7 +416,9 @@ export function parseXer(text: string, projectId?: string): XerImport {
     externalLinks: 0,
     skippedActivities: 0,
     otherCalendars: 0,
-    shiftedTasks: 0
+    shiftedTasks: 0,
+    droppedResources: 0,
+    droppedCosts: 0
   };
 
   const tables = parseXerTables(text);
@@ -443,9 +482,10 @@ export function parseXer(text: string, projectId?: string): XerImport {
   }
 
   // Filter activities belonging to the selected project.
-  const projectTasks = selectedProjId
-    ? taskRows.filter((row) => (row.proj_id ?? '').trim() === selectedProjId)
-    : taskRows;
+  const inProject = (row: XerRow) => !selectedProjId || (row.proj_id ?? '').trim() === selectedProjId;
+  const projectTasks = taskRows.filter(inProject);
+  warnings.droppedResources = countXerResources(tables);
+  warnings.droppedCosts = countXerCosts(tables, projectTasks, inProject);
 
   // Determine the project calendar: PROJECT.clndr_id, else most-used by imported tasks, else default.
   const taskCalendarCounts = new Map<string, number>();

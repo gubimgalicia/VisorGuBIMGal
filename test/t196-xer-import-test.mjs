@@ -227,7 +227,9 @@ await test('nothing is dropped silently: skipped activities, external links, uns
     externalLinks: 1,          // EXT1 (proj 2) -> A1 (proj 1)
     skippedActivities: 2,      // LOE1 + WBS1
     otherCalendars: 1,         // calendar 20
-    shiftedTasks: 1            // A2 moved from Jan 5 to Jan 8 after A1
+    shiftedTasks: 1,           // A2 moved from Jan 5 to Jan 8 after A1
+    droppedResources: 0,
+    droppedCosts: 0
   });
 
   // Explicitly importing project 2 imports only EXT1 and counts outgoing external link to Proj1.

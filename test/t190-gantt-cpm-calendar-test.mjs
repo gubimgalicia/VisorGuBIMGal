@@ -583,6 +583,8 @@ await test('MS Project import: constraints, nested summaries, links to summaries
     percentLags: 0,
     summaryLinks: 2,
     unsupportedConstraints: 1,
+    droppedResources: 0,
+    droppedCosts: 0,
     movedTasks: []
   });
 

@@ -1164,6 +1164,8 @@ export const es = {
     importConstraints: 'Restricciones no admitidas (lo más tarde posible o en una tarea de resumen): {count}. Se han omitido.',
     importInactive: 'Tareas inactivas en MS Project: {count}. Se han omitido.',
     importShifted: 'Tareas que empiezan en una fecha distinta a la del archivo: {count}. Revísalas.',
+    importResources: 'Recursos en el archivo: {count}. No se han importado, ni sus asignaciones.',
+    importCosts: 'Tareas o niveles de la EDT con costes: {count}. Los costes no se han importado.',
     xerProject: 'Proyecto del archivo:',
     xerNoTasks: 'El proyecto no tiene actividades que importar.',
     xerSkipped: 'Actividades de nivel de esfuerzo o de resumen omitidas: {count}.',

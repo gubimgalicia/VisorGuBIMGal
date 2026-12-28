@@ -1164,6 +1164,8 @@ export const gl: I18nCatalogue = {
     importConstraints: 'Restricións non admitidas (o máis tarde posible ou nunha tarefa de resumo): {count}. Omitíronse.',
     importInactive: 'Tarefas inactivas en MS Project: {count}. Omitíronse.',
     importShifted: 'Tarefas que comezan nunha data distinta á do ficheiro: {count}. Revísaas.',
+    importResources: 'Recursos no ficheiro: {count}. Non se importaron, nin as súas asignacións.',
+    importCosts: 'Tarefas ou niveis da EDT con custos: {count}. Os custos non se importaron.',
     xerProject: 'Proxecto do ficheiro:',
     xerNoTasks: 'O proxecto non ten actividades que importar.',
     xerSkipped: 'Actividades de nivel de esforzo ou de resumo omitidas: {count}.',

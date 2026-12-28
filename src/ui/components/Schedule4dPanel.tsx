@@ -285,6 +285,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     note(warnings.otherCalendars, (v) => t('schedule4d.xerCalendars', v));
     note(warnings.unsupportedConstraints, (v) => t('schedule4d.importConstraints', v));
     note(warnings.shiftedTasks, (v) => t('schedule4d.importShifted', v));
+    note(warnings.droppedResources, (v) => t('schedule4d.importResources', v));
+    note(warnings.droppedCosts, (v) => t('schedule4d.importCosts', v));
     setStatusMsg(notices.length > 0 ? notices.join(' ') : null);
     const current = projectId ?? projects.find((p) => p.name === schedule.project_name)?.id ?? projects[0]?.id ?? '';
     setXerSource(projects.length > 1 ? { text, projects, projectId: current } : null);
@@ -332,6 +334,12 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         }
         if (imported.warnings.inactiveTasks > 0) {
           notices.push(t('schedule4d.importInactive', { count: imported.warnings.inactiveTasks }));
+        }
+        if (imported.warnings.droppedResources > 0) {
+          notices.push(t('schedule4d.importResources', { count: imported.warnings.droppedResources }));
+        }
+        if (imported.warnings.droppedCosts > 0) {
+          notices.push(t('schedule4d.importCosts', { count: imported.warnings.droppedCosts }));
         }
         const moved = imported.warnings.movedTasks;
         if (moved.length > 0) {
