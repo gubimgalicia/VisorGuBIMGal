@@ -26,6 +26,7 @@
 | [`15_sprint_2026_12_audit_log.md`](./15_sprint_2026_12_audit_log.md) | Registro detallado de auditoría del sprint 2026-12 (`E8`, `F6`, `Q1`, `G1`, `L3`, `S4D`, `C18`): archivos tocados, arquitectura, contratos, pruebas y lista de verificación para auditoría externa. | Al auditar los cambios del sprint 2026-12 o verificar trazabilidad de código y pruebas. |
 | [`16_gantt_coordination.md`](./16_gantt_coordination.md) | Reparto del planificador Gantt 4D entre Claude y Gemini: tareas, propiedad de archivos, contratos y estado. | Antes de tocar `src/domain/schedule4d/` o `src/ui/components/gantt/`. |
 | [`17_gantt_roadmap.md`](./17_gantt_roadmap.md) | Hoja de ruta del planificador Gantt: qué falta, ideas de otras herramientas, etapas y reparto actual entre Claude y Gemini. | Antes de añadir funciones al planificador. |
+| [`18_gantt_resources.md`](./18_gantt_resources.md) | Etapa 3 del planificador Gantt: propuesta de recursos, varios calendarios, histograma y nivelación, con contratos y reparto entre Claude y Gemini. | Antes de tocar calendarios o recursos del planificador. |
 | [`plugins.md`](./plugins.md) | API pública de extensiones (*plugins*) locales y puntos de montaje en la interfaz. | Al crear o auditar extensiones del visor. |
 
 ---
