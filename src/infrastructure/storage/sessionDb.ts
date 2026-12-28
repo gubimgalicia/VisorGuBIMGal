@@ -356,6 +356,8 @@ export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData
         ...(s.links ? { links: s.links.map((l) => ({ ...l })) } : {}),
         ...(s.constraint ? { constraint: { ...s.constraint } } : {}),
         ...(s.install ? { install: { ...s.install } } : {}),
+        ...(s.assignments ? { assignments: s.assignments.map((a) => ({ ...a })) } : {}),
+        ...(s.leveling ? { leveling: { ...s.leveling } } : {}),
         ifc_guids: [...s.ifc_guids]
       }))
     },

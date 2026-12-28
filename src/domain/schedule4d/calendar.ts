@@ -1,4 +1,4 @@
-import { isValidIsoDate, type WorkCalendar } from './types';
+import { isValidIsoDate, type ConstructionSchedule, type ScheduleStep, type WorkCalendar } from './types';
 
 const MS_PER_DAY = 86_400_000;
 /** A century, as in `ganttLayout.ts`: stops the search when the holidays leave no working day. */
@@ -21,6 +21,15 @@ function formatUtcMs(utcMs: number): string {
 
 function addCalendarDaysMs(utcMs: number, days: number): number {
   return utcMs + Math.round(days) * MS_PER_DAY;
+}
+
+/** The calendar of a task: its own, or the project one when it has none or it was deleted. */
+export function calendarOf(
+  plan: Pick<ConstructionSchedule, 'calendar' | 'calendars'>,
+  step: Pick<ScheduleStep, 'calendar_id'>
+): WorkCalendar | undefined {
+  if (!step.calendar_id) return plan.calendar;
+  return plan.calendars?.find((c) => c.id === step.calendar_id) ?? plan.calendar;
 }
 
 export interface CompiledWorkCalendar {
@@ -49,6 +58,18 @@ export function compileWorkCalendar(calendar?: WorkCalendar): CompiledWorkCalend
     if (isValidIsoDate(h)) holidays.add(h);
   }
   return { isWorkdaysMode: true, workdayMask: mask, holidays };
+}
+
+/** Whether both have the same working days, however they are written. */
+export function sameWorkingDays(a?: WorkCalendar, b?: WorkCalendar): boolean {
+  if (a === b) return true;
+  const [x, y] = [compileWorkCalendar(a), compileWorkCalendar(b)];
+  return (
+    x.isWorkdaysMode === y.isWorkdaysMode &&
+    x.workdayMask === y.workdayMask &&
+    x.holidays.size === y.holidays.size &&
+    [...x.holidays].every((day) => y.holidays.has(day))
+  );
 }
 
 function isWorkingDayMs(utcMs: number, compiled: CompiledWorkCalendar): boolean {

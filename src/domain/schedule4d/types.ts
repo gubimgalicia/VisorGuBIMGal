@@ -57,9 +57,11 @@ export const PRODUCTION_MEASURES: readonly ProductionMeasure[] = ['volume', 'are
 /** The work of a task and how fast it is done, to calculate its duration. */
 export interface StepProduction {
   measure: ProductionMeasure;
-  /** Output of one crew in a day of the schedule's calendar. */
+  /** Output of one crew in a day of the task's calendar. */
   rate_per_day: number;
   crews: number;
+  /** Which resource those crews are. Their number is `crews`: it is not repeated in `assignments`. */
+  crew_id?: string;
   /** Last quantity accepted, kept so that the plan works without the model. 0 until measured. */
   quantity: number;
   /** The user wrote another duration: it is kept, and the calculated one is only shown. */
@@ -73,6 +75,39 @@ export interface WorkCalendar {
   workdays?: number[];
   /** Non-working ISO YYYY-MM-DD dates (holidays). */
   holidays?: string[];
+}
+
+/** One more calendar of the plan, for the tasks that name it in `calendar_id`. */
+export interface NamedCalendar extends WorkCalendar {
+  id: string;
+  name: string;
+}
+
+export type ResourceKind = 'crew' | 'machine';
+
+export const RESOURCE_KINDS: readonly ResourceKind[] = ['crew', 'machine'];
+
+export interface PlanResource {
+  id: string;
+  name: string;
+  kind: ResourceKind;
+  /** Units available. May be 0 or have decimals (half a day). */
+  units: number;
+  /** Changes of availability, by date. `units` holds before the first one. */
+  availability?: Array<{ from_date: string; units: number }>;
+}
+
+export interface StepAssignment {
+  resource_id: string;
+  units: number;
+}
+
+/** Delay given to a task by levelling. A field of its own, so that no user constraint is overwritten. */
+export interface StepLeveling {
+  /** The task does not start before this date. */
+  start_date: string;
+  /** Its start before levelling: the engine stores the calculated date, and the old one would be lost. */
+  original_date: string;
 }
 
 /** High-level 3D visualization preset for inspecting the model on a specific 4D date. */
@@ -150,6 +185,12 @@ export interface ScheduleStep {
   install?: StepInstallSpec;
   /** Quantity and output from which the duration is calculated. It changes no date by itself. */
   production?: StepProduction;
+  /** One of the plan's `calendars`. Without it, or once deleted, the project calendar applies. */
+  calendar_id?: string;
+  /** Resources it needs every working day, besides the crews of `production` (see `demandOf`). */
+  assignments?: StepAssignment[];
+  /** Ignored by tasks that have started and by `MSO` and `MFO`. Remove it with `withoutLeveling`. */
+  leveling?: StepLeveling;
 }
 
 /** Dates of a task in the baseline, with the same meaning as in `ScheduleStep`. */
@@ -184,6 +225,10 @@ export interface ConstructionSchedule {
   start_date: string;
   /** Optional working-day calendar configuration (defaults to calendar days when omitted). */
   calendar?: WorkCalendar;
+  /** Other calendars, for the tasks that do not follow the project one. */
+  calendars?: NamedCalendar[];
+  /** Crews and machines that the tasks share. */
+  resources?: PlanResource[];
   /** Last day whose progress is recorded; remaining work is forecast from the next one. */
   status_date?: string;
   /** The active baseline: the one that the chart, the variance and the 3D view compare with. */
@@ -295,7 +340,8 @@ export function isValidStepProduction(raw: unknown): raw is StepProduction {
     positive(raw.rate_per_day) &&
     positive(raw.crews) &&
     (raw.quantity === 0 || positive(raw.quantity)) &&
-    (raw.manual_duration === undefined || typeof raw.manual_duration === 'boolean')
+    (raw.manual_duration === undefined || typeof raw.manual_duration === 'boolean') &&
+    (raw.crew_id === undefined || typeof raw.crew_id === 'string')
   );
 }
 
@@ -317,6 +363,54 @@ export function isValidWorkCalendar(raw: unknown): raw is WorkCalendar {
     return false;
   }
   return true;
+}
+
+const hasIdAndName = (raw: Record<string, unknown>): boolean =>
+  typeof raw.id === 'string' && Boolean(raw.id.trim()) && typeof raw.name === 'string';
+
+const isValidUnits = (raw: unknown): raw is number =>
+  typeof raw === 'number' && Number.isFinite(raw) && raw >= 0;
+
+export function isValidNamedCalendar(raw: unknown): raw is NamedCalendar {
+  return isRecord(raw) && hasIdAndName(raw) && isValidWorkCalendar(raw);
+}
+
+export function isValidPlanResource(raw: unknown): raw is PlanResource {
+  return (
+    isRecord(raw) &&
+    hasIdAndName(raw) &&
+    RESOURCE_KINDS.includes(raw.kind as ResourceKind) &&
+    isValidUnits(raw.units) &&
+    (raw.availability === undefined ||
+      (Array.isArray(raw.availability) &&
+        raw.availability.every((a) => isRecord(a) && isValidIsoDate(a.from_date) && isValidUnits(a.units))))
+  );
+}
+
+export function isValidStepAssignment(raw: unknown): raw is StepAssignment {
+  return (
+    isRecord(raw) &&
+    typeof raw.resource_id === 'string' &&
+    Boolean(raw.resource_id.trim()) &&
+    isValidUnits(raw.units)
+  );
+}
+
+export function isValidStepLeveling(raw: unknown): raw is StepLeveling {
+  return isRecord(raw) && isValidIsoDate(raw.start_date) && isValidIsoDate(raw.original_date);
+}
+
+/** All of them valid and no id twice. */
+function isListOf<T extends { id: string }>(raw: unknown, isValid: (item: unknown) => item is T): raw is T[] {
+  return Array.isArray(raw) && raw.every(isValid) && new Set(raw.map((item) => item.id)).size === raw.length;
+}
+
+/** The task without its levelling delay, back on the start it had: `start_date` holds the delayed one. */
+export function withoutLeveling(step: ScheduleStep): ScheduleStep {
+  if (!step.leveling) return step;
+  const { leveling, ...rest } = step;
+  // A real start is not the work of levelling.
+  return step.actual_start ? rest : { ...rest, start_date: leveling.original_date };
 }
 
 /**
@@ -379,6 +473,14 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
     return false;
   }
   if (raw.production !== undefined && !isValidStepProduction(raw.production)) return false;
+  if (raw.calendar_id !== undefined && typeof raw.calendar_id !== 'string') return false;
+  if (
+    raw.assignments !== undefined &&
+    (!Array.isArray(raw.assignments) || !raw.assignments.every(isValidStepAssignment))
+  ) {
+    return false;
+  }
+  if (raw.leveling !== undefined && !isValidStepLeveling(raw.leveling)) return false;
   if (!Array.isArray(raw.ifc_guids) || !raw.ifc_guids.every((g) => typeof g === 'string')) return false;
   return true;
 }
@@ -415,6 +517,8 @@ export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSc
   if (typeof raw.project_name !== 'string') return false;
   if (!isValidIsoDate(raw.start_date)) return false;
   if (raw.calendar !== undefined && !isValidWorkCalendar(raw.calendar)) return false;
+  if (raw.calendars !== undefined && !isListOf(raw.calendars, isValidNamedCalendar)) return false;
+  if (raw.resources !== undefined && !isListOf(raw.resources, isValidPlanResource)) return false;
   if (raw.status_date !== undefined && !isValidIsoDate(raw.status_date)) return false;
   if (raw.crew_distance_m !== undefined && !isValidCrewDistance(raw.crew_distance_m)) return false;
   if (raw.baseline !== undefined && !isValidBaseline(raw.baseline)) return false;

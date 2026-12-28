@@ -24,7 +24,10 @@ import {
   isValidStationAdvance,
   isValidIsoDate,
   isValidLinkType,
+  isValidPlanResource,
+  isValidStepAssignment,
   isValidStepConstraint,
+  isValidStepLeveling,
   isValidStepProduction,
   isValidStepKind,
   isValidWorkCalendar,
@@ -36,7 +39,10 @@ import {
   type ConstraintType,
   type ConstructionSchedule,
   type LinkType,
+  type NamedCalendar,
+  type PlanResource,
   type ScheduleStep,
+  type StepAssignment,
   type StepConstraint,
   type StepDependency,
   type StepKind,
@@ -179,6 +185,35 @@ function coerceCalendar(raw: unknown): WorkCalendar | undefined {
   };
 }
 
+/** Items that can be read, the first one of each id. One that cannot must not cost the plan. */
+function coerceList<T extends { id: string }>(raw: unknown, read: (item: Record<string, unknown>, id: string) => T | undefined): T[] {
+  const byId = new Map<string, T>();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const id = idText(item?.id);
+    const value = id && !byId.has(id) ? read(item, id) : undefined;
+    if (value) byId.set(id, value);
+  }
+  return [...byId.values()];
+}
+
+const coerceNamedCalendar = (item: Record<string, unknown>, id: string): NamedCalendar | undefined => {
+  const calendar = coerceCalendar(item);
+  return calendar && { ...calendar, id, name: idText(item.name) || id };
+};
+
+const coerceResource = (item: Record<string, unknown>, id: string): PlanResource | undefined => {
+  const { kind, units, availability } = item;
+  const resource: unknown = { id, name: idText(item.name) || id, kind, units, ...(availability ? { availability } : {}) };
+  return isValidPlanResource(resource) ? resource : undefined;
+};
+
+function coerceAssignments(raw: unknown): StepAssignment[] {
+  return (Array.isArray(raw) ? raw : [])
+    .map((a: unknown) => (a && typeof a === 'object' ? { ...a, resource_id: idText((a as Partial<StepAssignment>).resource_id) } : a))
+    .filter(isValidStepAssignment)
+    .map(({ resource_id, units }) => ({ resource_id, units }));
+}
+
 function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: string): ScheduleStep {
   const id = idText(raw.id) || `S${idx + 1}`;
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : t('schedule4d.defaultStepName', { n: idx + 1 });
@@ -275,6 +310,9 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     }
   }
 
+  const calendarId = idText(raw.calendar_id);
+  const assignments = coerceAssignments(raw.assignments);
+
   const ifc_classes = Array.isArray(raw.ifc_classes)
     ? raw.ifc_classes.map((c) => String(c).trim()).filter(Boolean)
     : undefined;
@@ -307,7 +345,10 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     storey: typeof raw.storey === 'string' && raw.storey.trim() ? raw.storey.trim() : undefined,
     notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : undefined,
     install: isValidStepInstallSpec(raw.install) ? { ...(raw.install as StepInstallSpec) } : undefined,
-    ...(isValidStepProduction(raw.production) ? { production: { ...raw.production } } : {})
+    ...(isValidStepProduction(raw.production) ? { production: { ...raw.production } } : {}),
+    ...(calendarId ? { calendar_id: calendarId } : {}),
+    ...(assignments.length > 0 ? { assignments } : {}),
+    ...(isValidStepLeveling(raw.leveling) ? { leveling: { ...raw.leveling } } : {})
   };
 }
 
@@ -339,6 +380,8 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
     // Any other JSON file would replace the plan with an empty one.
     if (steps.length === 0) throw new Error(t('schedule4d.errNoTasks'));
     const calendar = coerceCalendar(obj.calendar);
+    const calendars = coerceList(obj.calendars, coerceNamedCalendar);
+    const resources = coerceList(obj.resources, coerceResource);
     const statusDate = normalizeDateString(obj.status_date, '');
     const default_method = isValidConstructionMethod(obj.default_method)
       ? obj.default_method
@@ -357,6 +400,8 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
           : t('schedule4d.defaultProjectName'),
       start_date: startDate,
       ...(calendar ? { calendar } : {}),
+      ...(calendars.length > 0 ? { calendars } : {}),
+      ...(resources.length > 0 ? { resources } : {}),
       ...(statusDate ? { status_date: statusDate } : {}),
       ...(isValidBaseline(obj.baseline) ? { baseline: obj.baseline } : {}),
       ...(isValidBaselineList(obj.baselines) ? { baselines: obj.baselines } : {}),

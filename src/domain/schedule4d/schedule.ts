@@ -11,7 +11,9 @@ import type { HorizontalAlignment } from '../alignment/landXml';
 import {
   addScheduleDays,
   addWorkDuration,
+  calendarOf,
   diffScheduleDays,
+  sameWorkingDays,
   snapToWorkingDay,
   subtractWorkDuration
 } from './calendar';
@@ -32,6 +34,8 @@ import {
 } from './types';
 
 const MS_PER_DAY = 86_400_000;
+/** Longer than any closure between two calendars; only stops a search that has no end. */
+const MAX_LINK_SEARCH_DAYS = 3_660;
 
 export function parseIsoDateUtc(iso: string): number {
   if (!isValidIsoDate(iso)) return Date.UTC(2026, 0, 1);
@@ -88,7 +92,7 @@ function startForLastDay(lastDay: string, durationDays: number, calendar?: WorkC
 
 /**
  * Earliest start that a link allows, given the resolved dates of its predecessor. The forward pass
- * takes the latest one of the task's links.
+ * takes the latest one of the task's links. The lag counts in `calendar`, that of the successor.
  */
 export function linkCandidateStart(
   link: StepDependency,
@@ -115,6 +119,30 @@ export function linkCandidateStart(
     default:
       return addScheduleDays(pred.end_date, link.lag_days, calendar, 'forward');
   }
+}
+
+/**
+ * Latest date of the predecessor (its start or its end, whichever the link looks at) that lets the
+ * successor start by `latestStart`. For a predecessor with another calendar: undoing the lag in the
+ * successor's calendar misses the days on which only the predecessor works. `guess` is near it.
+ */
+function latestLinkDate(
+  link: StepDependency,
+  succDuration: number,
+  succCalendar: WorkCalendar | undefined,
+  latestStart: string,
+  guess: string
+): string {
+  const allowed = (date: string) =>
+    linkCandidateStart(link, { start_date: date, end_date: date }, succDuration, succCalendar) <= latestStart;
+  let date = guess;
+  for (let i = 0; i < MAX_LINK_SEARCH_DAYS && !allowed(date); i++) date = addDaysIso(date, -1);
+  for (let i = 0; i < MAX_LINK_SEARCH_DAYS; i++) {
+    const next = addDaysIso(date, 1);
+    if (!allowed(next)) break;
+    date = next;
+  }
+  return date;
 }
 
 /** Start imposed by a constraint, or null for the types that only limit the float. */
@@ -152,6 +180,58 @@ function startedEnd(step: ScheduleStep, statusDate: string | undefined, calendar
   return addWorkDuration(dayAfter > start ? dayAfter : start, remainingDays(step), calendar);
 }
 
+export interface StepDates {
+  start_date: string;
+  end_date: string;
+}
+
+/**
+ * Dates of one task from those of its predecessors, as the engine gives them: links, constraint,
+ * levelling, working days of its own calendar and actual dates. `step` comes from a resolved plan, or
+ * at least has a duration in whole days.
+ */
+export function placeStep(
+  plan: ConstructionSchedule,
+  step: ScheduleStep,
+  /** Dates already calculated of its predecessors. */
+  datesOf: (stepId: string) => StepDates | undefined,
+  /** Not before this date. Like `leveling`, it moves no started or mandatory task. */
+  notBefore?: string
+): StepDates {
+  const calendar = calendarOf(plan, step);
+  const statusDate = isValidIsoDate(plan.status_date) ? plan.status_date : undefined;
+  if (step.actual_start) {
+    // A finished milestone happened on its finish day.
+    const start = step.duration_days === 0 && isFinished(step) ? step.actual_finish! : step.actual_start;
+    return { start_date: start, end_date: step.duration_days === 0 ? start : startedEnd(step, statusDate, calendar) };
+  }
+
+  let linked: string | null = null;
+  for (const link of normalizeStepLinks(step)) {
+    const pred = datesOf(link.pred_id);
+    if (!pred) continue;
+    const candidate = linkCandidateStart(link, pred, step.duration_days, calendar);
+    if (linked === null || candidate > linked) linked = candidate;
+  }
+  // The start of a levelled task is the delayed one: its own is kept apart.
+  const own = step.leveling?.original_date ?? step.start_date;
+  let start =
+    linked ??
+    (isValidIsoDate(own)
+      ? own
+      : addScheduleDays(isValidIsoDate(plan.start_date) ? plan.start_date : todayIsoUtc(), step.lag_days, calendar, 'forward'));
+
+  const imposed = constraintStart(step, calendar);
+  const mandatory = step.constraint?.type === 'MSO' || step.constraint?.type === 'MFO';
+  // Without links the constraint alone sets the date; with them, the later of the two wins.
+  if (imposed && (mandatory || linked === null || imposed > start)) start = imposed;
+  if (!mandatory) {
+    for (const date of [step.leveling?.start_date, notBefore]) if (date && date > start) start = date;
+  }
+  if (calendar?.mode === 'workdays' && step.duration_days > 0) start = snapToWorkingDay(start, calendar, 'forward');
+  return { start_date: start, end_date: addWorkDuration(start, step.duration_days, calendar) };
+}
+
 /** Latest starts allowed by the task's own constraint and deadline. */
 function latestStartLimits(
   step: ScheduleStep,
@@ -174,13 +254,14 @@ function latestStartLimits(
 
 /**
  * Resolves typed dependencies (`FS`/`SS`/`FF`/`SF` + per-link lag) in topological order
- * under the schedule's calendar (calendar days or working days), detects cycles safely,
+ * under the calendar of each task (calendar days or working days), detects cycles safely,
  * computes CPM metrics (`ES/EF/LS/LF`, total & free float, critical path), and builds
  * phase `{ anchor_id, terminal_id }` summary groups.
  */
 export function resolveScheduleDates(input: ConstructionSchedule): ResolvedScheduleResult {
   const baseStart = isValidIsoDate(input.start_date) ? input.start_date : todayIsoUtc();
   const calendar = sanitizeCalendar(input.calendar);
+  const calendars = input.calendars?.map((c) => ({ ...sanitizeCalendar(c)!, id: c.id, name: c.name }));
   const statusDate = isValidIsoDate(input.status_date) ? input.status_date : undefined;
   const byId = new Map<string, ScheduleStep>();
   const linksById = new Map<string, StepDependency[]>();
@@ -260,55 +341,29 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
     }
   }
 
+  const calendarById = new Map(cloned.map((s) => [s.id, calendarOf({ calendar, calendars }, s)]));
+  // Tasks share a few calendars: comparing them once per pair, and not once per link.
+  const sameDays = new Map<WorkCalendar | undefined, Map<WorkCalendar | undefined, boolean>>();
+  const workTheSameDays = (a?: WorkCalendar, b?: WorkCalendar): boolean => {
+    if (a === b) return true;
+    let known = sameDays.get(a);
+    if (!known) sameDays.set(a, (known = new Map()));
+    let same = known.get(b);
+    if (same === undefined) known.set(b, (same = sameWorkingDays(a, b)));
+    return same;
+  };
+  const placing: ConstructionSchedule = { ...input, start_date: baseStart, calendar, calendars, status_date: statusDate };
+
   // Forward pass: compute Early Start (ES) and Early Finish (EF) honoring FS/SS/FF/SF + calendar.
   const esById = new Map<string, string>();
   const efById = new Map<string, string>();
 
   for (const step of order) {
-    const validLinks = (linksById.get(step.id) ?? []).filter(
-      (l) => esById.has(l.pred_id) && efById.has(l.pred_id)
-    );
-    let startIso: string;
-
-    if (validLinks.length > 0) {
-      let latestStartMs = -Infinity;
-      let latestStartIso = baseStart;
-      for (const link of validLinks) {
-        const pred = { start_date: esById.get(link.pred_id)!, end_date: efById.get(link.pred_id)! };
-        const candStart = linkCandidateStart(link, pred, step.duration_days, calendar);
-        const candMs = parseIsoDateUtc(candStart);
-        if (candMs > latestStartMs) {
-          latestStartMs = candMs;
-          latestStartIso = candStart;
-        }
-      }
-      startIso = latestStartIso;
-    } else if (isValidIsoDate(step.start_date)) {
-      startIso = step.start_date;
-    } else {
-      startIso = addScheduleDays(baseStart, step.lag_days, calendar, 'forward');
-    }
-
-    const imposed = constraintStart(step, calendar);
-    if (imposed) {
-      const mandatory = step.constraint?.type === 'MSO' || step.constraint?.type === 'MFO';
-      // Without links the constraint alone sets the date; with them, the later of the two wins.
-      if (mandatory || validLinks.length === 0 || imposed > startIso) startIso = imposed;
-    }
-
-    if (calendar?.mode === 'workdays' && step.duration_days > 0) {
-      startIso = snapToWorkingDay(startIso, calendar, 'forward');
-    }
-    let endIso = addWorkDuration(startIso, step.duration_days, calendar);
-    if (step.actual_start) {
-      // A finished milestone happened on its finish day.
-      startIso = step.duration_days === 0 && isFinished(step) ? step.actual_finish! : step.actual_start;
-      endIso = step.duration_days === 0 ? startIso : startedEnd(step, statusDate, calendar);
-    }
-    step.start_date = startIso;
-    step.end_date = endIso;
-    esById.set(step.id, startIso);
-    efById.set(step.id, endIso);
+    const { start_date, end_date } = placeStep(placing, step, (id) => (efById.has(id) ? byId.get(id) : undefined));
+    step.start_date = start_date;
+    step.end_date = end_date;
+    esById.set(step.id, start_date);
+    efById.set(step.id, end_date);
   }
 
   let minMs = Infinity;
@@ -361,6 +416,8 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
 
   for (let i = order.length - 1; i >= 0; i--) {
     const step = order[i];
+    // Float counts in the days of the task's own calendar; the lag of a link, in the successor's.
+    const calendar = calendarById.get(step.id);
     const es = esById.get(step.id)!;
     const ef = efById.get(step.id)!;
 
@@ -414,35 +471,18 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       const succLs = lsById.get(succId);
       const succLf = lfById.get(succId);
       if (!succLs || !succLf) continue;
+      const succCalendar = calendarById.get(succId);
+      const toFinish = link.type === 'FF' || link.type === 'SF';
+      let limit = addScheduleDays(toFinish ? succLf : succLs, -link.lag_days, succCalendar, 'none');
+      if (!workTheSameDays(calendar, succCalendar)) {
+        limit = latestLinkDate(link, byId.get(succId)!.duration_days, succCalendar, succLs, limit);
+      }
       let candLs: string;
-      switch (link.type) {
-        case 'SS': {
-          const raw = addScheduleDays(succLs, -link.lag_days, calendar, 'none');
-          candLs =
-            calendar?.mode === 'workdays' && duration > 0
-              ? snapToWorkingDay(raw, calendar, 'backward')
-              : raw;
-          break;
-        }
-        case 'FF': {
-          const candLf = addScheduleDays(succLf, -link.lag_days, calendar, 'none');
-          candLs = subtractWorkDuration(candLf, duration, calendar);
-          break;
-        }
-        case 'SF': {
-          const raw = addScheduleDays(succLf, -link.lag_days, calendar, 'none');
-          candLs =
-            calendar?.mode === 'workdays' && duration > 0
-              ? snapToWorkingDay(raw, calendar, 'backward')
-              : raw;
-          break;
-        }
-        case 'FS':
-        default: {
-          const candLf = addScheduleDays(succLs, -link.lag_days, calendar, 'none');
-          candLs = subtractWorkDuration(candLf, duration, calendar);
-          break;
-        }
+      if (link.type === 'SS' || link.type === 'SF') {
+        candLs =
+          calendar?.mode === 'workdays' && duration > 0 ? snapToWorkingDay(limit, calendar, 'backward') : limit;
+      } else {
+        candLs = subtractWorkDuration(limit, duration, calendar);
       }
       const candMs = parseIsoDateUtc(candLs);
       if (candMs < bestLsMs) {
@@ -464,7 +504,19 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       for (const { succId, link } of outgoing) {
         const succEs = esById.get(succId)!;
         const succEf = efById.get(succId)!;
+        const succCalendar = calendarById.get(succId);
         let slack: number;
+        if (!workTheSameDays(calendar, succCalendar)) {
+          const fromStart = link.type === 'SS' || link.type === 'SF';
+          const date = fromStart ? es : ef;
+          let limit = latestLinkDate(link, byId.get(succId)!.duration_days, succCalendar, succEs, date);
+          if (fromStart && calendar?.mode === 'workdays' && duration > 0) {
+            limit = snapToWorkingDay(limit, calendar, 'backward');
+          }
+          slack = diffScheduleDays(date, limit, calendar);
+          if (slack < minSlack) minSlack = slack;
+          continue;
+        }
         switch (link.type) {
           case 'SS':
             slack = diffScheduleDays(addScheduleDays(es, link.lag_days, calendar, 'forward'), succEs, calendar);
@@ -542,6 +594,8 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       project_name: input.project_name || t('schedule4d.defaultProjectName'),
       start_date: baseStart,
       ...(calendar ? { calendar } : {}),
+      ...(calendars?.length ? { calendars } : {}),
+      ...(input.resources?.length ? { resources: input.resources } : {}),
       ...(statusDate ? { status_date: statusDate } : {}),
       ...(input.baseline ? { baseline: input.baseline } : {}),
       ...(input.baselines?.length ? { baselines: input.baselines } : {}),

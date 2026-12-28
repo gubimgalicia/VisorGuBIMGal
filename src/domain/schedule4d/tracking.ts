@@ -4,6 +4,7 @@ import { t } from '../../shared/i18n';
 import {
   MAX_BASELINES,
   normalizeStepLinks,
+  withoutLeveling,
   type BaselineDates,
   type ConstructionSchedule,
   type NamedBaseline,
@@ -175,8 +176,10 @@ export function rescheduleLateStarts(input: ConstructionSchedule): ConstructionS
     const move = new Set((first.length > 0 ? first : late).map((s) => s.id));
     schedule = resolveScheduleDates({
       ...schedule,
-      steps: schedule.steps.map((s) => {
-        if (!move.has(s.id)) return s;
+      steps: schedule.steps.map((step) => {
+        if (!move.has(step.id)) return step;
+        // The engine does not read the start of a levelled task: it would stay late for ever.
+        const s = withoutLeveling(step);
         const pinned = normalizeStepLinks(s).length > 0 || s.constraint?.type === 'SNET' || s.constraint?.type === 'FNET';
         if (!pinned) return { ...s, start_date: next };
         return {
