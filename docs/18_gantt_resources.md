@@ -205,7 +205,7 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| C10 | Pendiente | | |
+| C10 | Hecho | `31bbd58` | Mismas fechas que antes en 4.000 planes aleatorios, también con todos los calendarios de tarea iguales al del proyecto. Test: `t211`. Un dato no válido de un JSON (calendario, recurso o asignación) se descarta sin aviso. Error anterior sin corregir: holgura con hitos y demoras (§7). Sin probar a mano |
 | C11 | Pendiente | | |
 | C12 | Pendiente | | |
 | C13 | Pendiente | | |
@@ -224,6 +224,11 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 
 - **2026-12-28 — Claude — G10, MS Project** — Sin confirmar en la documentación: qué calendario usa Project para las demoras, y las unidades de `LevelingDelay`. — Comprobarlo con un archivo exportado por Project antes de escribir ese campo. Mientras no se confirme, usar una restricción `SNET` si la tarea no tiene otra.
 - **2026-12-28 — Claude — G10, P6** — Sin confirmar los valores de `rsrc_type` y la opción del calendario de demoras en el XER. — Comprobarlo con un archivo real. Un tipo desconocido se cuenta como descartado; no se adivina.
+- **2026-12-28 — Claude — G9, `clearLeveling`** — El motor guarda la fecha calculada en `start_date`: borrar solo `leveling` deja una tarea sin vínculos en la fecha nivelada. — Usar `withoutLeveling(step)` de `types.ts`, que también devuelve la fecha de partida. `levelSchedule` empieza igual, para que nivelar dos veces dé lo mismo.
+- **2026-12-28 — Claude — G9, `placeStep`** — Necesita la duración en días enteros. — Pasarle tareas de `resolveScheduleDates(plan).schedule`, con `withoutLeveling` aplicado antes de resolver. `notBefore` no mueve tareas empezadas, `MSO` ni `MFO`.
+- **2026-12-28 — Claude — G8, `demandOf`** — No mira las fechas ni la duración: también responde para un hito. — `resourceLoads` descarta los hitos y los días no laborables, y `leveling.ts` también.
+- **2026-12-28 — Claude — C10, holgura entre calendarios** — El diseño no decía cómo se calculan las fechas tardías entre dos calendarios distintos. — La demora se cuenta en el de la sucesora y se busca la última fecha que no la retrasa. Entre calendarios iguales, el cálculo es el de antes.
+- **2026-12-28 — Claude — C10, error anterior sin corregir** — Con hitos y demoras, la holgura puede salir de más: en 1.500 planes aleatorios con un solo calendario, retrasar 20 de 6.765 tareas hasta su fecha tardía cambiaba el fin de obra. Ya pasaba antes de esta rama. — No se corrige en C10, que debe dar los mismos resultados. En G9, no fiarse de la holgura para `withinFloat`: comprobar el fin de obra con las fechas calculadas.
 
 ## 8. Decisiones de Nick
 
