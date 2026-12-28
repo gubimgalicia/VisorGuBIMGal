@@ -239,7 +239,7 @@ export function criticalPaths(
 | C5 | Hecho | `fc5a931` | Mismas fechas que antes en 4.000 planes aleatorios. Sin probar a mano en la aplicación |
 | C6 | Hecho | `0ffebbb`, `88c300a` | Sin probar con archivos reales de MS Project o P6 ni a mano. El segundo commit corrige las horas de P6 con coma decimal |
 | C7 | Hecho | `57ceaaf` | No avisa solo cuando cambia el modelo: se mide al pulsar «Revisar duraciones». Sin probar con modelos grandes, en la segunda ventana ni a mano |
-| C8 | Pendiente | | |
+| C8 | Hecho | `6bbffa7` | MS Project XML pierde los nombres y las fechas de guardado. Sin probar con archivos reales de MS Project, en la segunda ventana ni a mano |
 | C9 | Pendiente | | |
 
 ### Gemini
