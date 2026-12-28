@@ -1,7 +1,7 @@
 # 18 — Etapa 3: recursos y varios calendarios (Claude + Gemini)
 
-**Estado: PROPUESTA. No se programa nada hasta el visto bueno de Nick (§8).**
-**Rama:** `feat/gantt-resources`, que sale de `feat/gantt-planner-v2`. Fecha: 2026-12-28.
+**Estado: aprobada por Nick el 2026-12-28 (§8).**
+**Ramas:** Claude, `feat/gantt-resources`, que sale de `feat/gantt-planner-v2`. Gemini, `gemini/resources`, que sale de `feat/gantt-resources` cuando C10 esté hecha. Fecha: 2026-12-28.
 
 Siguen vigentes las convenciones de fechas de [`16`](./16_gantt_coordination.md) §1 y las reglas de trabajo de [`17`](./17_gantt_roadmap.md) §6. Etapa anterior: `17`.
 
@@ -180,7 +180,7 @@ Tests: `t211` (C10), `t212` (C11), `t213` (C12).
 | 4 | Revisa G8 y G9 | G10 |
 | 5 | C13 | — |
 
-Antes del paso 2, Gemini trae C10 con `git merge feat/gantt-resources`.
+Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, trae los cambios con `git merge feat/gantt-resources`.
 
 ### Propiedad de archivos
 
@@ -227,6 +227,6 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 
 ## 8. Decisiones de Nick
 
-1. **Nivelar por defecto sin retrasar el fin de obra.** Se propone que sí, y mostrar los excesos que queden. Otra casilla permite retrasarlo.
-2. **Solo cuadrillas y máquinas.** Se propone dejar materiales y costes para la etapa 4.
-3. **Cuándo empezar.** Se propone probar antes a mano las etapas 1 y 2, porque C10 cambia el motor sobre el que se apoyan.
+1. **Nivelar por defecto sin retrasar el fin de obra:** sí. Se muestran los excesos que queden, y otra casilla permite retrasarlo.
+2. **Solo cuadrillas y máquinas:** sí. Materiales y costes quedan para la etapa 4.
+3. **Probar a mano antes de empezar:** no. Se prueba todo junto cuando Claude y Gemini terminen. Lo pendiente de probar está en las notas de estado de `17` §7 y de este documento (§6).
