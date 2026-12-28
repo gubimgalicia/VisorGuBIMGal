@@ -1838,6 +1838,29 @@ export const es = {
       highlightPath: 'Resaltar camino #{rank} en el Gantt',
       clearHighlight: 'Quitar resalte',
       selectTaskTitle: 'Seleccionar la tarea «{name}»'
+    },
+    load: {
+      title: 'Histograma de recursos',
+      close: 'Cerrar histograma de recursos',
+      selectResource: 'Seleccionar recurso',
+      optionOverloaded: '{name} ({days} d de exceso)',
+      peak: 'Pico: {value}',
+      capacity: 'Disponibles: {value}',
+      withinCapacity: 'Sin exceso',
+      overloadedDays: { one: '{count} día con exceso', other: '{count} días con exceso' },
+      selectOverloadedTitle: 'Seleccionar en el Gantt todas las tareas que causan exceso',
+      legendDemand: 'Demanda',
+      legendOverload: 'Exceso (rayado)',
+      legendCapacity: 'Disponible',
+      emptyResources: 'No hay recursos definidos en el plan.',
+      emptyDemand: 'Ninguna tarea pide este recurso.',
+      chartAria: 'Histograma de carga del recurso {name}',
+      excessShort: '+{excess}',
+      taskCount: { one: '{count} tarea', other: '{count} tareas' },
+      spanAria: '{range}: demanda {demand} / disponible {available} ({tasks})',
+      spanOverloadAria: '{range}: EXCESO +{excess} · demanda {demand} / disponible {available} ({tasks})',
+      overloadHint: 'Pulsa una barra rayada o el aviso de exceso para seleccionar las tareas que lo causan.',
+      barHint: 'Pulsa una barra para seleccionar las tareas que usan este recurso ese día.'
     }
   }
 } as const;

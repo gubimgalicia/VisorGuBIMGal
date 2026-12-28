@@ -1838,6 +1838,29 @@ export const en: I18nCatalogue = {
       highlightPath: 'Highlight path #{rank} on Gantt',
       clearHighlight: 'Clear highlight',
       selectTaskTitle: 'Select task “{name}”'
+    },
+    load: {
+      title: 'Resource histogram',
+      close: 'Close resource histogram',
+      selectResource: 'Select resource',
+      optionOverloaded: '{name} ({days} d overloaded)',
+      peak: 'Peak: {value}',
+      capacity: 'Available: {value}',
+      withinCapacity: 'Within capacity',
+      overloadedDays: { one: '{count} overloaded day', other: '{count} overloaded days' },
+      selectOverloadedTitle: 'Select all tasks causing an overload on the Gantt',
+      legendDemand: 'Demand',
+      legendOverload: 'Overload (hatched)',
+      legendCapacity: 'Available',
+      emptyResources: 'No resources are defined in the plan.',
+      emptyDemand: 'No task requires this resource.',
+      chartAria: 'Resource load histogram for {name}',
+      excessShort: '+{excess}',
+      taskCount: { one: '{count} task', other: '{count} tasks' },
+      spanAria: '{range}: demand {demand} / available {available} ({tasks})',
+      spanOverloadAria: '{range}: OVERLOAD +{excess} · demand {demand} / available {available} ({tasks})',
+      overloadHint: 'Click a hatched bar or the overload badge to select the tasks causing it.',
+      barHint: 'Click a bar to select the tasks using this resource on those days.'
     }
   }
 };

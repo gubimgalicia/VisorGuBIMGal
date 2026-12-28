@@ -1838,6 +1838,29 @@ export const gl: I18nCatalogue = {
       highlightPath: 'Resaltar camiño #{rank} no Gantt',
       clearHighlight: 'Quitar resalte',
       selectTaskTitle: 'Seleccionar a tarefa «{name}»'
+    },
+    load: {
+      title: 'Histograma de recursos',
+      close: 'Pechar histograma de recursos',
+      selectResource: 'Seleccionar recurso',
+      optionOverloaded: '{name} ({days} d de exceso)',
+      peak: 'Pico: {value}',
+      capacity: 'Dispoñibles: {value}',
+      withinCapacity: 'Sen exceso',
+      overloadedDays: { one: '{count} día con exceso', other: '{count} días con exceso' },
+      selectOverloadedTitle: 'Seleccionar no Gantt todas as tarefas que causan exceso',
+      legendDemand: 'Demanda',
+      legendOverload: 'Exceso (raiado)',
+      legendCapacity: 'Dispoñible',
+      emptyResources: 'Non hai recursos definidos no plan.',
+      emptyDemand: 'Ningunha tarefa pide este recurso.',
+      chartAria: 'Histograma de carga do recurso {name}',
+      excessShort: '+{excess}',
+      taskCount: { one: '{count} tarefa', other: '{count} tarefas' },
+      spanAria: '{range}: demanda {demand} / dispoñible {available} ({tasks})',
+      spanOverloadAria: '{range}: EXCESO +{excess} · demanda {demand} / dispoñible {available} ({tasks})',
+      overloadHint: 'Preme unha barra raiada ou o aviso de exceso para seleccionar as tarefas que o causan.',
+      barHint: 'Preme unha barra para seleccionar as tarefas que usan este recurso ese día.'
     }
   }
 };
