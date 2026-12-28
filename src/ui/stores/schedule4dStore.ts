@@ -18,6 +18,7 @@ import {
   isValidVisual4dPreset,
   normalizeStepLinks,
   type ConstructionSchedule,
+  type NamedBaseline,
   type ScheduleBaseline,
   type ScheduleStep,
   type StepDependency,
@@ -132,7 +133,9 @@ function sameData(a: unknown, b: unknown): boolean {
 
 function cloneScheduleSnapshot(schedule: ConstructionSchedule | null): ConstructionSchedule | null {
   if (!schedule) return null;
-  return structuredClone(schedule);
+  // Eleven baselines in each of fifty undo steps add up. They are never changed in place: share them.
+  const { baseline, baselines, ...rest } = schedule;
+  return { ...structuredClone(rest), ...(baseline ? { baseline } : {}), ...(baselines ? { baselines } : {}) };
 }
 
 /**
@@ -381,12 +384,13 @@ export function createSchedule4dStore() {
       });
     },
 
-    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; crew_distance_m?: number }): void {
+    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; baselines?: NamedBaseline[] | null; crew_distance_m?: number }): void {
       const prev = store.getState();
       if (!prev.schedule) return;
       const next: ConstructionSchedule = { ...prev.schedule };
       if (patch.status_date !== undefined) next.status_date = patch.status_date ?? undefined;
       if (patch.baseline !== undefined) next.baseline = patch.baseline ?? undefined;
+      if (patch.baselines !== undefined) next.baselines = patch.baselines ?? undefined;
       if (patch.crew_distance_m !== undefined) next.crew_distance_m = patch.crew_distance_m || undefined;
       commitSchedule(next);
     },

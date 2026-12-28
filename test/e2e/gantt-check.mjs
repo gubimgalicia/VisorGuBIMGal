@@ -342,6 +342,43 @@ try {
     { wallVolume, waitingWork, applied, undone, calculated, saved }
   );
 
+  // Two baselines with a longer task between them: the chosen one is the one the chart compares with.
+  const lines = () => ev(`(async () => { const s = (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule;
+    const w = document.querySelector('${q('gantt-baseline-bar')}')?.getBoundingClientRect().width ?? 0;
+    return { active: s.baseline?.name ?? null, days: s.baseline?.steps.A100.duration_days ?? null, names: (s.baselines ?? []).map((b) => b.name), width: Math.round(w) }; })()`);
+  await click(q('gantt-tracking-btn'));
+  await click(q('gantt-baseline-save'));
+  await frames();
+  const oneLine = await lines();
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    s.batchUpdateSteps(s.getState().schedule.steps.map((x) => (x.id === 'A100' ? { ...x, duration_days: 4 } : x))); return true; })()`);
+  await frames();
+  await click(q('gantt-baseline-save'));
+  await frames();
+  const twoLines = await lines();
+  await setValue(q('gantt-baseline-active'), 'B1');
+  await frames();
+  await setValue(q('gantt-baseline-name'), 'Contrato');
+  await frames();
+  const chosen = await lines();
+  await shot('baselines');
+  await click(q('gantt-baseline-clear'));
+  await frames();
+  const left = await lines();
+  await click(q('gantt-baseline-clear'));
+  await frames();
+  const none = await lines();
+  await click(q('gantt-tracking-btn'));
+  await frames();
+  check(
+    'G10 several baselines: saved, chosen, renamed and removed, and the chart follows the active one',
+    oneLine.days === 1 && oneLine.names.length === 1 && twoLines.days === 4 && twoLines.names.length === 2 &&
+      chosen.active === 'Contrato' && chosen.days === 1 && chosen.names[0] === 'Contrato' &&
+      chosen.width > 0 && twoLines.width > chosen.width * 2 && left.days === 4 && left.names.length === 1 &&
+      none.active === null && none.names.length === 0,
+    { oneLine, twoLines, chosen, left, none }
+  );
+
   // What a drag shows is what is saved, also when an FF link or the work done decides the dates.
   await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
     const step = (id, over) => ({ id, name: id, phase: 'P', kind: 'construct', duration_days: 5, start_date: '2026-01-05',

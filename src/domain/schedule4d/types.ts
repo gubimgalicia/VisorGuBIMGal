@@ -161,9 +161,20 @@ export interface BaselineDates {
 
 /** The approved plan, to compare the current dates with. */
 export interface ScheduleBaseline {
+  /** Which one of `baselines` it is. Absent in plans from before there were several. */
+  id?: string;
+  name?: string;
   saved_on?: string;
   steps: Record<string, BaselineDates>;
 }
+
+export interface NamedBaseline extends ScheduleBaseline {
+  id: string;
+  name: string;
+}
+
+/** As many as MS Project keeps. */
+export const MAX_BASELINES = 11;
 
 /** Root 4D construction schedule document. */
 export interface ConstructionSchedule {
@@ -175,7 +186,10 @@ export interface ConstructionSchedule {
   calendar?: WorkCalendar;
   /** Last day whose progress is recorded; remaining work is forecast from the next one. */
   status_date?: string;
+  /** The active baseline: the one that the chart, the variance and the 3D view compare with. */
   baseline?: ScheduleBaseline;
+  /** Every saved baseline, the active one included. Never changed in place: copies share them. */
+  baselines?: NamedBaseline[];
   /** Metres to keep between two crews that advance along the alignment. None when absent. */
   crew_distance_m?: number;
   /** Optional project-wide default construction method (precast vs. cast-in-situ). */
@@ -373,6 +387,8 @@ export function isValidBaseline(raw: unknown): raw is ScheduleBaseline {
   return (
     isRecord(raw) &&
     (raw.saved_on === undefined || isValidIsoDate(raw.saved_on)) &&
+    (raw.id === undefined || typeof raw.id === 'string') &&
+    (raw.name === undefined || typeof raw.name === 'string') &&
     isRecord(raw.steps) &&
     Object.values(raw.steps).every(
       (s) =>
@@ -385,6 +401,15 @@ export function isValidBaseline(raw: unknown): raw is ScheduleBaseline {
   );
 }
 
+export function isValidBaselineList(raw: unknown): raw is NamedBaseline[] {
+  return (
+    Array.isArray(raw) &&
+    raw.length <= MAX_BASELINES &&
+    raw.every((b) => isValidBaseline(b) && Boolean(b.id) && b.name !== undefined) &&
+    new Set(raw.map((b) => b.id)).size === raw.length
+  );
+}
+
 export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSchedule {
   if (!isRecord(raw)) return false;
   if (typeof raw.project_name !== 'string') return false;
@@ -393,6 +418,7 @@ export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSc
   if (raw.status_date !== undefined && !isValidIsoDate(raw.status_date)) return false;
   if (raw.crew_distance_m !== undefined && !isValidCrewDistance(raw.crew_distance_m)) return false;
   if (raw.baseline !== undefined && !isValidBaseline(raw.baseline)) return false;
+  if (raw.baselines !== undefined && !isValidBaselineList(raw.baselines)) return false;
   if (raw.default_method !== undefined && !isValidConstructionMethod(raw.default_method)) return false;
   if (
     raw.site_equipment !== undefined &&

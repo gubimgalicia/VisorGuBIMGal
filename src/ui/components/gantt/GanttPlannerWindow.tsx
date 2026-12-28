@@ -8,6 +8,7 @@ import {
 import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
 import { addDaysIso, resolveScheduleDates, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
+import { everyBaselineStep } from '../../../domain/schedule4d/tracking';
 import { wbsParts } from '../../../domain/schedule4d/wbs';
 import { buildTimeLocation, findStationConflicts } from '../../../domain/schedule4d/timeLocation';
 import {
@@ -262,7 +263,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   const addCopies = (copied: readonly ScheduleStep[]) => {
     if (copied.length === 0) return;
     const equipment = new Set((schedule()?.site_equipment ?? []).map((e) => e.id));
-    const next = pasteSteps(steps(), copied, selection(), equipment, schedule()?.baseline);
+    const next = pasteSteps(steps(), copied, selection(), equipment, everyBaselineStep(schedule() ?? {}));
     props.onCommand({ kind: 'batch-update-steps', steps: next.steps });
     setFilter(NO_FILTER);
     select(new Set(next.added), next.added[0]);
@@ -698,7 +699,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               steps={steps()}
               calendar={schedule()?.calendar}
               statusDate={schedule()?.status_date}
-              baseline={schedule()?.baseline}
+              baseline={everyBaselineStep(schedule() ?? {})}
               equipment={schedule()?.site_equipment ?? []}
               modelSummary={props.snapshot.modelSummary}
               selectedElement={props.snapshot.selectedElement}

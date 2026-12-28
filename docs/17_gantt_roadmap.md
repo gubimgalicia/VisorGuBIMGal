@@ -263,6 +263,8 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Claude — C6, `droppedCosts`** — El presupuesto de un nivel de la EDT de P6 y el coste fijo de una tarea de resumen de MS Project se perdían sin contarse. — También suman en `droppedCosts`; el aviso dice «tareas o niveles de la EDT».
 - **2026-12-28 — Nick — G6** — Aceptados los tres cambios de G6 anotados arriba.
 - **2026-12-28 — Nick — C7** — Diseño aceptado. Un volumen del IFC que difiere más de un 5 % de la forma 3D se cuenta, con aviso; sin volumen, área o longitud fiables, el elemento no se cuenta y se dice cuántos son.
+- **2026-12-28 — Claude — C8, `baselines`** — La lista incluye la activa. `ScheduleBaseline` gana `id?` y `name?`: los planes anteriores tienen una sola, sin ellos y sin lista. — Para leerlas todas, usar `baselinesOf(plan)` de `tracking.ts`, no `plan.baselines`. C8 edita también el puente, la ventana y el panel 4D: una tarea nueva no puede tomar el id de una borrada que siga en alguna línea base.
+- **2026-12-28 — Claude — C8, MS Project** — Project compara siempre con la línea base 0. — La activa se exporta como 0 y las demás como 1 a 10; el nombre y la fecha de guardado no viajan en el XML.
 
 ## 9. Integración
 

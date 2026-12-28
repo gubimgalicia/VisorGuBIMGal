@@ -1,9 +1,12 @@
 import { addWorkDuration, diffScheduleDays, snapToWorkingDay } from './calendar';
 import { addDaysIso, resolveScheduleDates } from './schedule';
+import { t } from '../../shared/i18n';
 import {
+  MAX_BASELINES,
   normalizeStepLinks,
   type BaselineDates,
   type ConstructionSchedule,
+  type NamedBaseline,
   type ScheduleBaseline,
   type ScheduleStep,
   type WorkCalendar
@@ -26,6 +29,76 @@ export function makeBaseline(schedule: ConstructionSchedule, savedOn: string): S
       ])
     )
   };
+}
+
+/** Every saved baseline. The only one of an older plan has neither id nor name: it gets them here. */
+export function baselinesOf(schedule: Pick<ConstructionSchedule, 'baseline' | 'baselines'>): NamedBaseline[] {
+  const list = schedule.baselines ?? [];
+  const active = schedule.baseline;
+  if (!active || list.some((b) => b.id === active.id)) return list;
+  return [{ ...active, id: active.id ?? freeBaselineId(list), name: active.name ?? t('gantt.baselineLabel') }, ...list];
+}
+
+function freeBaselineId(list: readonly NamedBaseline[]): string {
+  let n = 1;
+  while (list.some((b) => b.id === `B${n}`)) n++;
+  return `B${n}`;
+}
+
+/** Both fields change together, so that the active baseline is always one of the list. */
+export interface BaselinePatch {
+  baseline: ScheduleBaseline | null;
+  baselines: NamedBaseline[] | null;
+}
+
+/** The current dates as one more baseline, which becomes the active one. Null when no more fit. */
+export function addBaseline(schedule: ConstructionSchedule, savedOn: string): BaselinePatch | null {
+  const list = baselinesOf(schedule);
+  if (list.length >= MAX_BASELINES) return null;
+  let n = list.length + 1;
+  const nameOf = (i: number) => t('gantt.baselineName', { n: i });
+  while (list.some((b) => b.name === nameOf(n))) n++;
+  const added = { ...makeBaseline(schedule, savedOn), id: freeBaselineId(list), name: nameOf(n) };
+  return { baseline: added, baselines: [...list, added] };
+}
+
+export function selectBaseline(schedule: ConstructionSchedule, id: string): BaselinePatch | null {
+  const list = baselinesOf(schedule);
+  const chosen = list.find((b) => b.id === id);
+  return chosen ? { baseline: chosen, baselines: list } : null;
+}
+
+/** Changes the active baseline: another name, or the current dates in place of its own. */
+export function changeActiveBaseline(
+  schedule: ConstructionSchedule,
+  change: { name: string } | { savedOn: string }
+): BaselinePatch | null {
+  const list = baselinesOf(schedule);
+  const active = activeBaseline(schedule);
+  if (!active) return null;
+  const next =
+    'name' in change
+      ? { ...active, name: change.name.trim() || active.name }
+      : { ...makeBaseline(schedule, change.savedOn), id: active.id, name: active.name };
+  return { baseline: next, baselines: list.map((b) => (b.id === active.id ? next : b)) };
+}
+
+/** Deletes the active baseline. The last of those left takes its place. */
+export function removeActiveBaseline(schedule: ConstructionSchedule): BaselinePatch {
+  const active = activeBaseline(schedule);
+  const left = baselinesOf(schedule).filter((b) => b.id !== active?.id);
+  return { baseline: left.at(-1) ?? null, baselines: left.length > 0 ? left : null };
+}
+
+export function activeBaseline(schedule: Pick<ConstructionSchedule, 'baseline' | 'baselines'>): NamedBaseline | undefined {
+  if (!schedule.baseline) return undefined;
+  const list = baselinesOf(schedule);
+  return list.find((b) => b.id === schedule.baseline!.id) ?? list[0];
+}
+
+/** Tasks of every baseline, to keep a new task from taking the id of a deleted one. */
+export function everyBaselineStep(schedule: Pick<ConstructionSchedule, 'baseline' | 'baselines'>): ScheduleBaseline {
+  return { steps: Object.assign({}, ...baselinesOf(schedule).map((b) => b.steps)) };
 }
 
 /**

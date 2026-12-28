@@ -1,4 +1,5 @@
 import { t } from '../../shared/i18n';
+import { activeBaseline, baselinesOf } from './tracking';
 import { buildWbsTree, wbsPartFromName, WBS_SEPARATOR, type WbsNode } from './wbs';
 import { child, children, childText, leaf, parseXml, writeXml, type XmlOut } from '../xml/xmlTree';
 import { compileWorkCalendar, DEFAULT_WORKDAYS, diffScheduleDays, snapToWorkingDay } from './calendar';
@@ -18,6 +19,7 @@ import {
 } from './constructabilityTypes';
 import {
   isValidBaseline,
+  isValidBaselineList,
   isValidCrewDistance,
   isValidStationAdvance,
   isValidIsoDate,
@@ -39,7 +41,9 @@ import {
   type StepDependency,
   type StepKind,
   type StepPsetFilter,
-  type WorkCalendar
+  type WorkCalendar,
+  MAX_BASELINES,
+  type ScheduleBaseline
 } from './types';
 
 /**
@@ -355,6 +359,7 @@ export function parseScheduleJson(text: string): ConstructionSchedule {
       ...(calendar ? { calendar } : {}),
       ...(statusDate ? { status_date: statusDate } : {}),
       ...(isValidBaseline(obj.baseline) ? { baseline: obj.baseline } : {}),
+      ...(isValidBaselineList(obj.baselines) ? { baselines: obj.baselines } : {}),
       ...(isValidCrewDistance(obj.crew_distance_m) ? { crew_distance_m: obj.crew_distance_m } : {}),
       ...(default_method ? { default_method } : {}),
       ...(site_equipment && site_equipment.length > 0 ? { site_equipment } : {}),
@@ -664,14 +669,20 @@ function mspProgress(step: ScheduleStep, calendar?: WorkCalendar) {
   };
 }
 
-function mspBaseline(planned: BaselineDates | undefined): XmlOut[] {
+/** MS Project numbers its baselines 0 to 10, and compares with 0: the active one goes there. */
+function mspBaselines(schedule: ConstructionSchedule): ScheduleBaseline[] {
+  const active = activeBaseline(schedule);
+  return active ? [active, ...baselinesOf(schedule).filter((b) => b.id !== active.id)] : baselinesOf(schedule);
+}
+
+function mspBaseline(planned: BaselineDates | undefined, number: number): XmlOut[] {
   if (!planned) return [];
   const milestone = planned.end_date <= planned.start_date;
   return [
     {
       tag: 'Baseline',
       children: [
-        leaf('Number', 0),
+        leaf('Number', number),
         leaf('Start', `${planned.start_date}T08:00:00`),
         leaf('Finish', milestone ? `${planned.start_date}T08:00:00` : `${addDaysIso(planned.end_date, -1)}T17:00:00`),
         leaf('Duration', `PT${planned.duration_days * 8}H0M0S`),
@@ -885,6 +896,7 @@ export interface MsProjectImport {
 export function exportMsProjectXml(schedule: ConstructionSchedule): string {
   const resolved = resolveScheduleDates(schedule);
   const { schedule: clean, minDate, phaseGroups } = resolved;
+  const savedBaselines = mspBaselines(clean);
   const hoursPerDay = 8;
   const durationFormat = MSP_FORMAT_WORK_DAYS;
   // ISO dates and times sort as text.
@@ -994,7 +1006,7 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         ...mspConstraintLeaves(step),
         leaf('Notes', encodeMsProjectNotes(step, progress.extra)),
         ...predLinks,
-        ...mspBaseline(clean.baseline?.steps[step.id])
+        ...savedBaselines.flatMap((b, number) => mspBaseline(b.steps[step.id], number))
       ]
     });
   }
@@ -1157,6 +1169,21 @@ function countMspCosts(root: ReturnType<typeof parseXml>): number {
   }).length;
 }
 
+/** The first one is the active one. A file with only one gives a plan with only one, unnamed. */
+function importedBaselines(
+  byNumber: ReadonlyMap<number, Record<string, BaselineDates>>
+): Pick<ConstructionSchedule, 'baseline' | 'baselines'> {
+  const found = [...byNumber].sort(([a], [b]) => a - b);
+  if (found.length === 0) return {};
+  if (found.length === 1) return { baseline: { steps: found[0][1] } };
+  const baselines = found.map(([number, steps], i) => ({
+    id: `B${i + 1}`,
+    name: number === 0 ? t('gantt.baselineLabel') : t('gantt.baselineName', { n: number }),
+    steps
+  }));
+  return { baseline: baselines[0], baselines };
+}
+
 /** Parses Microsoft Project XML (`<Project><Tasks><Task>...</Task></Tasks></Project>`). */
 export function parseMsProjectXml(xml: string): ConstructionSchedule {
   return parseMsProjectXmlDetailed(xml).schedule;
@@ -1196,7 +1223,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const usedStepIds = new Set<string>();
   const rawEntries: MspTaskEntry[] = [];
   const summaryPreds = new Map<string, MspPredLink[]>();
-  const baselineSteps: Record<string, BaselineDates> = {};
+  /** Dates of each baseline, by its number in the file. */
+  const baselineSteps = new Map<number, Record<string, BaselineDates>>();
 
   const readPredLinks = (tNode: (typeof taskNodes)[number]): MspPredLink[] => {
     const predUids: MspPredLink[] = [];
@@ -1300,12 +1328,15 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       percent = plan[3];
       remaining = meta.remaining_days;
     }
-    const saved = children(tNode, 'Baseline').find((b) => numberOr(childText(b, 'Number'), 0) === 0);
-    const savedStart = normalizeDateString(childText(saved, 'Start'), '');
-    if (savedStart) {
+    for (const saved of children(tNode, 'Baseline')) {
+      const number = numberOr(childText(saved, 'Number'), 0);
+      const savedStart = normalizeDateString(childText(saved, 'Start'), '');
+      if (!savedStart || !Number.isInteger(number) || number < 0 || number >= MAX_BASELINES) continue;
       const days = parseMsProjectDurationDays(childText(saved, 'Duration'), hoursPerDay) ?? durationDays;
       const savedLast = mspLastDay(childText(saved, 'Finish'), days === 0) || savedStart;
-      baselineSteps[stepId] = {
+      let dates = baselineSteps.get(number);
+      if (!dates) baselineSteps.set(number, (dates = {}));
+      dates[stepId] = {
         start_date: savedStart,
         end_date: days === 0 ? savedStart : addDaysIso(savedLast < savedStart ? savedStart : savedLast, 1),
         duration_days: days
@@ -1371,7 +1402,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     start_date: steps[0]?.start_date ?? baseDate,
     ...(projectCalendar ? { calendar: projectCalendar } : {}),
     ...(statusDate ? { status_date: statusDate } : {}),
-    ...(Object.keys(baselineSteps).length > 0 ? { baseline: { steps: baselineSteps } } : {}),
+    ...importedBaselines(baselineSteps),
     steps
   }).schedule;
   schedule.steps.forEach((step, i) => {

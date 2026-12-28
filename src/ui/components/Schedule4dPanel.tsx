@@ -51,6 +51,8 @@ import {
   type GuidIndexCache,
   type AutoScheduleStrategy
 } from '../../domain/schedule4d/schedule';
+import type { MeasureState } from '../../domain/schedule4d/quantityDuration';
+import { everyBaselineStep } from '../../domain/schedule4d/tracking';
 import type { ScheduleStep, Visual4dPreset } from '../../domain/schedule4d/types';
 import type { DisplayTarget } from '../viewer/displayRule';
 import {
@@ -64,8 +66,6 @@ import { t } from '../i18n';
 import { ConstructabilitySection } from './ConstructabilitySection';
 import { isPlausibleDate } from './gantt/ganttLayout';
 import { GanttTaskEditor } from './gantt/GanttTaskEditor';
-
-type MeasureState = import('../../domain/schedule4d/quantityDuration').MeasureState;
 
 interface Schedule4dPanelProps {
   models: ModelRecord[];
@@ -609,7 +609,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               steps={resolved()?.schedule.steps ?? []}
               calendar={resolved()?.schedule.calendar}
               statusDate={resolved()?.schedule.status_date}
-              baseline={resolved()?.schedule.baseline}
+              baseline={everyBaselineStep(resolved()?.schedule ?? {})}
               equipment={resolved()?.schedule.site_equipment ?? []}
               modelSummary={activeModelSummary()}
               selectedElement={props.selectedElement ?? null}

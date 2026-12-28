@@ -1,8 +1,24 @@
 import { createSignal, createUniqueId, For, Show, type Component } from 'solid-js';
 import type { GanttHostSnapshot, GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { addDaysIso, todayIsoUtc } from '../../../domain/schedule4d/schedule';
-import { lateStarts, makeBaseline, rescheduleLateStarts, trackingSummary } from '../../../domain/schedule4d/tracking';
-import type { ConstructionSchedule, Visual4dPreset, WorkCalendar } from '../../../domain/schedule4d/types';
+import {
+  activeBaseline,
+  addBaseline,
+  baselinesOf,
+  changeActiveBaseline,
+  lateStarts,
+  removeActiveBaseline,
+  rescheduleLateStarts,
+  selectBaseline,
+  trackingSummary,
+  type BaselinePatch
+} from '../../../domain/schedule4d/tracking';
+import {
+  MAX_BASELINES,
+  type ConstructionSchedule,
+  type Visual4dPreset,
+  type WorkCalendar
+} from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import {
@@ -193,6 +209,9 @@ const TrackingControl: Component<{
   const popoverId = createUniqueId();
   const [open, setOpen] = createSignal(false);
   dismissable(open, () => setOpen(false), () => rootRef, () => buttonRef);
+  const track = (patch: BaselinePatch | null) => {
+    if (patch) props.onCommand({ kind: 'set-tracking', patch });
+  };
 
   return (
     <div class={styles.popoverAnchor} ref={rootRef}>
@@ -214,6 +233,8 @@ const TrackingControl: Component<{
         {(schedule) => {
           const summary = () => trackingSummary(schedule());
           const late = () => lateStarts(schedule()).length;
+          const saved = () => baselinesOf(schedule());
+          const active = () => activeBaseline(schedule());
           return (
             <div
               id={popoverId}
@@ -253,38 +274,78 @@ const TrackingControl: Component<{
                 </button>
               </Show>
               <div class={styles.popoverHeader}>{t('gantt.baselineLabel')}</div>
-              <div class={styles.hint}>
-                {schedule().baseline
-                  ? schedule().baseline!.saved_on
-                    ? t('gantt.baselineSavedOn', { date: schedule().baseline!.saved_on! })
-                    : t('gantt.baselineImported')
-                  : t('gantt.baselineNone')}
-              </div>
-              <div class={styles.fieldRow}>
-                <button
-                  type="button"
-                  class="btn btn-primary btn-xs"
-                  data-testid="gantt-baseline-save"
-                  onClick={() =>
-                    props.onCommand({
-                      kind: 'set-tracking',
-                      patch: { baseline: makeBaseline(schedule(), todayIsoUtc()) }
-                    })
-                  }
-                >
-                  {schedule().baseline ? t('gantt.baselineReplaceBtn') : t('gantt.baselineSaveBtn')}
-                </button>
-                <Show when={schedule().baseline}>
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-xs"
-                    data-testid="gantt-baseline-clear"
-                    onClick={() => props.onCommand({ kind: 'set-tracking', patch: { baseline: null } })}
-                  >
-                    {t('gantt.baselineClearBtn')}
-                  </button>
-                </Show>
-              </div>
+              <Show when={active()} fallback={<div class={styles.hint}>{t('gantt.baselineNone')}</div>}>
+                {(current) => (
+                  <>
+                    <Show when={saved().length > 1}>
+                      <select
+                        class="select"
+                        aria-label={t('gantt.baselineActive')}
+                        title={t('gantt.baselineActive')}
+                        value={current().id}
+                        data-testid="gantt-baseline-active"
+                        onChange={(e) => track(selectBaseline(schedule(), e.currentTarget.value))}
+                      >
+                        <For each={saved()}>
+                          {(b) => (
+                            <option value={b.id} selected={b.id === current().id}>
+                              {b.saved_on ? `${b.name} (${b.saved_on})` : b.name}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                    </Show>
+                    <label class={styles.field}>
+                      <span>{t('gantt.baselineNameLabel')}</span>
+                      <input
+                        class="input"
+                        value={current().name}
+                        data-testid="gantt-baseline-name"
+                        onChange={(e) => {
+                          const name = e.currentTarget.value.trim();
+                          if (name && name !== current().name) track(changeActiveBaseline(schedule(), { name }));
+                          else e.currentTarget.value = current().name;
+                        }}
+                      />
+                    </label>
+                    <div class={styles.hint}>
+                      {current().saved_on
+                        ? t('gantt.baselineSavedOn', { date: current().saved_on! })
+                        : t('gantt.baselineImported')}
+                    </div>
+                    <div class={styles.fieldRow}>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-xs"
+                        data-testid="gantt-baseline-replace"
+                        onClick={() => track(changeActiveBaseline(schedule(), { savedOn: todayIsoUtc() }))}
+                      >
+                        {t('gantt.baselineReplaceBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-xs"
+                        data-testid="gantt-baseline-clear"
+                        onClick={() => track(removeActiveBaseline(schedule()))}
+                      >
+                        {t('gantt.baselineClearBtn')}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </Show>
+              <button
+                type="button"
+                class="btn btn-primary btn-xs"
+                disabled={saved().length >= MAX_BASELINES}
+                data-testid="gantt-baseline-save"
+                onClick={() => track(addBaseline(schedule(), todayIsoUtc()))}
+              >
+                {saved().length > 0 ? t('gantt.baselineAddBtn') : t('gantt.baselineSaveBtn')}
+              </button>
+              <Show when={saved().length >= MAX_BASELINES}>
+                <div class={styles.hint}>{t('gantt.baselineFull', { max: MAX_BASELINES })}</div>
+              </Show>
               <Show when={summary()}>
                 {(s) => (
                   <dl class={styles.summary} data-testid="gantt-tracking-summary">

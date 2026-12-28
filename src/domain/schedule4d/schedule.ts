@@ -544,6 +544,7 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       ...(calendar ? { calendar } : {}),
       ...(statusDate ? { status_date: statusDate } : {}),
       ...(input.baseline ? { baseline: input.baseline } : {}),
+      ...(input.baselines?.length ? { baselines: input.baselines } : {}),
       ...(input.crew_distance_m ? { crew_distance_m: input.crew_distance_m } : {}),
       ...(input.default_method ? { default_method: input.default_method } : {}),
       ...(input.site_equipment
