@@ -45,7 +45,7 @@ Las filas con * proceden de conocimiento general, no de una fuente comprobada. H
 |---|---|---|
 | **1** | Duraciones desde el modelo | **Próximo PR** |
 | **2** | Por qué una tarea está en su fecha, caminos críticos, comparar versiones, varias líneas base | **Próximo PR** |
-| 3 | Recursos y varios calendarios, histograma y nivelación | Después: cambia el motor |
+| 3 | Recursos y varios calendarios, histograma y nivelación | Diseño propuesto en [`18`](./18_gantt_resources.md), pendiente del visto bueno de Nick |
 | 4 | Costes, curva S, valor ganado, importar BC3 | Necesita la etapa 1 |
 | 5 | Plan semanal: restricciones por liberar, compromisos y causas | Después |
 | 6 | Escenarios y riesgo (probabilidad de acabar en una fecha) | Necesita 1 y 3 |

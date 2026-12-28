@@ -1,0 +1,232 @@
+# 18 — Etapa 3: recursos y varios calendarios (Claude + Gemini)
+
+**Estado: PROPUESTA. No se programa nada hasta el visto bueno de Nick (§8).**
+**Rama:** `feat/gantt-resources`, que sale de `feat/gantt-planner-v2`. Fecha: 2026-12-28.
+
+Siguen vigentes las convenciones de fechas de [`16`](./16_gantt_coordination.md) §1 y las reglas de trabajo de [`17`](./17_gantt_roadmap.md) §6. Etapa anterior: `17`.
+
+---
+
+## 1. Qué podrá hacer el usuario
+
+1. **Calendarios:** crear varios (hormigonado de lunes a sábado, cortes de vía en fin de semana, una subcontrata) y asignar uno a cada tarea. Sin asignar, vale el del proyecto.
+2. **Recursos:** definir cuadrillas y máquinas, cuántas hay y desde qué fecha cambia esa cantidad, y decir cuántas usa cada tarea.
+3. **Histograma:** ver bajo el Gantt, con la misma escala, cuántas se piden cada día y cuántas hay. Al pulsar un exceso se ven las tareas que lo causan.
+4. **Nivelar:** pedir una propuesta que retrase tareas hasta que no falten recursos. Se ve antes qué se mueve y cuánto cambia el fin de obra. Se aplica de una vez y se deshace de una vez.
+5. **Importar y exportar** calendarios de tarea, recursos y asignaciones de MS Project y P6. Hoy se descartan con aviso (C6).
+
+**Fuera de esta etapa:** materiales y costes (etapa 4), partir una tarea en trozos, turnos y horas, calendarios propios de cada recurso, y nivelar varios proyectos a la vez. Las grúas colocadas en obra siguen aparte: no se convierten solas en recursos.
+
+## 2. Decisiones de diseño
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Calendario de una tarea | El suyo; si no tiene o se ha borrado, el del proyecto (`calendar`) | Los planes guardados dan las mismas fechas |
+| Demora de un vínculo | Se cuenta en el calendario de la **sucesora** | Es lo que ya hace `linkCandidateStart` con un solo calendario. En P6 es una opción del proyecto, así que al importar con otra opción se avisa. En MS Project está sin confirmar (§7) |
+| Holgura | En días del calendario de la propia tarea | Con varios calendarios la holgura cambia a lo largo de un mismo camino. Para saber qué fija el fin está «Caminos» (G7), que no depende de ella |
+| Cuadrillas del rendimiento (C7) | `production.crew_id` dice qué recurso son; se piden `production.crews`. No se repite en `assignments` | Un solo sitio para el número: no pueden contradecirse |
+| Resultado de nivelar | Campo propio `leveling`, no una restricción | Una restricción pisaría la del usuario y no se podría quitar después |
+| Cuándo se nivela | Solo cuando se pide. Nunca al editar | Igual que las duraciones de C7: nada cambia solo |
+| Qué no se mueve nunca | Tareas empezadas o terminadas, `MSO` y `MFO`. Los hitos solo siguen sus vínculos | Son hechos o compromisos |
+
+## 3. Contratos
+
+Los tipos van en `types.ts` y los escribe Claude en C10. Un cambio se anota primero en §7.
+
+```ts
+export interface NamedCalendar extends WorkCalendar { id: string; name: string }
+
+export type ResourceKind = 'crew' | 'machine';
+export interface PlanResource {
+  id: string;
+  name: string;
+  kind: ResourceKind;
+  /** Unidades disponibles. Puede ser 0 o tener decimales (media jornada). */
+  units: number;
+  /** Cambios de disponibilidad, por fecha. Antes del primero vale `units`. */
+  availability?: Array<{ from_date: string; units: number }>;
+}
+export interface StepAssignment { resource_id: string; units: number }
+
+/** En ConstructionSchedule: calendars?: NamedCalendar[]; resources?: PlanResource[] */
+/** En ScheduleStep: calendar_id?: string; assignments?: StepAssignment[]; leveling?: StepLeveling */
+/** En StepProduction: crew_id?: string */
+export interface StepLeveling {
+  /** La tarea no empieza antes de esta fecha. */
+  start_date: string;
+  /** Su inicio antes de nivelar: el motor guarda la fecha calculada, y sin esto no se podría volver. */
+  original_date: string;
+}
+```
+
+```ts
+// calendar.ts (C10)
+export function calendarOf(
+  plan: Pick<ConstructionSchedule, 'calendar' | 'calendars'>,
+  step: Pick<ScheduleStep, 'calendar_id'>
+): WorkCalendar | undefined;
+
+// schedule.ts (C10): el cálculo de una tarea que hoy está dentro del bucle del motor
+export interface StepDates { start_date: string; end_date: string }
+export function placeStep(
+  plan: ConstructionSchedule,
+  step: ScheduleStep,
+  /** Fechas ya calculadas de sus predecesoras. */
+  datesOf: (stepId: string) => StepDates | undefined,
+  /** No antes de esta fecha. Lo usa la nivelación. */
+  notBefore?: string
+): StepDates;
+
+// resources.ts (C10)
+/** `assignments` más la cuadrilla de `production`, sumadas por recurso. Sin recursos que ya no existen. */
+export function demandOf(plan: ConstructionSchedule, step: ScheduleStep): StepAssignment[];
+export function unitsOn(resource: PlanResource, date: string): number;
+```
+
+`leveling` se aplica después de vínculos y restricciones, y solo puede retrasar. No cuenta con inicio real, `MSO` ni `MFO`. Sin vínculos, el motor parte de `original_date`, no de `start_date`. Cambiar el inicio a mano borra `leveling`.
+
+### G8 — Carga e histograma
+
+```ts
+// src/domain/schedule4d/resourceLoad.ts
+export interface LoadSpan {
+  /** [from_date, to_date): días seguidos con la misma demanda y disponibilidad. */
+  from_date: string;
+  to_date: string;
+  demand: number;
+  available: number;
+  stepIds: string[];
+}
+export interface ResourceLoad {
+  resourceId: string;
+  spans: LoadSpan[];       // en orden y sin huecos entre la primera y la última tarea
+  peak: number;
+  overloadedDays: number;  // días naturales con demand > available
+}
+export function resourceLoads(resolved: ResolvedScheduleResult): ResourceLoad[]; // en el orden de plan.resources
+```
+
+- Una tarea pide recursos solo en los días laborables de **su** calendario. Un hito no pide nada.
+- Las comparaciones de unidades admiten el error de los decimales (0,1 + 0,2 no supera 0,3).
+- Las tareas en un ciclo no cuentan.
+- `ResourceHistogram` recibe `{ loads, resources, scale: GanttScale, scrollLeft, selectedResourceId, onSelectResource(id), onSelectSteps(stepIds), onClose }`. Usa `dateToPx` para alinearse con el Gantt. El exceso se distingue con trama y texto, no solo con color.
+
+### G9 — Nivelación
+
+```ts
+// src/domain/schedule4d/leveling.ts
+export interface LevelingOptions {
+  /** true: usa solo la holgura y no retrasa el fin de obra. Los excesos que queden se devuelven. */
+  withinFloat: boolean;
+  resourceIds?: string[]; // todos por defecto
+}
+export interface LevelingMove { stepId: string; from_date: string; to_date: string; delayDays: number; resourceIds: string[] }
+export interface LevelingProposal {
+  moves: LevelingMove[];
+  finishBefore: string;
+  finishAfter: string;
+  unresolved: Array<{ resourceId: string; span: LoadSpan; reason: 'exceeds-capacity' | 'fixed-tasks' | 'no-float' }>;
+}
+export function levelSchedule(plan: ConstructionSchedule, options: LevelingOptions): LevelingProposal;
+/** El plan con `leveling` en las tareas movidas. */
+export function applyLeveling(plan: ConstructionSchedule, proposal: LevelingProposal): ConstructionSchedule;
+export function clearLeveling(plan: ConstructionSchedule): ConstructionSchedule;
+```
+
+- Método: se colocan las tareas una a una, después de sus predecesoras. Primero la de menos holgura; en empate, la que empieza antes; luego el orden del plan. Es una regla práctica: **no garantiza el plan más corto**, y el panel lo dice.
+- Parte del plan sin nivelar: nivelar dos veces da lo mismo que una.
+- Las tareas fijas ocupan sus recursos antes de colocar las demás.
+- Usa `placeStep`. Recalcular el plan entero en cada paso no sirve: con 2.000 tareas tarda unos 0,2 s cada vez.
+- **Prueba principal**, en planes aleatorios: al aplicar la propuesta, `resolveScheduleDates` da exactamente las fechas prometidas; `resourceLoads` no tiene más excesos que los de `unresolved`; con `withinFloat` no cambia el fin; ninguna tarea se adelanta; `clearLeveling` devuelve las fechas de partida.
+- Objetivo: menos de 2 s con 2.000 tareas y 20 recursos.
+- `LevelingPanel` recibe `{ proposal, options, stepNames, resourceNames, hasLeveling, onOptions(options), onApply, onClear, onSelectStep(stepId), onClose }`.
+
+### G10 — MS Project y P6
+
+- **MS Project XML:** calendarios y `CalendarUID` de cada tarea, `Resources` y `Assignments`, en los dos sentidos. Los recursos de material y los costes se siguen contando como descartados.
+- **P6 XER**, solo importar: calendario de cada actividad, `RSRC` y `TASKRSRC`. Las unidades salen de la cantidad por hora y las horas por día del calendario. Los tipos que no son mano de obra ni equipo se cuentan como descartados.
+- Exportar e importar nuestro propio XML conserva todo. `leveling` viaja en nuestras notas. En el XML va también como fecha, para que Project no adelante la tarea; antes se confirma el formato (§7).
+- `droppedResources` cuenta solo lo que de verdad se pierde. Los avisos nuevos se devuelven como números; el texto lo pone Claude.
+- **CSV** no cambia.
+
+## 4. Reparto
+
+### Claude
+
+| Id | Tarea | Archivos |
+|---|---|---|
+| **C10** | Tipos, validación, JSON y sesión; calendario por tarea en el motor; `placeStep`, `calendarOf`, `demandOf`. **Va primero** | `types.ts`, `calendar.ts`, `schedule.ts`, `exchange.ts` (solo JSON), `sessionDb.ts`, nuevo `resources.ts` |
+| **C11** | Calendarios en todo lo demás: causas, comparación, seguimiento, edición en bloque, arrastre, sombreado por fila, impresión. Ventana de calendarios, campo en el editor, columna | `scheduleDrivers.ts`, `scheduleCompare.ts`, `tracking.ts`, `ganttPrint.ts`, `ganttLayout.ts`, `ganttBulk.ts`, `GanttTimeline.tsx`, editor, barra, almacén, puente |
+| **C12** | Panel de recursos, asignaciones en el editor y en bloque, columna y filtro «con exceso» | Nuevo `ResourcesPanel.tsx`; editor, barra, almacén, puente |
+| **C13** | Revisar e integrar G8–G10, avisos de importación, tests de navegador | Ventana, barra, `Schedule4dPanel.tsx`, `package.json` |
+
+Tests: `t211` (C10), `t212` (C11), `t213` (C12).
+
+### Gemini
+
+| Id | Tarea | Archivos |
+|---|---|---|
+| **G8** | Carga e histograma | Nuevos `resourceLoad.ts`, `ResourceHistogram.tsx` (+ `.module.css`), `test/t214-resource-load-test.mjs` |
+| **G9** | Nivelación | Nuevos `leveling.ts`, `LevelingPanel.tsx` (+ `.module.css`), `test/t215-leveling-test.mjs` |
+| **G10** | Recursos y calendarios de MS Project y P6 | `exchange.ts`, `exchangeXer.ts`, nuevo `test/t216-resource-exchange-test.mjs`; ajusta lo esperado en `t196` y `t205` |
+
+### Orden
+
+| Paso | Claude | Gemini |
+|---|---|---|
+| 1 | C10 | Espera. Puede preparar los casos de prueba de G8 |
+| 2 | C11 | G8 |
+| 3 | C12 | G9 (usa G8) |
+| 4 | Revisa G8 y G9 | G10 |
+| 5 | C13 | — |
+
+Antes del paso 2, Gemini trae C10 con `git merge feat/gantt-resources`.
+
+### Propiedad de archivos
+
+- **Gemini** edita solo los archivos de su tabla, los bloques `planning.load` y `planning.leveling` de `es.ts`, `gl.ts` y `en.ts`, su tabla de §6 y las notas de §7.
+- **`exchange.ts` cambia de dueño:** es de Claude hasta el commit de C10 y de Gemini desde entonces hasta C13.
+- **Claude** edita todo lo demás.
+
+## 5. Riesgos y cómo se controlan
+
+| Riesgo | Control |
+|---|---|
+| Cambiar fechas de planes existentes | Un plan sin calendarios de tarea da **el mismo resultado** que antes en 4.000 planes aleatorios, y con todos sus calendarios iguales al del proyecto, también |
+| Un sitio que siga usando el calendario del proyecto | Hoy unos 30 puntos leen `schedule.calendar`. C11 los revisa uno a uno; `t212` arrastra y edita una tarea con calendario propio y compara lo mostrado con lo guardado |
+| Copiar tareas a otro plan sin sus recursos o calendarios | Se quitan las referencias que no existen, y se avisa |
+| Borrar un calendario o recurso en uso | Se dice cuántas tareas lo usan. Borrarlo quita también las asignaciones, en un solo paso de deshacer |
+| La holgura no tiene en cuenta los recursos | Tras nivelar, una tarea puede tener holgura y no poder retrasarse. El panel lo dice; «Por qué esta fecha» muestra la causa «Nivelación» |
+| Las etapas 1 y 2 aún no se han probado a mano | La etapa 3 va en otra rama: los arreglos se hacen en `feat/gantt-planner-v2` y se traen con un merge |
+
+## 6. Estado
+
+### Claude
+
+| Id | Estado | Commit | Notas |
+|---|---|---|---|
+| C10 | Pendiente | | |
+| C11 | Pendiente | | |
+| C12 | Pendiente | | |
+| C13 | Pendiente | | |
+
+### Gemini
+
+| Id | Estado | Commit | Notas |
+|---|---|---|---|
+| G8 | Pendiente | | |
+| G9 | Pendiente | | |
+| G10 | Pendiente | | |
+
+## 7. Preguntas, errores y cambios de contrato
+
+Formato: `fecha — autor — archivo o firma — problema — propuesta`.
+
+- **2026-12-28 — Claude — G10, MS Project** — Sin confirmar en la documentación: qué calendario usa Project para las demoras, y las unidades de `LevelingDelay`. — Comprobarlo con un archivo exportado por Project antes de escribir ese campo. Mientras no se confirme, usar una restricción `SNET` si la tarea no tiene otra.
+- **2026-12-28 — Claude — G10, P6** — Sin confirmar los valores de `rsrc_type` y la opción del calendario de demoras en el XER. — Comprobarlo con un archivo real. Un tipo desconocido se cuenta como descartado; no se adivina.
+
+## 8. Decisiones de Nick
+
+1. **Nivelar por defecto sin retrasar el fin de obra.** Se propone que sí, y mostrar los excesos que queden. Otra casilla permite retrasarlo.
+2. **Solo cuadrillas y máquinas.** Se propone dejar materiales y costes para la etapa 4.
+3. **Cuándo empezar.** Se propone probar antes a mano las etapas 1 y 2, porque C10 cambia el motor sobre el que se apoyan.
