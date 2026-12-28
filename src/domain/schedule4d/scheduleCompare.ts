@@ -1,4 +1,4 @@
-import { diffScheduleDays } from './calendar';
+import { calendarOf, diffScheduleDays, sameWorkingDays } from './calendar';
 import { resolveScheduleDates } from './schedule';
 import {
   normalizeStepLinks,
@@ -20,6 +20,7 @@ export type StepChangeField =
   | 'constraint'
   | 'deadline'
   | 'percent'
+  | 'calendar'
   | 'elements';
 
 export interface StepChange {
@@ -27,7 +28,7 @@ export interface StepChange {
   name: string;
   status: 'added' | 'removed' | 'changed';
   fields: StepChangeField[];
-  /** Schedule days in the newer plan's calendar; positive = later or longer. */
+  /** Days of the task's calendar in the newer plan; positive = later or longer. */
   startDeltaDays?: number;
   finishDeltaDays?: number;
   durationDeltaDays?: number;
@@ -119,10 +120,11 @@ export function compareSchedules(
   before: ConstructionSchedule,
   after: ConstructionSchedule
 ): ScheduleComparison {
-  const beforeSteps = resolveScheduleDates(before).schedule.steps;
+  const beforePlan = resolveScheduleDates(before).schedule;
+  const beforeSteps = beforePlan.steps;
   const afterResolved = resolveScheduleDates(after);
   const afterSteps = afterResolved.schedule.steps;
-  const cal = afterResolved.schedule.calendar;
+  const afterPlan = afterResolved.schedule;
 
   const beforeById = new Map<string, ScheduleStep>();
   for (const step of beforeSteps) beforeById.set(step.id, step);
@@ -144,6 +146,7 @@ export function compareSchedules(
       continue;
     }
 
+    const cal = calendarOf(afterPlan, afterStep);
     const fields: StepChangeField[] = [];
     let startDeltaDays: number | undefined;
     let finishDeltaDays: number | undefined;
@@ -167,6 +170,9 @@ export function compareSchedules(
     if (!sameConstraint(beforeStep, afterStep)) fields.push('constraint');
     if ((beforeStep.deadline ?? '') !== (afterStep.deadline ?? '')) fields.push('deadline');
     if ((beforeStep.percent_complete ?? 0) !== (afterStep.percent_complete ?? 0)) fields.push('percent');
+    // Another project calendar is a change of the plan, not one of each task.
+    const ownCalendar = Boolean(beforeStep.calendar_id || afterStep.calendar_id);
+    if (ownCalendar && !sameWorkingDays(calendarOf(beforePlan, beforeStep), cal)) fields.push('calendar');
     if (normalizedElementsKey(beforeStep) !== normalizedElementsKey(afterStep)) fields.push('elements');
 
     if (fields.length === 0) {
@@ -199,7 +205,7 @@ export function compareSchedules(
   return {
     changes,
     unchanged,
-    projectFinishDeltaDays: computeProjectFinishDelta(beforeSteps, afterSteps, cal)
+    projectFinishDeltaDays: computeProjectFinishDelta(beforeSteps, afterSteps, afterPlan.calendar)
   };
 }
 
@@ -213,7 +219,7 @@ export function compareWithBaseline(
 ): ScheduleComparison {
   const afterResolved = resolveScheduleDates(current);
   const afterSteps = afterResolved.schedule.steps;
-  const cal = afterResolved.schedule.calendar;
+  const afterPlan = afterResolved.schedule;
 
   const afterIds = new Set<string>();
   const changes: StepChange[] = [];
@@ -232,6 +238,7 @@ export function compareWithBaseline(
       continue;
     }
 
+    const cal = calendarOf(afterPlan, afterStep);
     const fields: StepChangeField[] = [];
     let startDeltaDays: number | undefined;
     let finishDeltaDays: number | undefined;
@@ -284,7 +291,7 @@ export function compareWithBaseline(
     projectFinishDeltaDays: computeProjectFinishDelta(
       baselineEntries.map(([, dates]) => dates),
       afterSteps,
-      cal
+      afterPlan.calendar
     )
   };
 }

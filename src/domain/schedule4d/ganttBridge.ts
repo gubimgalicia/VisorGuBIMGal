@@ -5,6 +5,7 @@ import type { StepStations } from './timeLocation';
 import type {
   ConstructionSchedule,
   NamedBaseline,
+  NamedCalendar,
   ScheduleBaseline,
   ScheduleStep,
   StepDependency,
@@ -101,6 +102,8 @@ export type GanttPlannerToHostMsg =
   | { kind: 'add-step-link'; targetStepId: string; link: StepDependency }
   | { kind: 'remove-step-link'; targetStepId: string; predId: string }
   | { kind: 'set-calendar'; calendar: WorkCalendar }
+  /** The whole list. Tasks with one that is no longer in it go back to the project calendar. */
+  | { kind: 'set-calendars'; calendars: NamedCalendar[] }
   /** null clears a value; a missing one stays as it is. */
   | { kind: 'set-tracking'; patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; baselines?: NamedBaseline[] | null; crew_distance_m?: number } }
   | { kind: 'set-schedule'; schedule: ConstructionSchedule | null; enable?: boolean }

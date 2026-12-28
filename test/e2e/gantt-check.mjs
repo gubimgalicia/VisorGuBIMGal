@@ -479,6 +479,81 @@ try {
     /Guarda una línea base/.test(noSource) && /Sin diferencias/.test(equal) && /Task SHORT/.test(compared) && /\+6 d/.test(compared) && /\+3 d/.test(compared) && planKept === 9,
     { noSource, equal, compared, planKept }
   );
+  await click(q('gantt-compare'));
+
+  // A task with its own calendar: made in the panel, given in the editor, dragged on the chart.
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const step = (id, over) => ({ id, name: 'Task ' + id, phase: 'P', kind: 'construct', duration_days: 6, start_date: '2026-01-05',
+      end_date: '2026-01-13', depends_on: [], lag_days: 0, ifc_guids: [], ...over });
+    s.setSchedule({ version: '1.0', project_name: 'x', start_date: '2026-01-05', calendar: { mode: 'workdays' }, steps: [
+      step('A'), step('B'), step('C', { leveling: { start_date: '2026-01-15', original_date: '2026-01-05' } })] });
+    s.setActiveDate('2026-01-05'); return true; })()`);
+  await waitFor(`document.querySelectorAll('${q('gantt-bar')}').length === 3`, 5000);
+  const own = () => ev(`(async () => { const s = (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule;
+    return { calendars: (s.calendars ?? []).map((c) => [c.name, c.workdays]), steps: s.steps.map((x) => [x.start_date, x.end_date, x.calendar_id ?? '', x.leveling ? 'levelled' : '']) }; })()`);
+  await click(q('gantt-calendar-btn'));
+  await click(q('gantt-calendars-open'));
+  await click(q('gantt-calendars-add'));
+  await frames();
+  await setValue(q('gantt-calendars-name'), 'Hormigonado');
+  await click(q('gantt-calendars-day-6'));
+  await frames();
+  await ev(`document.querySelector('${q('gantt-bar')}[data-step-id="B"] [role=button]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); true`);
+  await waitFor(`!!document.querySelector('${q('gantt-editor-calendar')}')`, 5000);
+  await setValue(q('gantt-editor-calendar'), 'C1');
+  await click(q('gantt-editor-save'));
+  await frames();
+  const given = await own();
+  const shadedRows = await ev(`document.querySelectorAll('${q('gantt-row-shading')}').length`);
+  const move = async (id, dx, scrolled) => {
+    const [x, y] = await ev(`(() => { const el = document.querySelector('${q('gantt-bar')}[data-step-id="${id}"] [role=button]');
+      if (${scrolled}) el.scrollIntoView({ block: 'center', inline: 'center' });
+      const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const send = (type, d, buttons) => cdp.send('Input.dispatchMouseEvent', { type, x: x + d, y, button: 'left', buttons, clickCount: 1 });
+    const before = await dates(id);
+    await send('mousePressed', 0, 1);
+    await frames();
+    await send('mouseMoved', dx / 2, 1);
+    await send('mouseMoved', dx, 1);
+    await frames();
+    const shown = await dates(id);
+    await send('mouseReleased', dx, 0);
+    await frames();
+    return { before, shown, saved: await dates(id) };
+  };
+  const ownDrags = [await move('B', 75, false), await move('C', -45, false)];
+  const dropped = await own();
+  await shot('calendars');
+  check(
+    'G14 a task with its own calendar: its dates, its shading, and a drag that shows what is saved and ends levelling',
+    given.calendars.length === 1 && given.calendars[0][0] === 'Hormigonado' && given.calendars[0][1].join() === '1,2,3,4,5,6' &&
+      given.steps[0][1] === '2026-01-13' && given.steps[1].join() === '2026-01-05,2026-01-11,C1,' && shadedRows === 1 &&
+      ownDrags.every((d) => d.shown === d.saved && d.shown !== d.before) && given.steps[2][3] === 'levelled' && dropped.steps[2][3] === '',
+    { given, shadedRows, ownDrags, dropped }
+  );
+  // The date line is out of view: pressing a bar must not bring the chart back to it.
+  const far = await move('B', 45, true);
+  check('G15 a drag after scrolling away from the date line goes where the pointer goes', far.shown > far.before && far.shown === far.saved, far);
+
+  await click(q('gantt-calendar-btn'));
+  await click(q('gantt-calendars-open'));
+  await waitFor(`!!document.querySelector('${q('gantt-calendars-panel')}')`, 5000);
+  await ev(`document.querySelectorAll('${q('gantt-calendars-item')}')[1].click(); true`);
+  await frames();
+  await click(q('gantt-calendars-delete'));
+  await frames();
+  const inUse = await panel('gantt-calendars-panel');
+  await click(q('gantt-calendars-delete-confirm'));
+  await frames();
+  const without = await own();
+  await click(q('gantt-undo'));
+  await frames();
+  const restored = await own();
+  check(
+    'G16 deleting a calendar says how many tasks use it, and one undo brings it back to them',
+    /1 tarea lo usa/.test(inUse) && without.calendars.length === 0 && without.steps[1][2] === '' && restored.calendars.length === 1 && restored.steps[1][2] === 'C1',
+    { inUse, without, restored }
+  );
 } catch (err) {
   await shot('error').catch(() => {});
   check('HARNESS', false, String(err));

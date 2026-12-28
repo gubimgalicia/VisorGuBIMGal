@@ -1615,6 +1615,29 @@ export const en: I18nCatalogue = {
     errorPrefix: 'Update check failed: {message}'
   },
   planning: {
+    calendars: {
+      btn: 'Task calendars…',
+      title: 'Calendars',
+      close: 'Close calendars panel',
+      project: 'Project calendar',
+      add: 'New calendar',
+      newName: 'Calendar {n}',
+      nameLabel: 'Name',
+      chosenDays: 'Days of the week',
+      workdaysOf: 'Workdays ({days})',
+      copyHolidays: { one: 'Copy {count} project holiday', other: 'Copy {count} project holidays' },
+      uses: { one: '{count} task', other: '{count} tasks' },
+      delete: 'Delete',
+      deleteInUse: {
+        one: '{count} task uses it. It will follow the project calendar and its dates may change.',
+        other: '{count} tasks use it. They will follow the project calendar and their dates may change.'
+      },
+      hint: 'Choose the calendar of a task when editing it, or of several at once. Link lags count in the calendar of the successor.',
+      pasteIncomplete: {
+        one: '{count} had a calendar that this plan lacks: it follows the project calendar',
+        other: '{count} had calendars that this plan lacks: they follow the project calendar'
+      }
+    },
     health: {
       title: 'Schedule quality',
       close: 'Close schedule quality panel',
@@ -1745,10 +1768,12 @@ export const en: I18nCatalogue = {
       kindActual: 'Actual start',
       kindConstraint: 'Constraint',
       kindCalendar: 'Calendar',
+      kindLeveling: 'Levelling',
       kindOwnDate: 'Own date',
       driverActual: 'Task already started on {date}; links and constraints no longer move it.',
       driverConstraint: '{type} {date}.',
       driverCalendar: 'Moved from {from} to the next working day ({to}).',
+      driverLeveling: 'Delayed until {date} so that no resource is short.',
       driverOwnDate: 'No valid links or imposing constraint: keeps its own start date.',
       linkSpecNoLag: '{type}',
       linkSpecPosLag: '{type} +{days} d',

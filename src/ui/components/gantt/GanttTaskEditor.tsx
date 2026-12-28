@@ -6,6 +6,7 @@ import type {
   StepInstallSpec,
   TiltDirection
 } from '../../../domain/schedule4d/constructabilityTypes';
+import { calendarOf, type PlanCalendars } from '../../../domain/schedule4d/calendar';
 import type { DetachedModelSummary, DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
 import { durationFromQuantity, isProductionMeasure, productionAfterResize, type MeasureState } from '../../../domain/schedule4d/quantityDuration';
 import { addDaysIso, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -24,8 +25,7 @@ import {
   type StationAdvance,
   type StepDependency,
   type StepKind,
-  type StepProduction,
-  type WorkCalendar
+  type StepProduction
 } from '../../../domain/schedule4d/types';
 import { formatNumber, t } from '../../i18n';
 import { AlertTriangle, Link2, Plus, Trash2, Unlink2, X } from '../icons';
@@ -48,7 +48,7 @@ export interface GanttTaskEditorProps {
   /** Task to edit, or null to create one. Mount the form again to switch tasks. */
   step: ScheduleStep | null;
   steps: readonly ScheduleStep[];
-  calendar?: WorkCalendar;
+  calendars: PlanCalendars;
   statusDate?: string;
   /** Its ids are taken too, even those of deleted tasks. */
   baseline?: ScheduleBaseline;
@@ -103,6 +103,8 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const [kind, setKind] = createSignal<StepKind>(initial.kind);
   const [start, setStart] = createSignal(initial.start_date);
   const [duration, setDuration] = createSignal(String(initial.duration_days));
+  const [calendarId, setCalendarId] = createSignal(initial.calendar_id ?? '');
+  const calendar = () => calendarOf(props.calendars, { calendar_id: calendarId() });
   const [color, setColor] = createSignal(initial.color ?? STEP_COLORS[0]);
   const [notes, setNotes] = createSignal(initial.notes ?? '');
   const [links, setLinks] = createSignal<StepDependency[]>(initialLinks);
@@ -264,7 +266,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       const days = durationDays();
       const lastDay =
         days > 0 && isPlausibleDate(start())
-          ? addDaysIso(addScheduleDays(start(), days, props.calendar), -1)
+          ? addDaysIso(addScheduleDays(start(), days, calendar()), -1)
           : start();
       setConstraintDate(isFinish ? lastDay : start());
     }
@@ -299,7 +301,12 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
     const startDate = keep(start(), initial.start_date, current.start_date);
     const days = keep(durationDays(), initial.duration_days, current.duration_days);
     const classList = ifcClasses().split(/[,;]/).map((c) => c.trim()).filter(Boolean);
-    const datesKept = !isNew && startDate === current.start_date && days === current.duration_days;
+    const nextCalendarId = keep(calendarId(), initial.calendar_id ?? '', current.calendar_id ?? '') || undefined;
+    const datesKept =
+      !isNew &&
+      startDate === current.start_date &&
+      days === current.duration_days &&
+      nextCalendarId === current.calendar_id;
     const parseOptNum = (raw: string, min = 0): number | undefined => {
       if (!raw.trim()) return undefined;
       const n = Number(raw.replace(',', '.'));
@@ -363,7 +370,12 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       kind: keep(kind(), initial.kind, current.kind),
       start_date: startDate,
       duration_days: days,
-      end_date: datesKept ? current.end_date : addScheduleDays(startDate, days, props.calendar),
+      end_date: datesKept
+        ? current.end_date
+        : addScheduleDays(startDate, days, calendarOf(props.calendars, { calendar_id: nextCalendarId })),
+      calendar_id: nextCalendarId,
+      // A start written by hand ends the delay of levelling.
+      leveling: startDate === current.start_date ? current.leveling : undefined,
       constraint: nextConstraint,
       ...progress,
       deadline: keep(deadline(), initial.deadline ?? '', current.deadline ?? '') || undefined,
@@ -469,6 +481,26 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
               onInput={(e) => setDuration(e.currentTarget.value)}
             />
           </label>
+          <Show when={(props.calendars.calendars?.length ?? 0) > 0}>
+            <label class={styles.field}>
+              <span>{t('gantt.calendarLabel')}</span>
+              <select
+                class="select"
+                value={calendarId()}
+                data-testid="gantt-editor-calendar"
+                onChange={(e) => setCalendarId(e.currentTarget.value)}
+              >
+                <option value="">{t('planning.calendars.project')}</option>
+                <For each={props.calendars.calendars}>
+                  {(c) => (
+                    <option value={c.id} selected={c.id === calendarId()}>
+                      {c.name}
+                    </option>
+                  )}
+                </For>
+              </select>
+            </label>
+          </Show>
           <label class={styles.field}>
             <span>{t('gantt.colorLabel')}</span>
             <input

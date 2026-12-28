@@ -2,6 +2,7 @@
  * What the Gantt table shows: which tasks, in what order and with which columns. Nothing here
  * changes the schedule. No DOM and no SolidJS (`test/t199-gantt-view-test.mjs`).
  */
+import { calendarOf } from '../../../domain/schedule4d/calendar';
 import { addDaysIso } from '../../../domain/schedule4d/schedule';
 import { finishVariance, lastDayOf } from '../../../domain/schedule4d/tracking';
 import {
@@ -18,7 +19,7 @@ import { buildWbsTree, type WbsNode } from '../../../domain/schedule4d/wbs';
 
 export type GanttColumnId =
   | 'start' | 'finish' | 'duration' | 'percent' | 'variance' | 'float' | 'count'
-  | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline';
+  | 'calendar' | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline';
 
 /** Every column in the order it is drawn, with its width in pixels. */
 export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> = [
@@ -28,6 +29,7 @@ export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> 
   { id: 'percent', width: 58 },
   { id: 'variance', width: 60 },
   { id: 'float', width: 60 },
+  { id: 'calendar', width: 120 },
   { id: 'predecessors', width: 110 },
   { id: 'actualStart', width: 92 },
   { id: 'actualFinish', width: 92 },
@@ -89,14 +91,18 @@ export interface GanttViewContext {
   today: string;
 }
 
+/** Name of the task's own calendar; undefined when it follows that of the project. */
+export const calendarName = (schedule: ConstructionSchedule, step: ScheduleStep): string | undefined =>
+  schedule.calendars?.find((c) => c.id === step.calendar_id)?.name;
+
 /** Text without case or accents: "hormigon" finds "Hormigón". */
 const fold = (text: string): string =>
   text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /** Behind its baseline, unable to meet a date, or due to have started by the status date. */
 export function isLate(step: ScheduleStep, ctx: GanttViewContext): boolean {
-  const { baseline, calendar, status_date: status } = ctx.schedule;
-  if ((finishVariance(step, baseline, calendar) ?? 0) > 0) return true;
+  const { baseline, status_date: status } = ctx.schedule;
+  if ((finishVariance(step, baseline, calendarOf(ctx.schedule, step)) ?? 0) > 0) return true;
   if (step.actual_finish) return false;
   if ((ctx.cpmByStepId?.[step.id]?.totalFloatDays ?? 0) < 0) return true;
   return Boolean(status && !step.actual_start && step.start_date <= status);
@@ -158,7 +164,7 @@ export function nextSort(current: GanttSort | null, key: GanttSortKey): GanttSor
 }
 
 function sortValue(step: ScheduleStep, key: GanttSortKey, ctx: GanttViewContext): string | number | undefined {
-  const { baseline, calendar } = ctx.schedule;
+  const { baseline } = ctx.schedule;
   const planned = baseline?.steps[step.id];
   switch (key) {
     case 'name':
@@ -172,9 +178,11 @@ function sortValue(step: ScheduleStep, key: GanttSortKey, ctx: GanttViewContext)
     case 'percent':
       return step.percent_complete ?? 0;
     case 'variance':
-      return finishVariance(step, baseline, calendar);
+      return finishVariance(step, baseline, calendarOf(ctx.schedule, step));
     case 'float':
       return step.actual_finish ? undefined : ctx.cpmByStepId?.[step.id]?.totalFloatDays;
+    case 'calendar':
+      return calendarName(ctx.schedule, step);
     case 'count':
       return ctx.stepMatchCounts[step.id] ?? 0;
     case 'actualStart':

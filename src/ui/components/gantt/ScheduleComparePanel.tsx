@@ -46,6 +46,8 @@ function fieldLabel(field: StepChangeField): string {
       return t('planning.compare.fields.deadline');
     case 'percent':
       return t('planning.compare.fields.percent');
+    case 'calendar':
+      return t('gantt.calendarLabel');
     case 'elements':
       return t('planning.compare.fields.elements');
   }

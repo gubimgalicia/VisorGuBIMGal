@@ -1615,6 +1615,29 @@ export const es = {
     errorPrefix: 'Error al comprobar actualizaciones: {message}'
   },
   planning: {
+    calendars: {
+      btn: 'Calendarios de las tareas…',
+      title: 'Calendarios',
+      close: 'Cerrar panel de calendarios',
+      project: 'Del proyecto',
+      add: 'Nuevo calendario',
+      newName: 'Calendario {n}',
+      nameLabel: 'Nombre',
+      chosenDays: 'Días de la semana',
+      workdaysOf: 'Laborables ({days})',
+      copyHolidays: { one: 'Copiar {count} festivo del proyecto', other: 'Copiar {count} festivos del proyecto' },
+      uses: { one: '{count} tarea', other: '{count} tareas' },
+      delete: 'Eliminar',
+      deleteInUse: {
+        one: '{count} tarea lo usa. Pasará al calendario del proyecto y su fecha puede cambiar.',
+        other: '{count} tareas lo usan. Pasarán al calendario del proyecto y sus fechas pueden cambiar.'
+      },
+      hint: 'El calendario de cada tarea se elige al editarla, o en varias a la vez. Las demoras de los vínculos se cuentan en el de la sucesora.',
+      pasteIncomplete: {
+        one: '{count} usaba un calendario que no está en este plan: sigue el del proyecto',
+        other: '{count} usaban calendarios que no están en este plan: siguen el del proyecto'
+      }
+    },
     health: {
       title: 'Calidad de la planificación',
       close: 'Cerrar panel de calidad',
@@ -1745,10 +1768,12 @@ export const es = {
       kindActual: 'Inicio real',
       kindConstraint: 'Restricción',
       kindCalendar: 'Calendario',
+      kindLeveling: 'Nivelación',
       kindOwnDate: 'Fecha propia',
       driverActual: 'La tarea ya empezó el {date}; los vínculos y restricciones no la mueven.',
       driverConstraint: '{type} {date}.',
       driverCalendar: 'Pasada del {from} al siguiente día laborable ({to}).',
+      driverLeveling: 'Retrasada hasta el {date} para que no falten recursos.',
       driverOwnDate: 'Sin vínculos válidos ni restricción que la fijen: conserva su propia fecha.',
       linkSpecNoLag: '{type}',
       linkSpecPosLag: '{type} +{days} d',

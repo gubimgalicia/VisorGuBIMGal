@@ -23,9 +23,12 @@ function addCalendarDaysMs(utcMs: number, days: number): number {
   return utcMs + Math.round(days) * MS_PER_DAY;
 }
 
+/** The calendars of a plan. */
+export type PlanCalendars = Pick<ConstructionSchedule, 'calendar' | 'calendars'>;
+
 /** The calendar of a task: its own, or the project one when it has none or it was deleted. */
 export function calendarOf(
-  plan: Pick<ConstructionSchedule, 'calendar' | 'calendars'>,
+  plan: PlanCalendars,
   step: Pick<ScheduleStep, 'calendar_id'>
 ): WorkCalendar | undefined {
   if (!step.calendar_id) return plan.calendar;

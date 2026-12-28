@@ -1,4 +1,4 @@
-import { addWorkDuration, diffScheduleDays, snapToWorkingDay } from './calendar';
+import { addWorkDuration, calendarOf, diffScheduleDays, snapToWorkingDay } from './calendar';
 import { addDaysIso, resolveScheduleDates } from './schedule';
 import { t } from '../../shared/i18n';
 import {
@@ -124,7 +124,7 @@ export function withPercent(step: ScheduleStep, percent: number, statusDate?: st
   return { ...step, percent_complete: 100, actual_start: start, actual_finish: finish };
 }
 
-/** Finish against the baseline in schedule days: positive is late. Undefined without a baseline. */
+/** Finish against the baseline in days of the task's calendar: positive is late. Undefined without a baseline. */
 export function finishVariance(
   step: ScheduleStep,
   baseline: ScheduleBaseline | undefined,
@@ -170,7 +170,7 @@ export function rescheduleLateStarts(input: ConstructionSchedule): ConstructionS
   for (;;) {
     const late = lateStarts(schedule);
     if (late.length === 0) return schedule;
-    const next = snapToWorkingDay(addDaysIso(schedule.status_date!, 1), schedule.calendar, 'forward');
+    const dayAfter = addDaysIso(schedule.status_date!, 1);
     const lateIds = new Set(late.map((s) => s.id));
     const first = late.filter((s) => !normalizeStepLinks(s).some((l) => lateIds.has(l.pred_id)));
     const move = new Set((first.length > 0 ? first : late).map((s) => s.id));
@@ -180,13 +180,15 @@ export function rescheduleLateStarts(input: ConstructionSchedule): ConstructionS
         if (!move.has(step.id)) return step;
         // The engine does not read the start of a levelled task: it would stay late for ever.
         const s = withoutLeveling(step);
+        const calendar = calendarOf(schedule, s);
+        const next = snapToWorkingDay(dayAfter, calendar, 'forward');
         const pinned = normalizeStepLinks(s).length > 0 || s.constraint?.type === 'SNET' || s.constraint?.type === 'FNET';
         if (!pinned) return { ...s, start_date: next };
         return {
           ...s,
           start_date: next,
           constraint: { type: 'SNET' as const, date: next },
-          ...limitAsDeadline(s, s.duration_days, schedule.calendar)
+          ...limitAsDeadline(s, s.duration_days, calendar)
         };
       })
     }).schedule;
@@ -226,7 +228,12 @@ export function trackingSummary(schedule: ConstructionSchedule): TrackingSummary
     list.reduce((a, b) => (b.end_date > a.end_date ? b : a));
   const end = latest(steps);
   const summary: TrackingSummary = { finish: lastDayOf(end), actualPercent: percentOf(steps) };
-  const planned = baseline ? Object.values(baseline.steps) : [];
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  // A deleted task counts in the project calendar: its own is no longer known.
+  const planned = Object.entries(baseline?.steps ?? {}).map(([id, dates]) => ({
+    ...dates,
+    calendar: calendarOf(schedule, byId.get(id) ?? {})
+  }));
   if (planned.length === 0) return summary;
   const plannedEnd = latest(planned);
   summary.baselineFinish = lastDayOf(plannedEnd);
@@ -236,7 +243,7 @@ export function trackingSummary(schedule: ConstructionSchedule): TrackingSummary
     const total = planned.reduce((sum, p) => sum + p.duration_days, 0);
     const due = planned.reduce((sum, p) => {
       if (cut <= p.start_date) return sum;
-      return sum + Math.min(p.duration_days, Math.max(0, diffScheduleDays(p.start_date, cut, calendar)));
+      return sum + Math.min(p.duration_days, Math.max(0, diffScheduleDays(p.start_date, cut, p.calendar)));
     }, 0);
     summary.plannedPercent = total > 0 ? Math.round((due / total) * 100) : 0;
   }

@@ -206,7 +206,7 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
 | C10 | Hecho | `31bbd58` | Mismas fechas que antes en 4.000 planes aleatorios, también con todos los calendarios de tarea iguales al del proyecto. Test: `t211`. Un dato no válido de un JSON (calendario, recurso o asignación) se descarta sin aviso. Error anterior sin corregir: holgura con hitos y demoras (§7). Sin probar a mano |
-| C11 | Pendiente | | |
+| C11 | Hecho | `@@` | Test: `t212`, y G14 a G16 en `gantt-check.mjs`. Las fases y el fin de obra cuentan días del calendario del proyecto. Una tarea borrada de la línea base también. Impreso, el sombreado propio no lleva leyenda. Sin probar a mano, ni en la ventana aparte |
 | C12 | Pendiente | | |
 | C13 | Pendiente | | |
 
@@ -229,6 +229,10 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Claude — G8, `demandOf`** — No mira las fechas ni la duración: también responde para un hito. — `resourceLoads` descarta los hitos y los días no laborables, y `leveling.ts` también.
 - **2026-12-28 — Claude — C10, holgura entre calendarios** — El diseño no decía cómo se calculan las fechas tardías entre dos calendarios distintos. — La demora se cuenta en el de la sucesora y se busca la última fecha que no la retrasa. Entre calendarios iguales, el cálculo es el de antes.
 - **2026-12-28 — Claude — C10, error anterior sin corregir** — Con hitos y demoras, la holgura puede salir de más: en 1.500 planes aleatorios con un solo calendario, retrasar 20 de 6.765 tareas hasta su fecha tardía cambiaba el fin de obra. Ya pasaba antes de esta rama. — No se corrige en C10, que debe dar los mismos resultados. En G9, no fiarse de la holgura para `withinFloat`: comprobar el fin de obra con las fechas calculadas.
+- **2026-12-28 — Claude — C11, `StartDriver`** — No había causa «Nivelación», aunque §5 la promete. — Nuevo caso `{ kind: 'leveling'; date: string }` en `scheduleDrivers.ts`, con texto en el panel. G9 no tiene que añadir nada.
+- **2026-12-28 — Claude — C11, `StepChangeField`** — La comparación no veía un cambio de calendario. — Nuevo valor `'calendar'`. Solo sale si la tarea tiene o tenía calendario propio: cambiar el del proyecto no marca todas las tareas.
+- **2026-12-28 — Claude — C11, portapapeles** — Dos planes pueden dar el mismo id a calendarios distintos. — Las tareas copiadas llevan el nombre de sus calendarios y se buscan por nombre al pegar. C12 hará lo mismo con los recursos.
+- **2026-12-28 — Claude — C11, error anterior corregido** — Con la línea de la fecha fuera de la vista, pulsar una barra devolvía el gráfico a esa línea, y el arrastre acababa en otra fecha. — Corregido en `GanttTimeline.tsx`. También está en `feat/gantt-planner-v2`.
 
 ## 8. Decisiones de Nick
 

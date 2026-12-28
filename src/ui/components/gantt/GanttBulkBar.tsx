@@ -1,5 +1,5 @@
 import { createSignal, createUniqueId, For, Match, Show, Switch, type Component } from 'solid-js';
-import type { ProductionMeasure, StationAdvance, StepKind } from '../../../domain/schedule4d/types';
+import type { NamedCalendar, ProductionMeasure, StationAdvance, StepKind } from '../../../domain/schedule4d/types';
 import { PRODUCTION_MEASURES, STATION_ADVANCES, STEP_COLORS } from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
 import { Copy, Trash2, X } from '../icons';
@@ -9,7 +9,7 @@ import { advanceLabel } from './GanttTimeline';
 import { measureLabel, measureUnit } from './production';
 
 type BulkField = BulkChange['field'];
-const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color', 'advance', 'production'];
+const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color', 'calendar', 'advance', 'production'];
 const KINDS: readonly StepKind[] = ['construct', 'demolish', 'temporary'];
 
 function fieldLabel(field: BulkField): string {
@@ -22,6 +22,8 @@ function fieldLabel(field: BulkField): string {
       return t('schedule4d.stepPhaseLabel');
     case 'kind':
       return t('schedule4d.stepKindLabel');
+    case 'calendar':
+      return t('gantt.calendarLabel');
     case 'advance':
       return t('gantt.advanceLabel');
     case 'production':
@@ -41,6 +43,7 @@ export interface GanttBulkBarProps {
   /** Result of the last action, when it needs saying. */
   notice: string;
   phases: readonly string[];
+  calendars: readonly NamedCalendar[];
   onMove: (days: number) => void;
   onChange: (change: BulkChange) => void;
   onDuplicate: () => void;
@@ -58,6 +61,10 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
   const [kind, setKind] = createSignal<StepKind>('construct');
   const [color, setColor] = createSignal(STEP_COLORS[0]);
   const [advance, setAdvance] = createSignal<StationAdvance>('fixed');
+  const [calendar, setCalendar] = createSignal('');
+  const fields = () => FIELDS.filter((id) => id !== 'calendar' || props.calendars.length > 0);
+  // The calendar may be deleted while the bar is open.
+  const calendarId = () => (props.calendars.some((c) => c.id === calendar()) ? calendar() : '');
   const [measure, setMeasure] = createSignal<ProductionMeasure>('volume');
   const [rate, setRate] = createSignal('');
   const [crews, setCrews] = createSignal('1');
@@ -69,6 +76,7 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
     if (which === 'phase') return phase().trim() ? { field: which, value: phase() } : null;
     if (which === 'kind') return { field: which, value: kind() };
     if (which === 'advance') return { field: which, value: advance() };
+    if (which === 'calendar') return { field: which, value: calendarId() };
     if (which === 'color') return { field: which, value: color() };
     if (which === 'production') {
       const value = { measure: measure(), rate_per_day: Number(rate()), crews: Number(crews()) };
@@ -118,7 +126,7 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
           data-testid="gantt-bulk-field"
           onChange={(e) => setField(e.currentTarget.value as BulkField)}
         >
-          <For each={FIELDS}>{(id) => <option value={id}>{fieldLabel(id)}</option>}</For>
+          <For each={fields()}>{(id) => <option value={id}>{fieldLabel(id)}</option>}</For>
         </select>
         <Switch>
           <Match when={field() === 'duration' || field() === 'percent'}>
@@ -168,6 +176,18 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
               onChange={(e) => setAdvance(e.currentTarget.value as StationAdvance)}
             >
               <For each={STATION_ADVANCES}>{(id) => <option value={id}>{advanceLabel(id)}</option>}</For>
+            </select>
+          </Match>
+          <Match when={field() === 'calendar'}>
+            <select
+              class="select"
+              aria-label={fieldLabel(field())}
+              value={calendarId()}
+              data-testid="gantt-bulk-value"
+              onChange={(e) => setCalendar(e.currentTarget.value)}
+            >
+              <option value="">{t('planning.calendars.project')}</option>
+              <For each={props.calendars}>{(c) => <option value={c.id}>{c.name}</option>}</For>
             </select>
           </Match>
           <Match when={field() === 'production'}>

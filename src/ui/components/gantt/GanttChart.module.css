@@ -764,6 +764,16 @@
   background: var(--border-subtle);
 }
 
+/* Covers the shading of the project with that of a task with its own calendar. */
+.rowShading {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 32px;
+  background: var(--surface-base);
+  pointer-events: none;
+}
+
 .selectedBand {
   position: absolute;
   left: 0;
@@ -1153,6 +1163,28 @@
   gap: var(--space-2);
   color: var(--text-secondary);
   font-size: var(--text-xs);
+}
+
+.choiceList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.choiceList > :global(.btn) {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* The number of tasks, after the name. */
+.choiceList span + span {
+  margin-left: auto;
+}
+
+.weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
 }
 
 .hint {

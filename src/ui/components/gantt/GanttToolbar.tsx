@@ -46,6 +46,7 @@ import {
   X
 } from '../icons';
 import styles from './GanttChart.module.css';
+import { workdaysLabel } from './CalendarsPanel';
 import { PrintControl } from './PrintControl';
 import { GANTT_ZOOMS, isPlausibleDate, type GanttZoom } from './ganttLayout';
 
@@ -75,7 +76,7 @@ function presetLabel(preset: Visual4dPreset): string {
 }
 
 /** Lists beside the chart. Only one is open at a time. */
-export type SidePanel = 'quality' | 'compare' | 'drivers' | 'paths';
+export type SidePanel = 'calendars' | 'quality' | 'compare' | 'drivers' | 'paths';
 
 export interface GanttToolbarProps {
   snapshot: GanttHostSnapshot;
@@ -100,6 +101,9 @@ const CalendarControl: Component<{
   calendar: WorkCalendar | undefined;
   disabled: boolean;
   onChange: (calendar: WorkCalendar) => void;
+  /** Opens the list with the calendars of the tasks. */
+  onMore: () => void;
+  moreDisabled: boolean;
 }> = (props) => {
   let rootRef: HTMLDivElement | undefined;
   let buttonRef: HTMLButtonElement | undefined;
@@ -160,7 +164,7 @@ const CalendarControl: Component<{
               checked={calendar().mode === 'workdays'}
               onChange={() => props.onChange({ ...calendar(), mode: 'workdays' })}
             />
-            <span>{t('gantt.calendarModeWorkdays')}</span>
+            <span>{workdaysLabel(calendar())}</span>
           </label>
           <div class={styles.popoverHeader}>{t('gantt.holidaysLabel')}</div>
           <ul class={styles.holidayList}>
@@ -198,6 +202,18 @@ const CalendarControl: Component<{
               {t('gantt.addHolidayBtn')}
             </button>
           </form>
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            disabled={props.moreDisabled}
+            data-testid="gantt-calendars-open"
+            onClick={() => {
+              setOpen(false);
+              props.onMore();
+            }}
+          >
+            {t('planning.calendars.btn')}
+          </button>
         </div>
       </Show>
     </div>
@@ -558,6 +574,10 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
             calendar={snap().schedule?.calendar}
             disabled={!snap().schedule}
             onChange={(calendar) => props.onCommand({ kind: 'set-calendar', calendar })}
+            moreDisabled={!hasSchedule()}
+            onMore={() => {
+              if (props.side !== 'calendars') props.onToggleSide('calendars');
+            }}
           />
           <TrackingControl schedule={snap().schedule} onCommand={(msg) => props.onCommand(msg)} />
         </div>

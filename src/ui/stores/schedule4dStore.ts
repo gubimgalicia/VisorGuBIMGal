@@ -19,6 +19,7 @@ import {
   normalizeStepLinks,
   type ConstructionSchedule,
   type NamedBaseline,
+  type NamedCalendar,
   type ScheduleBaseline,
   type ScheduleStep,
   type StepDependency,
@@ -381,6 +382,20 @@ export function createSchedule4dStore() {
           ...(calendar.workdays ? { workdays: [...calendar.workdays] } : {}),
           ...(calendar.holidays ? { holidays: [...calendar.holidays] } : {})
         }
+      });
+    },
+
+    /** Replaces the calendars of the tasks. Those with a deleted one go back to the project calendar. */
+    setCalendars(calendars: readonly NamedCalendar[]): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const known = new Set(calendars.map((c) => c.id));
+      commitSchedule({
+        ...prev.schedule,
+        calendars: calendars.length > 0 ? [...calendars] : undefined,
+        steps: prev.schedule.steps.map((s) =>
+          s.calendar_id && !known.has(s.calendar_id) ? { ...s, calendar_id: undefined } : s
+        )
       });
     },
 

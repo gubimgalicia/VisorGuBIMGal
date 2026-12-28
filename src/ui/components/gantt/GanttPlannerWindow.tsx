@@ -36,6 +36,7 @@ import {
   tasksToClipboard,
   type BulkResult
 } from './ganttBulk';
+import { CalendarsPanel } from './CalendarsPanel';
 import { CompareSidebar } from './CompareSidebar';
 import { CriticalPathsPanel } from './CriticalPathsPanel';
 import { DurationReviewPanel } from './DurationReviewPanel';
@@ -268,16 +269,22 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   const addCopies = (copied: readonly ScheduleStep[]) => {
     if (copied.length === 0) return;
     const equipment = new Set((schedule()?.site_equipment ?? []).map((e) => e.id));
-    const next = pasteSteps(steps(), copied, selection(), equipment, everyBaselineStep(schedule() ?? {}));
+    const plan = schedule() ?? {};
+    const next = pasteSteps(steps(), copied, selection(), equipment, everyBaselineStep(plan), plan);
     props.onCommand({ kind: 'batch-update-steps', steps: next.steps });
     setFilter(NO_FILTER);
     select(new Set(next.added), next.added[0]);
-    setNotice(t('gantt.bulkPasted', { count: next.added.length }));
+    setNotice(
+      [
+        t('gantt.bulkPasted', { count: next.added.length }),
+        ...(next.incomplete > 0 ? [t('planning.calendars.pasteIncomplete', { count: next.incomplete })] : [])
+      ].join('. ')
+    );
   };
   const handleCopy = (event: ClipboardEvent) => {
     if (editing() || selection().size === 0 || ownsClipboard(event.target, true)) return;
     if (!event.clipboardData || rootRef.closest('[inert]')) return;
-    const { tasks, text } = tasksToClipboard(steps(), selection());
+    const { tasks, text } = tasksToClipboard(steps(), selection(), schedule() ?? {});
     event.clipboardData.setData(TASKS_MIME, tasks);
     event.clipboardData.setData('text/plain', text);
     event.preventDefault();
@@ -285,7 +292,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   };
   const handlePaste = (event: ClipboardEvent) => {
     if (editing() || ownsClipboard(event.target, false) || rootRef.closest('[inert]')) return;
-    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '');
+    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '', schedule() ?? {});
     if (copied.length === 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -697,6 +704,16 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             </Show>
           )}
         </Show>
+        <Show when={side() === 'calendars' && !editing() ? schedule() : null}>
+          {(current) => (
+            <CalendarsPanel
+              schedule={current()}
+              onProjectCalendar={(calendar) => props.onCommand({ kind: 'set-calendar', calendar })}
+              onCalendars={(calendars) => props.onCommand({ kind: 'set-calendars', calendars })}
+              onClose={closeSide}
+            />
+          )}
+        </Show>
         <Show when={side() === 'quality' && !editing() ? schedule() : null}>
           {(current) => (
             <ScheduleHealthPanel
@@ -751,7 +768,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             <GanttTaskEditor
               step={steps().find((s) => s.id === target.stepId) ?? null}
               steps={steps()}
-              calendar={schedule()?.calendar}
+              calendars={schedule() ?? {}}
               statusDate={schedule()?.status_date}
               baseline={everyBaselineStep(schedule() ?? {})}
               equipment={schedule()?.site_equipment ?? []}
@@ -780,6 +797,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         <GanttBulkBar
           count={selection().size}
           notice={notice()}
+          calendars={schedule()?.calendars ?? []}
           phases={[...new Set(steps().map((s) => s.phase).filter(Boolean))]}
           onMove={moveSelection}
           onChange={(change) => {

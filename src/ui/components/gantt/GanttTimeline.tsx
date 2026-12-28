@@ -12,6 +12,7 @@ import {
   type Component,
   type JSX
 } from 'solid-js';
+import { calendarOf } from '../../../domain/schedule4d/calendar';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { addDaysIso, evaluateStepState, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import {
@@ -30,6 +31,7 @@ import { dismissable } from '../dismissable';
 import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Pin, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import {
+  calendarName,
   columnWidth,
   NAME_COLUMN_WIDTH,
   predecessorsText,
@@ -47,6 +49,7 @@ import {
   BAR_HEIGHT,
   barBox,
   buildLinkShapes,
+  buildRowShading,
   buildShading,
   buildTicks,
   countScheduleDays,
@@ -457,6 +460,7 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const row = useRow<GanttTaskRow>(p.ctx, p.rowKey);
   // Memos: a new snapshot with the same values must not overwrite what the user is typing.
   const name = createMemo(() => row().step.name);
+  const calendar = () => calendarOf(p.ctx.props.schedule, row().step);
   const start = createMemo(() => row().step.start_date);
   const duration = createMemo(() => row().step.duration_days);
   const cpm = () => p.ctx.props.cpmByStepId?.[row().step.id];
@@ -474,7 +478,7 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
     if (!isPlausibleDate(input.value)) return;
     const { schedule } = p.ctx.props;
     save(
-      rescheduleStep(row().step, input.value, duration(), schedule.calendar, linkedStart(schedule, row().step.id))
+      rescheduleStep(row().step, input.value, duration(), calendar(), linkedStart(schedule, row().step.id))
     );
   };
   const percent = createMemo(() => row().step.percent_complete ?? 0);
@@ -485,8 +489,7 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
     }
     input.value = String(percent());
   };
-  const variance = () =>
-    finishVariance(row().step, p.ctx.props.schedule.baseline, p.ctx.props.schedule.calendar);
+  const variance = () => finishVariance(row().step, p.ctx.props.schedule.baseline, calendar());
   const varianceTitle = () => {
     const planned = p.ctx.props.schedule.baseline?.steps[row().step.id];
     return planned
@@ -496,7 +499,7 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const commitDuration = (input: HTMLInputElement) => {
     const value = Number(input.value);
     if (input.value.trim() && Number.isFinite(value) && value >= 0) {
-      save(rescheduleStep(row().step, start(), value, p.ctx.props.schedule.calendar));
+      save(rescheduleStep(row().step, start(), value, calendar()));
     }
     input.value = String(duration());
   };
@@ -580,6 +583,8 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
         );
       case 'finish':
         return text(() => lastDayOf(row().step));
+      case 'calendar':
+        return text(() => calendarName(p.ctx.props.schedule, row().step) ?? t('planning.calendars.project'));
       case 'predecessors':
         return text(() => predecessorsText(row().step, p.ctx.codes()));
       case 'actualStart':
@@ -947,6 +952,15 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   const shading = createMemo(() =>
     buildShading(scale(), props.schedule.calendar, windowX().from, windowX().to)
   );
+  /** Tasks on screen that do not work the days of the project. */
+  const rowShading = createMemo(() =>
+    visibleTasks().flatMap((key) => {
+      const row = rowByKey().get(key);
+      if (row?.kind !== 'task' || !row.step.calendar_id) return [];
+      const ranges = buildRowShading(scale(), props.schedule, row.step, windowX().from, windowX().to);
+      return ranges ? [{ index: row.index, ranges }] : [];
+    })
+  );
   /** Rows with the dragged bar in its new place, so its links follow it. */
   const previewRows = createMemo(() => {
     const moved = barPreview();
@@ -1050,7 +1064,8 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     const originX = chartPoint(event).x;
     let moved = false;
     if (mode === 'move' && props.selection.size > 1 && props.selection.has(step.id)) {
-      const { steps, calendar } = props.schedule;
+      const { schedule } = props;
+      const calendar = calendarOf(schedule, step);
       const ids = props.selection;
       let days = 0;
       beginDrag(
@@ -1063,7 +1078,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
           const next = countScheduleDays(step.start_date, target, calendar);
           if (next === days) return;
           days = next;
-          setBarPreview(previewShift(steps, ids, days, calendar));
+          setBarPreview(previewShift(schedule.steps, ids, days, schedule));
         },
         (commit) => {
           setBarPreview(new Map());
@@ -1083,7 +1098,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
         const dx = chartPoint(e).x - originX;
         if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
         moved = true;
-        const next = previewBarDrag(step, mode, pxToDeltaDays(scale(), dx), props.schedule.calendar, linkStart);
+        const next = previewBarDrag(step, mode, pxToDeltaDays(scale(), dx), calendarOf(props.schedule, step), linkStart);
         // Resolving the whole plan on every pointer event would be slow: only when the days change.
         if (next.start_date === dragged.start_date && next.duration_days === dragged.duration_days) return;
         dragged = next;
@@ -1098,7 +1113,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
             mode,
             dragged.start_date,
             dragged.duration_days,
-            props.schedule.calendar,
+            calendarOf(props.schedule, current),
             linkedStart(props.schedule, step.id)
           );
           if (result !== current) props.onCommand({ kind: 'upsert-step', step: result });
@@ -1492,6 +1507,20 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
                     class={range.kind === 'holiday' ? styles.holiday : styles.weekend}
                     style={{ left: `${range.x}px`, width: `${range.width}px` }}
                   />
+                )}
+              </For>
+              <For each={rowShading()}>
+                {(row) => (
+                  <div class={styles.rowShading} data-testid="gantt-row-shading" style={{ top: `${row.index * ROW_HEIGHT}px` }}>
+                    <For each={row.ranges}>
+                      {(range) => (
+                        <div
+                          class={range.kind === 'holiday' ? styles.holiday : styles.weekend}
+                          style={{ left: `${range.x}px`, width: `${range.width}px` }}
+                        />
+                      )}
+                    </For>
+                  </div>
                 )}
               </For>
               <For each={ticks().minor}>

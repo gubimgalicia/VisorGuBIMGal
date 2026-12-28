@@ -1615,6 +1615,29 @@ export const gl: I18nCatalogue = {
     errorPrefix: 'Erro ao comprobar actualizacións: {message}'
   },
   planning: {
+    calendars: {
+      btn: 'Calendarios das tarefas…',
+      title: 'Calendarios',
+      close: 'Pechar panel de calendarios',
+      project: 'Do proxecto',
+      add: 'Novo calendario',
+      newName: 'Calendario {n}',
+      nameLabel: 'Nome',
+      chosenDays: 'Días da semana',
+      workdaysOf: 'Laborables ({days})',
+      copyHolidays: { one: 'Copiar {count} festivo do proxecto', other: 'Copiar {count} festivos do proxecto' },
+      uses: { one: '{count} tarefa', other: '{count} tarefas' },
+      delete: 'Eliminar',
+      deleteInUse: {
+        one: '{count} tarefa úsao. Pasará ao calendario do proxecto e a súa data pode cambiar.',
+        other: '{count} tarefas úsano. Pasarán ao calendario do proxecto e as súas datas poden cambiar.'
+      },
+      hint: 'O calendario de cada tarefa elíxese ao editala, ou en varias á vez. As demoras dos vínculos cóntanse no da sucesora.',
+      pasteIncomplete: {
+        one: '{count} usaba un calendario que non está neste plan: segue o do proxecto',
+        other: '{count} usaban calendarios que non están neste plan: seguen o do proxecto'
+      }
+    },
     health: {
       title: 'Calidade da planificación',
       close: 'Pechar panel de calidade',
@@ -1745,10 +1768,12 @@ export const gl: I18nCatalogue = {
       kindActual: 'Inicio real',
       kindConstraint: 'Restrición',
       kindCalendar: 'Calendario',
+      kindLeveling: 'Nivelación',
       kindOwnDate: 'Data propia',
       driverActual: 'A tarefa xa comezou o {date}; os vínculos e restricións non a moven.',
       driverConstraint: '{type} {date}.',
       driverCalendar: 'Pasada do {from} ao seguinte día laborable ({to}).',
+      driverLeveling: 'Atrasada ata o {date} para que non falten recursos.',
       driverOwnDate: 'Sen vínculos válidos nin restrición que a fixen: conserva a súa propia data.',
       linkSpecNoLag: '{type}',
       linkSpecPosLag: '{type} +{days} d',

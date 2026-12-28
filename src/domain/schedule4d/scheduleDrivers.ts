@@ -1,4 +1,5 @@
 import {
+  calendarOf,
   compileWorkCalendar,
   snapToWorkingDay,
   type CompiledWorkCalendar
@@ -13,13 +14,16 @@ import {
   normalizeStepLinks,
   type ScheduleStep,
   type StepConstraint,
-  type StepDependency
+  type StepDependency,
+  type WorkCalendar
 } from './types';
 
 export type StartDriver =
   | { kind: 'actual'; date: string }
   | { kind: 'constraint'; constraint: StepConstraint }
   | { kind: 'link'; link: StepDependency; candidateStart: string }
+  /** Delayed by levelling, to wait for its resources. */
+  | { kind: 'leveling'; date: string }
   | { kind: 'own-date' }
   | { kind: 'calendar'; from: string; to: string };
 
@@ -34,14 +38,19 @@ export interface StartExplanation {
 
 const MS_PER_DAY = 86_400_000;
 
-interface ResolvedIndex {
-  stepsRef: readonly ScheduleStep[];
-  stepById: Map<string, ScheduleStep>;
-  cyclicSet: ReadonlySet<string>;
+interface CalendarIndex {
   compiledCal: CompiledWorkCalendar;
   workdaysPerWeek: number;
   /** Sorted UTC ms of holidays falling on configured working weekdays, for O(log H) day diffs. */
   workingHolidayMs: number[];
+}
+
+interface ResolvedIndex {
+  stepsRef: readonly ScheduleStep[];
+  stepById: Map<string, ScheduleStep>;
+  cyclicSet: ReadonlySet<string>;
+  /** Filled as tasks ask for theirs: a plan has a few calendars. */
+  calendars: Map<WorkCalendar | undefined, CalendarIndex>;
   /** Memoized ISO-to-UTC-ms conversions for dates seen in this schedule. */
   isoMsCache: Map<string, number>;
 }
@@ -74,10 +83,15 @@ function lowerBound(sorted: readonly number[], target: number): number {
 }
 
 /** O(log H) working-day count in `[fromIso, toIso)`, equivalent to `diffScheduleDays`. */
-function fastDiffScheduleDays(fromIso: string, toIso: string, index: ResolvedIndex): number {
+function fastDiffScheduleDays(
+  fromIso: string,
+  toIso: string,
+  index: CalendarIndex,
+  isoMsCache: Map<string, number>
+): number {
   if (fromIso === toIso) return 0;
-  const fromMs = isoToUtcMs(fromIso, index.isoMsCache);
-  const toMs = isoToUtcMs(toIso, index.isoMsCache);
+  const fromMs = isoToUtcMs(fromIso, isoMsCache);
+  const toMs = isoToUtcMs(toIso, isoMsCache);
   if (fromMs === toMs) return 0;
   if (!index.compiledCal.isWorkdaysMode) {
     return Math.round((toMs - fromMs) / MS_PER_DAY) || 0;
@@ -105,35 +119,36 @@ function fastDiffScheduleDays(fromIso: string, toIso: string, index: ResolvedInd
 // Cache per-result lookup tables so repeated explainStart calls (e.g. from criticalPaths) stay fast.
 const indexCache = new WeakMap<ResolvedScheduleResult, ResolvedIndex>();
 
+function calendarIndexOf(index: ResolvedIndex, calendar: WorkCalendar | undefined): CalendarIndex {
+  const known = index.calendars.get(calendar);
+  if (known) return known;
+  const compiledCal = compileWorkCalendar(calendar);
+  let workdaysPerWeek = 0;
+  for (let d = 0; d < 7; d++) {
+    if ((compiledCal.workdayMask & (1 << d)) !== 0) workdaysPerWeek++;
+  }
+  const workingHolidayMs: number[] = [];
+  for (const h of compiledCal.holidays) {
+    const ms = isoToUtcMs(h, index.isoMsCache);
+    if ((compiledCal.workdayMask & (1 << utcDayOfWeek(ms))) !== 0) workingHolidayMs.push(ms);
+  }
+  workingHolidayMs.sort((a, b) => a - b);
+  const entry = { compiledCal, workdaysPerWeek, workingHolidayMs };
+  index.calendars.set(calendar, entry);
+  return entry;
+}
+
 function getResolvedIndex(resolved: ResolvedScheduleResult): ResolvedIndex {
   const cached = indexCache.get(resolved);
   if (cached && cached.stepsRef === resolved.schedule.steps) return cached;
   const stepById = new Map<string, ScheduleStep>();
   for (const s of resolved.schedule.steps) stepById.set(s.id, s);
-  const compiledCal = compileWorkCalendar(resolved.schedule.calendar);
-  let workdaysPerWeek = 0;
-  for (let d = 0; d < 7; d++) {
-    if ((compiledCal.workdayMask & (1 << d)) !== 0) workdaysPerWeek++;
-  }
-  const isoMsCache = new Map<string, number>();
-  const workingHolidayMs: number[] = [];
-  if (compiledCal.isWorkdaysMode && compiledCal.holidays.size > 0) {
-    for (const h of compiledCal.holidays) {
-      const ms = isoToUtcMs(h, isoMsCache);
-      if ((compiledCal.workdayMask & (1 << utcDayOfWeek(ms))) !== 0) {
-        workingHolidayMs.push(ms);
-      }
-    }
-    workingHolidayMs.sort((a, b) => a - b);
-  }
   const entry: ResolvedIndex = {
     stepsRef: resolved.schedule.steps,
     stepById,
     cyclicSet: new Set(resolved.cyclicStepIds),
-    compiledCal,
-    workdaysPerWeek,
-    workingHolidayMs,
-    isoMsCache
+    calendars: new Map(),
+    isoMsCache: new Map()
   };
   indexCache.set(resolved, entry);
   return entry;
@@ -148,13 +163,15 @@ export function explainStart(
   stepId: string
 ): StartExplanation | null {
   const index = getResolvedIndex(resolved);
-  const { stepById, cyclicSet, compiledCal, isoMsCache } = index;
+  const { stepById, cyclicSet, isoMsCache } = index;
   if (cyclicSet.has(stepId)) return null;
 
   const step = stepById.get(stepId);
   if (!step) return null;
 
-  const calendar = resolved.schedule.calendar;
+  const calendar = calendarOf(resolved.schedule, step);
+  const days = calendarIndexOf(index, calendar);
+  const { compiledCal } = days;
   const start = step.start_date;
   const snapsToWorkday = compiledCal.isWorkdaysMode && step.duration_days > 0;
   const snap = (iso: string): string => {
@@ -183,7 +200,7 @@ export function explainStart(
   });
 
   const slackOf = (effectiveCandidate: string) =>
-    fastDiffScheduleDays(effectiveCandidate, start, index);
+    fastDiffScheduleDays(effectiveCandidate, start, days, isoMsCache);
 
   const sortSlack = (items: Array<{ link: StepDependency; slackDays: number }>) =>
     items.sort((a, b) => a.slackDays - b.slackDays);
@@ -223,8 +240,10 @@ export function explainStart(
     return { stepId: step.id, start, drivers, slackLinks };
   }
 
+  const levelled = step.leveling ? snap(step.leveling.start_date) : null;
   // Without valid links or an imposing constraint (SNET/FNET), the task keeps its own start date.
-  if (evaluatedLinks.length === 0 && !imposed) {
+  const ownDate = step.leveling ? snap(step.leveling.original_date) : start;
+  if (evaluatedLinks.length === 0 && !imposed && ownDate === start) {
     return {
       stepId: step.id,
       start,
@@ -250,6 +269,12 @@ export function explainStart(
   if (imposed && effectiveImposed === start && step.constraint) {
     drivers.push({ kind: 'constraint', constraint: { ...step.constraint } });
     if (maxRawDriver === null || imposed > maxRawDriver) maxRawDriver = imposed;
+  }
+
+  if (step.leveling && levelled === start) {
+    const { start_date: date } = step.leveling;
+    drivers.push({ kind: 'leveling', date });
+    if (maxRawDriver === null || date > maxRawDriver) maxRawDriver = date;
   }
 
   // Calendar shifted the start only if every driving cause asked for an earlier non-working date.

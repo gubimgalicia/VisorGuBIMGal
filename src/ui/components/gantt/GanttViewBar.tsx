@@ -47,6 +47,8 @@ export function columnLabel(id: GanttColumnId): string {
       return t('gantt.colVariance');
     case 'float':
       return t('gantt.colFloat');
+    case 'calendar':
+      return t('gantt.calendarLabel');
     case 'predecessors':
       return t('gantt.colPredecessors');
     case 'actualStart':

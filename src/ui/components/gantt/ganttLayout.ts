@@ -5,6 +5,7 @@
  */
 import { buildWbsTree, type WbsGroup, type WbsStepNode } from '../../../domain/schedule4d/wbs';
 import type { WbsPlace } from '../../../domain/schedule4d/wbsMove';
+import { calendarOf, sameWorkingDays, type PlanCalendars } from '../../../domain/schedule4d/calendar';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { productionAfterResize } from '../../../domain/schedule4d/quantityDuration';
 import {
@@ -355,6 +356,22 @@ export function buildShading(
   return ranges;
 }
 
+/**
+ * Shading of the row of a task with other working days than the project; null when they are the
+ * same and that of the chart is right. Empty when the task works every day.
+ */
+export function buildRowShading(
+  scale: GanttScale,
+  plan: PlanCalendars,
+  step: ScheduleStep,
+  fromPx = 0,
+  toPx = scale.width
+): ShadeRange[] | null {
+  const own = calendarOf(plan, step);
+  if (sameWorkingDays(own, plan.calendar)) return null;
+  return own?.mode === 'workdays' ? buildShading(scale, own, fromPx, toPx) : [];
+}
+
 // ---------------------------------------------------------------------------
 // Rows
 // ---------------------------------------------------------------------------
@@ -684,13 +701,13 @@ export function removeLinkCommand(
 // Moving and resizing
 // ---------------------------------------------------------------------------
 
-/** Start that the links alone give a linked step; undefined when it has no links. */
+/** Start that the links alone give a linked step, without constraint or levelling; undefined when it has no links. */
 export function linkedStart(schedule: ConstructionSchedule, stepId: string): string | undefined {
   const step = schedule.steps.find((s) => s.id === stepId);
   if (!step) return undefined;
   const ids = new Set(schedule.steps.map((s) => s.id));
   if (!normalizeStepLinks(step).some((l) => ids.has(l.pred_id))) return undefined;
-  const steps = schedule.steps.map((s) => (s === step ? { ...s, constraint: undefined } : s));
+  const steps = schedule.steps.map((s) => (s === step ? { ...s, constraint: undefined, leveling: undefined } : s));
   return resolveScheduleDates({ ...schedule, steps }).schedule.steps.find((s) => s.id === stepId)?.start_date;
 }
 
@@ -714,7 +731,8 @@ export function remainingAfterResize(step: ScheduleStep, durationDays: number): 
  * Gives a step a new start and duration. The links and their lags never change: a linked step is
  * held at its new start by a "start no earlier than" constraint, and a constraint that already sets
  * the date moves with it. `linkStart` (see `linkedStart`) is the earliest the links allow; a step
- * put back there loses the constraint. Returns the same object when nothing changes.
+ * put back there loses the constraint. A new start ends a levelling delay: the user has decided.
+ * `calendar` is that of the task (`calendarOf`). Returns the same object when nothing changes.
  */
 export function rescheduleStep(
   step: ScheduleStep,
@@ -747,6 +765,7 @@ export function rescheduleStep(
     end_date: addScheduleDays(start, duration, calendar)
   };
   if (start === step.start_date) return moved;
+  if (moved.leveling) delete moved.leveling;
   const type = step.constraint?.type;
   if (type === 'MSO') return { ...moved, constraint: { type, date: start } };
   if (type === 'MFO' || type === 'FNET') {

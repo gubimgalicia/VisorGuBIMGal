@@ -10,6 +10,7 @@ import {
   Compass,
   Link2,
   Pin,
+  Users,
   X
 } from '../icons';
 import { constraintLabel, linkTypeLabel } from './GanttTimeline';
@@ -105,6 +106,20 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
           </button>
         );
       }
+
+      case 'leveling':
+        return (
+          <div class={styles.card}>
+            <div class={styles.cardTop}>
+              <span class={`${styles.badge} ${styles.badgeCalendar}`}>
+                <Users size={11} aria-hidden="true" />
+                <span>{t('planning.drivers.kindLeveling')}</span>
+              </span>
+              <span class={styles.dateMono}>{driver.date}</span>
+            </div>
+            <p class={styles.detail}>{t('planning.drivers.driverLeveling', { date: driver.date })}</p>
+          </div>
+        );
 
       case 'calendar':
         return (
