@@ -1637,6 +1637,44 @@ export const en: I18nCatalogue = {
       selectConflictTitle: 'Select conflict between “{a}” and “{b}”',
       itemAria: '{name}: {fromPk} to {toPk}, {start} to {finish}',
       empty: 'No tasks have assigned station ranges to plot.'
+    },
+    compare: {
+      title: 'Compare versions',
+      close: 'Close comparison panel',
+      comparing: '{before} → {after}',
+      projectLater: 'Project finish: +{days} d',
+      projectEarlier: 'Project finish: −{days} d',
+      projectUnchanged: 'Project finish unchanged',
+      unchangedCount: { one: '{count} unchanged', other: '{count} unchanged' },
+      filterAria: 'Filter changes by type',
+      filterAll: 'All ({count})',
+      filterChanged: 'Changed ({count})',
+      filterAdded: 'Added ({count})',
+      filterRemoved: 'Removed ({count})',
+      statusAdded: 'Added',
+      statusRemoved: 'Removed',
+      statusChanged: 'Changed',
+      daysLater: '+{days} d',
+      daysEarlier: '−{days} d',
+      daysZero: '0 d',
+      deltaStart: 'Start {delta}',
+      deltaFinish: 'Finish {delta}',
+      deltaDuration: 'Duration {delta}',
+      selectTaskTitle: 'Select task “{name}”',
+      noDifferences: 'No differences between the two versions.',
+      noFilteredMatches: 'No changes of this type.',
+      fields: {
+        name: 'Name',
+        phase: 'Phase',
+        start: 'Start',
+        finish: 'Finish',
+        duration: 'Duration',
+        links: 'Links',
+        constraint: 'Constraint',
+        deadline: 'Deadline',
+        percent: 'Progress',
+        elements: 'Elements'
+      }
     }
   }
 };

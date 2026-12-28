@@ -1637,6 +1637,44 @@ export const es = {
       selectConflictTitle: 'Seleccionar conflicto entre «{a}» y «{b}»',
       itemAria: '{name}: {fromPk} a {toPk}, del {start} al {finish}',
       empty: 'No hay tareas con PK asignado para representar.'
+    },
+    compare: {
+      title: 'Comparar versiones',
+      close: 'Cerrar panel de comparación',
+      comparing: '{before} → {after}',
+      projectLater: 'Fin del proyecto: +{days} d',
+      projectEarlier: 'Fin del proyecto: −{days} d',
+      projectUnchanged: 'Fin del proyecto sin cambios',
+      unchangedCount: { one: '{count} sin cambios', other: '{count} sin cambios' },
+      filterAria: 'Filtrar cambios por tipo',
+      filterAll: 'Todos ({count})',
+      filterChanged: 'Modificadas ({count})',
+      filterAdded: 'Nuevas ({count})',
+      filterRemoved: 'Eliminadas ({count})',
+      statusAdded: 'Nueva',
+      statusRemoved: 'Eliminada',
+      statusChanged: 'Modificada',
+      daysLater: '+{days} d',
+      daysEarlier: '−{days} d',
+      daysZero: '0 d',
+      deltaStart: 'Inicio {delta}',
+      deltaFinish: 'Fin {delta}',
+      deltaDuration: 'Duración {delta}',
+      selectTaskTitle: 'Seleccionar la tarea «{name}»',
+      noDifferences: 'Sin diferencias entre ambas versiones.',
+      noFilteredMatches: 'No hay cambios de este tipo.',
+      fields: {
+        name: 'Nombre',
+        phase: 'Fase',
+        start: 'Inicio',
+        finish: 'Fin',
+        duration: 'Duración',
+        links: 'Vínculos',
+        constraint: 'Restricción',
+        deadline: 'Fecha límite',
+        percent: 'Avance',
+        elements: 'Elementos'
+      }
     }
   }
 } as const;

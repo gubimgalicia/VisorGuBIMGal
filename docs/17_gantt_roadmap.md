@@ -246,7 +246,7 @@ export function criticalPaths(
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| G5 | Pendiente | | |
+| G5 | Hecho | `feat(schedule4d): schedule version comparison (G5)` | Test: `t208`. Sin probar a mano en la aplicación ni conectado a la barra (C9) |
 | G6 | Pendiente | | |
 | G7 | Pendiente | | |
 

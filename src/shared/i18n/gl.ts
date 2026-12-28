@@ -1637,6 +1637,44 @@ export const gl: I18nCatalogue = {
       selectConflictTitle: 'Seleccionar conflito entre «{a}» e «{b}»',
       itemAria: '{name}: {fromPk} a {toPk}, do {start} ao {finish}',
       empty: 'Non hai tarefas con PK asignado para representar.'
+    },
+    compare: {
+      title: 'Comparar versións',
+      close: 'Pechar panel de comparación',
+      comparing: '{before} → {after}',
+      projectLater: 'Fin do proxecto: +{days} d',
+      projectEarlier: 'Fin do proxecto: −{days} d',
+      projectUnchanged: 'Fin do proxecto sen cambios',
+      unchangedCount: { one: '{count} sen cambios', other: '{count} sen cambios' },
+      filterAria: 'Filtrar cambios por tipo',
+      filterAll: 'Todos ({count})',
+      filterChanged: 'Modificadas ({count})',
+      filterAdded: 'Novas ({count})',
+      filterRemoved: 'Eliminadas ({count})',
+      statusAdded: 'Nova',
+      statusRemoved: 'Eliminada',
+      statusChanged: 'Modificada',
+      daysLater: '+{days} d',
+      daysEarlier: '−{days} d',
+      daysZero: '0 d',
+      deltaStart: 'Inicio {delta}',
+      deltaFinish: 'Fin {delta}',
+      deltaDuration: 'Duración {delta}',
+      selectTaskTitle: 'Seleccionar a tarefa «{name}»',
+      noDifferences: 'Sen diferenzas entre ambas versións.',
+      noFilteredMatches: 'Non hai cambios deste tipo.',
+      fields: {
+        name: 'Nome',
+        phase: 'Fase',
+        start: 'Inicio',
+        finish: 'Fin',
+        duration: 'Duración',
+        links: 'Vínculos',
+        constraint: 'Restrición',
+        deadline: 'Data límite',
+        percent: 'Avance',
+        elements: 'Elementos'
+      }
     }
   }
 };
