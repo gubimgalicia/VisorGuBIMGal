@@ -227,7 +227,9 @@ await test('nothing is dropped silently: skipped activities, external links, uns
     externalLinks: 1,          // EXT1 (proj 2) -> A1 (proj 1)
     skippedActivities: 2,      // LOE1 + WBS1
     otherCalendars: 1,         // calendar 20
-    shiftedTasks: 1            // A2 moved from Jan 5 to Jan 8 after A1
+    shiftedTasks: 1,           // A2 moved from Jan 5 to Jan 8 after A1
+    droppedResources: 0,
+    droppedCosts: 0
   });
 
   // Explicitly importing project 2 imports only EXT1 and counts outgoing external link to Proj1.
@@ -252,6 +254,21 @@ await test('dependency cycles in XER resolve safely without infinite loops', () 
   const resolved = resolveScheduleDates(res.schedule);
   assert.deepEqual(resolved.cyclicStepIds.sort(), ['C1', 'C2']);
   assert.deepEqual(res.schedule.steps[0].links, [{ pred_id: 'C2', type: 'SS', lag_days: -1 }]);
+});
+
+await test('durations and lags with a decimal comma are read like those with a point', () => {
+  const read = (hours, lag) =>
+    parseXer(makeXer([
+      ['PROJECT', ['proj_id', 'proj_short_name', 'plan_start_date'], [['1', 'P', '2026-01-05 08:00']]],
+      ['TASK', ['task_id', 'proj_id', 'task_code', 'task_name', 'task_type', 'target_drtn_hr_cnt', 'early_start_date'], [
+        ['1', '1', 'A', 'A', 'TT_Task', hours, '2026-01-05 08:00'],
+        ['2', '1', 'B', 'B', 'TT_Task', hours, '2026-01-05 08:00']
+      ]],
+      ['TASKPRED', ['task_pred_id', 'task_id', 'pred_task_id', 'pred_type', 'lag_hr_cnt'], [['1', '2', '1', 'PR_FS', lag]]]
+    ]));
+  const comma = read('37,5', '15,5');
+  assert.deepEqual([comma.schedule.steps[0].duration_days, comma.schedule.steps[1].lag_days], [5, 2]);
+  assert.deepEqual(comma, read('37.5', '15.5'));
 });
 
 console.log(`t196-xer-import-test: ${passed} passed`);

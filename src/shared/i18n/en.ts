@@ -1164,6 +1164,8 @@ export const en: I18nCatalogue = {
     importConstraints: 'Constraints not supported (as late as possible, or on a summary task): {count}. They were left out.',
     importInactive: 'Tasks inactive in MS Project: {count}. They were left out.',
     importShifted: 'Tasks that start on a different date than in the file: {count}. Check them.',
+    importResources: 'Resources in the file: {count}. They were not imported, nor were their assignments.',
+    importCosts: 'Tasks or WBS levels with costs: {count}. The costs were not imported.',
     xerProject: 'Project in the file:',
     xerNoTasks: 'The project has no activities to import.',
     xerSkipped: 'Level-of-effort and summary activities left out: {count}.',

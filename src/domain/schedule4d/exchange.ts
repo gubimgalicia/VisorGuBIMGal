@@ -863,6 +863,10 @@ export interface MsProjectImportWarnings {
   unsupportedConstraints: number;
   /** Tasks made inactive in MS Project, which does not schedule them. Left out. */
   inactiveTasks: number;
+  /** Resources of the file. The plan has none, so they are left out with their assignments. */
+  droppedResources: number;
+  /** Tasks with a cost of their own. The cost is left out, not the task. */
+  droppedCosts: number;
   /** Names of the tasks that start on another date than in the file. */
   movedTasks: string[];
 }
@@ -1120,6 +1124,37 @@ function resolveMspLinks(
   return linksByStepId;
 }
 
+/** UID of the resource that stands for "unassigned" in every MS Project file. */
+const MSP_UNASSIGNED_RESOURCE = '0';
+
+const hasCost = (node: ReturnType<typeof parseXml> | undefined, tags: readonly string[]) =>
+  tags.some((tag) => numberOr(childText(node, tag), 0) > 0);
+
+function countMspResources(root: ReturnType<typeof parseXml>): number {
+  return children(child(root, 'Resources'), 'Resource').filter(
+    // Blank rows of the resource sheet are written too, marked as null.
+    (r) => childText(r, 'UID') !== MSP_UNASSIGNED_RESOURCE && childText(r, 'IsNull') !== '1'
+  ).length;
+}
+
+function countMspCosts(root: ReturnType<typeof parseXml>): number {
+  // Other programs may write the cost only in the assignment.
+  const assigned = new Set(
+    children(child(root, 'Assignments'), 'Assignment')
+      .filter((a) => hasCost(a, ['Cost', 'ActualCost', 'RemainingCost']))
+      .map((a) => childText(a, 'TaskUID'))
+  );
+  return children(child(root, 'Tasks'), 'Task').filter((task) => {
+    // The cost of a summary task adds up those inside it; only the fixed cost is its own.
+    if (childText(task, 'Summary') === '1' || childText(task, 'UID') === '0') return hasCost(task, ['FixedCost']);
+    return (
+      assigned.has(childText(task, 'UID')) ||
+      hasCost(task, ['Cost', 'FixedCost', 'ActualCost', 'RemainingCost']) ||
+      children(task, 'Baseline').some((b) => hasCost(b, ['Cost']))
+    );
+  }).length;
+}
+
 /** Parses Microsoft Project XML (`<Project><Tasks><Task>...</Task></Tasks></Project>`). */
 export function parseMsProjectXml(xml: string): ConstructionSchedule {
   return parseMsProjectXmlDetailed(xml).schedule;
@@ -1143,6 +1178,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     summaryLinks: 0,
     unsupportedConstraints: 0,
     inactiveTasks: 0,
+    droppedResources: countMspResources(root),
+    droppedCosts: countMspCosts(root),
     movedTasks: []
   };
   const tasksNode = child(root, 'Tasks');
