@@ -236,7 +236,7 @@ export function criticalPaths(
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| C5 | Pendiente | | |
+| C5 | Hecho | `fc5a931` | Mismas fechas que antes en 4.000 planes aleatorios. Sin probar a mano en la aplicación |
 | C6 | Pendiente | | |
 | C7 | Pendiente | | |
 | C8 | Pendiente | | |
@@ -253,6 +253,13 @@ export function criticalPaths(
 ## 8. Preguntas, errores y cambios de contrato
 
 Formato: `fecha — autor — archivo o firma — problema — propuesta`.
+
+- **2026-12-28 — Claude — G6, prueba principal** — En un plan resuelto, `start_date` ya es la fecha calculada. Si se quita el único vínculo que fija la tarea, esta se queda en su sitio y la prueba falla aunque `explainStart` sea correcta (A de 5 días desde el 5 de enero, B con FC+3: empieza el 13 con el vínculo y sin él). — En la prueba, dar a las tareas con vínculos o restricción un `start_date` propio muy anterior antes de volver a resolver.
+- **2026-12-28 — Claude — G6, `drivers`** — Una restricción en sábado y un vínculo que da el lunes fijan los dos el lunes: quitar solo uno no mueve la tarea. — Comparar las causas después de pasarlas al día laborable, y devolver las dos.
+- **2026-12-28 — Claude — G6, `slackLinks`** — Con `MSO`, `MFO` o inicio real, un vínculo puede pedir una fecha posterior al inicio. — `slackDays` negativo en ese caso: el vínculo no se cumple. El panel lo dice.
+- **2026-12-28 — Claude — C7, mediciones** — El estado de calidad de `qtoEngine.ts` solo juzga el volumen. Sin área declarada, `area` es la superficie total de la malla (todas las caras); sin longitud declarada, `length` es 0. Además, `collectQtoRows` omite los modelos ocultos si hay alguno visible. — Decidir la fiabilidad por magnitud, y medir también los modelos ocultos. Se concreta con el diseño de C7, pendiente del visto bueno de Nick.
+- **2026-12-28 — Claude — C8, archivos** — `resolveScheduleDates` y la lectura de JSON copian el plan campo a campo: `baselines` se perdería. — C8 edita también `schedule.ts` y `exchange.ts`.
+- **2026-12-28 — Claude — §6.9** — `npx tsc --noEmit` falla con `EBADDEVENGINES`: el proyecto solo admite pnpm. — Usar `pnpm run typecheck`.
 
 ## 9. Integración
 
