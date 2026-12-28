@@ -26,12 +26,13 @@ import {
 import type { StationAdvance } from '../../../domain/schedule4d/types';
 import { finishVariance, lastDayOf, percentOf, withPercent } from '../../../domain/schedule4d/tracking';
 import { wbsParts, WBS_SEPARATOR, renameWbsGroup } from '../../../domain/schedule4d/wbs';
-import { getIntlLocale, t } from '../../i18n';
+import { formatNumber, getIntlLocale, t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Pin, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import {
   calendarName,
+  resourcesText,
   columnWidth,
   NAME_COLUMN_WIDTH,
   predecessorsText,
@@ -147,6 +148,8 @@ export interface GanttTimelineProps {
   useTaskColors: boolean;
   stepMatchCounts: Record<string, number>;
   /** Problems found by the latest constructability audit, per task. */
+  /** Resources that each task lacks (`overloadedSteps`). */
+  overloaded?: ReadonlyMap<string, readonly string[]>;
   issueCounts?: Record<string, { errors: number; warnings: number }>;
   cpmByStepId?: Record<string, CpmStepMetrics>;
   /** Tasks of the path being shown; the others fade. Null: no path. */
@@ -503,6 +506,11 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
     }
     input.value = String(duration());
   };
+  const lacking = () => {
+    const ids = p.ctx.props.overloaded?.get(row().step.id);
+    const names = p.ctx.props.schedule.resources?.flatMap((r) => (ids?.includes(r.id) ? [r.name] : []));
+    return names?.length ? t('planning.resources.lacking', { names: names.join(', ') }) : undefined;
+  };
   const text = (value: () => string | undefined) => (
     <span class={styles.cellText} title={value()}>
       {value() ?? ''}
@@ -585,6 +593,19 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
         return text(() => lastDayOf(row().step));
       case 'calendar':
         return text(() => calendarName(p.ctx.props.schedule, row().step) ?? t('planning.calendars.project'));
+      case 'resources':
+        return (
+          <>
+            <Show when={lacking()}>
+              {(names) => (
+                <span role="img" title={names()} aria-label={names()} data-testid="gantt-row-overloaded">
+                  <AlertTriangle size={12} class={styles.shortIcon} aria-hidden="true" />
+                </span>
+              )}
+            </Show>
+            {text(() => resourcesText(p.ctx.props.schedule, row().step, formatNumber))}
+          </>
+        );
       case 'predecessors':
         return text(() => predecessorsText(row().step, p.ctx.codes()));
       case 'actualStart':

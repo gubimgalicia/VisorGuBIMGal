@@ -1632,10 +1632,47 @@ export const gl: I18nCatalogue = {
         one: '{count} tarefa úsao. Pasará ao calendario do proxecto e a súa data pode cambiar.',
         other: '{count} tarefas úsano. Pasarán ao calendario do proxecto e as súas datas poden cambiar.'
       },
-      hint: 'O calendario de cada tarefa elíxese ao editala, ou en varias á vez. As demoras dos vínculos cóntanse no da sucesora.',
+      hint: 'O calendario de cada tarefa elíxese ao editala, ou en varias á vez. As demoras dos vínculos cóntanse no da sucesora.'
+    },
+    resources: {
+      title: 'Recursos',
+      one: 'Recurso',
+      btnTitle: 'Cuadrillas e máquinas do plan',
+      close: 'Pechar panel de recursos',
+      empty: 'O plan non ten recursos. Engade as cuadrillas e máquinas que haxa.',
+      kindCrew: 'Cuadrilla',
+      kindMachine: 'Máquina',
+      addCrew: 'Cuadrilla',
+      addMachine: 'Máquina',
+      name: 'Nome',
+      kind: 'Tipo',
+      units: 'Unidades dispoñibles',
+      used: 'Unidades',
+      availability: 'Cambios de dispoñibilidade',
+      fromDate: 'Desde o {date}: {units}',
+      changeDate: 'Data do cambio',
+      addChange: 'Engadir cambio',
+      removeChange: 'Quitar cambio',
+      uses: { one: '{count} tarefa', other: '{count} tarefas' },
+      short: '{count} con exceso',
+      delete: 'Eliminar',
+      deleteInUse: {
+        one: '{count} tarefa úsao e quedará sen el.',
+        other: '{count} tarefas úsano e quedarán sen el.'
+      },
+      hint: 'Unha tarefa pide os seus recursos os días laborables do seu calendario. Asígnanse ao editala, ou en varias á vez.',
+      filter: 'Con exceso',
+      filterTitle: 'Tarefas que algún día piden máis unidades das que hai',
+      lacking: 'Faltan unidades: {names}',
+      bulkTitle: 'Con 0 quítase o recurso das tarefas',
+      crew: 'Cuadrilla',
+      crewTitle: 'O número de cuadrillas do rendemento súmase aos recursos da tarefa',
+      noCrew: 'Sen asignar',
+      addUse: 'Engadir recurso',
+      removeUse: 'Quitar recurso',
       pasteIncomplete: {
-        one: '{count} usaba un calendario que non está neste plan: segue o do proxecto',
-        other: '{count} usaban calendarios que non están neste plan: seguen o do proxecto'
+        one: '{count} usaba calendarios ou recursos que non están neste plan: quitáronselle',
+        other: '{count} usaban calendarios ou recursos que non están neste plan: quitáronselles'
       }
     },
     health: {

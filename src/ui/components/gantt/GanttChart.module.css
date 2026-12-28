@@ -1148,6 +1148,23 @@
   gap: var(--space-1);
 }
 
+.assignmentRow {
+  display: grid;
+  grid-template-columns: 1fr 78px 28px;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Beside the name of a resource that a task lacks. */
+.shortIcon {
+  flex-shrink: 0;
+  margin-right: 4px;
+  color: var(--status-warn);
+  vertical-align: -2px;
+}
+
+.assignmentRow :global(.select),
+.assignmentRow :global(.input),
 .linkRow :global(.select),
 .linkRow :global(.input) {
   width: 100%;

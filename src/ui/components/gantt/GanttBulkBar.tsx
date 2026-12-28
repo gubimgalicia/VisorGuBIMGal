@@ -1,5 +1,5 @@
 import { createSignal, createUniqueId, For, Match, Show, Switch, type Component } from 'solid-js';
-import type { NamedCalendar, ProductionMeasure, StationAdvance, StepKind } from '../../../domain/schedule4d/types';
+import type { NamedCalendar, PlanResource, ProductionMeasure, StationAdvance, StepKind } from '../../../domain/schedule4d/types';
 import { PRODUCTION_MEASURES, STATION_ADVANCES, STEP_COLORS } from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
 import { Copy, Trash2, X } from '../icons';
@@ -7,9 +7,10 @@ import styles from './GanttChart.module.css';
 import type { BulkChange } from './ganttBulk';
 import { advanceLabel } from './GanttTimeline';
 import { measureLabel, measureUnit } from './production';
+import { parseUnits } from './ResourcesPanel';
 
 type BulkField = BulkChange['field'];
-const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color', 'calendar', 'advance', 'production'];
+const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color', 'calendar', 'resource', 'advance', 'production'];
 const KINDS: readonly StepKind[] = ['construct', 'demolish', 'temporary'];
 
 function fieldLabel(field: BulkField): string {
@@ -24,6 +25,8 @@ function fieldLabel(field: BulkField): string {
       return t('schedule4d.stepKindLabel');
     case 'calendar':
       return t('gantt.calendarLabel');
+    case 'resource':
+      return t('planning.resources.one');
     case 'advance':
       return t('gantt.advanceLabel');
     case 'production':
@@ -44,6 +47,7 @@ export interface GanttBulkBarProps {
   notice: string;
   phases: readonly string[];
   calendars: readonly NamedCalendar[];
+  resources: readonly PlanResource[];
   onMove: (days: number) => void;
   onChange: (change: BulkChange) => void;
   onDuplicate: () => void;
@@ -62,7 +66,13 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
   const [color, setColor] = createSignal(STEP_COLORS[0]);
   const [advance, setAdvance] = createSignal<StationAdvance>('fixed');
   const [calendar, setCalendar] = createSignal('');
-  const fields = () => FIELDS.filter((id) => id !== 'calendar' || props.calendars.length > 0);
+  const fields = () =>
+    FIELDS.filter(
+      (id) => (id !== 'calendar' || props.calendars.length > 0) && (id !== 'resource' || props.resources.length > 0)
+    );
+  const [resource, setResource] = createSignal('');
+  const resourceId = () => (props.resources.find((r) => r.id === resource()) ?? props.resources[0])?.id;
+  const [units, setUnits] = createSignal('1');
   // The calendar may be deleted while the bar is open.
   const calendarId = () => (props.calendars.some((c) => c.id === calendar()) ? calendar() : '');
   const [measure, setMeasure] = createSignal<ProductionMeasure>('volume');
@@ -77,6 +87,10 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
     if (which === 'kind') return { field: which, value: kind() };
     if (which === 'advance') return { field: which, value: advance() };
     if (which === 'calendar') return { field: which, value: calendarId() };
+    if (which === 'resource') {
+      const [id, value] = [resourceId(), parseUnits(units())];
+      return id && value !== null ? { field: which, value: { resource_id: id, units: value } } : null;
+    }
     if (which === 'color') return { field: which, value: color() };
     if (which === 'production') {
       const value = { measure: measure(), rate_per_day: Number(rate()), crews: Number(crews()) };
@@ -187,8 +201,45 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
               onChange={(e) => setCalendar(e.currentTarget.value)}
             >
               <option value="">{t('planning.calendars.project')}</option>
-              <For each={props.calendars}>{(c) => <option value={c.id}>{c.name}</option>}</For>
+              {/* `selected`: a change of the plan makes the options again. */}
+              <For each={props.calendars}>
+                {(c) => (
+                  <option value={c.id} selected={c.id === calendarId()}>
+                    {c.name}
+                  </option>
+                )}
+              </For>
             </select>
+          </Match>
+          <Match when={field() === 'resource'}>
+            <select
+              class="select"
+              aria-label={fieldLabel(field())}
+              value={resourceId()}
+              data-testid="gantt-bulk-value"
+              onChange={(e) => setResource(e.currentTarget.value)}
+            >
+              {/* `selected`: a change of the plan makes the options again. */}
+              <For each={props.resources}>
+                {(r) => (
+                  <option value={r.id} selected={r.id === resourceId()}>
+                    {r.name}
+                  </option>
+                )}
+              </For>
+            </select>
+            <label class={styles.option} title={t('planning.resources.bulkTitle')}>
+              <span>{t('planning.resources.used')}</span>
+              <input
+                type="number"
+                class="input"
+                min={0}
+                step="any"
+                value={units()}
+                data-testid="gantt-bulk-units"
+                onInput={(e) => setUnits(e.currentTarget.value)}
+              />
+            </label>
           </Match>
           <Match when={field() === 'production'}>
             <select

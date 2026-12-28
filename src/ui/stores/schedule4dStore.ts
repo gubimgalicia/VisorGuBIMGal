@@ -1,6 +1,7 @@
 import { t } from '../i18n';
 import { removeSteps } from '../components/gantt/ganttBulk';
 import { createStore } from './createStore';
+import { withKnownResources } from '../../domain/schedule4d/resources';
 import {
   resolveScheduleDates,
   scheduleAuditKey,
@@ -20,6 +21,7 @@ import {
   type ConstructionSchedule,
   type NamedBaseline,
   type NamedCalendar,
+  type PlanResource,
   type ScheduleBaseline,
   type ScheduleStep,
   type StepDependency,
@@ -396,6 +398,18 @@ export function createSchedule4dStore() {
         steps: prev.schedule.steps.map((s) =>
           s.calendar_id && !known.has(s.calendar_id) ? { ...s, calendar_id: undefined } : s
         )
+      });
+    },
+
+    /** Replaces the resources. A deleted one also leaves the tasks that used it. */
+    setResources(resources: readonly PlanResource[]): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const known = new Set(resources.map((r) => r.id));
+      commitSchedule({
+        ...prev.schedule,
+        resources: resources.length > 0 ? [...resources] : undefined,
+        steps: prev.schedule.steps.map((s) => withKnownResources(s, (id) => known.has(id)))
       });
     },
 

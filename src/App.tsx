@@ -704,6 +704,9 @@ export default function App() {
       case 'set-calendars':
         schedule4dStore.setCalendars(msg.calendars);
         break;
+      case 'set-resources':
+        schedule4dStore.setResources(msg.resources);
+        break;
       case 'set-tracking':
         schedule4dStore.setTracking(msg.patch);
         break;

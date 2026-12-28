@@ -3,6 +3,7 @@
  * changes the schedule. No DOM and no SolidJS (`test/t199-gantt-view-test.mjs`).
  */
 import { calendarOf } from '../../../domain/schedule4d/calendar';
+import { demandOf } from '../../../domain/schedule4d/resources';
 import { addDaysIso } from '../../../domain/schedule4d/schedule';
 import { finishVariance, lastDayOf } from '../../../domain/schedule4d/tracking';
 import {
@@ -19,7 +20,7 @@ import { buildWbsTree, type WbsNode } from '../../../domain/schedule4d/wbs';
 
 export type GanttColumnId =
   | 'start' | 'finish' | 'duration' | 'percent' | 'variance' | 'float' | 'count'
-  | 'calendar' | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline';
+  | 'calendar' | 'resources' | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline';
 
 /** Every column in the order it is drawn, with its width in pixels. */
 export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> = [
@@ -30,6 +31,7 @@ export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> 
   { id: 'variance', width: 60 },
   { id: 'float', width: 60 },
   { id: 'calendar', width: 120 },
+  { id: 'resources', width: 150 },
   { id: 'predecessors', width: 110 },
   { id: 'actualStart', width: 92 },
   { id: 'actualFinish', width: 92 },
@@ -68,6 +70,8 @@ export interface GanttFilter {
   criticalOnly: boolean;
   /** Only tasks without 3D elements. */
   unlinkedOnly: boolean;
+  /** Only tasks that lack a resource on some day. */
+  overloadedOnly: boolean;
   /** Look-ahead: work in the next weeks after the status date, or after today. 0 for all. */
   weeks: number;
 }
@@ -77,11 +81,12 @@ export const NO_FILTER: GanttFilter = {
   status: 'all',
   criticalOnly: false,
   unlinkedOnly: false,
+  overloadedOnly: false,
   weeks: 0
 };
 
 export function isFiltering(f: GanttFilter): boolean {
-  return f.text.trim() !== '' || f.status !== 'all' || f.criticalOnly || f.unlinkedOnly || f.weeks > 0;
+  return f.text.trim() !== '' || f.status !== 'all' || f.criticalOnly || f.unlinkedOnly || f.overloadedOnly || f.weeks > 0;
 }
 
 export interface GanttViewContext {
@@ -89,6 +94,19 @@ export interface GanttViewContext {
   cpmByStepId?: Record<string, CpmStepMetrics>;
   stepMatchCounts: Record<string, number>;
   today: string;
+  /** Resources that each task lacks (`overloadedSteps`). */
+  overloaded?: ReadonlyMap<string, readonly string[]>;
+}
+
+/** What the task uses: "Cuadrilla ×2, Grúa ×1". Undefined when it uses nothing. */
+export function resourcesText(
+  schedule: ConstructionSchedule,
+  step: ScheduleStep,
+  format: (units: number) => string = String
+): string | undefined {
+  const names = new Map(schedule.resources?.map((r) => [r.id, r.name]));
+  const parts = demandOf(schedule, step).map((d) => `${names.get(d.resource_id)} ×${format(d.units)}`);
+  return parts.length > 0 ? parts.join(', ') : undefined;
 }
 
 /** Name of the task's own calendar; undefined when it follows that of the project. */
@@ -137,6 +155,7 @@ export function filterSteps(filter: GanttFilter, ctx: GanttViewContext): Set<str
     if (!hasStatus(step, filter.status, ctx)) return false;
     if (filter.criticalOnly && !ctx.cpmByStepId?.[step.id]?.isCritical) return false;
     if (filter.unlinkedOnly && (ctx.stepMatchCounts[step.id] ?? 0) > 0) return false;
+    if (filter.overloadedOnly && !ctx.overloaded?.has(step.id)) return false;
     // Unfinished work only, and a milestone on the first day counts.
     if (filter.weeks > 0) {
       if (step.actual_finish || step.start_date >= to || lastDayOf(step) < from) return false;
@@ -183,6 +202,8 @@ function sortValue(step: ScheduleStep, key: GanttSortKey, ctx: GanttViewContext)
       return step.actual_finish ? undefined : ctx.cpmByStepId?.[step.id]?.totalFloatDays;
     case 'calendar':
       return calendarName(ctx.schedule, step);
+    case 'resources':
+      return resourcesText(ctx.schedule, step);
     case 'count':
       return ctx.stepMatchCounts[step.id] ?? 0;
     case 'actualStart':

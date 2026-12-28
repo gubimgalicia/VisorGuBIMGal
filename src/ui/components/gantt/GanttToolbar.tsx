@@ -41,6 +41,7 @@ import {
   Route,
   Ruler,
   ShieldCheck,
+  Users,
   Undo2,
   Unlink2,
   X
@@ -76,7 +77,7 @@ function presetLabel(preset: Visual4dPreset): string {
 }
 
 /** Lists beside the chart. Only one is open at a time. */
-export type SidePanel = 'calendars' | 'quality' | 'compare' | 'drivers' | 'paths';
+export type SidePanel = 'calendars' | 'resources' | 'quality' | 'compare' | 'drivers' | 'paths';
 
 export interface GanttToolbarProps {
   snapshot: GanttHostSnapshot;
@@ -615,6 +616,18 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
         </div>
 
         <div class={styles.group}>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.side === 'resources' ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            aria-pressed={props.side === 'resources'}
+            title={t('planning.resources.btnTitle')}
+            data-testid="gantt-resources"
+            onClick={() => props.onToggleSide('resources')}
+          >
+            <Users size={12} />
+            <span>{t('planning.resources.title')}</span>
+          </button>
           <button
             type="button"
             class={`btn btn-xs ${props.side === 'quality' ? 'btn-primary' : 'btn-secondary'}`}

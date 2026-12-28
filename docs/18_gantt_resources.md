@@ -207,7 +207,7 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 |---|---|---|---|
 | C10 | Hecho | `31bbd58` | Mismas fechas que antes en 4.000 planes aleatorios, también con todos los calendarios de tarea iguales al del proyecto. Test: `t211`. Un dato no válido de un JSON (calendario, recurso o asignación) se descarta sin aviso. Error anterior sin corregir: holgura con hitos y demoras (§7). Sin probar a mano |
 | C11 | Hecho | `c742745` | Test: `t212`, y G14 a G16 en `gantt-check.mjs`. Las fases y el fin de obra cuentan días del calendario del proyecto. Una tarea borrada de la línea base también. Impreso, el sombreado propio no lleva leyenda. Sin probar a mano, ni en la ventana aparte |
-| C12 | Pendiente | | |
+| C12 | Hecho | `@@` | Test: `t213`, y G17 y G18 en `gantt-check.mjs`. La comparación de versiones no dice si cambian los recursos de una tarea. CSV, XML y XER no los llevan hasta G10. Sin probar a mano, ni en la ventana aparte |
 | C13 | Pendiente | | |
 
 ### Gemini
@@ -233,6 +233,7 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Claude — C11, `StepChangeField`** — La comparación no veía un cambio de calendario. — Nuevo valor `'calendar'`. Solo sale si la tarea tiene o tenía calendario propio: cambiar el del proyecto no marca todas las tareas.
 - **2026-12-28 — Claude — C11, portapapeles** — Dos planes pueden dar el mismo id a calendarios distintos. — Las tareas copiadas llevan el nombre de sus calendarios y se buscan por nombre al pegar. C12 hará lo mismo con los recursos.
 - **2026-12-28 — Claude — C11, error anterior corregido** — Con la línea de la fecha fuera de la vista, pulsar una barra devolvía el gráfico a esa línea, y el arrastre acababa en otra fecha. — Corregido en `GanttTimeline.tsx`. También está en `feat/gantt-planner-v2`.
+- **2026-12-28 — Claude — C12, «Con exceso»** — G8 aún no estaba hecha y el filtro la necesita. — `overloadedSteps(resolved)` en `resources.ts`: qué recursos le faltan a cada tarea. En C13 se compara con `resourceLoads` y se deja solo un cálculo. Las reglas son las de G8: días laborables de la tarea, sin hitos ni ciclos, y con margen para los decimales.
 
 ## 8. Decisiones de Nick
 

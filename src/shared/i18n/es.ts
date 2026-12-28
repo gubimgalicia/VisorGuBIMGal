@@ -1632,10 +1632,47 @@ export const es = {
         one: '{count} tarea lo usa. Pasará al calendario del proyecto y su fecha puede cambiar.',
         other: '{count} tareas lo usan. Pasarán al calendario del proyecto y sus fechas pueden cambiar.'
       },
-      hint: 'El calendario de cada tarea se elige al editarla, o en varias a la vez. Las demoras de los vínculos se cuentan en el de la sucesora.',
+      hint: 'El calendario de cada tarea se elige al editarla, o en varias a la vez. Las demoras de los vínculos se cuentan en el de la sucesora.'
+    },
+    resources: {
+      title: 'Recursos',
+      one: 'Recurso',
+      btnTitle: 'Cuadrillas y máquinas del plan',
+      close: 'Cerrar panel de recursos',
+      empty: 'El plan no tiene recursos. Añade las cuadrillas y máquinas que haya.',
+      kindCrew: 'Cuadrilla',
+      kindMachine: 'Máquina',
+      addCrew: 'Cuadrilla',
+      addMachine: 'Máquina',
+      name: 'Nombre',
+      kind: 'Tipo',
+      units: 'Unidades disponibles',
+      used: 'Unidades',
+      availability: 'Cambios de disponibilidad',
+      fromDate: 'Desde el {date}: {units}',
+      changeDate: 'Fecha del cambio',
+      addChange: 'Añadir cambio',
+      removeChange: 'Quitar cambio',
+      uses: { one: '{count} tarea', other: '{count} tareas' },
+      short: '{count} con exceso',
+      delete: 'Eliminar',
+      deleteInUse: {
+        one: '{count} tarea lo usa y se quedará sin él.',
+        other: '{count} tareas lo usan y se quedarán sin él.'
+      },
+      hint: 'Una tarea pide sus recursos los días laborables de su calendario. Se asignan al editarla, o en varias a la vez.',
+      filter: 'Con exceso',
+      filterTitle: 'Tareas que algún día piden más unidades de las que hay',
+      lacking: 'Faltan unidades: {names}',
+      bulkTitle: 'Con 0 se quita el recurso de las tareas',
+      crew: 'Cuadrilla',
+      crewTitle: 'El número de cuadrillas del rendimiento se suma a los recursos de la tarea',
+      noCrew: 'Sin asignar',
+      addUse: 'Añadir recurso',
+      removeUse: 'Quitar recurso',
       pasteIncomplete: {
-        one: '{count} usaba un calendario que no está en este plan: sigue el del proyecto',
-        other: '{count} usaban calendarios que no están en este plan: siguen el del proyecto'
+        one: '{count} usaba calendarios o recursos que no están en este plan: se le han quitado',
+        other: '{count} usaban calendarios o recursos que no están en este plan: se les han quitado'
       }
     },
     health: {

@@ -10,6 +10,7 @@ import { calendarOf, type PlanCalendars } from '../../../domain/schedule4d/calen
 import type { DetachedModelSummary, DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
 import { durationFromQuantity, isProductionMeasure, productionAfterResize, type MeasureState } from '../../../domain/schedule4d/quantityDuration';
 import { addDaysIso, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { withKnownResources } from '../../../domain/schedule4d/resources';
 import { withPercent } from '../../../domain/schedule4d/tracking';
 import {
   CONSTRAINT_TYPES,
@@ -18,10 +19,12 @@ import {
   STATION_ADVANCES,
   STEP_COLORS,
   type ConstraintType,
+  type ConstructionSchedule,
   type LinkType,
   type ProductionMeasure,
   type ScheduleBaseline,
   type ScheduleStep,
+  type StepAssignment,
   type StationAdvance,
   type StepDependency,
   type StepKind,
@@ -43,12 +46,14 @@ import {
 } from './ganttLayout';
 import { advanceLabel, constraintLabel, LINK_TYPES, linkTypeLabel } from './GanttTimeline';
 import { measureLabel, measureUnit, newMeasureId, quantityText, quantityWarnings } from './production';
+import { parseUnits } from './ResourcesPanel';
 
 export interface GanttTaskEditorProps {
   /** Task to edit, or null to create one. Mount the form again to switch tasks. */
   step: ScheduleStep | null;
   steps: readonly ScheduleStep[];
-  calendars: PlanCalendars;
+  /** The calendars and resources that the task can use. */
+  plan: PlanCalendars & Pick<ConstructionSchedule, 'resources'>;
   statusDate?: string;
   /** Its ids are taken too, even those of deleted tasks. */
   baseline?: ScheduleBaseline;
@@ -104,7 +109,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const [start, setStart] = createSignal(initial.start_date);
   const [duration, setDuration] = createSignal(String(initial.duration_days));
   const [calendarId, setCalendarId] = createSignal(initial.calendar_id ?? '');
-  const calendar = () => calendarOf(props.calendars, { calendar_id: calendarId() });
+  const calendar = () => calendarOf(props.plan, { calendar_id: calendarId() });
   const [color, setColor] = createSignal(initial.color ?? STEP_COLORS[0]);
   const [notes, setNotes] = createSignal(initial.notes ?? '');
   const [links, setLinks] = createSignal<StepDependency[]>(initialLinks);
@@ -126,6 +131,17 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const [quantity, setQuantity] = createSignal(initialProduction?.quantity ? String(initialProduction.quantity) : '');
   const [rate, setRate] = createSignal(initialProduction ? String(initialProduction.rate_per_day) : '');
   const [crews, setCrews] = createSignal(String(initialProduction?.crews ?? 1));
+
+  const [crewId, setCrewId] = createSignal(initialProduction?.crew_id ?? '');
+  const resources = () => props.plan.resources ?? [];
+  const knows = (id: string) => resources().some((r) => r.id === id);
+  // Units stay as written, so that a half-typed number is not changed under the user.
+  const initialUsed = (initial.assignments ?? []).map((a) => ({ id: a.resource_id, units: String(a.units) }));
+  const [used, setUsed] = createSignal(initialUsed);
+  const patchUsed = (index: number, patch: Partial<(typeof initialUsed)[number]>) =>
+    setUsed((list) => list.map((a, i) => (i === index ? { ...a, ...patch } : a)));
+  const unusedResource = () => resources().find((r) => !used().some((a) => a.id === r.id));
+  const usedValid = () => used().every((a) => (parseUnits(a.units) ?? 0) > 0);
 
   // Optional 4D Constructability installation overrides
   const initialInstall = initial.install ?? {};
@@ -165,6 +181,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const valid = () =>
     name().trim() !== '' &&
     production() !== null &&
+    usedValid() &&
     isPlausibleDate(start()) &&
     durationDays() >= 0 &&
     (constraintType() === '' || isPlausibleDate(constraintDate())) &&
@@ -179,7 +196,9 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
     const kind = measure();
     if (kind === '') return undefined;
     const [q, r, c] = [Number(quantity()), Number(rate()), Number(crews())];
-    return q >= 0 && r > 0 && c > 0 ? { measure: kind, rate_per_day: r, crews: c, quantity: q } : null;
+    return q >= 0 && r > 0 && c > 0 
+      ? { measure: kind, rate_per_day: r, crews: c, quantity: q, ...(crewId() ? { crew_id: crewId() } : {}) }
+      : null;
   });
   const calculatedDays = () => {
     const p = production();
@@ -350,20 +369,24 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       : remainingAfterResize(current, days);
     const draft = production() ?? undefined;
     const productionTouched =
-      JSON.stringify([draft?.measure, draft?.quantity, draft?.rate_per_day, draft?.crews]) !==
+      JSON.stringify([draft?.measure, draft?.quantity, draft?.rate_per_day, draft?.crews, draft?.crew_id]) !==
       JSON.stringify([
         initialProduction?.measure,
         initialProduction?.quantity,
         initialProduction?.rate_per_day,
-        initialProduction?.crews
+        initialProduction?.crews,
+        initialProduction?.crew_id
       ]);
     const nextProduction = productionTouched
       ? productionAfterResize(draft, days).production
       : days === current.duration_days
         ? current.production
         : productionAfterResize(current.production, days).production;
-    const next: ScheduleStep = {
+    const usedTouched = JSON.stringify(used()) !== JSON.stringify(initialUsed);
+    const nextUsed: StepAssignment[] = used().map((a) => ({ resource_id: a.id, units: Number(a.units) }));
+    const edited: ScheduleStep = {
       ...current,
+      assignments: usedTouched ? (nextUsed.length > 0 ? nextUsed : undefined) : current.assignments,
       production: nextProduction,
       name: keep(name(), initial.name, current.name).trim(),
       phase: keep(phase(), initial.phase, current.phase).trim() || t('schedule4d.defaultPhase'),
@@ -372,7 +395,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       duration_days: days,
       end_date: datesKept
         ? current.end_date
-        : addScheduleDays(startDate, days, calendarOf(props.calendars, { calendar_id: nextCalendarId })),
+        : addScheduleDays(startDate, days, calendarOf(props.plan, { calendar_id: nextCalendarId })),
       calendar_id: nextCalendarId,
       // A start written by hand ends the delay of levelling.
       leveling: startDate === current.start_date ? current.leveling : undefined,
@@ -392,6 +415,8 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
       ifc_guids: [...guids()],
       install: mergeInstall(current.install, builtInstall)
     };
+    // A resource may have been deleted while the form was open.
+    const next = withKnownResources(edited, knows);
     props.onSave(linksTouched || isNew ? withStepLinks(next, nextLinks) : next);
   };
 
@@ -481,7 +506,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
               onInput={(e) => setDuration(e.currentTarget.value)}
             />
           </label>
-          <Show when={(props.calendars.calendars?.length ?? 0) > 0}>
+          <Show when={(props.plan.calendars?.length ?? 0) > 0}>
             <label class={styles.field}>
               <span>{t('gantt.calendarLabel')}</span>
               <select
@@ -491,7 +516,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
                 onChange={(e) => setCalendarId(e.currentTarget.value)}
               >
                 <option value="">{t('planning.calendars.project')}</option>
-                <For each={props.calendars.calendars}>
+                <For each={props.plan.calendars}>
                   {(c) => (
                     <option value={c.id} selected={c.id === calendarId()}>
                       {c.name}
@@ -573,6 +598,26 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
                       onInput={(e) => setCrews(e.currentTarget.value)}
                     />
                   </label>
+                  <Show when={resources().length > 0}>
+                    <label class={styles.field} title={t('planning.resources.crewTitle')}>
+                      <span>{t('planning.resources.crew')}</span>
+                      <select
+                        class="select"
+                        value={crewId()}
+                        data-testid="gantt-editor-crew"
+                        onChange={(e) => setCrewId(e.currentTarget.value)}
+                      >
+                        <option value="">{t('planning.resources.noCrew')}</option>
+                        <For each={resources().filter((r) => r.kind === 'crew' || r.id === crewId())}>
+                          {(r) => (
+                            <option value={r.id} selected={r.id === crewId()}>
+                              {r.name}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                    </label>
+                  </Show>
                 </div>
                 <Show
                   when={!measuring()}
@@ -661,6 +706,66 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
             )}
           </Show>
         </fieldset>
+
+        <Show when={resources().length > 0}>
+          <fieldset class={styles.fieldset} data-testid="gantt-editor-resources">
+            <legend>{t('planning.resources.title')}</legend>
+            {/* Index keeps each row's inputs mounted while it is edited. */}
+            <Index each={used()}>
+              {(item, index) => (
+                <div class={styles.assignmentRow} data-testid="gantt-editor-assignment">
+                  <select
+                    class="select"
+                    value={item().id}
+                    aria-label={t('planning.resources.one')}
+                    onChange={(e) => patchUsed(index, { id: e.currentTarget.value })}
+                  >
+                    <For each={resources().filter((r) => r.id === item().id || !used().some((a) => a.id === r.id))}>
+                      {(r) => (
+                        <option value={r.id} selected={r.id === item().id}>
+                          {r.name}
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                  <input
+                    type="number"
+                    class="input"
+                    min={0}
+                    step="any"
+                    value={item().units}
+                    aria-label={t('planning.resources.used')}
+                    title={t('planning.resources.used')}
+                    aria-invalid={!((parseUnits(item().units) ?? 0) > 0)}
+                    onInput={(e) => patchUsed(index, { units: e.currentTarget.value })}
+                  />
+                  <button
+                    type="button"
+                    class={styles.iconBtn}
+                    title={t('planning.resources.removeUse')}
+                    aria-label={t('planning.resources.removeUse')}
+                    onClick={() => setUsed((list) => list.filter((_, i) => i !== index))}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+            </Index>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              disabled={!unusedResource()}
+              data-testid="gantt-editor-add-resource"
+              onClick={() => {
+                const resource = unusedResource();
+                if (resource) setUsed((list) => [...list, { id: resource.id, units: '1' }]);
+              }}
+            >
+              <Plus size={12} />
+              <span>{t('planning.resources.addUse')}</span>
+            </button>
+          </fieldset>
+        </Show>
 
         <fieldset class={styles.fieldset}>
           <legend>{t('gantt.dependenciesHeading')}</legend>

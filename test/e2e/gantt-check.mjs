@@ -554,6 +554,93 @@ try {
     /1 tarea lo usa/.test(inUse) && without.calendars.length === 0 && without.steps[1][2] === '' && restored.calendars.length === 1 && restored.steps[1][2] === 'C1',
     { inUse, without, restored }
   );
+
+  // Two tasks need the one crane at the same time: the table says it, and the filter finds them.
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    s.batchUpdateSteps(s.getState().schedule.steps.map((x) => (x.id === 'A' ? { ...x, duration_days: 10 } : x))); return true; })()`);
+  await click(q('gantt-calendars-panel') + ' button');
+  await click(q('gantt-resources'));
+  await click(q('gantt-resources-add-crew'));
+  await frames();
+  await setValue(q('gantt-resources-units'), '2');
+  await click(q('gantt-resources-add-machine'));
+  await frames();
+  await setValue(q('gantt-resources-name'), 'Grúa');
+  await frames();
+  await mouse(row('A'));
+  await mouse(row('B'), { modifiers: 2 });
+  await setValue(q('gantt-bulk-field'), 'resource');
+  await frames();
+  await setValue(q('gantt-bulk-value'), 'R2');
+  await click(q('gantt-bulk-apply'));
+  await frames();
+  await click(q('gantt-columns-btn'));
+  await click(q('gantt-column-resources'));
+  await click(q('gantt-columns-btn'));
+  await frames();
+  const used = () => ev(`(async () => { const s = (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule;
+    return { resources: (s.resources ?? []).map((r) => [r.id, r.name, r.kind, r.units, (r.availability ?? []).length].join()), steps: s.steps.map((x) => (x.assignments ?? []).map((a) => a.resource_id + 'x' + a.units).join() + '/' + (x.production?.crew_id ?? '')) }; })()`);
+  const marked = () => ev(`document.querySelectorAll('${q('gantt-row-overloaded')}').length`);
+  const rowsShown = () => ev(`[...document.querySelectorAll('${q('gantt-row')}')].map((r) => r.dataset.stepId).join()`);
+  const assigned = await used();
+  const cells = await ev(`document.querySelector('${row('A', 'resources')}').textContent`);
+  const short = await marked();
+  await click(q('gantt-filter-overloaded'));
+  await frames();
+  const onlyShort = await rowsShown();
+  await shot('resources');
+  await click(q('gantt-filter-clear'));
+  await frames();
+  check(
+    'G17 two resources, one given to two tasks at once: the rows that lack it are marked and filtered',
+    assigned.resources.join(';') === 'R1,Cuadrilla 1,crew,2,0;R2,Grúa,machine,1,0' && assigned.steps.join(';') === 'R2x1/;R2x1/;/' &&
+      cells === 'Grúa ×1' && short === 2 && onlyShort === 'A,B',
+    { assigned, cells, short, onlyShort }
+  );
+
+  // More cranes from a date, and in the editor a crew for the output and more of it assigned.
+  await setValue(q('gantt-resources-change-date'), '2026-01-01', 'input');
+  await setValue(q('gantt-resources-change-units'), '2', 'input');
+  await click(q('gantt-resources-change-add'));
+  await frames();
+  const enough = await marked();
+  const stillChosen = await ev(`document.querySelector('${q('gantt-bulk-value')}').value`);
+  await ev(`document.querySelector('${q('gantt-bar')}[data-step-id="C"] [role=button]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); true`);
+  await waitFor(`!!document.querySelector('${q('gantt-editor-add-resource')}')`, 5000);
+  await setValue(q('gantt-editor-measure'), 'volume');
+  await frames();
+  await setValue(q('gantt-editor-rate'), '5', 'input');
+  await setValue(q('gantt-editor-crew'), 'R1');
+  await click(q('gantt-editor-add-resource'));
+  await frames();
+  await setValue(`${q('gantt-editor-assignment')} input`, '', 'input');
+  await frames();
+  const blocked = await ev(`document.querySelector('${q('gantt-editor-save')}').disabled`);
+  await setValue(`${q('gantt-editor-assignment')} input`, '0.5', 'input');
+  await frames();
+  await ev(`document.querySelector('${q('gantt-editor-resources')}').scrollIntoView({ block: 'center' }); true`);
+  await shot('resources-editor');
+  await click(q('gantt-editor-save'));
+  await frames();
+  const crewed = await used();
+  await ev(`document.querySelectorAll('${q('gantt-resources-item')}')[0].click(); true`);
+  await frames();
+  await click(q('gantt-resources-delete'));
+  await frames();
+  const crewUse = await panel('gantt-resources-panel');
+  await shot('resources-delete');
+  await click(q('gantt-resources-delete-confirm'));
+  await frames();
+  const crewGone = await used();
+  await click(q('gantt-undo'));
+  await frames();
+  const crewBack = await used();
+  check(
+    'G18 availability by date, a crew and half a unit from the editor, and deleting a resource in one step',
+    enough === 0 && stillChosen === 'R2' && blocked === true && crewed.steps[2] === 'R1x0.5/R1' && /1 tarea lo usa/.test(crewUse) &&
+      crewGone.resources.length === 1 && crewGone.steps[2] === '/' && JSON.stringify(crewBack) === JSON.stringify(crewed),
+    { enough, stillChosen, blocked, crewed, crewUse, crewGone }
+  );
 } catch (err) {
   await shot('error').catch(() => {});
   check('HARNESS', false, String(err));

@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, For, Show, type Component } from 'solid-js';
+import { createSignal, createUniqueId, For, Index, Show, type Component } from 'solid-js';
 import { DEFAULT_WORKDAYS } from '../../../domain/schedule4d/calendar';
 import type { ConstructionSchedule, NamedCalendar, WorkCalendar } from '../../../domain/schedule4d/types';
 import { getIntlLocale, t } from '../../i18n';
@@ -201,22 +201,23 @@ export const CalendarsPanel: Component<CalendarsPanelProps> = (props) => {
       </div>
       <div class={styles.editorBody}>
         <div class={styles.choiceList} role="group" aria-label={t('planning.calendars.title')}>
-          <For each={[{ id: '', name: t('planning.calendars.project') }, ...list()]}>
+          {/* Index keeps the focus on the chosen button when the plan changes. */}
+          <Index each={[{ id: '', name: t('planning.calendars.project') }, ...list()]}>
             {(item) => (
               <button
                 type="button"
-                class={`btn btn-xs ${chosen() === item.id ? 'btn-primary' : 'btn-secondary'}`}
-                aria-pressed={chosen() === item.id}
+                class={`btn btn-xs ${chosen() === item().id ? 'btn-primary' : 'btn-secondary'}`}
+                aria-pressed={chosen() === item().id}
                 data-testid="gantt-calendars-item"
-                onClick={() => choose(item.id)}
+                onClick={() => choose(item().id)}
               >
-                <span>{item.name}</span>
-                <Show when={item.id}>
-                  <span>{t('planning.calendars.uses', { count: uses(item.id) })}</span>
+                <span>{item().name}</span>
+                <Show when={item().id}>
+                  <span>{t('planning.calendars.uses', { count: uses(item().id) })}</span>
                 </Show>
               </button>
             )}
-          </For>
+          </Index>
           <button type="button" class="btn btn-secondary btn-xs" data-testid="gantt-calendars-add" onClick={add}>
             <Plus size={12} />
             <span>{t('planning.calendars.add')}</span>

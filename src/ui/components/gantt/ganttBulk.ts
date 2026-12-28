@@ -4,6 +4,7 @@
  */
 import { addScheduleDays as shiftDays, calendarOf, type PlanCalendars } from '../../../domain/schedule4d/calendar';
 import { keepsDuration, type DurationReview } from '../../../domain/schedule4d/quantityDuration';
+import { usesResource, withKnownResources } from '../../../domain/schedule4d/resources';
 import { resolveScheduleDates } from '../../../domain/schedule4d/schedule';
 import { lastDayOf, withPercent } from '../../../domain/schedule4d/tracking';
 import {
@@ -14,6 +15,7 @@ import {
   type ScheduleStep,
   type StationAdvance,
   type StepKind,
+  type StepAssignment,
   type StepProduction
 } from '../../../domain/schedule4d/types';
 import { WBS_SEPARATOR, wbsParts } from '../../../domain/schedule4d/wbs';
@@ -134,6 +136,8 @@ export type BulkChange =
   | { field: 'advance'; value: StationAdvance }
   /** Id of one of the plan's calendars; empty for that of the project. */
   | { field: 'calendar'; value: string }
+  /** 0 units take the resource away. The others of the task stay. */
+  | { field: 'resource'; value: StepAssignment }
   | { field: 'production'; value: Pick<StepProduction, 'measure' | 'rate_per_day' | 'crews'> };
 
 /** Gives the same value to every task. Finished tasks keep their duration. */
@@ -158,11 +162,21 @@ export function changeSteps(schedule: ConstructionSchedule, ids: Ids, change: Bu
         return change.value === (step.station_advance ?? 'forward') ? step : { ...step, station_advance: change.value };
       case 'calendar':
         return change.value === (step.calendar_id ?? '') ? step : { ...step, calendar_id: change.value || undefined };
+      case 'resource': {
+        const { resource_id, units } = change.value;
+        const old = step.assignments ?? [];
+        const at = old.findIndex((a) => a.resource_id === resource_id);
+        if (units > 0 ? old[at]?.units === units : at < 0) return step;
+        const rest = old.filter((a) => a.resource_id !== resource_id);
+        if (units > 0) rest.splice(at < 0 ? rest.length : at, 0, { resource_id, units });
+        return { ...step, assignments: rest.length > 0 ? rest : undefined };
+      }
       case 'production': {
         // The quantity is worth keeping only in the same units. No duration changes yet, and one
         // written by hand gives way: the user is asking for the calculated one.
         const quantity = step.production?.measure === change.value.measure ? step.production.quantity : 0;
-        return { ...step, production: { ...change.value, quantity } };
+        const crew = step.production?.crew_id;
+        return { ...step, production: { ...change.value, quantity, ...(crew ? { crew_id: crew } : {}) } };
       }
     }
   };
@@ -213,7 +227,7 @@ export function removeSteps(steps: readonly ScheduleStep[], ids: Ids): ScheduleS
 export const TASKS_MIME = 'application/x-gubim-gantt-tasks';
 
 /** What the tasks of a plan name by id: two plans may give the same id to different things. */
-type PlanReferences = Pick<ConstructionSchedule, 'calendars'>;
+type PlanReferences = Pick<ConstructionSchedule, 'calendars' | 'resources'>;
 interface Named {
   id: string;
   name: string;
@@ -229,9 +243,10 @@ export function tasksToClipboard(
 ): { tasks: string; text: string } {
   const copied = steps.filter((s) => ids.has(s.id));
   const calendars = namesOf(plan.calendars, new Set(copied.map((s) => s.calendar_id)));
+  const resources = (plan.resources ?? []).filter((r) => copied.some((s) => usesResource(s, r.id)));
   const cell = (value: string | number) => String(value).replace(/\s+/g, ' ');
   return {
-    tasks: JSON.stringify({ version: 1, steps: copied, calendars }),
+    tasks: JSON.stringify({ version: 1, steps: copied, calendars, resources: namesOf(resources, new Set(resources.map((r) => r.id))) }),
     text: copied
       .map((s) => [s.name, s.phase, s.start_date, lastDayOf(s), s.duration_days].map(cell).join('\t'))
       .join('\n')
@@ -252,17 +267,23 @@ function translator(source: unknown, here: readonly Named[] | undefined): (id: s
 }
 
 /**
- * Tasks in `TASKS_MIME` text; empty when it is not ours. Their calendars get the ids they have in
- * `plan`, and one that it lacks an id that is in no list, which `pasteSteps` takes away.
+ * Tasks in `TASKS_MIME` text; empty when it is not ours. Their calendars and resources get the ids they
+ * have in `plan`, and one that it lacks an id that is in no list, which `pasteSteps` takes away.
  */
 export function tasksFromClipboard(raw: string, plan: PlanReferences = {}): ScheduleStep[] {
   try {
-    const data = JSON.parse(raw) as { version?: unknown; steps?: unknown; calendars?: unknown } | null;
+    const data = JSON.parse(raw) as { version?: unknown; steps?: unknown; calendars?: unknown; resources?: unknown } | null;
     if (data?.version !== 1 || !Array.isArray(data.steps)) return [];
     const calendar = translator(data.calendars, plan.calendars);
-    return data.steps
-      .filter(isValidScheduleStep)
-      .map((s) => (s.calendar_id ? { ...s, calendar_id: calendar(s.calendar_id) } : s));
+    const resource = translator(data.resources, plan.resources);
+    return data.steps.filter(isValidScheduleStep).map((s) => ({
+      ...s,
+      ...(s.calendar_id ? { calendar_id: calendar(s.calendar_id) } : {}),
+      ...(s.assignments
+        ? { assignments: s.assignments.map((a) => ({ ...a, resource_id: resource(a.resource_id) })) }
+        : {}),
+      ...(s.production?.crew_id ? { production: { ...s.production, crew_id: resource(s.production.crew_id) } } : {})
+    }));
   } catch {
     return [];
   }
@@ -290,10 +311,12 @@ export function pasteSteps(
     newIds.set(id, `T${n}`);
   }
   const calendars = new Set(plan.calendars?.map((c) => c.id));
+  const resources = new Set(plan.resources?.map((r) => r.id));
   let incomplete = 0;
   const copies = copied.map((source) => {
+    const equipped = withKnownResources(source, (id) => resources.has(id));
     const copy: ScheduleStep = {
-      ...source,
+      ...equipped,
       id: newIds.get(source.id)!,
       ifc_guids: [],
       pset_filter: undefined,
@@ -307,10 +330,9 @@ export function pasteSteps(
       // It keeps its date, but nobody has levelled the copy.
       leveling: undefined
     };
-    if (copy.calendar_id && !calendars.has(copy.calendar_id)) {
-      copy.calendar_id = undefined;
-      incomplete++;
-    }
+    const calendarGone = Boolean(copy.calendar_id && !calendars.has(copy.calendar_id));
+    if (calendarGone) copy.calendar_id = undefined;
+    if (calendarGone || equipped !== source) incomplete++;
     if (copy.install?.equipment_id && !equipmentIds.has(copy.install.equipment_id)) {
       copy.install = { ...copy.install, equipment_id: undefined };
     }

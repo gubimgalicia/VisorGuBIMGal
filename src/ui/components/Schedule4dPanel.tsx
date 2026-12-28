@@ -607,7 +607,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   : null
               }
               steps={resolved()?.schedule.steps ?? []}
-              calendars={resolved()?.schedule ?? {}}
+              plan={resolved()?.schedule ?? {}}
               statusDate={resolved()?.schedule.status_date}
               baseline={everyBaselineStep(resolved()?.schedule ?? {})}
               equipment={resolved()?.schedule.site_equipment ?? []}

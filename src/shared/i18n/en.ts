@@ -1632,10 +1632,47 @@ export const en: I18nCatalogue = {
         one: '{count} task uses it. It will follow the project calendar and its dates may change.',
         other: '{count} tasks use it. They will follow the project calendar and their dates may change.'
       },
-      hint: 'Choose the calendar of a task when editing it, or of several at once. Link lags count in the calendar of the successor.',
+      hint: 'Choose the calendar of a task when editing it, or of several at once. Link lags count in the calendar of the successor.'
+    },
+    resources: {
+      title: 'Resources',
+      one: 'Resource',
+      btnTitle: 'Crews and machines of the plan',
+      close: 'Close resources panel',
+      empty: 'The plan has no resources. Add the crews and machines that there are.',
+      kindCrew: 'Crew',
+      kindMachine: 'Machine',
+      addCrew: 'Crew',
+      addMachine: 'Machine',
+      name: 'Name',
+      kind: 'Type',
+      units: 'Units available',
+      used: 'Units',
+      availability: 'Changes of availability',
+      fromDate: 'From {date}: {units}',
+      changeDate: 'Date of the change',
+      addChange: 'Add change',
+      removeChange: 'Remove change',
+      uses: { one: '{count} task', other: '{count} tasks' },
+      short: '{count} over-allocated',
+      delete: 'Delete',
+      deleteInUse: {
+        one: '{count} task uses it and will be left without it.',
+        other: '{count} tasks use it and will be left without it.'
+      },
+      hint: 'A task needs its resources on the working days of its calendar. Assign them when editing it, or to several at once.',
+      filter: 'Over-allocated',
+      filterTitle: 'Tasks that on some day need more units than there are',
+      lacking: 'Not enough units: {names}',
+      bulkTitle: '0 takes the resource away from the tasks',
+      crew: 'Crew',
+      crewTitle: 'The number of crews of the output is added to the resources of the task',
+      noCrew: 'Not assigned',
+      addUse: 'Add resource',
+      removeUse: 'Remove resource',
       pasteIncomplete: {
-        one: '{count} had a calendar that this plan lacks: it follows the project calendar',
-        other: '{count} had calendars that this plan lacks: they follow the project calendar'
+        one: '{count} had calendars or resources that this plan lacks: they were removed',
+        other: '{count} had calendars or resources that this plan lacks: they were removed'
       }
     },
     health: {

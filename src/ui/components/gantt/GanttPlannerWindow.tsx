@@ -5,6 +5,7 @@ import {
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
+import { overloadedSteps } from '../../../domain/schedule4d/resources';
 import { criticalPaths } from '../../../domain/schedule4d/criticalPaths';
 import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
 import { addDaysIso, resolveScheduleDates, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -45,6 +46,7 @@ import { newMeasureId } from './production';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
 import { advanceLabel, GanttTimeline } from './GanttTimeline';
+import { ResourcesPanel } from './ResourcesPanel';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
 import { TaskDriversPanel } from './TaskDriversPanel';
 import { TimeLocationChart } from './TimeLocationChart';
@@ -170,6 +172,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setColumns(clean);
     saveColumns(clean);
   };
+  const overloaded = createMemo((): ReadonlyMap<string, readonly string[]> => {
+    const plan = resolved();
+    return plan ? overloadedSteps(plan) : new Map();
+  });
   const viewContext = createMemo<GanttViewContext | null>(() => {
     const current = schedule();
     return current
@@ -177,7 +183,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           schedule: current,
           cpmByStepId: resolved()?.cpmByStepId,
           stepMatchCounts: props.snapshot.stepMatchCounts,
-          today: todayIsoUtc()
+          today: todayIsoUtc(),
+          overloaded: overloaded()
         }
       : null;
   });
@@ -277,7 +284,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setNotice(
       [
         t('gantt.bulkPasted', { count: next.added.length }),
-        ...(next.incomplete > 0 ? [t('planning.calendars.pasteIncomplete', { count: next.incomplete })] : [])
+        ...(next.incomplete > 0 ? [t('planning.resources.pasteIncomplete', { count: next.incomplete })] : [])
       ].join('. ')
     );
   };
@@ -578,6 +585,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           columns={columns()}
           onColumns={changeColumns}
           hasBaseline={Boolean(schedule()?.baseline)}
+          hasResources={(schedule()?.resources?.length ?? 0) > 0}
           canMove={selection().size > 0}
           canReorder={canReorder()}
           onMove={moveOutline}
@@ -674,6 +682,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 showCriticalPath={props.snapshot.showCriticalPath}
                 useTaskColors={props.snapshot.useTaskColors}
                 stepMatchCounts={props.snapshot.stepMatchCounts}
+                overloaded={overloaded()}
                 issueCounts={props.snapshot.issueCountsByStepId}
                 cpmByStepId={resolved()?.cpmByStepId}
                 highlight={highlight()}
@@ -710,6 +719,16 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               schedule={current()}
               onProjectCalendar={(calendar) => props.onCommand({ kind: 'set-calendar', calendar })}
               onCalendars={(calendars) => props.onCommand({ kind: 'set-calendars', calendars })}
+              onClose={closeSide}
+            />
+          )}
+        </Show>
+        <Show when={side() === 'resources' && !editing() ? schedule() : null}>
+          {(current) => (
+            <ResourcesPanel
+              schedule={current()}
+              overloaded={overloaded()}
+              onResources={(resources) => props.onCommand({ kind: 'set-resources', resources })}
               onClose={closeSide}
             />
           )}
@@ -768,7 +787,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             <GanttTaskEditor
               step={steps().find((s) => s.id === target.stepId) ?? null}
               steps={steps()}
-              calendars={schedule() ?? {}}
+              plan={schedule() ?? {}}
               statusDate={schedule()?.status_date}
               baseline={everyBaselineStep(schedule() ?? {})}
               equipment={schedule()?.site_equipment ?? []}
@@ -798,6 +817,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           count={selection().size}
           notice={notice()}
           calendars={schedule()?.calendars ?? []}
+          resources={schedule()?.resources ?? []}
           phases={[...new Set(steps().map((s) => s.phase).filter(Boolean))]}
           onMove={moveSelection}
           onChange={(change) => {

@@ -6,6 +6,7 @@ import type {
   ConstructionSchedule,
   NamedBaseline,
   NamedCalendar,
+  PlanResource,
   ScheduleBaseline,
   ScheduleStep,
   StepDependency,
@@ -104,6 +105,8 @@ export type GanttPlannerToHostMsg =
   | { kind: 'set-calendar'; calendar: WorkCalendar }
   /** The whole list. Tasks with one that is no longer in it go back to the project calendar. */
   | { kind: 'set-calendars'; calendars: NamedCalendar[] }
+  /** The whole list. Tasks lose the resources that are no longer in it. */
+  | { kind: 'set-resources'; resources: PlanResource[] }
   /** null clears a value; a missing one stays as it is. */
   | { kind: 'set-tracking'; patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; baselines?: NamedBaseline[] | null; crew_distance_m?: number } }
   | { kind: 'set-schedule'; schedule: ConstructionSchedule | null; enable?: boolean }
