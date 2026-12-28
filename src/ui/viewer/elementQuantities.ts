@@ -63,6 +63,10 @@ export interface DetailedElementQuantities extends ElementQuantities {
   /** Signed percentage `((meshVolume - declaredVolume) / declaredVolume) * 100` when closed mesh and positive declared volume. */
   volumeDiffPct: number | null;
   qaStatus: QtoQaStatus;
+  /** Declared length along the element. Absent when the file only gives its height, width... */
+  usableLength?: number;
+  /** Declared area. Absent when `area` is the surface of the mesh, which adds up every face. */
+  usableArea?: number;
 }
 
 const LENGTH_KEYS: readonly string[] = [
@@ -74,6 +78,9 @@ const LENGTH_KEYS: readonly string[] = [
   'width',
   'perimeter'
 ];
+
+/** Of the keys above, those that measure along the element. */
+const RUN_LENGTH_KEYS = new Set(['netlength', 'length', 'grosslength']);
 
 const AREA_KEYS: readonly string[] = [
   'netarea',
@@ -417,7 +424,10 @@ export function resolveElementQuantitiesDetailed(
   const qaStatus = classifyVolumeQaStatus(volumeSource, volumeDiffPct, qaTolerancePct);
 
   // A rejected volume's set is not trusted for area either.
-  const area = rejected && declared.area?.setName === declared.volume?.setName ? undefined : declared.area;
+  const trusted = (q?: DeclaredQuantity) =>
+    rejected && q?.setName === declared.volume?.setName ? undefined : q;
+  const area = trusted(declared.area);
+  const run = trusted(declared.length);
   return {
     length: declared.length?.value ?? 0,
     area: area?.value ?? fromMesh.area,
@@ -431,7 +441,9 @@ export function resolveElementQuantitiesDetailed(
     meshClosed: fromMesh.closed,
     triangles: fromMesh.triangles,
     volumeDiffPct,
-    qaStatus
+    qaStatus,
+    usableLength: run && RUN_LENGTH_KEYS.has(run.name.trim().toLowerCase()) ? run.value : undefined,
+    usableArea: area?.value
   };
 }
 

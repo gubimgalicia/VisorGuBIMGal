@@ -1,14 +1,15 @@
 import { createSignal, createUniqueId, For, Match, Show, Switch, type Component } from 'solid-js';
-import type { StationAdvance, StepKind } from '../../../domain/schedule4d/types';
-import { STATION_ADVANCES, STEP_COLORS } from '../../../domain/schedule4d/types';
+import type { ProductionMeasure, StationAdvance, StepKind } from '../../../domain/schedule4d/types';
+import { PRODUCTION_MEASURES, STATION_ADVANCES, STEP_COLORS } from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
 import { Copy, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import type { BulkChange } from './ganttBulk';
 import { advanceLabel } from './GanttTimeline';
+import { measureLabel, measureUnit } from './production';
 
 type BulkField = BulkChange['field'];
-const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color', 'advance'];
+const FIELDS: readonly BulkField[] = ['duration', 'percent', 'phase', 'kind', 'color', 'advance', 'production'];
 const KINDS: readonly StepKind[] = ['construct', 'demolish', 'temporary'];
 
 function fieldLabel(field: BulkField): string {
@@ -23,6 +24,8 @@ function fieldLabel(field: BulkField): string {
       return t('schedule4d.stepKindLabel');
     case 'advance':
       return t('gantt.advanceLabel');
+    case 'production':
+      return t('gantt.production.bulkField');
     default:
       return t('gantt.bulkColor');
   }
@@ -55,6 +58,9 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
   const [kind, setKind] = createSignal<StepKind>('construct');
   const [color, setColor] = createSignal(STEP_COLORS[0]);
   const [advance, setAdvance] = createSignal<StationAdvance>('fixed');
+  const [measure, setMeasure] = createSignal<ProductionMeasure>('volume');
+  const [rate, setRate] = createSignal('');
+  const [crews, setCrews] = createSignal('1');
 
   const parse = (raw: string) => (raw.trim() === '' ? NaN : Math.round(Number(raw)));
   const canMove = () => Number.isFinite(parse(days())) && parse(days()) !== 0;
@@ -64,6 +70,10 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
     if (which === 'kind') return { field: which, value: kind() };
     if (which === 'advance') return { field: which, value: advance() };
     if (which === 'color') return { field: which, value: color() };
+    if (which === 'production') {
+      const value = { measure: measure(), rate_per_day: Number(rate()), crews: Number(crews()) };
+      return value.rate_per_day > 0 && value.crews > 0 ? { field: which, value } : null;
+    }
     const value = parse(number());
     return value >= 0 && (which === 'duration' || value <= 100) ? { field: which, value } : null;
   };
@@ -159,6 +169,41 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
             >
               <For each={STATION_ADVANCES}>{(id) => <option value={id}>{advanceLabel(id)}</option>}</For>
             </select>
+          </Match>
+          <Match when={field() === 'production'}>
+            <select
+              class="select"
+              aria-label={t('gantt.production.measureLabel')}
+              value={measure()}
+              data-testid="gantt-bulk-measure"
+              onChange={(e) => setMeasure(e.currentTarget.value as ProductionMeasure)}
+            >
+              <For each={PRODUCTION_MEASURES}>{(id) => <option value={id}>{measureLabel(id)}</option>}</For>
+            </select>
+            <label class={styles.option}>
+              <span>{t('gantt.production.rateLabel', { unit: measureUnit(measure()) })}</span>
+              <input
+                type="number"
+                class="input"
+                min={0}
+                step="any"
+                value={rate()}
+                data-testid="gantt-bulk-rate"
+                onInput={(e) => setRate(e.currentTarget.value)}
+              />
+            </label>
+            <label class={styles.option}>
+              <span>{t('gantt.production.crewsLabel')}</span>
+              <input
+                type="number"
+                class="input"
+                min={0}
+                step="any"
+                value={crews()}
+                data-testid="gantt-bulk-crews"
+                onInput={(e) => setCrews(e.currentTarget.value)}
+              />
+            </label>
           </Match>
           <Match when={field() === 'color'}>
             <input

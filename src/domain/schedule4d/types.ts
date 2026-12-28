@@ -49,6 +49,23 @@ export type StationAdvance = 'forward' | 'backward' | 'fixed';
 
 export const STATION_ADVANCES: readonly StationAdvance[] = ['forward', 'backward', 'fixed'];
 
+/** What the output of a crew is measured in: m³, m², m or units. */
+export type ProductionMeasure = 'volume' | 'area' | 'length' | 'count';
+
+export const PRODUCTION_MEASURES: readonly ProductionMeasure[] = ['volume', 'area', 'length', 'count'];
+
+/** The work of a task and how fast it is done, to calculate its duration. */
+export interface StepProduction {
+  measure: ProductionMeasure;
+  /** Output of one crew in a day of the schedule's calendar. */
+  rate_per_day: number;
+  crews: number;
+  /** Last quantity accepted, kept so that the plan works without the model. 0 until measured. */
+  quantity: number;
+  /** The user wrote another duration: it is kept, and the calculated one is only shown. */
+  manual_duration?: boolean;
+}
+
 /** Calendar configuration controlling whether durations/lags count calendar days or working days. */
 export interface WorkCalendar {
   mode: 'calendar' | 'workdays';
@@ -131,6 +148,8 @@ export interface ScheduleStep {
   notes?: string;
   /** Optional 4D constructability installation method, equipment & maneuver overrides. */
   install?: StepInstallSpec;
+  /** Quantity and output from which the duration is calculated. It changes no date by itself. */
+  production?: StepProduction;
 }
 
 /** Dates of a task in the baseline, with the same meaning as in `ScheduleStep`. */
@@ -254,6 +273,18 @@ export function isValidStationAdvance(raw: unknown): raw is StationAdvance {
   return STATION_ADVANCES.includes(raw as StationAdvance);
 }
 
+export function isValidStepProduction(raw: unknown): raw is StepProduction {
+  const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  return (
+    isRecord(raw) &&
+    PRODUCTION_MEASURES.includes(raw.measure as ProductionMeasure) &&
+    positive(raw.rate_per_day) &&
+    positive(raw.crews) &&
+    (raw.quantity === 0 || positive(raw.quantity)) &&
+    (raw.manual_duration === undefined || typeof raw.manual_duration === 'boolean')
+  );
+}
+
 export function isValidCrewDistance(raw: unknown): raw is number {
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0;
 }
@@ -333,6 +364,7 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   if (raw.install !== undefined && !isValidStepInstallSpec(raw.install)) {
     return false;
   }
+  if (raw.production !== undefined && !isValidStepProduction(raw.production)) return false;
   if (!Array.isArray(raw.ifc_guids) || !raw.ifc_guids.every((g) => typeof g === 'string')) return false;
   return true;
 }

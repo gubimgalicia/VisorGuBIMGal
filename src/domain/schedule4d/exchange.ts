@@ -23,6 +23,7 @@ import {
   isValidIsoDate,
   isValidLinkType,
   isValidStepConstraint,
+  isValidStepProduction,
   isValidStepKind,
   isValidWorkCalendar,
   normalizeStepLinks,
@@ -301,7 +302,8 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     ifc_classes: ifc_classes && ifc_classes.length > 0 ? ifc_classes : undefined,
     storey: typeof raw.storey === 'string' && raw.storey.trim() ? raw.storey.trim() : undefined,
     notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : undefined,
-    install: isValidStepInstallSpec(raw.install) ? { ...(raw.install as StepInstallSpec) } : undefined
+    install: isValidStepInstallSpec(raw.install) ? { ...(raw.install as StepInstallSpec) } : undefined,
+    ...(isValidStepProduction(raw.production) ? { production: { ...raw.production } } : {})
   };
 }
 

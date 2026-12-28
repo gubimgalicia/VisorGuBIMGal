@@ -68,6 +68,7 @@ import {
   extractDeclaredQuantities,
   type SelectedQuantities
 } from './ui/viewer/elementQuantities';
+import { measureSteps } from './ui/viewer/stepQuantities';
 import { applySavedView, captureSavedView, type SavedView } from './ui/viewer/savedViews';
 import { MeasureOverlay } from './ui/components/MeasureOverlay';
 import { AlignmentOverlay } from './ui/components/AlignmentOverlay';
@@ -125,7 +126,8 @@ import {
   todayIsoUtc,
   build4dVisualSnapshot,
   findUnlinkedElements,
-  generateScheduleFromModel
+  generateScheduleFromModel,
+  stepBindingKey
 } from './domain/schedule4d/schedule';
 import {
   exportMsProjectXml,
@@ -142,6 +144,7 @@ import {
   type GanttPlannerToHostMsg,
   type ScheduleExportFormat
 } from './domain/schedule4d/ganttBridge';
+import type { MeasureState } from './domain/schedule4d/quantityDuration';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { startSessionSync } from './ui/stores/sessionSync';
 import type {
@@ -421,6 +424,68 @@ export default function App() {
 
   const ganttStations = createMemo(computeStations);
 
+  const [measured4d, setMeasured4d] = createSignal<MeasureState | null>(null);
+  let measuring4d: AbortController | null = null;
+  const cancelMeasure4d = (): void => {
+    measuring4d?.abort();
+    measuring4d = null;
+    if (measured4d()?.status === 'measuring') setMeasured4d(null);
+  };
+  // Other models, other quantities.
+  const matchesReset4d = createMemo(() => schedule4dState().matchesResetCount);
+  createEffect(
+    on(
+      matchesReset4d,
+      () => {
+        cancelMeasure4d();
+        setMeasured4d(null);
+      },
+      { defer: true }
+    )
+  );
+  const handleMeasureSteps = async (requestId: string, stepIds: readonly string[]): Promise<void> => {
+    cancelMeasure4d();
+    const run = new AbortController();
+    measuring4d = run;
+    const state: MeasureState = { requestId, status: 'measuring', done: 0, total: 0, steps: {} };
+    setMeasured4d(state);
+    try {
+      // A binding just edited is still being matched: its old elements would be measured.
+      while (schedule4dStore.getState().matchesStale) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (run.signal.aborted) return;
+      }
+      const { schedule, stepMatches } = schedule4dStore.getState();
+      const steps = (schedule?.steps ?? []).filter((s) => stepIds.includes(s.id));
+      let shownAt = 0;
+      const quantities = await measureSteps({
+        stepIds: steps.map((s) => s.id),
+        stepMatches,
+        models: models(),
+        spatialTrees: spatialTrees(),
+        kernel,
+        signal: run.signal,
+        onProgress: (done, total) => {
+          // Each update sends the whole plan to the planner window.
+          if (run.signal.aborted || performance.now() - shownAt < 500) return;
+          shownAt = performance.now();
+          setMeasured4d({ ...state, done, total });
+        }
+      });
+      if (run.signal.aborted) return;
+      setMeasured4d({
+        ...state,
+        status: 'done',
+        steps: Object.fromEntries(
+          steps.map((s) => [s.id, { binding: stepBindingKey(s), quantities: quantities[s.id] }])
+        )
+      });
+    } catch (err) {
+      if (run.signal.aborted) return;
+      setMeasured4d({ ...state, status: 'failed', message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
     const s4d = schedule4dState();
     return {
@@ -443,6 +508,7 @@ export default function App() {
       alignments: ganttAlignments(),
       activeAlignmentId: ganttAlignment()?.id ?? null,
       stations: ganttStations(),
+      measured: measured4d(),
       locale: uiLocale()
     };
   }, undefined, { equals: sameFields });
@@ -672,6 +738,12 @@ export default function App() {
         break;
       case 'show-time-location':
         setStationsWanted(msg.open);
+        break;
+      case 'measure-steps':
+        void handleMeasureSteps(msg.requestId, msg.stepIds);
+        break;
+      case 'cancel-measure':
+        if (measured4d()?.requestId === msg.requestId) cancelMeasure4d();
         break;
       case 'set-active-alignment':
         alignmentStore.setActiveId(msg.alignmentId);
@@ -909,6 +981,7 @@ export default function App() {
       if (msg.kind === 'planner-closing') {
         schedule4dStore.setDetachedOpen(false);
         setStationsWanted(false);
+        cancelMeasure4d();
         ganttPopupRef = null;
         return;
       }
@@ -2865,6 +2938,11 @@ export default function App() {
                 onOpenDetachedGantt={handleOpenDetachedGantt}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
+                measured={measured4d()}
+                onMeasureStep={(requestId, stepId) => void handleMeasureSteps(requestId, [stepId])}
+                onCancelMeasure={(requestId) => {
+                  if (measured4d()?.requestId === requestId) cancelMeasure4d();
+                }}
                 onHighlightUnlinked={handleHighlightUnlinked4d}
                 onStartPickEquipmentBase={handleStartPickEquipmentBase}
                 onCancelPickEquipmentBase={handleCancelPickEquipmentBase}

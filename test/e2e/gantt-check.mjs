@@ -300,6 +300,48 @@ try {
     { bytes: pdf?.length }
   );
 
+  // Two tasks on the wall get an output, are measured and take their durations from it.
+  const wallVolume = 2.809; // NetVolume of #235 in the file, 2.809478 m³, to the litre
+  const work = () => ev(`(async () => (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule.steps
+    .map((s) => [s.id, s.duration_days, s.production?.quantity ?? null]))()`);
+  await mouse(row('A100'));
+  await mouse(row('A110'), { modifiers: 2 });
+  await setValue(q('gantt-bulk-field'), 'production');
+  await frames();
+  await setValue(q('gantt-bulk-rate'), String(wallVolume / 2.5), 'input');
+  await click(q('gantt-bulk-apply'));
+  await waitFor(`document.querySelectorAll('${q('gantt-duration-review')}').length === 2 && !document.querySelector('${q('gantt-durations-apply')}').disabled`, 20000);
+  const waitingWork = await work();
+  await shot('durations');
+  await click(q('gantt-durations-apply'));
+  await frames();
+  const applied = await work();
+  await click(q('gantt-undo'));
+  await frames();
+  const undone = await work();
+  await click('[data-testid="gantt-redo"]');
+  await frames();
+  await ev(`document.querySelector('${q('gantt-bar')}[data-step-id="A100"] [role=button]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); true`);
+  await waitFor(`!!document.querySelector('${q('gantt-editor-measure-btn')}')`, 5000);
+  await setValue(q('gantt-editor-crews'), '3', 'input');
+  await setValue(q('gantt-editor-quantity'), '0', 'input');
+  await click(q('gantt-editor-measure-btn'));
+  await waitFor(`!!document.querySelector('${q('gantt-editor-use-days')}')`, 20000);
+  const calculated = await ev(`document.querySelector('${q('gantt-editor-calculated')}').textContent`);
+  await ev(`document.querySelector('${q('gantt-editor-production')}').scrollIntoView({ block: 'center' }); true`);
+  await shot('production');
+  await click(q('gantt-editor-use-days'));
+  await click(q('gantt-editor-save'));
+  await frames();
+  const saved = await work();
+  const near = (v) => Math.abs(v - wallVolume) < 0.001;
+  check(
+    'G9 durations come from the wall volume, only when applied, and one undo takes them all back',
+    waitingWork.map((s) => s[1]).join() === '5,5,10' && applied.map((s) => s[1]).join() === '3,3,10' && near(applied[0][2]) &&
+      JSON.stringify(undone) === JSON.stringify(waitingWork) && /→ 1 día$/.test(calculated) && saved[0][1] === 1 && near(saved[0][2]),
+    { wallVolume, waitingWork, applied, undone, calculated, saved }
+  );
+
   // What a drag shows is what is saved, also when an FF link or the work done decides the dates.
   await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
     const step = (id, over) => ({ id, name: id, phase: 'P', kind: 'construct', duration_days: 5, start_date: '2026-01-05',

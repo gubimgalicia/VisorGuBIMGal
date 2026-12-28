@@ -3,6 +3,7 @@
  * as one command, so each is a single step to undo. No DOM (`test/t200-gantt-bulk-test.mjs`).
  */
 import { addScheduleDays as shiftDays } from '../../../domain/schedule4d/calendar';
+import { keepsDuration, type DurationReview } from '../../../domain/schedule4d/quantityDuration';
 import { resolveScheduleDates } from '../../../domain/schedule4d/schedule';
 import { lastDayOf, withPercent } from '../../../domain/schedule4d/tracking';
 import {
@@ -13,6 +14,7 @@ import {
   type ScheduleStep,
   type StationAdvance,
   type StepKind,
+  type StepProduction,
   type WorkCalendar
 } from '../../../domain/schedule4d/types';
 import { WBS_SEPARATOR, wbsParts } from '../../../domain/schedule4d/wbs';
@@ -129,7 +131,8 @@ export type BulkChange =
   | { field: 'duration' | 'percent'; value: number }
   | { field: 'phase' | 'color'; value: string }
   | { field: 'kind'; value: StepKind }
-  | { field: 'advance'; value: StationAdvance };
+  | { field: 'advance'; value: StationAdvance }
+  | { field: 'production'; value: Pick<StepProduction, 'measure' | 'rate_per_day' | 'crews'> };
 
 /** Gives the same value to every task. Finished tasks keep their duration. */
 export function changeSteps(schedule: ConstructionSchedule, ids: Ids, change: BulkChange): BulkResult {
@@ -151,6 +154,12 @@ export function changeSteps(schedule: ConstructionSchedule, ids: Ids, change: Bu
         return change.value === step.kind ? step : { ...step, kind: change.value };
       case 'advance':
         return change.value === (step.station_advance ?? 'forward') ? step : { ...step, station_advance: change.value };
+      case 'production': {
+        // The quantity is worth keeping only in the same units. No duration changes yet, and one
+        // written by hand gives way: the user is asking for the calculated one.
+        const quantity = step.production?.measure === change.value.measure ? step.production.quantity : 0;
+        return { ...step, production: { ...change.value, quantity } };
+      }
     }
   };
   const steps = schedule.steps.map((step) => {
@@ -161,6 +170,24 @@ export function changeSteps(schedule: ConstructionSchedule, ids: Ids, change: Bu
     return next;
   });
   return { steps, done, changed };
+}
+
+/** Gives the chosen tasks the quantity and duration that the review proposes for them. */
+export function applyDurations(
+  schedule: ConstructionSchedule,
+  reviews: readonly DurationReview[],
+  ids: Ids
+): ScheduleStep[] {
+  const byId = new Map(reviews.filter((r) => r.status === 'change' && ids.has(r.stepId)).map((r) => [r.stepId, r]));
+  return schedule.steps.map((step) => {
+    const review = byId.get(step.id);
+    if (!review || !step.production || keepsDuration(step)) return step;
+    const { manual_duration: _, ...production } = step.production;
+    return {
+      ...rescheduleStep(step, step.start_date, review.newDays, schedule.calendar),
+      production: { ...production, quantity: review.newQuantity }
+    };
+  });
 }
 
 /** Removes tasks and the links to them. */

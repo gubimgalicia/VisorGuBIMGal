@@ -1,5 +1,6 @@
 import type { ModelId } from '../models/ModelRecord';
 import type { GanttPrintOptions } from './ganttPrint';
+import type { MeasureState } from './quantityDuration';
 import type { StepStations } from './timeLocation';
 import type {
   ConstructionSchedule,
@@ -64,6 +65,8 @@ export interface GanttHostSnapshot {
   activeAlignmentId?: string | null;
   /** Stretch of the active alignment of each task; only while the time-location chart is open. */
   stations?: StepStations;
+  /** Quantities of the tasks last measured in the model; null when the models changed since. */
+  measured?: MeasureState | null;
   locale: GanttBridgeLocale;
 }
 
@@ -109,6 +112,9 @@ export type GanttPlannerToHostMsg =
   | { kind: 'highlight-unlinked-3d' }
   | { kind: 'print-gantt'; request: GanttPrintRequest }
   | { kind: 'show-time-location'; open: boolean }
+  /** The answer comes in `measured` of the snapshot. A new request replaces the one under way. */
+  | { kind: 'measure-steps'; requestId: string; stepIds: string[] }
+  | { kind: 'cancel-measure'; requestId: string }
   | { kind: 'set-active-alignment'; alignmentId: string }
   | { kind: 'export-schedule'; format: ScheduleExportFormat };
 

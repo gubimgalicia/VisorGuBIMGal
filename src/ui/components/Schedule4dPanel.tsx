@@ -65,6 +65,8 @@ import { ConstructabilitySection } from './ConstructabilitySection';
 import { isPlausibleDate } from './gantt/ganttLayout';
 import { GanttTaskEditor } from './gantt/GanttTaskEditor';
 
+type MeasureState = import('../../domain/schedule4d/quantityDuration').MeasureState;
+
 interface Schedule4dPanelProps {
   models: ModelRecord[];
   spatialTrees: Record<ModelId, SpatialTree>;
@@ -77,6 +79,9 @@ interface Schedule4dPanelProps {
   onOpenDetachedGantt?: () => void;
   onFocusStep3d?: (stepId: string, isolate: boolean) => void;
   onLinkSelectedToStep?: (stepId: string) => void;
+  measured: MeasureState | null;
+  onMeasureStep: (requestId: string, stepId: string) => void;
+  onCancelMeasure: (requestId: string) => void;
   onHighlightUnlinked?: () => void;
   onStartPickEquipmentBase?: (equipmentId: string) => void;
   onCancelPickEquipmentBase?: () => void;
@@ -616,6 +621,10 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               }}
               onLinkSelected={props.onLinkSelectedToStep}
               onUnlinkGuid={(stepId, guid) => schedule4dStore.unlinkGuidsFromStep(stepId, [guid])}
+              matchCount={target.stepId ? stepMatchCount(target.stepId) : 0}
+              measured={props.measured}
+              onMeasure={props.onMeasureStep}
+              onCancelMeasure={props.onCancelMeasure}
             />
           </div>
         )}

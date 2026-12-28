@@ -43,7 +43,7 @@ export function LazyRows<T>(props: LazyRowsProps<T>): JSX.Element {
           return next;
         }),
       // The margin only counts from the element that scrolls.
-      { root: list.closest('.c4d-issues-list, .panel-body'), rootMargin: '400px 0px' }
+      { root: list.closest('.c4d-issues-list, .panel-body, [data-lazy-scroll]'), rootMargin: '400px 0px' }
     );
     for (const el of list.children) observer.observe(el);
     onCleanup(() => observer.disconnect());

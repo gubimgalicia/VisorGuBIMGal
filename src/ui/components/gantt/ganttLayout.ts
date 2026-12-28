@@ -6,6 +6,7 @@
 import { buildWbsTree, type WbsGroup, type WbsStepNode } from '../../../domain/schedule4d/wbs';
 import type { WbsPlace } from '../../../domain/schedule4d/wbsMove';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
+import { productionAfterResize } from '../../../domain/schedule4d/quantityDuration';
 import {
   addDaysIso,
   diffDaysIso,
@@ -731,6 +732,7 @@ export function rescheduleStep(
     return {
       ...step,
       duration_days: duration,
+      ...productionAfterResize(step.production, duration),
       ...remainingAfterResize(step, duration),
       end_date: addScheduleDays(step.start_date, days, calendar)
     };
@@ -741,6 +743,7 @@ export function rescheduleStep(
     ...step,
     start_date: start,
     duration_days: duration,
+    ...(duration === step.duration_days ? {} : productionAfterResize(step.production, duration)),
     end_date: addScheduleDays(start, duration, calendar)
   };
   if (start === step.start_date) return moved;

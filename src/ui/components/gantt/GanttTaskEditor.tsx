@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, For, Index, Show, untrack, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, createUniqueId, For, Index, on, onCleanup, Show, untrack, type Component } from 'solid-js';
 import type {
   ConstructionMethod,
   InstallManeuverKind,
@@ -7,24 +7,28 @@ import type {
   TiltDirection
 } from '../../../domain/schedule4d/constructabilityTypes';
 import type { DetachedModelSummary, DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
-import { addDaysIso, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { durationFromQuantity, isProductionMeasure, productionAfterResize, type MeasureState } from '../../../domain/schedule4d/quantityDuration';
+import { addDaysIso, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import { withPercent } from '../../../domain/schedule4d/tracking';
 import {
   CONSTRAINT_TYPES,
   normalizeStepLinks,
+  PRODUCTION_MEASURES,
   STATION_ADVANCES,
   STEP_COLORS,
   type ConstraintType,
   type LinkType,
+  type ProductionMeasure,
   type ScheduleBaseline,
   type ScheduleStep,
   type StationAdvance,
   type StepDependency,
   type StepKind,
+  type StepProduction,
   type WorkCalendar
 } from '../../../domain/schedule4d/types';
-import { t } from '../../i18n';
-import { Link2, Plus, Trash2, Unlink2, X } from '../icons';
+import { formatNumber, t } from '../../i18n';
+import { AlertTriangle, Link2, Plus, Trash2, Unlink2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import {
   addScheduleDays,
@@ -38,6 +42,7 @@ import {
   withStepLinks
 } from './ganttLayout';
 import { advanceLabel, constraintLabel, LINK_TYPES, linkTypeLabel } from './GanttTimeline';
+import { measureLabel, measureUnit, newMeasureId, quantityText, quantityWarnings } from './production';
 
 export interface GanttTaskEditorProps {
   /** Task to edit, or null to create one. Mount the form again to switch tasks. */
@@ -56,6 +61,11 @@ export interface GanttTaskEditorProps {
   /** Links the selected 3D element to an existing task. A new task keeps its links until saved. */
   onLinkSelected?: (stepId: string) => void;
   onUnlinkGuid?: (stepId: string, guid: string) => void;
+  /** Elements linked to the task in the open models. */
+  matchCount: number;
+  measured: MeasureState | null;
+  onMeasure: (requestId: string, stepId: string) => void;
+  onCancelMeasure: (requestId: string) => void;
 }
 
 function blankStep(steps: readonly ScheduleStep[], baseline?: ScheduleBaseline): ScheduleStep {
@@ -109,6 +119,12 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const [actualFinish, setActualFinish] = createSignal(initial.actual_finish ?? '');
   const [newGuids, setNewGuids] = createSignal<string[]>([]);
 
+  const initialProduction = initial.production;
+  const [measure, setMeasure] = createSignal<ProductionMeasure | ''>(initialProduction?.measure ?? '');
+  const [quantity, setQuantity] = createSignal(initialProduction?.quantity ? String(initialProduction.quantity) : '');
+  const [rate, setRate] = createSignal(initialProduction ? String(initialProduction.rate_per_day) : '');
+  const [crews, setCrews] = createSignal(String(initialProduction?.crews ?? 1));
+
   // Optional 4D Constructability installation overrides
   const initialInstall = initial.install ?? {};
   const [installMethod, setInstallMethod] = createSignal<ConstructionMethod>(initialInstall.method ?? 'auto');
@@ -146,6 +162,7 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
   const durationDays = () => (duration().trim() === '' ? NaN : Math.round(Number(duration())));
   const valid = () =>
     name().trim() !== '' &&
+    production() !== null &&
     isPlausibleDate(start()) &&
     durationDays() >= 0 &&
     (constraintType() === '' || isPlausibleDate(constraintDate())) &&
@@ -154,6 +171,55 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
     percentValue() <= 100 &&
     (actualStart() === '' || isPlausibleDate(actualStart())) &&
     (actualFinish() === '' || (isPlausibleDate(actualFinish()) && actualStart() !== '' && actualFinish() >= actualStart()));
+
+  /** What the form says: null while a value is missing, undefined when the task has no output. */
+  const production = createMemo((): StepProduction | null | undefined => {
+    const kind = measure();
+    if (kind === '') return undefined;
+    const [q, r, c] = [Number(quantity()), Number(rate()), Number(crews())];
+    return q >= 0 && r > 0 && c > 0 ? { measure: kind, rate_per_day: r, crews: c, quantity: q } : null;
+  });
+  const calculatedDays = () => {
+    const p = production();
+    return p ? durationFromQuantity(p) : null;
+  };
+  const durationHeld = () => actualStart() !== '' || durationDays() === 0;
+
+  const [requestId, setRequestId] = createSignal<string | null>(null);
+  const answer = createMemo(() => (requestId() !== null && props.measured?.requestId === requestId() ? props.measured : null));
+  const measuring = () => answer()?.status === 'measuring';
+  const bindingTouched = () =>
+    setId() !== (initial.selection_set_id ?? '') ||
+    ifcClasses() !== initialClasses ||
+    storey() !== (initial.storey ?? '') ||
+    pset() !== initialPset;
+  const tally = createMemo(() => {
+    const kind = measure();
+    const found = answer()?.steps[initial.id];
+    // Elements linked or unlinked since then are not in it.
+    return kind !== '' && found?.binding === stepBindingKey(live()) ? found.quantities[kind] : undefined;
+  });
+  createEffect(
+    on(tally, (found) => {
+      if (found && found.counted > 0) setQuantity(String(found.value));
+    })
+  );
+  const measureBlocked = () =>
+    isNew || bindingTouched()
+      ? t('gantt.production.saveFirst')
+      : props.matchCount === 0
+        ? t('gantt.production.noElements')
+        : '';
+  const startMeasure = () => {
+    const id = newMeasureId();
+    setRequestId(id);
+    props.onMeasure(id, initial.id);
+  };
+  const stopMeasure = () => {
+    const id = untrack(requestId);
+    if (id !== null && untrack(measuring)) props.onCancelMeasure(id);
+  };
+  onCleanup(stopMeasure);
 
   const percentValue = () => (percent().trim() === '' ? NaN : Math.round(Number(percent())));
   const draftStep = (): ScheduleStep => ({
@@ -275,8 +341,23 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
           actual_finish: actualFinish() || undefined
         }
       : remainingAfterResize(current, days);
+    const draft = production() ?? undefined;
+    const productionTouched =
+      JSON.stringify([draft?.measure, draft?.quantity, draft?.rate_per_day, draft?.crews]) !==
+      JSON.stringify([
+        initialProduction?.measure,
+        initialProduction?.quantity,
+        initialProduction?.rate_per_day,
+        initialProduction?.crews
+      ]);
+    const nextProduction = productionTouched
+      ? productionAfterResize(draft, days).production
+      : days === current.duration_days
+        ? current.production
+        : productionAfterResize(current.production, days).production;
     const next: ScheduleStep = {
       ...current,
+      production: nextProduction,
       name: keep(name(), initial.name, current.name).trim(),
       phase: keep(phase(), initial.phase, current.phase).trim() || t('schedule4d.defaultPhase'),
       kind: keep(kind(), initial.kind, current.kind),
@@ -398,6 +479,156 @@ export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {
             />
           </label>
         </div>
+
+        <fieldset class={styles.fieldset} data-testid="gantt-editor-production">
+          <legend>{t('gantt.production.heading')}</legend>
+          <label class={styles.field}>
+            <span>{t('gantt.production.measureLabel')}</span>
+            <select
+              class="select"
+              value={measure()}
+              data-testid="gantt-editor-measure"
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                // The number was in other units.
+                setQuantity('');
+                setMeasure(isProductionMeasure(value) ? value : '');
+              }}
+            >
+              <option value="">{t('gantt.production.none')}</option>
+              <For each={PRODUCTION_MEASURES}>{(id) => <option value={id}>{measureLabel(id)}</option>}</For>
+            </select>
+          </label>
+          <Show when={measure() || undefined}>
+            {(kind) => (
+              <>
+                <div class={styles.fieldGrid}>
+                  <label class={styles.field}>
+                    <span>{t('gantt.production.quantityLabel', { unit: measureUnit(kind()) })}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      class="input"
+                      value={quantity()}
+                      data-testid="gantt-editor-quantity"
+                      onInput={(e) => setQuantity(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label class={styles.field}>
+                    <span>{t('gantt.production.rateLabel', { unit: measureUnit(kind()) })}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      required
+                      class="input"
+                      value={rate()}
+                      data-testid="gantt-editor-rate"
+                      onInput={(e) => setRate(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label class={styles.field}>
+                    <span>{t('gantt.production.crewsLabel')}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      required
+                      class="input"
+                      value={crews()}
+                      data-testid="gantt-editor-crews"
+                      onInput={(e) => setCrews(e.currentTarget.value)}
+                    />
+                  </label>
+                </div>
+                <Show
+                  when={!measuring()}
+                  fallback={
+                    <div class={styles.guidHeader}>
+                      <span role="status">
+                        {t('gantt.production.measuring', { done: answer()?.done ?? 0, total: answer()?.total ?? 0 })}
+                      </span>
+                      <button type="button" class="btn btn-secondary btn-xs" onClick={stopMeasure}>
+                        {t('schedule4d.cancelBtn')}
+                      </button>
+                    </div>
+                  }
+                >
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    disabled={measureBlocked() !== ''}
+                    data-testid="gantt-editor-measure-btn"
+                    onClick={startMeasure}
+                  >
+                    {t('gantt.production.measureBtn')}
+                  </button>
+                </Show>
+                <Show when={measureBlocked()}>
+                  <div class={styles.hint}>{measureBlocked()}</div>
+                </Show>
+                <Show when={answer()?.status === 'failed'}>
+                  <div class={styles.productionWarning} role="alert">
+                    <AlertTriangle size={12} />
+                    <span>{t('gantt.production.failed', { message: answer()?.message ?? '' })}</span>
+                  </div>
+                </Show>
+                <Show when={tally()}>
+                  {(found) => (
+                    <div role="status">
+                      <Show
+                        when={found().counted > 0}
+                        fallback={
+                          <div class={styles.productionWarning}>
+                            <AlertTriangle size={12} />
+                            <span>{t('gantt.production.nothingUsable')}</span>
+                          </div>
+                        }
+                      >
+                        <For each={quantityWarnings(found())}>
+                          {(text) => (
+                            <div class={styles.productionWarning}>
+                              <AlertTriangle size={12} />
+                              <span>{text}</span>
+                            </div>
+                          )}
+                        </For>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+                <Show when={calculatedDays()}>
+                  {(days) => (
+                    <div class={styles.guidHeader}>
+                      <span data-testid="gantt-editor-calculated">
+                        {t('gantt.production.result', {
+                          quantity: quantityText(Number(quantity()), kind()),
+                          rate: formatNumber(Number(rate())),
+                          crews: formatNumber(Number(crews())),
+                          count: days()
+                        })}
+                      </span>
+                      <Show when={!durationHeld() && days() !== durationDays()}>
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-xs"
+                          data-testid="gantt-editor-use-days"
+                          onClick={() => setDuration(String(days()))}
+                        >
+                          {t('gantt.production.useBtn', { count: days() })}
+                        </button>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+                <Show when={durationHeld()}>
+                  <div class={styles.hint}>{t('gantt.production.heldHint')}</div>
+                </Show>
+              </>
+            )}
+          </Show>
+        </fieldset>
 
         <fieldset class={styles.fieldset}>
           <legend>{t('gantt.dependenciesHeading')}</legend>

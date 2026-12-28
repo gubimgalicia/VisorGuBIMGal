@@ -5,7 +5,8 @@ import {
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
-import { addDaysIso, resolveScheduleDates, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
+import { addDaysIso, resolveScheduleDates, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
 import { wbsParts } from '../../../domain/schedule4d/wbs';
 import { buildTimeLocation, findStationConflicts } from '../../../domain/schedule4d/timeLocation';
@@ -22,6 +23,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, X } from '../icons
 import styles from './GanttChart.module.css';
 import { GanttBulkBar } from './GanttBulkBar';
 import {
+  applyDurations,
   changeSteps,
   pasteSteps,
   removeSteps,
@@ -31,7 +33,9 @@ import {
   tasksToClipboard,
   type BulkResult
 } from './ganttBulk';
+import { DurationReviewPanel } from './DurationReviewPanel';
 import type { GanttZoom } from './ganttLayout';
+import { newMeasureId } from './production';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
 import { advanceLabel, GanttTimeline } from './GanttTimeline';
@@ -305,6 +309,47 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   // --- Quality check and time-location chart ------------------------------
 
   const [qualityOpen, setQualityOpen] = createSignal(false);
+  const toggleQuality = () => {
+    if (!qualityOpen()) closeReview();
+    setQualityOpen(!qualityOpen());
+  };
+
+  /** Tasks under review and the measurement they wait for; null when the panel is closed. */
+  const [review, setReview] = createSignal<{ requestId: string; stepIds: readonly string[] } | null>(null);
+  const hasModel = () => props.snapshot.modelSummary.readyCount > 0;
+  const measureForReview = (stepIds: readonly string[]) => {
+    const requestId = newMeasureId();
+    setReview({ requestId, stepIds });
+    setQualityOpen(false);
+    if (hasModel()) props.onCommand({ kind: 'measure-steps', requestId, stepIds: [...stepIds] });
+  };
+  const cancelMeasure = () => {
+    const requestId = review()?.requestId;
+    if (requestId) props.onCommand({ kind: 'cancel-measure', requestId });
+  };
+  const closeReview = () => {
+    if (!review()) return;
+    cancelMeasure();
+    setReview(null);
+  };
+  onCleanup(closeReview);
+  const withProduction = () => steps().filter((s) => s.production).map((s) => s.id);
+  const reviewState = createMemo(() => {
+    const state = props.snapshot.measured;
+    return state && state.requestId === review()?.requestId ? state : null;
+  });
+  // The same rows keep their boxes, and the focus, when a snapshot changes something else.
+  const reviews = createMemo(
+    () => {
+      const ids = new Set(review()?.stepIds);
+      const state = reviewState();
+      return state?.status === 'done'
+        ? reviewDurations(steps().filter((s) => ids.has(s.id)), state.steps, stepBindingKey)
+        : [];
+    },
+    [],
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
+  );
   const [timeLocationOpen, setTimeLocationOpen] = createSignal(false);
   const toggleTimeLocation = () => {
     const open = !timeLocationOpen();
@@ -475,7 +520,9 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onActiveDate={setActiveDate}
         onNewStep={() => setEditing({ stepId: null })}
         qualityOpen={qualityOpen()}
-        onToggleQuality={() => setQualityOpen(!qualityOpen())}
+        onToggleQuality={toggleQuality}
+        durationsOpen={review() !== null}
+        onToggleDurations={() => (review() ? closeReview() : measureForReview(withProduction()))}
         timeLocationOpen={timeLocationOpen()}
         onToggleTimeLocation={toggleTimeLocation}
         onCommand={(msg) => props.onCommand(msg)}
@@ -626,6 +673,23 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             />
           )}
         </Show>
+        <Show when={review() && !editing()}>
+          <DurationReviewPanel
+            reviews={reviews()}
+            state={reviewState()}
+            hasModel={hasModel()}
+            onMeasure={() => measureForReview(review()?.stepIds ?? [])}
+            onCancel={cancelMeasure}
+            onApply={(ids) => {
+              const current = schedule();
+              if (current) {
+                props.onCommand({ kind: 'batch-update-steps', steps: applyDurations(current, reviews(), ids) });
+              }
+            }}
+            onSelectStep={showStep}
+            onClose={closeReview}
+          />
+        </Show>
         {/* Keyed: each opening mounts a new form with its own draft. */}
         <Show when={editing()} keyed>
           {(target) => (
@@ -646,6 +710,12 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               }}
               onLinkSelected={(stepId) => props.onCommand({ kind: 'link-selected-3d', stepId })}
               onUnlinkGuid={(stepId, guid) => props.onCommand({ kind: 'unlink-guid', stepId, guid })}
+              matchCount={target.stepId === null ? 0 : (props.snapshot.stepMatchCounts[target.stepId] ?? 0)}
+              measured={props.snapshot.measured ?? null}
+              onMeasure={(requestId, stepId) =>
+                props.onCommand({ kind: 'measure-steps', requestId, stepIds: [stepId] })
+              }
+              onCancelMeasure={(requestId) => props.onCommand({ kind: 'cancel-measure', requestId })}
             />
           )}
         </Show>
@@ -659,7 +729,9 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           onMove={moveSelection}
           onChange={(change) => {
             const current = schedule();
-            if (current) applyBulk(changeSteps(current, selection(), change));
+            if (!current) return;
+            applyBulk(changeSteps(current, selection(), change));
+            if (change.field === 'production') measureForReview([...selection()]);
           }}
           onDuplicate={() => addCopies(steps().filter((s) => selection().has(s.id)))}
           onDelete={deleteSelection}

@@ -21,6 +21,7 @@ import {
   Plus,
   Redo2,
   Route,
+  Ruler,
   ShieldCheck,
   Undo2,
   Unlink2,
@@ -67,6 +68,8 @@ export interface GanttToolbarProps {
   onNewStep: () => void;
   qualityOpen: boolean;
   onToggleQuality: () => void;
+  durationsOpen: boolean;
+  onToggleDurations: () => void;
   timeLocationOpen: boolean;
   onToggleTimeLocation: () => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
@@ -537,6 +540,18 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           >
             <ShieldCheck size={12} />
             <span>{t('gantt.qualityBtn')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.durationsOpen ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!snap().schedule?.steps.some((s) => s.production)}
+            aria-pressed={props.durationsOpen}
+            title={t('gantt.production.reviewTitle')}
+            data-testid="gantt-durations"
+            onClick={() => props.onToggleDurations()}
+          >
+            <Ruler size={12} />
+            <span>{t('gantt.production.reviewBtn')}</span>
           </button>
           <button
             type="button"
