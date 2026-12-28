@@ -1861,6 +1861,31 @@ export const en: I18nCatalogue = {
       spanOverloadAria: '{range}: OVERLOAD +{excess} · demand {demand} / available {available} ({tasks})',
       overloadHint: 'Click a hatched bar or the overload badge to select the tasks causing it.',
       barHint: 'Click a bar to select the tasks using this resource on those days.'
+    },
+    leveling: {
+      title: 'Level resources',
+      close: 'Close levelling panel',
+      allowDelay: 'Allow delaying project finish',
+      resourcesLabel: 'Resources to level',
+      finishUnchanged: 'Project finish unchanged ({date})',
+      finishDelayed: 'Finish: {before} → {after} (+{days} d)',
+      movedCount: { one: '{count} task moved', other: '{count} tasks moved' },
+      unresolvedCount: { one: '{count} unresolved overload', other: '{count} unresolved overloads' },
+      apply: 'Apply levelling',
+      clear: 'Clear levelling',
+      heuristicNote: 'Practical rule ordered by float and start date: it does not guarantee the shortest plan.',
+      floatNote: 'Float does not account for resources: after levelling, a task may show float yet still be unable to slip without creating another overload.',
+      movesHeading: 'Proposed changes ({count})',
+      unresolvedHeading: 'Unresolved overloads ({count})',
+      noOverloads: 'No resource overloads: the plan needs no levelling.',
+      noMovesWithUnresolved: 'No task can be delayed with the current options.',
+      delayDays: '+{days} d',
+      dateShift: '{from} → {to}',
+      selectTaskTitle: 'Select task “{name}”',
+      unresolvedLoad: 'Demand {demand} / available {available}',
+      reasonExceedsCapacity: 'Exceeds capacity',
+      reasonFixedTasks: 'Fixed tasks',
+      reasonNoFloat: 'No float'
     }
   }
 };

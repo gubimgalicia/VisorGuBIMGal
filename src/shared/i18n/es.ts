@@ -1861,6 +1861,31 @@ export const es = {
       spanOverloadAria: '{range}: EXCESO +{excess} · demanda {demand} / disponible {available} ({tasks})',
       overloadHint: 'Pulsa una barra rayada o el aviso de exceso para seleccionar las tareas que lo causan.',
       barHint: 'Pulsa una barra para seleccionar las tareas que usan este recurso ese día.'
+    },
+    leveling: {
+      title: 'Nivelar recursos',
+      close: 'Cerrar panel de nivelación',
+      allowDelay: 'Permitir retrasar el fin de obra',
+      resourcesLabel: 'Recursos a nivelar',
+      finishUnchanged: 'Fin de obra sin cambios ({date})',
+      finishDelayed: 'Fin: {before} → {after} (+{days} d)',
+      movedCount: { one: '{count} tarea movida', other: '{count} tareas movidas' },
+      unresolvedCount: { one: '{count} exceso sin resolver', other: '{count} excesos sin resolver' },
+      apply: 'Aplicar nivelación',
+      clear: 'Quitar nivelación',
+      heuristicNote: 'Regla práctica por holgura e inicio: no garantiza el plan más corto.',
+      floatNote: 'La holgura no cuenta los recursos: tras nivelar, una tarea puede mostrar holgura y no poder retrasarse sin crear otro exceso.',
+      movesHeading: 'Cambios propuestos ({count})',
+      unresolvedHeading: 'Excesos sin resolver ({count})',
+      noOverloads: 'No hay excesos de recursos: el plan no necesita nivelación.',
+      noMovesWithUnresolved: 'Ninguna tarea puede retrasarse con las opciones actuales.',
+      delayDays: '+{days} d',
+      dateShift: '{from} → {to}',
+      selectTaskTitle: 'Seleccionar la tarea «{name}»',
+      unresolvedLoad: 'Demanda {demand} / disponible {available}',
+      reasonExceedsCapacity: 'Supera la capacidad',
+      reasonFixedTasks: 'Tareas fijas',
+      reasonNoFloat: 'Sin holgura'
     }
   }
 } as const;
