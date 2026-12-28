@@ -236,6 +236,15 @@ await test('nothing is dropped silently: skipped activities, external links, uns
   assert.equal(res2.warnings.externalLinks, 1);
 });
 
+await test('says which project it imported, even when two share a name', () => {
+  const xer = makeXer([
+    ['PROJECT', ['proj_id', 'proj_short_name', 'plan_start_date'], [['1', 'Same', '2026-01-05'], ['2', 'Same', '2026-01-05']]],
+    ['TASK', ['task_id', 'proj_id', 'task_code', 'task_name', 'task_type', 'target_drtn_hr_cnt'], [['9', '2', 'A', 'Alpha', 'TT_Task', '40']]]
+  ]);
+  assert.equal(parseXer(xer).projectId, '2');
+  assert.equal(parseXer(xer, '1').projectId, '1');
+});
+
 await test('dependency cycles in XER resolve safely without infinite loops', () => {
   const xer = makeXer([
     ['PROJECT', ['proj_id', 'proj_short_name', 'plan_start_date'], [['1', 'Cycle', '2026-01-05 08:00']]],

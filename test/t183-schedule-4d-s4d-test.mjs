@@ -566,6 +566,21 @@ await test('MS Project import names the linked tasks whose start date it could n
   assert.deepEqual(parseMsProjectXmlDetailed(exportMsProjectXml(schedule)).warnings.movedTasks, [], 'own files keep their dates');
 });
 
+await test('MS Project import names the tasks under way whose finish the status date moves', () => {
+  const read = (status) =>
+    parseMsProjectXmlDetailed(
+      `<Project><Name>P</Name><StatusDate>${status}T17:00:00</StatusDate><Tasks><Task><UID>1</UID><Name>Half done</Name>` +
+        '<OutlineLevel>1</OutlineLevel><Summary>0</Summary><Start>2026-03-02T08:00:00</Start><Finish>2026-03-11T17:00:00</Finish>' +
+        '<Duration>PT80H0M0S</Duration><DurationFormat>7</DurationFormat><PercentComplete>50</PercentComplete>' +
+        '<ActualStart>2026-03-02T08:00:00</ActualStart></Task></Tasks></Project>'
+    );
+  const late = read('2026-03-20');
+  assert.equal(late.schedule.steps[0].end_date, '2026-03-26');
+  assert.deepEqual(late.warnings.movedTasks, ['Half done']);
+  assert.deepEqual(read('2026-03-06').warnings.movedTasks, [], 'on schedule');
+  assert.deepEqual(parseMsProjectXmlDetailed(exportMsProjectXml(late.schedule)).warnings.movedTasks, [], 'own files keep their dates');
+});
+
 await test('4D element state follows its steps in time order (build then demolish, demolish then rebuild)', () => {
   const step = (id, kind, start, days) => ({
     id, name: id, phase: 'F', kind, duration_days: days, start_date: start,

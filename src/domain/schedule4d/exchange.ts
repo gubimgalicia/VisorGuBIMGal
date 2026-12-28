@@ -863,7 +863,7 @@ export interface MsProjectImportWarnings {
   unsupportedConstraints: number;
   /** Tasks made inactive in MS Project, which does not schedule them. Left out. */
   inactiveTasks: number;
-  /** Names of the tasks that start on another date than in the file. */
+  /** Names of the tasks that start on another date than in the file or, once under way, end on another. */
   movedTasks: string[];
 }
 
@@ -1021,6 +1021,7 @@ interface MspTaskEntry {
   /** UIDs of the summary tasks around it, outermost first. */
   summaryUids: string[];
   fileStart: string | undefined;
+  fileFinish: string | undefined;
 }
 
 function readMspConstraint(code: number, rawDate: string | undefined, isMilestone: boolean): StepConstraint | undefined {
@@ -1300,7 +1301,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       step,
       predUids,
       summaryUids: summaries.map((s) => s.uid),
-      fileStart: childText(tNode, 'Start')
+      fileStart: childText(tNode, 'Start'),
+      fileFinish: finishRaw
     });
   }
 
@@ -1336,9 +1338,15 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     steps
   }).schedule;
   schedule.steps.forEach((step, i) => {
-    const raw = rawEntries[i].fileStart;
+    const { fileStart: raw, fileFinish } = rawEntries[i];
     const date = normalizeDateString(raw, '');
-    if (!date || step.start_date === date) return;
+    if (!date || step.start_date === date) {
+      // Work left goes after the status date here; MS Project only does that when asked to.
+      const lastDay = mspLastDay(fileFinish, false);
+      const underWay = step.actual_start && !step.actual_finish && step.duration_days > 0;
+      if (underWay && lastDay && addDaysIso(lastDay, 1) !== step.end_date) warnings.movedTasks.push(step.name);
+      return;
+    }
     // A milestone at the end of a day is the start of the next working day here.
     const nextDay = snapToWorkingDay(addDaysIso(date, 1), projectCalendar, 'forward');
     const endOfDay = (raw?.trim().slice(11, 16) ?? '') >= '17:00';
