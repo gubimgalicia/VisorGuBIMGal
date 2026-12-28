@@ -238,7 +238,7 @@ export function criticalPaths(
 |---|---|---|---|
 | C5 | Hecho | `fc5a931` | Mismas fechas que antes en 4.000 planes aleatorios. Sin probar a mano en la aplicación |
 | C6 | Hecho | `0ffebbb`, `88c300a` | Sin probar con archivos reales de MS Project o P6 ni a mano. El segundo commit corrige las horas de P6 con coma decimal |
-| C7 | Pendiente | | |
+| C7 | Hecho | `57ceaaf` | No avisa solo cuando cambia el modelo: se mide al pulsar «Revisar duraciones». Sin probar con modelos grandes, en la segunda ventana ni a mano |
 | C8 | Pendiente | | |
 | C9 | Pendiente | | |
 
@@ -262,6 +262,7 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Claude — §6.9** — `npx tsc --noEmit` falla con `EBADDEVENGINES`: el proyecto solo admite pnpm. — Usar `pnpm run typecheck`.
 - **2026-12-28 — Claude — C6, `droppedCosts`** — El presupuesto de un nivel de la EDT de P6 y el coste fijo de una tarea de resumen de MS Project se perdían sin contarse. — También suman en `droppedCosts`; el aviso dice «tareas o niveles de la EDT».
 - **2026-12-28 — Nick — G6** — Aceptados los tres cambios de G6 anotados arriba.
+- **2026-12-28 — Nick — C7** — Diseño aceptado. Un volumen del IFC que difiere más de un 5 % de la forma 3D se cuenta, con aviso; sin volumen, área o longitud fiables, el elemento no se cuenta y se dice cuántos son.
 
 ## 9. Integración
 
