@@ -12,6 +12,7 @@ import {
   Pin,
   X
 } from '../icons';
+import { constraintLabel, linkTypeLabel } from './GanttTimeline';
 import styles from './TaskDriversPanel.module.css';
 
 export interface TaskDriversPanelProps {
@@ -22,13 +23,14 @@ export interface TaskDriversPanelProps {
 }
 
 function formatLinkSpec(link: StepDependency): string {
+  const type = linkTypeLabel(link.type);
   if (link.lag_days > 0) {
-    return t('planning.drivers.linkSpecPosLag', { type: link.type, days: link.lag_days });
+    return t('planning.drivers.linkSpecPosLag', { type, days: link.lag_days });
   }
   if (link.lag_days < 0) {
-    return t('planning.drivers.linkSpecNegLag', { type: link.type, days: Math.abs(link.lag_days) });
+    return t('planning.drivers.linkSpecNegLag', { type, days: Math.abs(link.lag_days) });
   }
-  return t('planning.drivers.linkSpecNoLag', { type: link.type });
+  return t('planning.drivers.linkSpecNoLag', { type });
 }
 
 function formatSlackLabel(slackDays: number): string {
@@ -71,7 +73,7 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
             </div>
             <p class={styles.detail}>
               {t('planning.drivers.driverConstraint', {
-                type: driver.constraint.type,
+                type: constraintLabel(driver.constraint.type),
                 date: driver.constraint.date
               })}
             </p>

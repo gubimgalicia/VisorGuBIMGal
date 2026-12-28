@@ -5,8 +5,10 @@ import {
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
+import { criticalPaths } from '../../../domain/schedule4d/criticalPaths';
 import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
 import { addDaysIso, resolveScheduleDates, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { explainStart } from '../../../domain/schedule4d/scheduleDrivers';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
 import { everyBaselineStep } from '../../../domain/schedule4d/tracking';
 import { wbsParts } from '../../../domain/schedule4d/wbs';
@@ -34,6 +36,8 @@ import {
   tasksToClipboard,
   type BulkResult
 } from './ganttBulk';
+import { CompareSidebar } from './CompareSidebar';
+import { CriticalPathsPanel } from './CriticalPathsPanel';
 import { DurationReviewPanel } from './DurationReviewPanel';
 import type { GanttZoom } from './ganttLayout';
 import { newMeasureId } from './production';
@@ -41,8 +45,9 @@ import { GanttTaskEditor } from './GanttTaskEditor';
 import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
 import { advanceLabel, GanttTimeline } from './GanttTimeline';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
+import { TaskDriversPanel } from './TaskDriversPanel';
 import { TimeLocationChart } from './TimeLocationChart';
-import { GanttToolbar } from './GanttToolbar';
+import { GanttToolbar, type SidePanel } from './GanttToolbar';
 import {
   cleanColumns,
   compareSteps,
@@ -309,10 +314,38 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
 
   // --- Quality check and time-location chart ------------------------------
 
-  const [qualityOpen, setQualityOpen] = createSignal(false);
-  const toggleQuality = () => {
-    if (!qualityOpen()) closeReview();
-    setQualityOpen(!qualityOpen());
+  const [side, setSide] = createSignal<SidePanel | null>(null);
+  const toggleSide = (panel: SidePanel) => {
+    closeReview();
+    setSide(side() === panel ? null : panel);
+  };
+  const closeSide = () => setSide(null);
+  /** The plan that those panels study. A new snapshot of the same plan must not make them start again. */
+  const studied = createMemo(
+    () => (side() === null ? null : resolved()),
+    null,
+    { equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a.schedule) === JSON.stringify(b.schedule)) }
+  );
+  const stepNames = createMemo(() =>
+    Object.fromEntries((studied()?.schedule.steps ?? []).map((s) => [s.id, s.name]))
+  );
+  const explanation = createMemo(() => {
+    const plan = side() === 'drivers' ? studied() : null;
+    const id = primaryId();
+    return plan && id ? explainStart(plan, id) : null;
+  });
+  const paths = createMemo(() => {
+    const plan = side() === 'paths' ? studied() : null;
+    return plan ? criticalPaths(plan) : [];
+  });
+  const [highlight, setHighlight] = createSignal<ReadonlySet<string> | null>(null);
+  const highlightPath = (ids: string[] | null) => {
+    const first = highlight() === null;
+    setHighlight(ids ? new Set(ids) : null);
+    if (!ids || !first) return;
+    if (timeLocationOpen()) toggleTimeLocation();
+    if (ids.some((id) => visible() && !visible()!.has(id))) setFilter(NO_FILTER);
+    setRevealed({ stepId: ids[0] });
   };
 
   /** Tasks under review and the measurement they wait for; null when the panel is closed. */
@@ -321,7 +354,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   const measureForReview = (stepIds: readonly string[]) => {
     const requestId = newMeasureId();
     setReview({ requestId, stepIds });
-    setQualityOpen(false);
+    closeSide();
     if (hasModel()) props.onCommand({ kind: 'measure-steps', requestId, stepIds: [...stepIds] });
   };
   const cancelMeasure = () => {
@@ -520,8 +553,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onSpeed={setSpeed}
         onActiveDate={setActiveDate}
         onNewStep={() => setEditing({ stepId: null })}
-        qualityOpen={qualityOpen()}
-        onToggleQuality={toggleQuality}
+        side={side()}
+        onToggleSide={toggleSide}
         durationsOpen={review() !== null}
         onToggleDurations={() => (review() ? closeReview() : measureForReview(withProduction()))}
         timeLocationOpen={timeLocationOpen()}
@@ -636,6 +669,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 stepMatchCounts={props.snapshot.stepMatchCounts}
                 issueCounts={props.snapshot.issueCountsByStepId}
                 cpmByStepId={resolved()?.cpmByStepId}
+                highlight={highlight()}
                 onCommand={(msg) => props.onCommand(msg)}
                 onActiveDate={setActiveDate}
                 onEditStep={(stepId) => setEditing({ stepId })}
@@ -663,16 +697,36 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             </Show>
           )}
         </Show>
-        <Show when={qualityOpen() && !editing() ? schedule() : null}>
+        <Show when={side() === 'quality' && !editing() ? schedule() : null}>
           {(current) => (
             <ScheduleHealthPanel
               schedule={current()}
               // Without a model every task would lack elements.
               stepMatchCounts={props.snapshot.modelSummary.readyCount > 0 ? props.snapshot.stepMatchCounts : undefined}
               onSelectStep={showStep}
-              onClose={() => setQualityOpen(false)}
+              onClose={closeSide}
             />
           )}
+        </Show>
+        <Show when={side() === 'compare' && !editing() ? studied() : null}>
+          {(plan) => <CompareSidebar schedule={plan().schedule} onSelectStep={showStep} onClose={closeSide} />}
+        </Show>
+        <Show when={side() === 'drivers' && !editing()}>
+          <TaskDriversPanel
+            explanation={explanation()}
+            stepNames={stepNames()}
+            onSelectStep={showStep}
+            onClose={closeSide}
+          />
+        </Show>
+        <Show when={side() === 'paths' && !editing()}>
+          <CriticalPathsPanel
+            paths={paths()}
+            stepNames={stepNames()}
+            onSelectStep={showStep}
+            onHighlight={highlightPath}
+            onClose={closeSide}
+          />
         </Show>
         <Show when={review() && !editing()}>
           <DurationReviewPanel

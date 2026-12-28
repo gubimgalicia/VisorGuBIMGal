@@ -1690,6 +1690,13 @@ export const en: I18nCatalogue = {
       empty: 'No tasks have assigned station ranges to plot.'
     },
     compare: {
+      btn: 'Compare',
+      sourceLabel: 'Compare with',
+      openFile: 'Open file…',
+      currentPlan: 'Current plan',
+      noSource: 'Save a baseline in “Tracking”, or open a file with another version of the plan (JSON, MS Project XML or P6 XER).',
+      noElements: 'This file does not store the 3D elements of the tasks: they are not compared.',
+      fileError: 'The file could not be read: {message}',
       title: 'Compare versions',
       close: 'Close comparison panel',
       comparing: '{before} → {after}',
@@ -1728,6 +1735,7 @@ export const en: I18nCatalogue = {
       }
     },
     drivers: {
+      btn: 'Why this date',
       title: 'Why it starts here',
       close: 'Close start drivers panel',
       empty: 'Cannot explain start date: select a task that is not in a dependency cycle.',
@@ -1739,7 +1747,7 @@ export const en: I18nCatalogue = {
       kindCalendar: 'Calendar',
       kindOwnDate: 'Own date',
       driverActual: 'Task already started on {date}; links and constraints no longer move it.',
-      driverConstraint: '{type} constraint on {date}.',
+      driverConstraint: '{type} {date}.',
       driverCalendar: 'Moved from {from} to the next working day ({to}).',
       driverOwnDate: 'No valid links or imposing constraint: keeps its own start date.',
       linkSpecNoLag: '{type}',
@@ -1752,6 +1760,7 @@ export const en: I18nCatalogue = {
       selectPredecessorTitle: 'Select predecessor “{name}”'
     },
     paths: {
+      btn: 'Paths',
       title: 'Critical & near-critical paths',
       close: 'Close critical paths panel',
       empty: 'No valid tasks available to compute critical paths.',

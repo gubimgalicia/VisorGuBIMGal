@@ -1690,6 +1690,13 @@ export const es = {
       empty: 'No hay tareas con PK asignado para representar.'
     },
     compare: {
+      btn: 'Comparar',
+      sourceLabel: 'Comparar con',
+      openFile: 'Abrir archivo…',
+      currentPlan: 'Plan actual',
+      noSource: 'Guarda una línea base en «Seguimiento», o abre un archivo con otra versión del plan (JSON, MS Project XML o P6 XER).',
+      noElements: 'Este archivo no guarda los elementos 3D de las tareas: no se comparan.',
+      fileError: 'No se ha podido leer el archivo: {message}',
       title: 'Comparar versiones',
       close: 'Cerrar panel de comparación',
       comparing: '{before} → {after}',
@@ -1728,6 +1735,7 @@ export const es = {
       }
     },
     drivers: {
+      btn: 'Por qué esta fecha',
       title: 'Por qué empieza en esta fecha',
       close: 'Cerrar panel de causas de inicio',
       empty: 'No se puede explicar el inicio: selecciona una tarea sin ciclos de dependencias.',
@@ -1739,7 +1747,7 @@ export const es = {
       kindCalendar: 'Calendario',
       kindOwnDate: 'Fecha propia',
       driverActual: 'La tarea ya empezó el {date}; los vínculos y restricciones no la mueven.',
-      driverConstraint: 'Restricción {type} el {date}.',
+      driverConstraint: '{type} {date}.',
       driverCalendar: 'Pasada del {from} al siguiente día laborable ({to}).',
       driverOwnDate: 'Sin vínculos válidos ni restricción que la fijen: conserva su propia fecha.',
       linkSpecNoLag: '{type}',
@@ -1752,6 +1760,7 @@ export const es = {
       selectPredecessorTitle: 'Seleccionar la predecesora «{name}»'
     },
     paths: {
+      btn: 'Caminos',
       title: 'Caminos críticos y casi críticos',
       close: 'Cerrar panel de caminos críticos',
       empty: 'No hay tareas válidas para calcular caminos críticos.',

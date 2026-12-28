@@ -146,6 +146,8 @@ export interface GanttTimelineProps {
   /** Problems found by the latest constructability audit, per task. */
   issueCounts?: Record<string, { errors: number; warnings: number }>;
   cpmByStepId?: Record<string, CpmStepMetrics>;
+  /** Tasks of the path being shown; the others fade. Null: no path. */
+  highlight: ReadonlySet<string> | null;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
   /** Separate from `onCommand` so the workspace can stop playback when the user scrubs. */
   onActiveDate: (date: string) => void;
@@ -741,6 +743,7 @@ const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
         styles[`state_${state()}`],
         critical() && styles.critical,
         p.ctx.props.selection.has(row().step.id) && styles.barSelected,
+        p.ctx.props.highlight !== null && (p.ctx.props.highlight.has(row().step.id) ? styles.onPath : styles.offPath),
         preview() !== null && styles.barDragging,
         drop() !== null && (drop()!.invalid ? styles.dropInvalid : styles.dropValid)
       )}
@@ -831,11 +834,12 @@ const BaselineBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
 const LinkPath: Component<{
   link: GanttLinkShape;
   critical: boolean;
+  faded: boolean;
   label: string;
   onOpen: (event: MouseEvent | KeyboardEvent) => void;
 }> = (p) => (
   <g
-    class={classes(styles.link, p.critical && styles.linkCritical)}
+    class={classes(styles.link, p.critical && styles.linkCritical, p.faded && styles.offPath)}
     role="button"
     tabIndex={0}
     aria-label={p.label}
@@ -1508,6 +1512,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
                     <LinkPath
                       link={link}
                       critical={isCriticalLink(link)}
+                      faded={Boolean(props.highlight && !(props.highlight.has(link.predId) && props.highlight.has(link.targetId)))}
                       label={`${linkName(link)} · ${linkTypeLabel(link.type)}`}
                       onOpen={(event) => openLinkEditor(link, event)}
                     />

@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type Component } from 'solid-js';
+import { createEffect, createSignal, For, on, onCleanup, Show, type Component } from 'solid-js';
 import type { FloatPath } from '../../../domain/schedule4d/criticalPaths';
 import { t } from '../../i18n';
 import { LazyRows } from '../LazyRows';
@@ -66,6 +66,22 @@ export const CriticalPathsPanel: Component<CriticalPathsPanelProps> = (props) =>
     setHighlightedRank(null);
     props.onHighlight(null);
   };
+
+  // The plan changed: the same rank may now be other tasks, or none.
+  createEffect(
+    on(
+      () => props.paths,
+      (paths) => {
+        const rank = highlightedRank();
+        if (rank === null) return;
+        const path = paths.find((p) => p.rank === rank);
+        if (path) props.onHighlight(path.stepIds);
+        else clearHighlight();
+      },
+      { defer: true }
+    )
+  );
+  onCleanup(() => props.onHighlight(null));
 
   return (
     <aside

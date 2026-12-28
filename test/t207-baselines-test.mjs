@@ -162,4 +162,26 @@ await test('MS Project: all of them go out and come back, the active one as numb
   assert.deepEqual([single.baseline, single.baselines], [{ steps: one.baseline.steps }, undefined]);
 });
 
+await test('a file as another version: elements are compared only when the file knows them', async () => {
+  const V = await import('../src/ui/components/gantt/planVersion.ts');
+  const file = (name, text) => ({ name, arrayBuffer: async () => new TextEncoder().encode(text).buffer });
+  const old = plan([step('T1', 5, { ifc_guids: ['g1'] }), step('T2', 1)]);
+  const now = plan([step('T1', 5, { ifc_guids: ['g1', 'g2'] }), step('T2', 3)]);
+  const json = await V.readPlanVersion(file('Old.JSON', X.serializeScheduleJson(old)));
+  assert.equal(V.lacksElements(json), false);
+  assert.deepEqual(V.compareWithVersion(json, now).changes.map((c) => [c.stepId, c.fields.join()]), [['T1', 'elements'], ['T2', 'finish,duration']]);
+  assert.deepEqual(V.compareWithVersion(json, old), { changes: [], unchanged: 2, projectFinishDeltaDays: 0 });
+
+  const unlinked = plan([step('T1', 5), step('T2', 1), step('GONE', 1)]);
+  const before = await V.readPlanVersion(file('p.json', X.serializeScheduleJson(unlinked)));
+  assert.ok(V.compareWithVersion(before, now).changes[0].fields.includes('elements'), 'linked since that version');
+  const bare = await V.readPlanVersion(file('p.xml', X.exportMsProjectXml(unlinked)));
+  assert.equal(V.lacksElements(bare), true);
+  const res = V.compareWithVersion(bare, now);
+  assert.deepEqual([res.changes.map((c) => [c.stepId, c.status]), res.unchanged], [[['T2', 'changed'], ['GONE', 'removed']], 1]);
+  const xml = await V.readPlanVersion(file('p.xml', X.exportMsProjectXml(old)));
+  assert.deepEqual(V.compareWithVersion(xml, old).changes, []);
+  await assert.rejects(V.readPlanVersion(file('bad.json', 'no')));
+});
+
 console.log(`t207-baselines-test: ${passed} passed`);

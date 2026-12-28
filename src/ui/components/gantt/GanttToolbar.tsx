@@ -27,10 +27,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Eye,
   Flag,
   Focus,
   GitBranch,
+  GitCompareArrows,
   Link2,
   Pause,
   Play,
@@ -72,6 +74,9 @@ function presetLabel(preset: Visual4dPreset): string {
   return t('gantt.presetStatus');
 }
 
+/** Lists beside the chart. Only one is open at a time. */
+export type SidePanel = 'quality' | 'compare' | 'drivers' | 'paths';
+
 export interface GanttToolbarProps {
   snapshot: GanttHostSnapshot;
   zoom: GanttZoom;
@@ -82,8 +87,8 @@ export interface GanttToolbarProps {
   onSpeed: (daysPerSecond: number) => void;
   onActiveDate: (date: string) => void;
   onNewStep: () => void;
-  qualityOpen: boolean;
-  onToggleQuality: () => void;
+  side: SidePanel | null;
+  onToggleSide: (panel: SidePanel) => void;
   durationsOpen: boolean;
   onToggleDurations: () => void;
   timeLocationOpen: boolean;
@@ -592,12 +597,12 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
         <div class={styles.group}>
           <button
             type="button"
-            class={`btn btn-xs ${props.qualityOpen ? 'btn-primary' : 'btn-secondary'}`}
+            class={`btn btn-xs ${props.side === 'quality' ? 'btn-primary' : 'btn-secondary'}`}
             disabled={!hasSchedule()}
-            aria-pressed={props.qualityOpen}
+            aria-pressed={props.side === 'quality'}
             title={t('gantt.qualityTitle')}
             data-testid="gantt-quality"
-            onClick={() => props.onToggleQuality()}
+            onClick={() => props.onToggleSide('quality')}
           >
             <ShieldCheck size={12} />
             <span>{t('gantt.qualityBtn')}</span>
@@ -613,6 +618,42 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           >
             <Ruler size={12} />
             <span>{t('gantt.production.reviewBtn')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.side === 'compare' ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            aria-pressed={props.side === 'compare'}
+            title={t('planning.compare.title')}
+            data-testid="gantt-compare"
+            onClick={() => props.onToggleSide('compare')}
+          >
+            <GitCompareArrows size={12} />
+            <span>{t('planning.compare.btn')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.side === 'paths' ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            aria-pressed={props.side === 'paths'}
+            title={t('planning.paths.title')}
+            data-testid="gantt-paths"
+            onClick={() => props.onToggleSide('paths')}
+          >
+            <GitBranch size={12} />
+            <span>{t('planning.paths.btn')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.side === 'drivers' ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={props.side !== 'drivers' && !selectedStep()}
+            aria-pressed={props.side === 'drivers'}
+            title={t('planning.drivers.title')}
+            data-testid="gantt-drivers"
+            onClick={() => props.onToggleSide('drivers')}
+          >
+            <Compass size={12} />
+            <span>{t('planning.drivers.btn')}</span>
           </button>
           <button
             type="button"

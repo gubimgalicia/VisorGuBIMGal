@@ -1690,6 +1690,13 @@ export const gl: I18nCatalogue = {
       empty: 'Non hai tarefas con PK asignado para representar.'
     },
     compare: {
+      btn: 'Comparar',
+      sourceLabel: 'Comparar con',
+      openFile: 'Abrir ficheiro…',
+      currentPlan: 'Plan actual',
+      noSource: 'Garda unha liña base en «Seguimento», ou abre un ficheiro con outra versión do plan (JSON, MS Project XML ou P6 XER).',
+      noElements: 'Este ficheiro non garda os elementos 3D das tarefas: non se comparan.',
+      fileError: 'Non se puido ler o ficheiro: {message}',
       title: 'Comparar versións',
       close: 'Pechar panel de comparación',
       comparing: '{before} → {after}',
@@ -1728,6 +1735,7 @@ export const gl: I18nCatalogue = {
       }
     },
     drivers: {
+      btn: 'Por que esta data',
       title: 'Por que comeza nesta data',
       close: 'Pechar panel de causas de inicio',
       empty: 'Non se pode explicar o inicio: selecciona unha tarefa sen ciclos de dependencias.',
@@ -1739,7 +1747,7 @@ export const gl: I18nCatalogue = {
       kindCalendar: 'Calendario',
       kindOwnDate: 'Data propia',
       driverActual: 'A tarefa xa comezou o {date}; os vínculos e restricións non a moven.',
-      driverConstraint: 'Restrición {type} o {date}.',
+      driverConstraint: '{type} {date}.',
       driverCalendar: 'Pasada do {from} ao seguinte día laborable ({to}).',
       driverOwnDate: 'Sen vínculos válidos nin restrición que a fixen: conserva a súa propia data.',
       linkSpecNoLag: '{type}',
@@ -1752,6 +1760,7 @@ export const gl: I18nCatalogue = {
       selectPredecessorTitle: 'Seleccionar a predecesora «{name}»'
     },
     paths: {
+      btn: 'Camiños',
       title: 'Camiños críticos e case críticos',
       close: 'Pechar panel de camiños críticos',
       empty: 'Non hai tarefas válidas para calcular camiños críticos.',

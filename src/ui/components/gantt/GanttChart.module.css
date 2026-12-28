@@ -577,6 +577,32 @@
   font-size: 12px;
 }
 
+.compareSide {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: min(380px, 100%);
+  min-height: 0;
+  background: var(--surface-panel);
+}
+
+.compareSide > :first-child {
+  flex: 1;
+}
+
+.compareEmpty,
+.compareSource {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  border-left: 1px solid var(--border-default);
+}
+
+.compareSource {
+  border-top: 1px solid var(--border-default);
+}
+
 .criticalText {
   color: var(--status-danger);
   font-weight: 600;
@@ -868,6 +894,16 @@
 
 .critical .barFill {
   outline: 2px solid var(--status-danger);
+  outline-offset: 1px;
+}
+
+/* Highlighted path: the rest fades, so it does not depend on colour. */
+.offPath {
+  opacity: 0.3;
+}
+
+.onPath .barFill {
+  outline: 3px solid var(--accent-text);
   outline-offset: 1px;
 }
 

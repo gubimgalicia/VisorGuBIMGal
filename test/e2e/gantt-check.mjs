@@ -408,6 +408,77 @@ try {
     Object.values(drags).every((d) => d.shown === d.saved && d.shown !== d.before),
     drags
   );
+
+  // Two branches into an end: paths, why a date, and a comparison with a baseline and with a file.
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const step = (id, days, preds, over) => ({ id, name: 'Task ' + id, phase: 'P', kind: 'construct', duration_days: days, start_date: '2026-01-05',
+      end_date: '2026-01-10', depends_on: [], links: preds.map((pred_id) => ({ pred_id, type: 'FS', lag_days: 0 })), lag_days: 0, ifc_guids: [], ...over });
+    s.setSchedule({ version: '1.0', project_name: 'x', start_date: '2026-01-05', steps: [
+      step('A', 2, []), step('LONG', 6, ['A']), step('SHORT', 3, ['A']), step('END', 1, ['LONG', 'SHORT'])] }); return true; })()`);
+  await waitFor(`document.querySelectorAll('${q('gantt-bar')}').length === 4`, 5000);
+  const faded = () => ev(`[...document.querySelectorAll('${q('gantt-bar')}')].filter((b) => getComputedStyle(b).opacity !== '1').map((b) => b.dataset.stepId).join()`);
+  const panel = (id) => ev(`document.querySelector('${q(id)}')?.textContent ?? null`);
+  await click(q('gantt-paths'));
+  await waitFor(`!!document.querySelector('${q('gantt-paths-panel')} button[aria-pressed]')`, 5000);
+  const none0 = await faded();
+  await click(`${q('gantt-paths-panel')} button[aria-pressed]`);
+  await frames();
+  const onFirst = await faded();
+  await shot('paths');
+  // SHORT becomes the long branch while the path is lit: the light must follow.
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    s.batchUpdateSteps(s.getState().schedule.steps.map((x) => (x.id === 'SHORT' ? { ...x, duration_days: 9 } : x))); return true; })()`);
+  await frames();
+  const afterEdit = await faded();
+  await click(q('gantt-paths'));
+  await frames();
+  const closedPaths = [await faded(), await panel('gantt-paths-panel')];
+  check(
+    'G11 the first path is lit on the chart, follows a change of the plan, and goes out with its panel',
+    none0 === '' && onFirst === 'SHORT' && afterEdit === 'LONG' && closedPaths[0] === '' && closedPaths[1] === null,
+    { none0, onFirst, afterEdit, closedPaths }
+  );
+
+  await mouse(row('END'));
+  await frames();
+  await click(q('gantt-drivers'));
+  await frames();
+  const whyEnd = await panel('gantt-drivers-panel');
+  await shot('drivers');
+  await click(`${q('gantt-drivers-panel')} section button`);
+  await frames();
+  const whyPred = await panel('gantt-drivers-panel');
+  check(
+    'G12 why a task starts on its date, and choosing its predecessor explains that one',
+    /Task END/.test(whyEnd) && /Task SHORT/.test(whyEnd) && /FC \(/.test(whyEnd) && /\+3 d de margen/.test(whyEnd) && /Task SHORT/.test(whyPred) && /Task A/.test(whyPred) && !/Task END/.test(whyPred),
+    { whyEnd, whyPred }
+  );
+
+  await click(q('gantt-compare'));
+  await frames();
+  const noSource = await panel('gantt-compare-panel');
+  await click(q('gantt-tracking-btn'));
+  await click(q('gantt-baseline-save'));
+  await click(q('gantt-tracking-btn'));
+  await frames();
+  const equal = await panel('gantt-compare-panel');
+  const older = path.resolve(outDir, 'older-plan.json');
+  const json = await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const { serializeScheduleJson } = await import('/src/domain/schedule4d/exchange.ts'); const p = s.getState().schedule;
+    return serializeScheduleJson({ ...p, steps: p.steps.map((x) => (x.id === 'SHORT' ? { ...x, duration_days: 3 } : x)) }); })()`);
+  writeFileSync(older, json);
+  const { root: doc } = await cdp.send('DOM.getDocument');
+  const { nodeId: input } = await cdp.send('DOM.querySelector', { nodeId: doc.nodeId, selector: q('gantt-compare-file') });
+  await cdp.send('DOM.setFileInputFiles', { nodeId: input, files: [older] });
+  await waitFor(`/older-plan/.test(document.querySelector('${q('gantt-compare-panel')}').textContent)`, 5000);
+  const compared = await panel('gantt-compare-panel');
+  const planKept = await ev(`(async () => (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule.steps.find((x) => x.id === 'SHORT').duration_days)()`);
+  await shot('compare');
+  check(
+    'G13 the plan is compared with a baseline and with a file, which is only read',
+    /Guarda una línea base/.test(noSource) && /Sin diferencias/.test(equal) && /Task SHORT/.test(compared) && /\+6 d/.test(compared) && /\+3 d/.test(compared) && planKept === 9,
+    { noSource, equal, compared, planKept }
+  );
 } catch (err) {
   await shot('error').catch(() => {});
   check('HARNESS', false, String(err));
