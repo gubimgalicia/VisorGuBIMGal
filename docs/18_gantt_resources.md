@@ -214,7 +214,7 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| G8 | Pendiente | | |
+| G8 | Hecho | `cb8da00` | Test: `t214` (paridad con `overloadedSteps` en 200 planes aleatorios; 2.000 tareas × 20 recursos en ~46 ms). Sin probar a mano ni conectado a la ventana (C13) |
 | G9 | Pendiente | | |
 | G10 | Pendiente | | |
 
