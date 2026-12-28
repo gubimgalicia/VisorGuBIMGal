@@ -247,8 +247,8 @@ export function criticalPaths(
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
 | G5 | Hecho | `5863bab` | Test: `t208`. Sin probar a mano en la aplicación ni conectado a la barra (C9) |
-| G6 | Hecho | `feat(schedule4d): explain task start drivers (G6)` | Test: `t209` (incluye prueba aleatoria en 80 planes). Sin probar a mano en la aplicación ni conectado a la barra (C9) |
-| G7 | Pendiente | | |
+| G6 | Hecho | `598a707` | Test: `t209` (incluye prueba aleatoria en 80 planes). Sin probar a mano en la aplicación ni conectado a la barra (C9) |
+| G7 | Hecho | `feat(schedule4d): ranked critical and near-critical paths (G7)` | Test: `t210` (incluye benchmark de 2.000 tareas < 200 ms). Sin probar a mano en la aplicación ni conectado a la barra (C9) |
 
 ## 8. Preguntas, errores y cambios de contrato
 

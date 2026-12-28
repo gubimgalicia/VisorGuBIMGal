@@ -1701,6 +1701,23 @@ export const es = {
       linkViolated: 'Incumplido (−{days} d)',
       linkViolatedHint: 'Este vínculo pide una fecha posterior al inicio actual y no se cumple.',
       selectPredecessorTitle: 'Seleccionar la predecesora «{name}»'
+    },
+    paths: {
+      title: 'Caminos críticos y casi críticos',
+      close: 'Cerrar panel de caminos críticos',
+      empty: 'No hay tareas válidas para calcular caminos críticos.',
+      criticalBadge: '#1 · Crítico',
+      rankBadge: '#{rank}',
+      drivingFinish: 'Fija el fin',
+      slackPositive: '+{days} d',
+      slackZero: '0 d',
+      slackNegative: '−{days} d',
+      taskCount: { one: '{count} tarea', other: '{count} tareas' },
+      highlight: 'Resaltar',
+      highlighting: 'Resaltado',
+      highlightPath: 'Resaltar camino #{rank} en el Gantt',
+      clearHighlight: 'Quitar resalte',
+      selectTaskTitle: 'Seleccionar la tarea «{name}»'
     }
   }
 } as const;

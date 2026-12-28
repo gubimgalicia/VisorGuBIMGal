@@ -1701,6 +1701,23 @@ export const gl: I18nCatalogue = {
       linkViolated: 'Incumprido (−{days} d)',
       linkViolatedHint: 'Este vínculo pide unha data posterior ao inicio actual e non se cumpre.',
       selectPredecessorTitle: 'Seleccionar a predecesora «{name}»'
+    },
+    paths: {
+      title: 'Camiños críticos e case críticos',
+      close: 'Pechar panel de camiños críticos',
+      empty: 'Non hai tarefas válidas para calcular camiños críticos.',
+      criticalBadge: '#1 · Crítico',
+      rankBadge: '#{rank}',
+      drivingFinish: 'Fixa o fin',
+      slackPositive: '+{days} d',
+      slackZero: '0 d',
+      slackNegative: '−{days} d',
+      taskCount: { one: '{count} tarefa', other: '{count} tarefas' },
+      highlight: 'Resaltar',
+      highlighting: 'Resaltado',
+      highlightPath: 'Resaltar camiño #{rank} no Gantt',
+      clearHighlight: 'Quitar resalte',
+      selectTaskTitle: 'Seleccionar a tarefa «{name}»'
     }
   }
 };

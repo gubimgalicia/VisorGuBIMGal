@@ -1701,6 +1701,23 @@ export const en: I18nCatalogue = {
       linkViolated: 'Unmet (−{days} d)',
       linkViolatedHint: 'This link asks for a date later than the current start and is not met.',
       selectPredecessorTitle: 'Select predecessor “{name}”'
+    },
+    paths: {
+      title: 'Critical & near-critical paths',
+      close: 'Close critical paths panel',
+      empty: 'No valid tasks available to compute critical paths.',
+      criticalBadge: '#1 · Critical',
+      rankBadge: '#{rank}',
+      drivingFinish: 'Drives finish',
+      slackPositive: '+{days} d',
+      slackZero: '0 d',
+      slackNegative: '−{days} d',
+      taskCount: { one: '{count} task', other: '{count} tasks' },
+      highlight: 'Highlight',
+      highlighting: 'Highlighted',
+      highlightPath: 'Highlight path #{rank} on Gantt',
+      clearHighlight: 'Clear highlight',
+      selectTaskTitle: 'Select task “{name}”'
     }
   }
 };
