@@ -246,8 +246,8 @@ export function criticalPaths(
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| G5 | Hecho | `feat(schedule4d): schedule version comparison (G5)` | Test: `t208`. Sin probar a mano en la aplicación ni conectado a la barra (C9) |
-| G6 | Pendiente | | |
+| G5 | Hecho | `5863bab` | Test: `t208`. Sin probar a mano en la aplicación ni conectado a la barra (C9) |
+| G6 | Hecho | `feat(schedule4d): explain task start drivers (G6)` | Test: `t209` (incluye prueba aleatoria en 80 planes). Sin probar a mano en la aplicación ni conectado a la barra (C9) |
 | G7 | Pendiente | | |
 
 ## 8. Preguntas, errores y cambios de contrato

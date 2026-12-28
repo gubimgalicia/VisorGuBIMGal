@@ -1677,6 +1677,30 @@ export const gl: I18nCatalogue = {
         percent: 'Avance',
         elements: 'Elementos'
       }
+    },
+    drivers: {
+      title: 'Por que comeza nesta data',
+      close: 'Pechar panel de causas de inicio',
+      empty: 'Non se pode explicar o inicio: selecciona unha tarefa sen ciclos de dependencias.',
+      startDateLabel: 'Inicio calculado: {date}',
+      driversHeading: 'Causas que fixan o inicio ({count})',
+      slackHeading: 'Outros vínculos con marxe ({count})',
+      kindActual: 'Inicio real',
+      kindConstraint: 'Restrición',
+      kindCalendar: 'Calendario',
+      kindOwnDate: 'Data propia',
+      driverActual: 'A tarefa xa comezou o {date}; os vínculos e restricións non a moven.',
+      driverConstraint: 'Restrición {type} o {date}.',
+      driverCalendar: 'Pasada do {from} ao seguinte día laborable ({to}).',
+      driverOwnDate: 'Sen vínculos válidos nin restrición que a fixen: conserva a súa propia data.',
+      linkSpecNoLag: '{type}',
+      linkSpecPosLag: '{type} +{days} d',
+      linkSpecNegLag: '{type} −{days} d',
+      slackDays: '+{days} d de marxe',
+      slackZero: '0 d de marxe',
+      linkViolated: 'Incumprido (−{days} d)',
+      linkViolatedHint: 'Este vínculo pide unha data posterior ao inicio actual e non se cumpre.',
+      selectPredecessorTitle: 'Seleccionar a predecesora «{name}»'
     }
   }
 };

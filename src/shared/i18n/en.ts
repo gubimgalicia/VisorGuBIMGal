@@ -1677,6 +1677,30 @@ export const en: I18nCatalogue = {
         percent: 'Progress',
         elements: 'Elements'
       }
+    },
+    drivers: {
+      title: 'Why it starts here',
+      close: 'Close start drivers panel',
+      empty: 'Cannot explain start date: select a task that is not in a dependency cycle.',
+      startDateLabel: 'Scheduled start: {date}',
+      driversHeading: 'Drivers pinning this start ({count})',
+      slackHeading: 'Other links with slack ({count})',
+      kindActual: 'Actual start',
+      kindConstraint: 'Constraint',
+      kindCalendar: 'Calendar',
+      kindOwnDate: 'Own date',
+      driverActual: 'Task already started on {date}; links and constraints no longer move it.',
+      driverConstraint: '{type} constraint on {date}.',
+      driverCalendar: 'Moved from {from} to the next working day ({to}).',
+      driverOwnDate: 'No valid links or imposing constraint: keeps its own start date.',
+      linkSpecNoLag: '{type}',
+      linkSpecPosLag: '{type} +{days} d',
+      linkSpecNegLag: '{type} −{days} d',
+      slackDays: '+{days} d slack',
+      slackZero: '0 d slack',
+      linkViolated: 'Unmet (−{days} d)',
+      linkViolatedHint: 'This link asks for a date later than the current start and is not met.',
+      selectPredecessorTitle: 'Select predecessor “{name}”'
     }
   }
 };

@@ -1677,6 +1677,30 @@ export const es = {
         percent: 'Avance',
         elements: 'Elementos'
       }
+    },
+    drivers: {
+      title: 'Por qué empieza en esta fecha',
+      close: 'Cerrar panel de causas de inicio',
+      empty: 'No se puede explicar el inicio: selecciona una tarea sin ciclos de dependencias.',
+      startDateLabel: 'Inicio calculado: {date}',
+      driversHeading: 'Causas que fijan el inicio ({count})',
+      slackHeading: 'Otros vínculos con margen ({count})',
+      kindActual: 'Inicio real',
+      kindConstraint: 'Restricción',
+      kindCalendar: 'Calendario',
+      kindOwnDate: 'Fecha propia',
+      driverActual: 'La tarea ya empezó el {date}; los vínculos y restricciones no la mueven.',
+      driverConstraint: 'Restricción {type} el {date}.',
+      driverCalendar: 'Pasada del {from} al siguiente día laborable ({to}).',
+      driverOwnDate: 'Sin vínculos válidos ni restricción que la fijen: conserva su propia fecha.',
+      linkSpecNoLag: '{type}',
+      linkSpecPosLag: '{type} +{days} d',
+      linkSpecNegLag: '{type} −{days} d',
+      slackDays: '+{days} d de margen',
+      slackZero: '0 d de margen',
+      linkViolated: 'Incumplido (−{days} d)',
+      linkViolatedHint: 'Este vínculo pide una fecha posterior al inicio actual y no se cumple.',
+      selectPredecessorTitle: 'Seleccionar la predecesora «{name}»'
     }
   }
 } as const;
