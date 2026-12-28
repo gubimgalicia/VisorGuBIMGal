@@ -207,7 +207,7 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 |---|---|---|---|
 | C10 | Hecho | `31bbd58` | Mismas fechas que antes en 4.000 planes aleatorios, también con todos los calendarios de tarea iguales al del proyecto. Test: `t211`. Un dato no válido de un JSON (calendario, recurso o asignación) se descarta sin aviso. Error anterior sin corregir: holgura con hitos y demoras (§7). Sin probar a mano |
 | C11 | Hecho | `c742745` | Test: `t212`, y G14 a G16 en `gantt-check.mjs`. Las fases y el fin de obra cuentan días del calendario del proyecto. Una tarea borrada de la línea base también. Impreso, el sombreado propio no lleva leyenda. Sin probar a mano, ni en la ventana aparte |
-| C12 | Hecho | `@@` | Test: `t213`, y G17 y G18 en `gantt-check.mjs`. La comparación de versiones no dice si cambian los recursos de una tarea. CSV, XML y XER no los llevan hasta G10. Sin probar a mano, ni en la ventana aparte |
+| C12 | Hecho | `4e3515b` | Test: `t213`, y G17 y G18 en `gantt-check.mjs`. La comparación de versiones no dice si cambian los recursos de una tarea. CSV, XML y XER no los llevan hasta G10. Sin probar a mano, ni en la ventana aparte |
 | C13 | Pendiente | | |
 
 ### Gemini
