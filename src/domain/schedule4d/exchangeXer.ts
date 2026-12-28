@@ -142,7 +142,8 @@ function p6LastDay(raw: string | undefined, isMilestone: boolean): string {
 
 function finiteNumber(raw: string | undefined): number | null {
   if (raw === undefined) return null;
-  const trimmed = raw.trim();
+  // P6 may write the decimal comma of the computer that exported the file.
+  const trimmed = raw.trim().replace(',', '.');
   if (!trimmed) return null;
   const n = Number(trimmed);
   return Number.isFinite(n) ? n : null;
@@ -396,8 +397,7 @@ function countXerCosts(
   inProject: (row: XerRow) => boolean
 ): number {
   const hasCost = (row: XerRow, fields: readonly string[]) =>
-    // Files written with a decimal comma.
-    fields.some((field) => (finiteNumber(row[field]?.replace(',', '.')) ?? 0) > 0);
+    fields.some((field) => (finiteNumber(row[field]) ?? 0) > 0);
   const withCost = new Set<string>();
   for (const row of tables.get('TASKRSRC') ?? []) {
     if (hasCost(row, ['target_cost', 'act_reg_cost', 'act_ot_cost', 'remain_cost'])) withCost.add((row.task_id ?? '').trim());
