@@ -631,6 +631,7 @@ export const es = {
     opacityLabel: 'Opacidad {pct}%',
     refreshZenithalTitle: 'Actualizar captura cenital desde la escena 3D actual',
     projectingBadge: 'Proyectando…',
+    detailBadge: 'Acerca el mapa para ver todas las líneas',
     resizeHandleTitle: 'Arrastra para cambiar la altura del mapa GIS (doble clic para alternar)'
   },
   ids: {
@@ -1496,8 +1497,8 @@ export const es = {
       missingSupport: '{elem} carece de apoyo estructural ejecutado debajo en esta fecha.',
       singleEndSupport: '{elem} solo apoya en un extremo — verificar apeo provisional.',
       overheadObstruction: '{elem} queda bloqueado desde arriba por {obstacle} ya ejecutado.',
-      concurrentWorkspace: 'Solape de zona de trabajo entre "{step}" y la tarea simultánea "{otherStep}".',
-      overheadWorkHazard: 'Riesgo de trabajos superpuestos en vertical entre "{step}" y "{otherStep}".'
+      concurrentWorkspace: 'Solape de zona de trabajo entre "{step}" y la tarea simultánea "{otherStep}". Elementos afectados: {count} y {otherCount}.',
+      overheadWorkHazard: 'Riesgo de trabajos superpuestos en vertical entre "{step}" y "{otherStep}". Elementos afectados: {count} y {otherCount}.'
     }
   },
   infra: {

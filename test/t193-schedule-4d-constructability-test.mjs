@@ -521,6 +521,34 @@ await test('7. Concurrent workspace overlap & stacked overhead work hazard', asy
   assert.ok(report.issues.some((i) => i.code === 'overhead-work-hazard'));
 });
 
+await test('7b. Two tasks in conflict side by side and one above the other get both warnings, with all their elements', async () => {
+  const wall = (id, x, z) => ({ id, type: 'IfcWall', name: `W${id}`, box: [x, 0, z, x + 1, 0.3, z + 3] });
+  const scene = makeModelAndTree([
+    // First task: three walls, and one far from everything.
+    wall(1, 0, 0), wall(2, 10, 0), wall(3, 20, 0), wall(4, 500, 0),
+    // Second task: beside the first two walls, and above the last two of the three.
+    wall(5, 1.5, 0), wall(6, 11.5, 0), wall(7, 10, 6), wall(8, 20, 6)
+  ]);
+  const task = (id, name) => ({ id, name, phase: 'P', kind: 'construct', duration_days: 5, start_date: '2026-09-01', end_date: '2026-09-06', depends_on: [], lag_days: 0, ifc_guids: [] });
+  const report = await runConstructabilityAudit(
+    {
+      schedule: { version: '1.0', project_name: 'T', start_date: '2026-09-01', steps: [task('A', 'Crew A'), task('B', 'Crew B')] },
+      activeDate: '2026-09-01', stepMatches: { A: { m1: [1, 2, 3, 4] }, B: { m1: [5, 6, 7, 8] } }, ...scene, unscheduledMode: 'hide', kernel: noopKernel
+    },
+    { scope: 'full-schedule', checkEquipment: false, checkSwept: false, checkSequence: false, checkWorkspace: true }
+  );
+  assert.deepEqual(report.issues.map((i) => i.code).sort(), ['concurrent-workspace-clash', 'overhead-work-hazard']);
+  const ids = (elements) => elements.map((el) => el.ref.expressId).sort((x, y) => x - y);
+  const [beside] = report.issues.filter((i) => i.code === 'concurrent-workspace-clash');
+  const [above] = report.issues.filter((i) => i.code === 'overhead-work-hazard');
+  assert.deepEqual([ids(beside.primaryElements), ids(beside.obstacleElements)], [[1, 2], [5, 6]]);
+  assert.deepEqual([ids(above.primaryElements), ids(above.obstacleElements)], [[2, 3], [7, 8]]);
+  assert.match(formatConstructabilityIssueTitle(beside), /2 y 2/);
+  const { displayTarget, colorsByModel } = buildConstructabilityIssueIsolation(above, 'x');
+  assert.deepEqual([...displayTarget.matches.m1].sort((x, y) => x - y), [2, 3, 7, 8]);
+  assert.equal(colorsByModel.get('m1').size, 4);
+});
+
 await test('8. Store undo/redo, JSON round-trip, IndexedDB persistence & BCF 3.0 export', async () => {
   const store = createSchedule4dStore();
   const tc = suggestSiteEquipment('tower-crane', { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 20, z: 10 } }, []);

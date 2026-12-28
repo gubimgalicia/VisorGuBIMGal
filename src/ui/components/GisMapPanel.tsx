@@ -44,6 +44,7 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
   const [overlayMode, setOverlayMode] = createSignal<GisOverlayMode>('contours');
   const [zenithalOpacity, setZenithalOpacity] = createSignal<number>(0.85);
   const [projectionBusy, setProjectionBusy] = createSignal(false);
+  const [allLinesPainted, setAllLinesPainted] = createSignal(true);
   const [zenithalRefreshRev, setZenithalRefreshRev] = createSignal(0);
   const [conn, setConn] = createSignal<GisOnlineState>(
     initialGisOnlineState(typeof navigator !== 'undefined' ? navigator.onLine : true)
@@ -157,7 +158,7 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
     const wantZenithal = mode === 'zenithal' || mode === 'both';
 
     if (!wantContours) {
-      leafletService.updateModelContours([]);
+      leafletService.updateModelContours([], false, setAllLinesPainted);
     }
     if (!wantZenithal) {
       leafletService.updateModelZenithals([], zenithalOpacity());
@@ -184,7 +185,7 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
           }
         );
       });
-      leafletService.updateModelContours(immediate, shouldFitNow);
+      leafletService.updateModelContours(immediate, shouldFitNow, setAllLinesPainted);
       if (shouldFitNow) hasInitialFit = true;
     }
 
@@ -246,7 +247,7 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
             contourResults.push(computed);
           }
           if (ticket === projectionTicket) {
-            leafletService.updateModelContours(contourResults, false);
+            leafletService.updateModelContours(contourResults, false, setAllLinesPainted);
           }
         }
 
@@ -381,6 +382,11 @@ export const GisMapPanel: Component<GisMapPanelProps> = (props) => {
           </Show>
           <Show when={projectionBusy()}>
             <span class="gis-busy-badge">{t('gis.projectingBadge')}</span>
+          </Show>
+          <Show when={!allLinesPainted()}>
+            <span class="gis-busy-badge" data-testid="gis-detail-badge">
+              {t('gis.detailBadge')}
+            </span>
           </Show>
           <Show when={clickedCoords()}>
             <span class="gis-coords tabular-nums">

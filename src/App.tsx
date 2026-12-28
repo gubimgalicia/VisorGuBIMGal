@@ -75,6 +75,9 @@ import { ConstructabilityOverlay } from './ui/components/ConstructabilityOverlay
 import {
   buildConstructabilityBcfTopic,
   buildConstructabilityIssueIsolation,
+  issueObstacleElements,
+  issueObstacleRgba,
+  issuePrimaryElements,
   formatConstructabilityIssueTitle,
   ISSUE_OBSTACLE_RGBA,
   ISSUE_PRIMARY_RGBA
@@ -1007,15 +1010,15 @@ export default function App() {
             label: t('constructability.legendPrimary'),
             hex: '#f59e0b',
             rgba: ISSUE_PRIMARY_RGBA,
-            count: 1
+            count: issuePrimaryElements(issue).length
           },
           ...(issue.obstacleElement
             ? [
                 {
                   label: t('constructability.legendObstacle'),
-                  hex: '#ef4444',
-                  rgba: ISSUE_OBSTACLE_RGBA,
-                  count: 1
+                  hex: `#${rgbaU32ToBcfHex(issueObstacleRgba(issue))}`,
+                  rgba: issueObstacleRgba(issue),
+                  count: issueObstacleElements(issue).length
                 }
               ]
             : [])
@@ -1023,8 +1026,12 @@ export default function App() {
       },
       'clash'
     );
-    const b = issue.primaryElement.box;
-    const o = issue.obstacleElement?.box;
+    const around = (elements: readonly { box: readonly number[] }[]) =>
+      [0, 1, 2, 3, 4, 5].map((i) =>
+        elements.reduce((v, el) => (i < 3 ? Math.min(v, el.box[i]) : Math.max(v, el.box[i])), i < 3 ? Infinity : -Infinity)
+      );
+    const b = around(issuePrimaryElements(issue));
+    const o = issue.obstacleElement ? around(issueObstacleElements(issue)) : undefined;
     const pad = 2.0;
     renderer.fitToBounds(
       {
@@ -1056,17 +1063,17 @@ export default function App() {
     const camera = renderer.getCameraPose();
     const snapshotResult = await captureCanvasSnapshot();
 
-    const guidPrimary = await resolveRefToGuid(issue.primaryElement.ref);
-    const guidObstacle = issue.obstacleElement
-      ? await resolveRefToGuid(issue.obstacleElement.ref)
-      : null;
-    const guids = [guidPrimary, guidObstacle].filter((g): g is string => Boolean(g));
+    const guidsOf = async (elements: readonly { ref: ElementRef }[]) =>
+      (await Promise.all(elements.map((el) => resolveRefToGuid(el.ref)))).filter((g): g is string => Boolean(g));
+    const guidsPrimary = await guidsOf(issuePrimaryElements(issue));
+    const guidsObstacle = await guidsOf(issueObstacleElements(issue));
+    const guids = [...new Set([...guidsPrimary, ...guidsObstacle])];
     const coloring: { color: string; ifcGuids: string[] }[] = [];
-    if (guidPrimary) {
-      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_PRIMARY_RGBA), ifcGuids: [guidPrimary] });
+    if (guidsPrimary.length > 0) {
+      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_PRIMARY_RGBA), ifcGuids: guidsPrimary });
     }
-    if (guidObstacle) {
-      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_OBSTACLE_RGBA), ifcGuids: [guidObstacle] });
+    if (guidsObstacle.length > 0) {
+      coloring.push({ color: rgbaU32ToBcfHex(issueObstacleRgba(issue)), ifcGuids: guidsObstacle });
     }
 
     const viewpoint = buildBcfViewpoint({

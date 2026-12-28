@@ -631,6 +631,7 @@ export const en: I18nCatalogue = {
     opacityLabel: 'Opacity {pct}%',
     refreshZenithalTitle: 'Refresh top-down capture from current 3D scene',
     projectingBadge: 'Projecting…',
+    detailBadge: 'Zoom in to see every line',
     resizeHandleTitle: 'Drag to resize GIS map height (double-click to toggle)'
   },
   ids: {
@@ -1496,8 +1497,8 @@ export const en: I18nCatalogue = {
       missingSupport: '{elem} has no installed structural support underneath on this date.',
       singleEndSupport: '{elem} is only supported at one end — verify temporary shoring.',
       overheadObstruction: '{elem} is blocked from above by already-installed {obstacle}.',
-      concurrentWorkspace: 'Workspace overlap between "{step}" and concurrent task "{otherStep}".',
-      overheadWorkHazard: 'Stacked overhead work hazard between "{step}" and concurrent task "{otherStep}".'
+      concurrentWorkspace: 'Workspace overlap between "{step}" and concurrent task "{otherStep}". Elements affected: {count} and {otherCount}.',
+      overheadWorkHazard: 'Stacked overhead work hazard between "{step}" and concurrent task "{otherStep}". Elements affected: {count} and {otherCount}.'
     }
   },
   infra: {

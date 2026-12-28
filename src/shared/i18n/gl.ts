@@ -631,6 +631,7 @@ export const gl: I18nCatalogue = {
     opacityLabel: 'Opacidade {pct}%',
     refreshZenithalTitle: 'Actualizar captura cenital desde a escena 3D actual',
     projectingBadge: 'Proxectando…',
+    detailBadge: 'Achega o mapa para ver todas as liñas',
     resizeHandleTitle: 'Arrastra para cambiar a altura do mapa GIS (dobre clic para alternar)'
   },
   ids: {
@@ -1496,8 +1497,8 @@ export const gl: I18nCatalogue = {
       missingSupport: '{elem} carece de apoio estrutural executado debaixo nesta data.',
       singleEndSupport: '{elem} só apoia nun extremo — verificar apeo provisional.',
       overheadObstruction: '{elem} queda bloqueado desde arriba por {obstacle} xa executado.',
-      concurrentWorkspace: 'Solape de zona de traballo entre "{step}" e a tarefa simultánea "{otherStep}".',
-      overheadWorkHazard: 'Risco de traballos superpostos en vertical entre "{step}" e "{otherStep}".'
+      concurrentWorkspace: 'Solape de zona de traballo entre "{step}" e a tarefa simultánea "{otherStep}". Elementos afectados: {count} e {otherCount}.',
+      overheadWorkHazard: 'Risco de traballos superpostos en vertical entre "{step}" e "{otherStep}". Elementos afectados: {count} e {otherCount}.'
     }
   },
   infra: {

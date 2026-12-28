@@ -30,6 +30,7 @@ const { latLngToMap, mapToLatLng } = await import('../src/domain/coordinates/Coo
 const { applyAffine2DPoint } = await import('../src/domain/alignment/landXml.ts');
 const {
   chainMapSegments,
+  linesToPaint,
   computeConvexHull2D,
   computeModelGeoFrame,
   parseDxfPlanLines,
@@ -125,6 +126,19 @@ await test('computeModelGeoFrame aligns rotated IfcMapConversion + meridian conv
   assert.ok(Math.abs(ndcEast.y) < 1e-3, `East edge NDC y=${ndcEast.y} should be ~0`);
   assert.ok(Math.abs(ndcNorth.x) < 1e-3, `North edge NDC x=${ndcNorth.x} should be ~0`);
   assert.ok(Math.abs(ndcNorth.y - 1) < 1e-3, `North edge NDC y=${ndcNorth.y} should be ~1`);
+});
+
+await test('Every line of a detailed plan is kept, and only what is painted at once is limited', () => {
+  // Separate lines, the last ones the shortest: they were the ones lost over 3000.
+  const segments = Array.from({ length: 10_000 }, (_, i) => ({ ax: i, ay: 0, bx: i, by: 5 - i * 0.0004 }));
+  assert.equal(chainMapSegments(segments).length, 10_000);
+
+  const parts = [3, 9, 5].map((size) => [{ x: 0, y: 0 }, { x: size, y: 0 }]);
+  assert.deepEqual(linesToPaint(parts, 6), { parts, complete: true });
+  const some = linesToPaint(parts, 4);
+  assert.equal(some.complete, false);
+  assert.deepEqual(some.parts.map((part) => part[1].x), [9, 5], 'the largest ones');
+  assert.equal(linesToPaint(parts, 1).parts.length, 1, 'never nothing');
 });
 
 await test('parseDxfPlanLines, chainMapSegments, computeConvexHull2D and projectPlanToGisContours build clean WGS84 contours', () => {
