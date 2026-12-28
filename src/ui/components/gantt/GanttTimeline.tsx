@@ -1259,8 +1259,11 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   );
 
   // The playhead stays in view when the date changes from the toolbar, playback or the 3D window.
+  // Memos: a command that keeps both must not move the chart, least of all under a drag.
+  const activeDate = createMemo(() => props.activeDate);
+  const zoom = createMemo(() => props.zoom);
   createEffect(
-    on([() => props.activeDate, () => props.zoom], () => {
+    on([activeDate, zoom], () => {
       if (untrack(heldScale)) return;
       const x = dateCenterPx(untrack(scale), props.activeDate);
       const width = untrack(chartViewport);
