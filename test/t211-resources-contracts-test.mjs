@@ -122,8 +122,7 @@ await test('delaying a task by its float does not move the end, and by its free 
   const finishOf = (res) => res.maxDate;
   let checked = 0;
   for (let i = 0; i < 400; i++) {
-    // The float of a task before a milestone with a lag may be too long, also with a single calendar.
-    const p = randomPlan(2 + r(8), { limits: false, milestones: false });
+    const p = randomPlan(2 + r(8), { limits: false });
     const before = S.resolveScheduleDates(p);
     for (const s of before.schedule.steps) {
       const cpm = before.cpmByStepId[s.id];
@@ -133,7 +132,10 @@ await test('delaying a task by its float does not move the end, and by its free 
       if (cpm.lateStart > s.start_date) assert.equal(finishOf(delayed(cpm.lateStart)), before.maxDate, label);
       if (cpm.freeFloatDays > 0) {
         const cal = C.calendarOf(before.schedule, s);
-        const after = delayed(C.addScheduleDays(s.start_date, cpm.freeFloatDays, cal, 'forward'));
+        // The first date that uses up the float: a milestone may stay on a day off.
+        let date = s.start_date;
+        while (C.diffScheduleDays(s.start_date, date, cal) < cpm.freeFloatDays) date = S.addDaysIso(date, 1);
+        const after = delayed(date);
         for (const o of after.schedule.steps) {
           if (o.id === s.id) continue;
           assert.equal(o.start_date, before.schedule.steps.find((x) => x.id === o.id).start_date, label);
@@ -143,6 +145,17 @@ await test('delaying a task by its float does not move the end, and by its free 
     }
   }
   assert.ok(checked > 1000);
+});
+
+await test('a lag before a milestone whose latest date is a day off does not lengthen the float', () => {
+  // The work ends on Friday 16, so M may wait until Saturday 17. The last day of A can be Wednesday 14:
+  // with Thursday 15, the working day of lag would take M to Monday 19.
+  const p = plan([step('X', 10), step('A', 2), step('M', 0, { links: [link('A', 'FS', 1)] })]);
+  const { cpmByStepId: cpm, maxDate } = S.resolveScheduleDates(p);
+  assert.equal(maxDate, '2026-01-17');
+  const later = (duration) => S.resolveScheduleDates({ ...p, steps: p.steps.map((s) => (s.id === 'A' ? { ...s, duration_days: duration } : s)) }).maxDate;
+  assert.deepEqual([later(8), later(9)], ['2026-01-17', '2026-01-19']);
+  assert.deepEqual([cpm.M.lateStart, cpm.A.lateFinish, cpm.A.totalFloatDays], ['2026-01-17', '2026-01-15', 6]);
 });
 
 await test('placeStep gives the dates of the engine, task by task', () => {

@@ -123,8 +123,9 @@ export function linkCandidateStart(
 
 /**
  * Latest date of the predecessor (its start or its end, whichever the link looks at) that lets the
- * successor start by `latestStart`. For a predecessor with another calendar: undoing the lag in the
- * successor's calendar misses the days on which only the predecessor works. `guess` is near it.
+ * successor start by `latestStart`. Undoing the lag is not enough in two cases. With another calendar
+ * it misses the days on which only the predecessor works. And a milestone may have its latest date on
+ * a day off, where a lag never lands: the way back would allow a date too many. `guess` is near it.
  */
 function latestLinkDate(
   link: StepDependency,
@@ -474,8 +475,9 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       const succCalendar = calendarById.get(succId);
       const toFinish = link.type === 'FF' || link.type === 'SF';
       let limit = addScheduleDays(toFinish ? succLf : succLs, -link.lag_days, succCalendar, 'none');
-      if (!workTheSameDays(calendar, succCalendar)) {
-        limit = latestLinkDate(link, byId.get(succId)!.duration_days, succCalendar, succLs, limit);
+      const succDuration = byId.get(succId)!.duration_days;
+      if (succDuration === 0 || !workTheSameDays(calendar, succCalendar)) {
+        limit = latestLinkDate(link, succDuration, succCalendar, succLs, limit);
       }
       let candLs: string;
       if (link.type === 'SS' || link.type === 'SF') {
