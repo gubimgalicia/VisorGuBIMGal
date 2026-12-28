@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component } from 'solid-js';
+import { decodeXer, parseXer, type XerImport } from '../../domain/schedule4d/exchangeXer';
 import {
   Activity,
   ChevronLeft,
@@ -256,7 +257,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         ghostPending: st.ghostPending,
         colorCompletedOriginal: st.colorCompletedOriginal,
         useTaskColors: st.useTaskColors,
-        unscheduledMode: st.unscheduledMode
+        unscheduledMode: st.unscheduledMode,
+        variance: st.visualPreset === 'variance'
       }
     );
   });
@@ -267,6 +269,32 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     return Object.values(byModel).reduce((sum, ids) => sum + ids.length, 0);
   };
 
+  /** The P6 file just imported, when it has more projects to choose from. */
+  const [xerSource, setXerSource] = createSignal<{ text: string; projects: XerImport['projects']; projectId: string } | null>(
+    null
+  );
+  const importXer = (text: string, projectId?: string) => {
+    const { schedule, warnings, projects } = parseXer(text, projectId);
+    if (schedule.steps.length === 0) throw new Error(t('schedule4d.xerNoTasks'));
+    const notices: string[] = [];
+    const note = (count: number, message: (vars: { count: number }) => string) => {
+      if (count > 0) notices.push(message({ count }));
+    };
+    note(warnings.skippedActivities, (v) => t('schedule4d.xerSkipped', v));
+    note(warnings.externalLinks, (v) => t('schedule4d.xerExternalLinks', v));
+    note(warnings.otherCalendars, (v) => t('schedule4d.xerCalendars', v));
+    note(warnings.unsupportedConstraints, (v) => t('schedule4d.importConstraints', v));
+    note(warnings.shiftedTasks, (v) => t('schedule4d.importShifted', v));
+    setStatusMsg(notices.length > 0 ? notices.join(' ') : null);
+    const current = projectId ?? projects.find((p) => p.name === schedule.project_name)?.id ?? projects[0]?.id ?? '';
+    setXerSource(projects.length > 1 ? { text, projects, projectId: current } : null);
+    schedule4dStore.setSchedule(schedule, { enable: true });
+  };
+  const showImportError = (err: unknown) =>
+    setErrorMsg(
+      t('schedule4d.importError', { message: err instanceof Error ? err.message : t('common.unknownError') })
+    );
+
   const handleImportFile = async (event: Event & { currentTarget: HTMLInputElement }) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
@@ -274,8 +302,13 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const text = await file.text();
       const lower = file.name.toLowerCase();
+      setXerSource(null);
+      if (lower.endsWith('.xer')) {
+        importXer(decodeXer(new Uint8Array(await file.arrayBuffer())));
+        return;
+      }
+      const text = await file.text();
       let parsed;
       if (lower.endsWith('.xml')) {
         const imported = parseMsProjectXmlDetailed(text);
@@ -288,6 +321,17 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         }
         if (imported.warnings.percentLags > 0) {
           notices.push(t('schedule4d.importPercentLags', { count: imported.warnings.percentLags }));
+        }
+        if (imported.warnings.summaryLinks > 0) {
+          notices.push(t('schedule4d.importSummaryLinks', { count: imported.warnings.summaryLinks }));
+        }
+        if (imported.warnings.unsupportedConstraints > 0) {
+          notices.push(
+            t('schedule4d.importConstraints', { count: imported.warnings.unsupportedConstraints })
+          );
+        }
+        if (imported.warnings.inactiveTasks > 0) {
+          notices.push(t('schedule4d.importInactive', { count: imported.warnings.inactiveTasks }));
         }
         const moved = imported.warnings.movedTasks;
         if (moved.length > 0) {
@@ -302,11 +346,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       }
       schedule4dStore.setSchedule(parsed, { enable: true });
     } catch (err) {
-      setErrorMsg(
-        t('schedule4d.importError', {
-          message: err instanceof Error ? err.message : t('common.unknownError')
-        })
-      );
+      showImportError(err);
     }
   };
 
@@ -399,7 +439,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.xml,.csv"
+        accept=".json,.xml,.csv,.xer"
         style={{ display: 'none' }}
         onChange={(e) => void handleImportFile(e)}
       />
@@ -515,6 +555,30 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       <Show when={statusMsg()}>
         <div class="qto-status">{statusMsg()}</div>
       </Show>
+      <Show when={xerSource()}>
+        {(source) => (
+          <label class="qto-status">
+            {t('schedule4d.xerProject')}{' '}
+            <select
+              class="select"
+              value={source().projectId}
+              data-testid="s4d-xer-project"
+              onChange={(e) => {
+                setErrorMsg(null);
+                const { value } = e.currentTarget;
+                try {
+                  importXer(source().text, value);
+                } catch (err) {
+                  e.currentTarget.value = source().projectId;
+                  showImportError(err);
+                }
+              }}
+            >
+              <For each={source().projects}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+            </select>
+          </label>
+        )}
+      </Show>
       <Show when={resolving()}>
         <div class="search-busy">{t('schedule4d.resolvingMatches')}</div>
       </Show>
@@ -531,6 +595,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               }
               steps={resolved()?.schedule.steps ?? []}
               calendar={resolved()?.schedule.calendar}
+              statusDate={resolved()?.schedule.status_date}
+              baseline={resolved()?.schedule.baseline}
               equipment={resolved()?.schedule.site_equipment ?? []}
               modelSummary={activeModelSummary()}
               selectedElement={props.selectedElement ?? null}
@@ -733,6 +799,9 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                     }
                   >
                     <option value="status">{t('gantt.presetStatus')}</option>
+                    <option value="variance" disabled={!res().schedule.baseline}>
+                      {t('gantt.presetVariance')}
+                    </option>
                     <option value="as-built">{t('gantt.presetAsBuilt')}</option>
                     <option value="task-colors">{t('gantt.presetTaskColors')}</option>
                   </select>

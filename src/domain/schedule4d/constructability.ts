@@ -927,8 +927,7 @@ export async function runConstructabilityAudit(
       const report = await ctx.kernel.detectSweptCollisions(
         {
           sweptQueries: kernelSweptQueries,
-          capsuleQueries: pendingCapsules.map((r) => r.query),
-          maxHitsPerQuery: 3
+          capsuleQueries: pendingCapsules.map((r) => r.query)
         },
         (phase, pct) => onProgress?.(phase, 55 + Math.round(pct * 0.35))
       );
@@ -971,10 +970,11 @@ export async function runConstructabilityAudit(
         pushSweptHit(hit.queryId, hit);
       }
       for (const r of pendingOverhead) {
-        const blocker = r.blockers.find((obs) =>
+        const hit = r.blockers.filter((obs) =>
           seenHardPairs.has(`${r.queryId}|${elemKey(obs.ref.modelId, obs.ref.expressId)}`)
         );
-        if (blocker) r.report(blocker);
+        // With the sweep checked too, each blocker already has its own collision there.
+        for (const blocker of r.ownQuery ? hit : hit.slice(0, 1)) r.report(blocker);
       }
       // Pass 2: soft clearance hits only for (query, obstacle) pairs with no hard penetration.
       for (const hit of report.sweptHits) {
@@ -1018,9 +1018,7 @@ export async function runConstructabilityAudit(
     } else {
       // Pure-TS OBB/capsule fallback for mock kernels in unit tests.
       for (const rec of pendingSwept) {
-        let hits = 0;
         for (const obsRef of rec.query.obstacles) {
-          if (hits >= 3) break;
           const obs = metaByKey.get(elemKey(obsRef.modelId, obsRef.expressId));
           if (!obs) continue;
           const hit = fallbackTestSweptBoxVsBox(
@@ -1031,7 +1029,6 @@ export async function runConstructabilityAudit(
           );
           if (!hit) continue;
           if (hit.kind === 'soft' && obs.box[5] <= rec.element.box[2] + 0.02) continue;
-          hits++;
           const isRotation = rec.maneuver === 'tilt-up' || rec.maneuver === 'swing-in';
           issues.push({
             id: `sw:${rec.query.queryId}:${elemKey(obs.ref.modelId, obs.ref.expressId)}`,
@@ -1055,15 +1052,12 @@ export async function runConstructabilityAudit(
       }
 
       for (const rec of pendingCapsules) {
-        let hits = 0;
         for (const obsRef of rec.query.obstacles) {
-          if (hits >= 3) break;
           const obs = metaByKey.get(elemKey(obsRef.modelId, obsRef.expressId));
           if (!obs) continue;
           const hit = fallbackTestCapsulesVsBox(rec.rig.capsules, obs.box, rec.query.clearanceM);
           if (!hit) continue;
           if (hit.kind === 'soft' && obs.box[5] <= rec.element.box[2] + 0.02) continue;
-          hits++;
           const seg = rec.rig.capsules[hit.segmentIndex];
           const code =
             rec.equipment.kind === 'concrete-pump'

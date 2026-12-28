@@ -3,6 +3,7 @@ import { ChevronRight, ChevronDown, Folder, Building, Layers, Box, Focus, EyeOff
 import type { ElementRef, ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import type { SpatialElement, SpatialNode, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { DisplayTarget } from '../viewer/displayRule';
+import { LazyRows } from './LazyRows';
 import { t } from '../i18n';
 
 interface SpatialTreePanelProps {
@@ -14,6 +15,8 @@ interface SpatialTreePanelProps {
   onHide: (target: DisplayTarget) => void;
 }
 
+const ELEMENT_ROW_PX = 22;
+
 export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
   const [expandedNodes, setExpandedNodes] = createSignal<Record<string, boolean>>({ root: true });
 
@@ -22,34 +25,41 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
   };
 
   const makeModelKey = (modelId: ModelId) => `model-${modelId}`;
+  /** The project starts open, so what is kept is that it was closed. */
+  const makeProjectClosedKey = (modelId: ModelId) => `project-closed-${modelId}`;
 
   const ElementRow: Component<{ modelId: ModelId; elem: SpatialElement }> = (rowProps) => {
     const isSelected = () =>
       props.selectedRef?.modelId === rowProps.modelId &&
       props.selectedRef?.expressId === rowProps.elem.expressId;
+    const label = () =>
+      rowProps.elem.name
+        ? t('tree.elementLabelWithName', { id: rowProps.elem.expressId, name: rowProps.elem.name })
+        : t('tree.elementLabel', { id: rowProps.elem.expressId });
     return (
       <div
+        class="tree-element-row"
+        role="listitem"
+        data-testid="tree-element"
+        title={label()}
         style={{
-          padding: '2px 6px',
-          'border-radius': '4px',
-          cursor: 'pointer',
-          display: 'flex',
-          'align-items': 'center',
-          gap: '6px',
+          height: `${ELEMENT_ROW_PX}px`,
           background: isSelected() ? 'var(--accent-strong)' : 'transparent',
           color: isSelected() ? 'white' : 'var(--text-secondary)'
         }}
         onClick={() => props.onSelectElement({ modelId: rowProps.modelId, expressId: rowProps.elem.expressId })}
       >
         <Box size={11} />
-        <span>
-          {rowProps.elem.name
-            ? t('tree.elementLabelWithName', { id: rowProps.elem.expressId, name: rowProps.elem.name })
-            : t('tree.elementLabel', { id: rowProps.elem.expressId })}
-        </span>
+        <span>{label()}</span>
       </div>
     );
   };
+
+  const ElementRows: Component<{ modelId: ModelId; elements: readonly SpatialElement[] }> = (listProps) => (
+    <LazyRows items={listProps.elements} rowPx={ELEMENT_ROW_PX}>
+      {(elem) => <ElementRow modelId={listProps.modelId} elem={elem} />}
+    </LazyRows>
+  );
 
   const SpatialNodeBranch: Component<{ modelId: ModelId; node: SpatialNode }> = (branchProps) => {
     const nodeKey = () => `${branchProps.modelId}-node-${branchProps.node.expressId}`;
@@ -111,14 +121,7 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
             <For each={branchProps.node.children}>
               {(child) => <SpatialNodeBranch modelId={branchProps.modelId} node={child} />}
             </For>
-            <For each={branchProps.node.elements.slice(0, 50)}>
-              {(elem) => <ElementRow modelId={branchProps.modelId} elem={elem} />}
-            </For>
-            <Show when={branchProps.node.elements.length > 50}>
-              <div style={{ color: 'var(--text-muted)', 'font-size': '11px', padding: '2px 6px' }}>
-                {t('common.ellipsisAndMore', { count: branchProps.node.elements.length - 50 })}
-              </div>
-            </Show>
+            <ElementRows modelId={branchProps.modelId} elements={branchProps.node.elements} />
           </div>
         </Show>
       </div>
@@ -139,9 +142,9 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
           {(model) => {
             const tree = () => props.spatialTrees[model.id];
             const rootNode = () => tree()?.root;
-            const storeys = () => rootNode()?.children ?? [];
             const unassigned = () => tree()?.unassigned ?? [];
             const modelKey = () => makeModelKey(model.id);
+            const closedKey = () => makeProjectClosedKey(model.id);
 
             return (
               <div style={{ 'margin-bottom': '12px' }}>
@@ -170,36 +173,29 @@ export const SpatialTreePanel: Component<SpatialTreePanelProps> = (props) => {
                       {(root) => (
                         <div style={{ padding: '2px 0', color: 'var(--text-secondary)' }}>
                           <div
+                            class="tree-project-row"
                             style={{ display: 'flex', 'align-items': 'center', gap: '6px', cursor: 'pointer' }}
-                            onClick={() => toggleNode(`${model.id}-proj-${root().expressId}`)}
+                            onClick={() => toggleNode(closedKey())}
                           >
-                            <Show
-                              when={expandedNodes()[`${model.id}-proj-${root().expressId}`]}
-                              fallback={<ChevronRight size={12} />}
-                            >
+                            <Show when={!expandedNodes()[closedKey()]} fallback={<ChevronRight size={12} />}>
                               <ChevronDown size={12} />
                             </Show>
                             <Folder size={13} color="#f59e0b" />
                             <span>{root().name || t('tree.projectFallback')}</span>
                           </div>
+                          <Show when={!expandedNodes()[closedKey()]}>
+                            <div style={{ 'padding-left': '18px' }}>
+                              <For each={root().children}>
+                                {(node) => <SpatialNodeBranch modelId={model.id} node={node} />}
+                              </For>
+                              <ElementRows modelId={model.id} elements={root().elements} />
+                            </div>
+                          </Show>
                         </div>
                       )}
                     </Show>
 
-                    <For each={storeys()}>
-                      {(node) => <SpatialNodeBranch modelId={model.id} node={node} />}
-                    </For>
-
-                    <Show when={(rootNode()?.elements.length ?? 0) > 0}>
-                      <For each={rootNode()!.elements.slice(0, 50)}>
-                        {(elem) => <ElementRow modelId={model.id} elem={elem} />}
-                      </For>
-                    </Show>
-                    <Show when={unassigned().length > 0}>
-                      <For each={unassigned().slice(0, 50)}>
-                        {(elem) => <ElementRow modelId={model.id} elem={elem} />}
-                      </For>
-                    </Show>
+                    <ElementRows modelId={model.id} elements={unassigned()} />
                   </div>
                 </Show>
               </div>

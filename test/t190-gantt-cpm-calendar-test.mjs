@@ -340,7 +340,7 @@ await test('MS Project XML, CSV, and JSON round-trips preserve SS/FF/SF links, p
   assert.ok(xml.includes('<Type>0</Type>'), 'FF link exports as MSP Type 0');
   assert.ok(xml.includes('gubim4d-cal'), 'WorkCalendar metadata embedded in root task Notes');
   const { schedule: fromXml, warnings } = parseMsProjectXmlDetailed(xml);
-  assert.deepEqual(warnings, { nonFinishToStartLinks: 0, percentLags: 0, movedTasks: [] });
+  assert.ok(Object.values(warnings).flat().every((n) => n === 0), JSON.stringify(warnings));
   assert.deepEqual(fromXml.calendar, original.calendar);
   const xmlById = new Map(fromXml.steps.map((s) => [s.id, s]));
   assert.deepEqual(xmlById.get('S2').links, [{ pred_id: 'S1', type: 'SS', lag_days: 2 }]);
@@ -460,6 +460,134 @@ await test('MS Project XML: the project calendar and the install settings are re
     exportMsProjectXml({ ...read, steps: read.steps.map((s) => ({ ...s, install })) })
   ).schedule;
   assert.deepEqual(back.steps[0].install, install);
+});
+
+const plan = (steps, extra = {}) =>
+  resolveScheduleDates({ version: '1.0', project_name: 'C', start_date: '2026-01-05', steps, ...extra });
+const fs = (pred_id, lag_days = 0) => ({ pred_id, type: 'FS', lag_days });
+
+await test('date constraints: which ones move a task, and which ones only turn the float negative', () => {
+  const run = (constraint, extra = {}) => {
+    const r = plan([
+      makeStep('A', { start_date: '2026-01-05', duration_days: 10 }), // A ends on the 14th
+      makeStep('B', { duration_days: 5, links: [fs('A')], constraint, ...extra })
+    ]);
+    const b = r.schedule.steps[1];
+    return [b.start_date, r.cpmByStepId.A.totalFloatDays, r.cpmByStepId.B.totalFloatDays];
+  };
+  assert.deepEqual(run(undefined), ['2026-01-15', 0, 0]);
+  assert.deepEqual(run({ type: 'SNET', date: '2026-01-20' }), ['2026-01-20', 5, 0]);
+  assert.deepEqual(run({ type: 'SNET', date: '2026-01-10' }), ['2026-01-15', 0, 0], 'never before its links');
+  assert.deepEqual(run({ type: 'FNET', date: '2026-01-24' }), ['2026-01-20', 5, 0], 'the 24th is the last day');
+  assert.deepEqual(run({ type: 'FNLT', date: '2026-01-19' }), ['2026-01-15', 0, 0], 'just on time');
+  assert.deepEqual(run({ type: 'FNLT', date: '2026-01-17' }), ['2026-01-15', -2, -2]);
+  assert.deepEqual(run({ type: 'SNLT', date: '2026-01-12' }), ['2026-01-15', -3, -3]);
+  assert.deepEqual(run(undefined, { deadline: '2026-01-17' }), ['2026-01-15', -2, -2]);
+  assert.deepEqual(run({ type: 'MSO', date: '2026-01-12' }), ['2026-01-12', -3, 0], 'against its links');
+  assert.deepEqual(run({ type: 'MFO', date: '2026-01-16' }), ['2026-01-12', -3, 0]);
+
+  // Without links the constraint sets the date; a deadline on a working calendar counts working days.
+  const free = plan([makeStep('A', { start_date: '2026-01-05', constraint: { type: 'MFO', date: '2026-01-30' } })]);
+  assert.equal(free.schedule.steps[0].end_date, '2026-01-31');
+  const work = plan(
+    [
+      makeStep('A', { start_date: '2026-01-05', duration_days: 5, deadline: '2026-01-07' }),
+      makeStep('M', { duration_days: 0, links: [fs('A')], deadline: '2026-01-09' })
+    ],
+    { calendar: { mode: 'workdays' } }
+  );
+  assert.equal(work.cpmByStepId.A.totalFloatDays, -2);
+  assert.equal(work.schedule.steps[1].start_date, '2026-01-12');
+  assert.ok(Object.is(work.cpmByStepId.M.totalFloatDays, 0), 'done on Friday: on time');
+});
+
+await test('constraints and deadlines survive JSON, CSV, MS Project XML and the saved session', async () => {
+  const { sanitizeSchedule4dPayload, SESSION_SCHEMA_VERSION: version } = await import('../src/infrastructure/storage/sessionDb.ts');
+  for (const calendar of [undefined, { mode: 'workdays', workdays: [1, 2, 3, 4, 5, 6], holidays: ['2026-01-06'] }]) {
+    const types = ['SNET', 'SNLT', 'FNET', 'FNLT', 'MSO', 'MFO'];
+    const original = plan(
+      [
+        makeStep('A', { start_date: '2026-01-07', duration_days: 4 }),
+        ...types.map((type, i) =>
+          makeStep(`C${i}`, { duration_days: 3, links: [fs('A')], constraint: { type, date: '2026-01-21' }, deadline: '2026-01-30' })
+        ),
+        makeStep('M', { duration_days: 0, links: [fs('A')], constraint: { type: 'MFO', date: '2026-01-21' } })
+      ],
+      calendar ? { calendar } : {}
+    ).schedule;
+    const pick = (s) => s.steps.map((x) => [x.id, x.start_date, x.end_date, x.constraint, x.deadline, x.links]);
+    assert.deepEqual(pick(parseScheduleJson(serializeScheduleJson(original))), pick(original));
+    const xml = parseMsProjectXmlDetailed(exportMsProjectXml(original));
+    assert.deepEqual(pick(xml.schedule), pick(original));
+    assert.deepEqual(xml.schedule.calendar, calendar);
+    assert.ok(Object.values(xml.warnings).flat().every((n) => n === 0), JSON.stringify(xml.warnings));
+    assert.deepEqual(pick(sanitizeSchedule4dPayload({ version, data: { schedule: original } }).schedule), pick(original));
+    if (!calendar) assert.deepEqual(pick(parseScheduleCsv(exportScheduleCsv(original), 'C')), pick(original));
+  }
+});
+
+await test('MS Project export: tasks finish on their last working day, on a real calendar', () => {
+  const xml = exportMsProjectXml(
+    plan([makeStep('A', { start_date: '2026-01-05', duration_days: 4 })], {
+      calendar: { mode: 'workdays', holidays: ['2026-01-06'] }
+    }).schedule
+  );
+  assert.deepEqual([...new Set(xml.match(/<Finish>.*?<\/Finish>/g))], ['<Finish>2026-01-09T17:00:00</Finish>']); // Friday
+  assert.match(xml, /<FinishDate>2026-01-09T17:00:00/);
+  assert.equal(xml.match(/<DayWorking>1<\/DayWorking>/g).length, 5);
+  assert.match(xml, /<FromDate>2026-01-06T00:00:00/);
+  assert.match(xml, /<ConstraintType>4<\/ConstraintType>\s*<ConstraintDate>2026-01-05T08:00:00/, 'keeps its start');
+  // A calendar edited in MS Project wins over the note this program left.
+  const edited = xml.replace('<DayType>7</DayType><DayWorking>0', '<DayType>7</DayType><DayWorking>1').replace(/(<DayType>7<\/DayType>\s*<DayWorking>)0/, '$11');
+  assert.deepEqual(parseMsProjectXmlDetailed(edited).schedule.calendar.workdays, [1, 2, 3, 4, 5, 6]);
+});
+
+await test('MS Project import: constraints, nested summaries, links to summaries and warnings', () => {
+  const task = (uid, name, level, summary, start, inner = '') =>
+    `<Task><UID>${uid}</UID><Name>${name}</Name><WBS>${uid}</WBS><OutlineLevel>${level}</OutlineLevel><Summary>${summary}</Summary>` +
+    `<Start>${start}</Start><Duration>PT40H0M0S</Duration><DurationFormat>7</DurationFormat>${inner}</Task>`;
+  const link = (uid, type = 1) => `<PredecessorLink><PredecessorUID>${uid}</PredecessorUID><Type>${type}</Type></PredecessorLink>`;
+  const read = (tasks) =>
+    parseMsProjectXmlDetailed(`<Project><Name>P</Name><StartDate>2026-01-05T08:00:00</StartDate><Tasks>${tasks}</Tasks></Project>`);
+  const D5 = '2026-01-05T08:00:00';
+  const D10 = '2026-01-10T08:00:00';
+
+  const { schedule, warnings } = read(
+    task(1, 'Tower', 1, 1, D5) +
+      task(2, 'Floor 1', 2, 1, D5) +
+      task(3, 'Columns', 3, 0, D5, '<PercentComplete>50</PercentComplete>') +
+      task(4, 'Slab', 3, 0, D10, link(3)) +
+      task(5, 'Lift', 2, 0, D5) +
+      task(6, 'Roof', 1, 1, '2026-01-15T08:00:00', link(2)) +
+      task(7, 'Deck', 2, 0, '2026-01-15T08:00:00') +
+      task(8, 'Cover', 2, 0, '2026-01-20T08:00:00', link(7)) +
+      task(9, 'Handover', 1, 0, '2026-03-02T08:00:00', link(6) + '<ConstraintType>4</ConstraintType><ConstraintDate>2026-03-02T08:00:00</ConstraintDate>') +
+      task(10, 'Late', 1, 0, D5, '<ConstraintType>1</ConstraintType>')
+  );
+  const by = new Map(schedule.steps.map((s) => [s.name, s]));
+  assert.deepEqual(
+    ['Columns', 'Lift', 'Deck'].map((n) => by.get(n).phase),
+    ['Tower / Floor 1', 'Tower', 'Roof']
+  );
+  assert.equal(by.get('Handover').phase, by.get('Late').phase, 'back at the top level');
+  assert.notEqual(by.get('Handover').phase, 'Roof');
+  assert.deepEqual(by.get('Deck').links, [fs('4')], 'only the last task of the floor, into the first of the roof');
+  assert.deepEqual(by.get('Cover').links, [fs('7')]);
+  assert.deepEqual(by.get('Handover').links, [fs('8')]);
+  assert.equal(by.get('Handover').start_date, '2026-03-02');
+  assert.deepEqual(warnings, {
+    nonFinishToStartLinks: 0,
+    inactiveTasks: 0,
+    percentLags: 0,
+    summaryLinks: 2,
+    unsupportedConstraints: 1,
+    movedTasks: []
+  });
+
+  const manual = read(task(1, 'A', 1, 0, D5) + task(2, 'B', 1, 0, D5, link(1) + '<Manual>1</Manual>'));
+  assert.deepEqual([manual.schedule.steps[1].start_date, manual.warnings.movedTasks], ['2026-01-05', []]);
+  const shifted = read(task(1, 'A', 1, 0, D5) + task(2, 'B', 1, 0, D5, link(1)));
+  assert.equal(shifted.warnings.movedTasks.length, 1);
 });
 
 console.log(`ALL T190 GANTT ENGINE TESTS PASSED (${passed})`);

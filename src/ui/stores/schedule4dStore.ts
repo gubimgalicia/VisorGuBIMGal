@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { removeSteps } from '../components/gantt/ganttBulk';
 import { createStore } from './createStore';
 import {
   resolveScheduleDates,
@@ -17,6 +18,7 @@ import {
   isValidVisual4dPreset,
   normalizeStepLinks,
   type ConstructionSchedule,
+  type ScheduleBaseline,
   type ScheduleStep,
   type StepDependency,
   type StepMatchesMap,
@@ -83,7 +85,7 @@ function presetVisualFlags(preset: Visual4dPreset): Pick<
       };
     default:
       return {
-        visualPreset: 'status',
+        visualPreset: preset,
         ghostPending: true,
         colorCompletedOriginal: false,
         useTaskColors: false,
@@ -113,6 +115,19 @@ function initialSchedule4dState(): Schedule4dState {
     showEquipmentOverlay: true,
     pickingEquipmentId: null
   };
+}
+
+/** Deep equality of plain data; an absent field equals an undefined one. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && a.length !== (b as unknown[]).length) return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  return (
+    Object.keys(x).every((key) => sameData(x[key], y[key])) &&
+    Object.keys(y).every((key) => key in x || y[key] === undefined)
+  );
 }
 
 function cloneScheduleSnapshot(schedule: ConstructionSchedule | null): ConstructionSchedule | null {
@@ -198,10 +213,12 @@ export function createSchedule4dStore() {
     }
   ): void => {
     const prev = store.getState();
+    const resolved = resolveScheduleDates(nextRaw);
+    // An edit that changes nothing must not cost the redo history. Loading a plan and undo go on.
+    if (!opts && sameData(prev.schedule, resolved.schedule)) return;
     if (opts?.recordUndo !== false) {
       pushUndo(prev.schedule);
     }
-    const resolved = resolveScheduleDates(nextRaw);
     const nextSelected =
       prev.selectedStepId && resolved.schedule.steps.some((s) => s.id === prev.selectedStepId)
         ? prev.selectedStepId
@@ -226,7 +243,11 @@ export function createSchedule4dStore() {
       matchesVersion: cur.matchesVersion + 1,
       matchesStale: stale,
       constructabilityReport: keepReport ? cur.constructabilityReport : null,
-      inspectedIssueId: keepReport ? cur.inspectedIssueId : null
+      inspectedIssueId: keepReport ? cur.inspectedIssueId : null,
+      // Undoing its creation, or another plan, may take away the equipment being placed.
+      pickingEquipmentId: resolved.schedule.site_equipment?.some((e) => e.id === cur.pickingEquipmentId)
+        ? cur.pickingEquipmentId
+        : null
     }));
   };
 
@@ -271,23 +292,16 @@ export function createSchedule4dStore() {
 
     removeStep(stepId: string): void {
       const prev = store.getState();
-      if (!prev.schedule) return;
-      const remaining = prev.schedule.steps
-        .filter((s) => s.id !== stepId)
-        .map((s) => {
-          const nextLinks = s.links?.filter((l) => l.pred_id !== stepId);
-          return {
-            ...s,
-            depends_on: s.depends_on.filter((d) => d !== stepId),
-            ...(nextLinks !== undefined ? { links: nextLinks } : {})
-          };
-        });
-      commitSchedule({ ...prev.schedule, steps: remaining });
+      // The planner window may ask twice: an empty edit would cost the redo history.
+      if (!prev.schedule?.steps.some((s) => s.id === stepId)) return;
+      commitSchedule({ ...prev.schedule, steps: removeSteps(prev.schedule.steps, new Set([stepId])) });
     },
 
     addStepLink(targetStepId: string, link: StepDependency): void {
       const prev = store.getState();
-      if (!prev.schedule || !link.pred_id || link.pred_id === targetStepId) return;
+      if (!prev.schedule || link.pred_id === targetStepId) return;
+      const known = (id: string) => prev.schedule!.steps.some((s) => s.id === id);
+      if (!known(targetStepId) || !known(link.pred_id)) return;
       const nextSteps = prev.schedule.steps.map((s) => {
         if (s.id !== targetStepId) return s;
         const current = normalizeStepLinks(s).filter((l) => l.pred_id !== link.pred_id);
@@ -307,7 +321,8 @@ export function createSchedule4dStore() {
 
     removeStepLink(targetStepId: string, predId: string): void {
       const prev = store.getState();
-      if (!prev.schedule) return;
+      const target = prev.schedule?.steps.find((s) => s.id === targetStepId);
+      if (!prev.schedule || !target || !normalizeStepLinks(target).some((l) => l.pred_id === predId)) return;
       const nextSteps = prev.schedule.steps.map((s) => {
         if (s.id !== targetStepId) return s;
         const nextLinks = normalizeStepLinks(s).filter((l) => l.pred_id !== predId);
@@ -366,6 +381,16 @@ export function createSchedule4dStore() {
       });
     },
 
+    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; crew_distance_m?: number }): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const next: ConstructionSchedule = { ...prev.schedule };
+      if (patch.status_date !== undefined) next.status_date = patch.status_date ?? undefined;
+      if (patch.baseline !== undefined) next.baseline = patch.baseline ?? undefined;
+      if (patch.crew_distance_m !== undefined) next.crew_distance_m = patch.crew_distance_m || undefined;
+      commitSchedule(next);
+    },
+
     setDefaultMethod(method: ConstructionMethod): void {
       if (!isValidConstructionMethod(method)) return;
       const prev = store.getState();
@@ -410,16 +435,13 @@ export function createSchedule4dStore() {
 
     removeEquipment(equipmentId: string): void {
       const prev = store.getState();
-      if (!prev.schedule) return;
+      if (!prev.schedule?.site_equipment?.some((e) => e.id === equipmentId)) return;
       const nextList = (prev.schedule.site_equipment ?? []).filter((e) => e.id !== equipmentId);
       const nextSteps = prev.schedule.steps.map((s) =>
         s.install?.equipment_id === equipmentId
           ? { ...s, install: { ...s.install, equipment_id: undefined } }
           : s
       );
-      if (prev.pickingEquipmentId === equipmentId) {
-        store.setState({ pickingEquipmentId: null });
-      }
       commitSchedule(
         {
           ...prev.schedule,

@@ -1,0 +1,244 @@
+/* Time-location (PK × date) chart. Uses only design tokens from tokens.css for WCAG AA contrast. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-rail);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: var(--font-numeric);
+}
+
+.badgeConflict {
+  color: var(--status-danger);
+  border-color: var(--status-danger);
+}
+
+.badgeOk {
+  color: var(--status-ok);
+  border-color: var(--status-ok);
+}
+
+.canvasWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2);
+  background: var(--surface-canvas);
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 160px;
+  padding: var(--space-4);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.svg {
+  display: block;
+}
+
+.plotBg {
+  fill: var(--surface-base);
+  stroke: var(--border-default);
+  stroke-width: 1;
+}
+
+.gridLine {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+}
+
+.axisLabel {
+  fill: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: var(--font-numeric);
+}
+
+.axisTitle {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.activeDateLine {
+  stroke: var(--accent-text);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+
+.activeDateLabel {
+  fill: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.conflictZone {
+  fill: var(--surface-active);
+  stroke: var(--status-danger);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 2;
+}
+
+.taskGroup {
+  cursor: pointer;
+  outline: none;
+}
+
+.taskGroup:focus-visible .taskLine,
+.taskGroup:hover .taskLine {
+  stroke-width: 4.5;
+}
+
+/* Wider than the line, to point at it easily. */
+.taskHit {
+  stroke: transparent;
+  stroke-width: 14;
+}
+
+.taskGroup .taskSelected {
+  stroke: var(--text-primary);
+}
+
+.taskGroup:focus-visible .taskFootprint,
+.taskGroup:hover .taskFootprint {
+  stroke: var(--accent-text);
+  stroke-width: 2;
+}
+
+.taskFootprint {
+  fill: var(--surface-elevated);
+  fill-opacity: 0.45;
+  stroke: var(--border-strong);
+  stroke-width: 0.75;
+}
+
+.taskFootprintCritical {
+  stroke: var(--status-danger);
+  stroke-width: 1.25;
+}
+
+.taskLine {
+  stroke: var(--accent-text);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-width var(--transition-fast);
+}
+
+.taskLineCritical {
+  stroke: var(--status-danger);
+  stroke-width: 3.5;
+}
+
+.taskLineConflict {
+  stroke-dasharray: 6 2;
+}
+
+.taskMarker {
+  fill: var(--surface-base);
+  stroke: var(--accent-text);
+  stroke-width: 2;
+}
+
+.taskMarkerCritical {
+  fill: var(--status-danger);
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+}
+
+.taskLabel {
+  fill: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.conflictsBar {
+  flex: none;
+  max-height: 96px;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-panel);
+  border-top: 1px solid var(--border-default);
+}
+
+.conflictsHeading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--status-danger);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  margin-right: var(--space-1);
+}
+
+.conflictChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--status-danger);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.conflictChip:hover {
+  background: var(--surface-hover);
+}

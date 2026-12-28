@@ -3,11 +3,23 @@
  * calendar ticks and shading, row flattening, dependency routing, and drag previews.
  * No DOM and no SolidJS, so it runs under plain Node (`test/t191-gantt-layout-bridge-test.mjs`).
  */
+import { buildWbsTree, type WbsGroup, type WbsStepNode } from '../../../domain/schedule4d/wbs';
+import type { WbsPlace } from '../../../domain/schedule4d/wbsMove';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
-import { addDaysIso, diffDaysIso, formatIsoDateUtc, parseIsoDateUtc } from '../../../domain/schedule4d/schedule';
+import {
+  addDaysIso,
+  diffDaysIso,
+  formatIsoDateUtc,
+  parseIsoDateUtc,
+  resolveScheduleDates
+} from '../../../domain/schedule4d/schedule';
+import { limitAsDeadline } from '../../../domain/schedule4d/tracking';
+import type { StepInstallSpec } from '../../../domain/schedule4d/constructabilityTypes';
 import {
   isValidIsoDate,
   normalizeStepLinks,
+  type ConstructionSchedule,
+  type ScheduleBaseline,
   type LinkType,
   type ScheduleStep,
   type StepDependency,
@@ -350,9 +362,16 @@ export interface GanttPhaseRow {
   kind: 'phase';
   key: string;
   index: number;
-  /** Trimmed phase name; empty for steps without a phase. */
+  /** Path of the group in the work breakdown structure; empty for steps without a phase. */
   phase: string;
+  /** Last part of the path. */
+  name: string;
+  /** 1 for the top level. */
+  level: number;
+  /** Outline number, e.g. `1.2`. */
+  code: string;
   collapsed: boolean;
+  /** Every task inside, at any depth. */
   stepIds: string[];
   start_date: string;
   end_date: string;
@@ -362,38 +381,92 @@ export interface GanttTaskRow {
   kind: 'task';
   key: string;
   index: number;
+  /** Level of its group. */
+  level: number;
+  code: string;
   step: ScheduleStep;
 }
 
 export type GanttRow = GanttPhaseRow | GanttTaskRow;
 
-/** Phases in order of first appearance, each followed by its tasks unless it is collapsed. */
-export function flattenRows(steps: readonly ScheduleStep[], collapsed: ReadonlySet<string>): GanttRow[] {
-  const phases = new Map<string, ScheduleStep[]>();
-  for (const step of steps) {
-    const phase = step.phase.trim();
-    const list = phases.get(phase);
-    if (list) list.push(step);
-    else phases.set(phase, [step]);
-  }
+/** Which tasks to draw and in what order; outline numbers and group totals stay those of the plan. */
+export interface GanttRowView {
+  /** Only these tasks, and the groups that hold one of them. */
+  visible?: ReadonlySet<string>;
+  /** Order of the tasks inside each group, before its subgroups. */
+  compare?: (a: ScheduleStep, b: ScheduleStep) => number;
+}
+
+/** Groups in order of first appearance, each followed by its contents unless it is collapsed. */
+export function flattenRows(
+  steps: readonly ScheduleStep[],
+  collapsed: ReadonlySet<string>,
+  { visible, compare }: GanttRowView = {}
+): GanttRow[] {
   const rows: GanttRow[] = [];
-  for (const [phase, list] of phases) {
+  const add = (group: WbsGroup) => {
+    const { path, name, level, code, steps: inside } = group;
+    if (visible && !inside.some((s) => visible.has(s.id))) return;
+    const isCollapsed = collapsed.has(path);
     // ISO dates sort as text.
-    const isCollapsed = collapsed.has(phase);
     rows.push({
       kind: 'phase',
-      key: `p:${phase}`,
+      key: `p:${path}`,
       index: rows.length,
-      phase,
+      phase: path,
+      name,
+      level,
+      code,
       collapsed: isCollapsed,
-      stepIds: list.map((s) => s.id),
-      start_date: list.reduce((min, s) => (s.start_date < min ? s.start_date : min), list[0].start_date),
-      end_date: list.reduce((max, s) => (s.end_date > max ? s.end_date : max), list[0].end_date)
+      stepIds: inside.map((s) => s.id),
+      start_date: inside.reduce((min, s) => (s.start_date < min ? s.start_date : min), inside[0].start_date),
+      end_date: inside.reduce((max, s) => (s.end_date > max ? s.end_date : max), inside[0].end_date)
     });
-    if (isCollapsed) continue;
-    for (const step of list) rows.push({ kind: 'task', key: `t:${step.id}`, index: rows.length, step });
-  }
+    if (isCollapsed) return;
+    const children = compare
+      ? [
+          ...group.children
+            .filter((n): n is WbsStepNode => n.kind === 'step')
+            .sort((a, b) => compare(a.step, b.step)),
+          ...group.children.filter((n) => n.kind === 'group')
+        ]
+      : group.children;
+    for (const node of children) {
+      if (node.kind === 'group') add(node);
+      else {
+        const { step } = node;
+        if (visible && !visible.has(step.id)) continue;
+        rows.push({ kind: 'task', key: `t:${step.id}`, index: rows.length, level, code: node.code, step });
+      }
+    }
+  };
+  for (const group of buildWbsTree(steps)) add(group);
   return rows;
+}
+
+/** Where a dragged row would land, and where to draw it: a line above row `line`, or inside a group. */
+export interface RowDrop {
+  place: WbsPlace;
+  line: number;
+  level: number;
+}
+
+/** `position` is in rows from the top: its half of a row decides between before and after. */
+export function rowDropAt(rows: readonly GanttRow[], position: number): RowDrop | null {
+  if (rows.length === 0) return null;
+  const index = Math.floor(Math.max(0, position));
+  const row = rows[index];
+  if (!row) return { place: { at: 'end', path: null }, line: rows.length, level: 1 };
+  const upper = position - index < 0.5;
+  if (row.kind === 'task') {
+    return {
+      place: { at: upper ? 'before' : 'after', stepId: row.step.id },
+      line: index + (upper ? 0 : 1),
+      level: row.level + 1
+    };
+  }
+  if (upper) return { place: { at: 'before', path: row.phase }, line: index, level: row.level };
+  return { place: { at: row.collapsed ? 'end' : 'start', path: row.phase }, line: index + 1, level: row.level + 1 };
 }
 
 export interface BarBox {
@@ -610,60 +683,153 @@ export function removeLinkCommand(
 // Moving and resizing
 // ---------------------------------------------------------------------------
 
+/** Start that the links alone give a linked step; undefined when it has no links. */
+export function linkedStart(schedule: ConstructionSchedule, stepId: string): string | undefined {
+  const step = schedule.steps.find((s) => s.id === stepId);
+  if (!step) return undefined;
+  const ids = new Set(schedule.steps.map((s) => s.id));
+  if (!normalizeStepLinks(step).some((l) => ids.has(l.pred_id))) return undefined;
+  const steps = schedule.steps.map((s) => (s === step ? { ...s, constraint: undefined } : s));
+  return resolveScheduleDates({ ...schedule, steps }).schedule.steps.find((s) => s.id === stepId)?.start_date;
+}
+
+/** A mandatory date holds even before the predecessors; anything else waits for them. */
+function clampToLinks(step: ScheduleStep, startIso: string, linkStart: string | undefined): string {
+  const mandatory = step.constraint?.type === 'MSO' || step.constraint?.type === 'MFO';
+  return linkStart && !mandatory && startIso < linkStart ? linkStart : startIso;
+}
+
 /**
- * Gives a step a new start and duration. The engine derives the start of a linked step from its
- * predecessors, so the change is also written to the lags: links that drive the start (FS, SS)
- * shift with the start, links that drive the finish (FF, SF) shift with the finish.
- * Returns the same object when nothing changes.
+ * Stated days left of a task whose duration changes: longer work has more left. Not limited to one
+ * day here, or shortening the task and undoing it by hand would not give the same days back.
+ */
+export function remainingAfterResize(step: ScheduleStep, durationDays: number): Pick<ScheduleStep, 'remaining_days'> {
+  return step.remaining_days === undefined
+    ? {}
+    : { remaining_days: step.remaining_days + durationDays - step.duration_days };
+}
+
+/**
+ * Gives a step a new start and duration. The links and their lags never change: a linked step is
+ * held at its new start by a "start no earlier than" constraint, and a constraint that already sets
+ * the date moves with it. `linkStart` (see `linkedStart`) is the earliest the links allow; a step
+ * put back there loses the constraint. Returns the same object when nothing changes.
  */
 export function rescheduleStep(
   step: ScheduleStep,
   startIso: string,
   durationDays: number,
-  calendar?: WorkCalendar
+  calendar?: WorkCalendar,
+  linkStart?: string
 ): ScheduleStep {
   const duration = Math.max(0, Math.round(durationDays));
-  if (startIso === step.start_date && duration === step.duration_days) return step;
+  if (step.actual_start) {
+    // What has happened does not move: only the length of unfinished work can change.
+    if (step.actual_finish || duration === step.duration_days) return step;
+    const span = countScheduleDays(step.start_date, step.end_date, calendar);
+    const days = Math.max(1, span + duration - step.duration_days);
+    return {
+      ...step,
+      duration_days: duration,
+      ...remainingAfterResize(step, duration),
+      end_date: addScheduleDays(step.start_date, days, calendar)
+    };
+  }
+  const start = clampToLinks(step, startIso, linkStart);
+  if (start === step.start_date && duration === step.duration_days) return step;
   const moved: ScheduleStep = {
     ...step,
-    start_date: startIso,
+    start_date: start,
     duration_days: duration,
-    end_date: addScheduleDays(startIso, duration, calendar)
+    end_date: addScheduleDays(start, duration, calendar)
   };
-  const links = normalizeStepLinks(step);
-  if (links.length === 0) return moved;
-  const startDelta = countScheduleDays(step.start_date, startIso, calendar);
-  const endDelta = startDelta + duration - step.duration_days;
-  return withStepLinks(
-    moved,
-    links.map((l) => ({
-      ...l,
-      lag_days: l.lag_days + (linkSides(l.type).to === 'start' ? startDelta : endDelta)
-    }))
-  );
+  if (start === step.start_date) return moved;
+  const type = step.constraint?.type;
+  if (type === 'MSO') return { ...moved, constraint: { type, date: start } };
+  if (type === 'MFO' || type === 'FNET') {
+    const lastDay = duration === 0 ? start : addDaysIso(moved.end_date, -1);
+    return { ...moved, constraint: { type, date: lastDay } };
+  }
+  const linked = normalizeStepLinks(step).length > 0;
+  if (linked && start === linkStart) {
+    return type === 'SNET' ? { ...moved, constraint: undefined } : moved;
+  }
+  if (!linked && type !== 'SNET') return moved;
+  return {
+    ...moved,
+    constraint: { type: 'SNET', date: start },
+    ...limitAsDeadline(step, duration, calendar)
+  };
 }
 
 export type BarDragMode = 'move' | 'resize-start' | 'resize-end';
+
+/**
+ * Applies the dates of a dragged bar. Dragging the finish moves a constraint on it too: otherwise
+ * the old date would hold the finish and push the start back. An FNET that the links already meet
+ * holds nothing, and stays.
+ */
+export function applyBarDrag(
+  step: ScheduleStep,
+  mode: BarDragMode,
+  startIso: string,
+  durationDays: number,
+  calendar?: WorkCalendar,
+  linkStart?: string
+): ScheduleStep {
+  const next = rescheduleStep(step, startIso, durationDays, calendar, linkStart);
+  const type = next.constraint?.type;
+  if (next === step || mode !== 'resize-end' || next.actual_start || (type !== 'MFO' && type !== 'FNET')) return next;
+  const lastDay = addDaysIso(next.end_date, -1);
+  // With FF or SF links the start would follow the new finish, so there the date has to hold it.
+  const startLinked = step.start_date === linkStart && normalizeStepLinks(step).every((l) => l.type === 'FS' || l.type === 'SS');
+  if (type === 'FNET' && startLinked && next.constraint!.date <= lastDay) return next;
+  return { ...next, constraint: { type, date: lastDay } };
+}
+
+/**
+ * A dragged step with the dates the schedule gives it once saved. They may differ from those under
+ * the pointer: an FF or SF link ties the finish, so a longer task starts earlier, and a task under
+ * way ends by the work its percentage leaves.
+ */
+export function savedStepDates(schedule: ConstructionSchedule, dragged: ScheduleStep): ScheduleStep {
+  const steps = schedule.steps.map((s) => (s.id === dragged.id ? dragged : s));
+  const saved = resolveScheduleDates({ ...schedule, steps }).schedule.steps.find((s) => s.id === dragged.id);
+  return saved ? { ...dragged, start_date: saved.start_date, end_date: saved.end_date } : dragged;
+}
 
 /** The step as it would be after dragging its bar or one of its edges by `deltaDays`. */
 export function previewBarDrag(
   step: ScheduleStep,
   mode: BarDragMode,
   deltaDays: number,
-  calendar?: WorkCalendar
+  calendar?: WorkCalendar,
+  linkStart?: string
 ): ScheduleStep {
-  if (deltaDays === 0) return step;
+  if (deltaDays === 0 || (step.actual_start && mode !== 'resize-end')) return step;
   if (mode === 'move') {
     const start = snapToWorkingDay(addDaysIso(step.start_date, deltaDays), calendar);
-    return rescheduleStep(step, start, step.duration_days, calendar);
+    return rescheduleStep(step, start, step.duration_days, calendar, linkStart);
   }
   if (step.duration_days === 0) return step; // a milestone has no edges
   if (mode === 'resize-end') {
     const end = addDaysIso(step.end_date, deltaDays);
-    const days = Math.max(1, countScheduleDays(step.start_date, end, calendar));
-    return rescheduleStep(step, step.start_date, days, calendar);
+    // A started task ends by its forecast, not its planned duration: apply the difference.
+    const days = Math.max(
+      1,
+      step.actual_start
+        ? step.duration_days +
+            countScheduleDays(step.start_date, end, calendar) -
+            countScheduleDays(step.start_date, step.end_date, calendar)
+        : countScheduleDays(step.start_date, end, calendar)
+    );
+    return applyBarDrag(step, mode, step.start_date, days, calendar, linkStart);
   }
-  let start = snapToWorkingDay(addDaysIso(step.start_date, deltaDays), calendar);
+  let start = clampToLinks(
+    step,
+    snapToWorkingDay(addDaysIso(step.start_date, deltaDays), calendar),
+    linkStart
+  );
   let days = countScheduleDays(start, step.end_date, calendar);
   if (days < 1) {
     // Dragged past the finish: keep the last schedule day of the task.
@@ -673,15 +839,34 @@ export function previewBarDrag(
     }
     days = 1;
   }
-  return rescheduleStep(step, start, days, calendar);
+  return rescheduleStep(step, start, days, calendar, linkStart);
 }
 
 // ---------------------------------------------------------------------------
 // Task form helpers
 // ---------------------------------------------------------------------------
 
-export function newStepId(steps: readonly ScheduleStep[]): string {
-  const used = new Set(steps.map((s) => s.id));
+/** Ids that a new task cannot take: a deleted task keeps its dates in the baseline. */
+export function usedStepIds(steps: readonly ScheduleStep[], baseline?: ScheduleBaseline): Set<string> {
+  return new Set([...steps.map((s) => s.id), ...Object.keys(baseline?.steps ?? {})]);
+}
+
+/** The installation data of a task with the fields of the form replaced; the others stay. */
+export function mergeInstall(
+  current: StepInstallSpec | undefined,
+  form: Omit<StepInstallSpec, 'approach_distance_m' | 'clearance_m'>
+): StepInstallSpec | undefined {
+  const { approach_distance_m, clearance_m } = current ?? {};
+  const merged: StepInstallSpec = {
+    ...form,
+    ...(approach_distance_m !== undefined ? { approach_distance_m } : {}),
+    ...(clearance_m !== undefined ? { clearance_m } : {})
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+export function newStepId(steps: readonly ScheduleStep[], baseline?: ScheduleBaseline): string {
+  const used = usedStepIds(steps, baseline);
   let n = steps.length + 1;
   while (used.has(`T${n}`)) n++;
   return `T${n}`;

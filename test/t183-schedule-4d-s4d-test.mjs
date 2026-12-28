@@ -475,11 +475,12 @@ await test('JSON, 13-column CSV, and MS Project XML round-trips preserve depende
   assert.equal(xmlById.get('step-03')?.pset_filter?.property, 'Fase4D');
   assert.equal(xmlById.get('step-04')?.storey, 'Planta 1');
 
-  // Calendar days go out as elapsed days (24 h), so MS Project does not stretch them over weekends.
-  assert.ok(xmlText.includes('<DurationFormat>8</DurationFormat>'));
-  assert.ok(!xmlText.includes('<LagFormat>7</LagFormat>'));
-  assert.match(xmlText, /<LinkLag>28800<\/LinkLag>\s*<LagFormat>8<\/LagFormat>/); // +2 elapsed days
-  assert.match(xmlText, /<LinkLag>-28800<\/LinkLag>/);
+  // Calendar days go out as days of a week with seven working days, so MS Project does not stretch
+  // them over weekends and shows the real last day of each task.
+  assert.equal(xmlText.match(/<DayWorking>1<\/DayWorking>/g).length, 7);
+  assert.equal(fromXml.calendar, undefined);
+  assert.match(xmlText, /<LinkLag>9600<\/LinkLag>\s*<LagFormat>7<\/LagFormat>/); // +2 days
+  assert.match(xmlText, /<LinkLag>-9600<\/LinkLag>/);
 });
 
 await test('MS Project import reads working vs elapsed time, MinutesPerDay, and warns on non-FS links and % lags', () => {
@@ -512,19 +513,17 @@ await test('MS Project import reads working vs elapsed time, MinutesPerDay, and 
   assert.equal(byName.get('SS link').lag_days, 2); // 28800 tenths, elapsed
   assert.equal(byName.get('SS link').links?.[0]?.type, 'SS');
   assert.equal(byName.get('Percent lag').lag_days, 0);
+  assert.equal(warnings.percentLags, 1);
+  assert.equal(warnings.nonFinishToStartLinks, 0);
   // Every task says it starts on 2 March, but the links put the last three later.
-  assert.deepEqual(warnings, {
-    nonFinishToStartLinks: 0,
-    percentLags: 1,
-    movedTasks: ['Elapsed 2d', 'SS link', 'Percent lag']
-  });
+  assert.deepEqual(warnings.movedTasks, ['Elapsed 2d', 'SS link', 'Percent lag']);
 
   // A project with 10-hour working days.
   const tenHours = parseMsProjectXmlDetailed(
     xml('<MinutesPerDay>600</MinutesPerDay>', task(1, 'Work 2d', '<Duration>PT20H0M0S</Duration>'))
   );
   assert.equal(tenHours.schedule.steps[0].duration_days, 2);
-  assert.deepEqual(tenHours.warnings, { nonFinishToStartLinks: 0, percentLags: 0, movedTasks: [] });
+  assert.ok(Object.values(tenHours.warnings).flat().every((n) => n === 0));
 
   // Files written before elapsed days (8 h days, LagFormat 7) still read the same.
   const legacy = parseMsProjectXml(
@@ -557,10 +556,13 @@ await test('MS Project import names the linked tasks whose start date it could n
       // Start no earlier than 2 March.
       task(4, 'Constrained', '2026-03-02T08:00:00', 'PT8H0M0S',
         '<ConstraintType>4</ConstraintType><ConstraintDate>2026-03-02T08:00:00</ConstraintDate>' + after(1)) +
+      // Neither its link nor a constraint explains this date.
+      task(5, 'Moved', '2026-04-01T08:00:00', 'PT8H0M0S', after(1)) +
       '</Tasks></Project>'
   );
   assert.equal(schedule.steps[1].start_date, '2026-01-12');
-  assert.deepEqual(warnings.movedTasks, ['Constrained']);
+  assert.equal(schedule.steps[3].start_date, '2026-03-02', 'the constraint is imported');
+  assert.deepEqual(warnings.movedTasks, ['Moved']);
   assert.deepEqual(parseMsProjectXmlDetailed(exportMsProjectXml(schedule)).warnings.movedTasks, [], 'own files keep their dates');
 });
 

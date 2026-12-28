@@ -1,7 +1,8 @@
 import { createSignal, createUniqueId, For, Show, type Component } from 'solid-js';
 import type { GanttHostSnapshot, GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { addDaysIso, todayIsoUtc } from '../../../domain/schedule4d/schedule';
-import type { Visual4dPreset, WorkCalendar } from '../../../domain/schedule4d/types';
+import { lateStarts, makeBaseline, rescheduleLateStarts, trackingSummary } from '../../../domain/schedule4d/tracking';
+import type { ConstructionSchedule, Visual4dPreset, WorkCalendar } from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import {
@@ -11,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  Flag,
   Focus,
   GitBranch,
   Link2,
@@ -18,15 +20,18 @@ import {
   Play,
   Plus,
   Redo2,
+  Route,
+  ShieldCheck,
   Undo2,
   Unlink2,
   X
 } from '../icons';
 import styles from './GanttChart.module.css';
+import { PrintControl } from './PrintControl';
 import { GANTT_ZOOMS, isPlausibleDate, type GanttZoom } from './ganttLayout';
 
 export const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
-const PRESETS: readonly Visual4dPreset[] = ['status', 'as-built', 'task-colors'];
+const PRESETS: readonly Visual4dPreset[] = ['status', 'variance', 'as-built', 'task-colors'];
 
 function zoomLabel(zoom: GanttZoom): string {
   switch (zoom) {
@@ -44,6 +49,7 @@ function zoomLabel(zoom: GanttZoom): string {
 }
 
 function presetLabel(preset: Visual4dPreset): string {
+  if (preset === 'variance') return t('gantt.presetVariance');
   if (preset === 'as-built') return t('gantt.presetAsBuilt');
   if (preset === 'task-colors') return t('gantt.presetTaskColors');
   return t('gantt.presetStatus');
@@ -59,6 +65,10 @@ export interface GanttToolbarProps {
   onSpeed: (daysPerSecond: number) => void;
   onActiveDate: (date: string) => void;
   onNewStep: () => void;
+  qualityOpen: boolean;
+  onToggleQuality: () => void;
+  timeLocationOpen: boolean;
+  onToggleTimeLocation: () => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
 }
 
@@ -165,6 +175,142 @@ const CalendarControl: Component<{
             </button>
           </form>
         </div>
+      </Show>
+    </div>
+  );
+};
+
+/** Baseline, status date and how the work stands against the plan. */
+const TrackingControl: Component<{
+  schedule: ConstructionSchedule | null;
+  onCommand: (msg: GanttPlannerToHostMsg) => void;
+}> = (props) => {
+  let rootRef: HTMLDivElement | undefined;
+  let buttonRef: HTMLButtonElement | undefined;
+  const popoverId = createUniqueId();
+  const [open, setOpen] = createSignal(false);
+  dismissable(open, () => setOpen(false), () => rootRef, () => buttonRef);
+
+  return (
+    <div class={styles.popoverAnchor} ref={rootRef}>
+      <button
+        type="button"
+        ref={buttonRef}
+        class="btn btn-secondary btn-xs"
+        disabled={!props.schedule?.steps.length}
+        aria-expanded={open()}
+        aria-controls={popoverId}
+        data-testid="gantt-tracking-btn"
+        onClick={() => setOpen(!open())}
+      >
+        <Flag size={12} />
+        <span>{t('gantt.trackingLabel')}</span>
+        <ChevronDown size={12} />
+      </button>
+      <Show when={open() && props.schedule}>
+        {(schedule) => {
+          const summary = () => trackingSummary(schedule());
+          const late = () => lateStarts(schedule()).length;
+          return (
+            <div
+              id={popoverId}
+              class={styles.popover}
+              role="dialog"
+              aria-label={t('gantt.trackingLabel')}
+              data-testid="gantt-tracking-popover"
+            >
+              <label class={styles.field}>
+                <span>{t('gantt.statusDateLabel')}</span>
+                <input
+                  type="date"
+                  class="input"
+                  min="1900-01-01"
+                  max="2200-12-31"
+                  value={schedule().status_date ?? ''}
+                  data-testid="gantt-status-date"
+                  onChange={(e) => {
+                    const date = e.currentTarget.value;
+                    if (date && !isPlausibleDate(date)) return;
+                    props.onCommand({ kind: 'set-tracking', patch: { status_date: date || null } });
+                  }}
+                />
+              </label>
+              <Show when={schedule().status_date} fallback={<div class={styles.hint}>{t('gantt.statusDateHint')}</div>}>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  disabled={late() === 0}
+                  title={t('gantt.rescheduleLateTitle')}
+                  data-testid="gantt-reschedule-late"
+                  onClick={() =>
+                    props.onCommand({ kind: 'batch-update-steps', steps: rescheduleLateStarts(schedule()).steps })
+                  }
+                >
+                  {t('gantt.rescheduleLateBtn', { count: late() })}
+                </button>
+              </Show>
+              <div class={styles.popoverHeader}>{t('gantt.baselineLabel')}</div>
+              <div class={styles.hint}>
+                {schedule().baseline
+                  ? schedule().baseline!.saved_on
+                    ? t('gantt.baselineSavedOn', { date: schedule().baseline!.saved_on! })
+                    : t('gantt.baselineImported')
+                  : t('gantt.baselineNone')}
+              </div>
+              <div class={styles.fieldRow}>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  data-testid="gantt-baseline-save"
+                  onClick={() =>
+                    props.onCommand({
+                      kind: 'set-tracking',
+                      patch: { baseline: makeBaseline(schedule(), todayIsoUtc()) }
+                    })
+                  }
+                >
+                  {schedule().baseline ? t('gantt.baselineReplaceBtn') : t('gantt.baselineSaveBtn')}
+                </button>
+                <Show when={schedule().baseline}>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    data-testid="gantt-baseline-clear"
+                    onClick={() => props.onCommand({ kind: 'set-tracking', patch: { baseline: null } })}
+                  >
+                    {t('gantt.baselineClearBtn')}
+                  </button>
+                </Show>
+              </div>
+              <Show when={summary()}>
+                {(s) => (
+                  <dl class={styles.summary} data-testid="gantt-tracking-summary">
+                    <dt>{t('gantt.summaryFinish')}</dt>
+                    <dd>{s().finish}</dd>
+                    <Show when={s().baselineFinish}>
+                      <dt>{t('gantt.summaryBaselineFinish')}</dt>
+                      <dd>{s().baselineFinish}</dd>
+                      <dt>{t('gantt.colVarianceTitle')}</dt>
+                      <dd class={(s().varianceDays ?? 0) > 0 ? styles.criticalText : undefined}>
+                        {(s().varianceDays ?? 0) > 0
+                          ? t('gantt.varianceLate', { days: s().varianceDays! })
+                          : (s().varianceDays ?? 0) < 0
+                            ? t('gantt.varianceEarly', { days: -s().varianceDays! })
+                            : t('gantt.varianceNone')}
+                      </dd>
+                    </Show>
+                    <dt>{t('gantt.summaryActual')}</dt>
+                    <dd>{s().actualPercent} %</dd>
+                    <Show when={s().plannedPercent !== undefined}>
+                      <dt>{t('gantt.summaryPlanned')}</dt>
+                      <dd>{s().plannedPercent} %</dd>
+                    </Show>
+                  </dl>
+                )}
+              </Show>
+            </div>
+          );
+        }}
       </Show>
     </div>
   );
@@ -344,6 +490,7 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
             disabled={!snap().schedule}
             onChange={(calendar) => props.onCommand({ kind: 'set-calendar', calendar })}
           />
+          <TrackingControl schedule={snap().schedule} onCommand={(msg) => props.onCommand(msg)} />
         </div>
       </div>
 
@@ -376,6 +523,38 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
               <For each={PRESETS}>{(preset) => <option value={preset}>{presetLabel(preset)}</option>}</For>
             </select>
           </label>
+        </div>
+
+        <div class={styles.group}>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.qualityOpen ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            aria-pressed={props.qualityOpen}
+            title={t('gantt.qualityTitle')}
+            data-testid="gantt-quality"
+            onClick={() => props.onToggleQuality()}
+          >
+            <ShieldCheck size={12} />
+            <span>{t('gantt.qualityBtn')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.timeLocationOpen ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            aria-pressed={props.timeLocationOpen}
+            title={t('gantt.timeLocationTitle')}
+            data-testid="gantt-time-location"
+            onClick={() => props.onToggleTimeLocation()}
+          >
+            <Route size={12} />
+            <span>{t('gantt.timeLocationBtn')}</span>
+          </button>
+          <PrintControl
+            disabled={!hasSchedule()}
+            hasBaseline={Boolean(snap().schedule?.baseline)}
+            onPrint={(request) => props.onCommand({ kind: 'print-gantt', request })}
+          />
         </div>
 
         <div class={styles.group}>

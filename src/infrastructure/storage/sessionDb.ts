@@ -2,6 +2,7 @@ import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/s
 import {
   isValidConstructionSchedule,
   isValidIsoDate,
+  rollPlanDates,
   isValidVisual4dPreset,
   type ConstructionSchedule,
   type Visual4dPreset
@@ -320,38 +321,40 @@ export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData
   if (data.schedule === null) {
     return { schedule: null };
   }
-  if (!isValidConstructionSchedule(data.schedule)) return null;
+  const schedule = rollPlanDates(data.schedule);
+  if (!isValidConstructionSchedule(schedule)) return null;
   const activeDate = isValidIsoDate(data.activeDate) ? data.activeDate : undefined;
   const visualPreset = isValidVisual4dPreset(data.visualPreset) ? data.visualPreset : undefined;
   return {
     schedule: {
-      ...data.schedule,
-      ...(data.schedule.calendar
+      ...schedule,
+      ...(schedule.calendar
         ? {
             calendar: {
-              mode: data.schedule.calendar.mode,
-              ...(data.schedule.calendar.workdays
-                ? { workdays: [...data.schedule.calendar.workdays] }
+              mode: schedule.calendar.mode,
+              ...(schedule.calendar.workdays
+                ? { workdays: [...schedule.calendar.workdays] }
                 : {}),
-              ...(data.schedule.calendar.holidays
-                ? { holidays: [...data.schedule.calendar.holidays] }
+              ...(schedule.calendar.holidays
+                ? { holidays: [...schedule.calendar.holidays] }
                 : {})
             }
           }
         : {}),
-      ...(data.schedule.default_method ? { default_method: data.schedule.default_method } : {}),
-      ...(data.schedule.site_equipment
+      ...(schedule.default_method ? { default_method: schedule.default_method } : {}),
+      ...(schedule.site_equipment
         ? {
-            site_equipment: data.schedule.site_equipment.map((eq) => ({
+            site_equipment: schedule.site_equipment.map((eq) => ({
               ...eq,
               base: [eq.base[0], eq.base[1], eq.base[2]] as [number, number, number]
             }))
           }
         : {}),
-      steps: data.schedule.steps.map((s) => ({
+      steps: schedule.steps.map((s) => ({
         ...s,
         depends_on: [...s.depends_on],
         ...(s.links ? { links: s.links.map((l) => ({ ...l })) } : {}),
+        ...(s.constraint ? { constraint: { ...s.constraint } } : {}),
         ...(s.install ? { install: { ...s.install } } : {}),
         ifc_guids: [...s.ifc_guids]
       }))

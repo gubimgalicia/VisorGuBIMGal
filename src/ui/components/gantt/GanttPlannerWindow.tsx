@@ -1,19 +1,76 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from 'solid-js';
 import {
   createGanttBridgeTransport,
   type AutoScheduleStrategyKind,
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
-import { addDaysIso, resolveScheduleDates } from '../../../domain/schedule4d/schedule';
+import { addDaysIso, resolveScheduleDates, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
-import { setLocale, t } from '../../i18n';
+import { wbsParts } from '../../../domain/schedule4d/wbs';
+import { buildTimeLocation, findStationConflicts } from '../../../domain/schedule4d/timeLocation';
+import {
+  moveInWbs,
+  placeInWbs,
+  type WbsMove,
+  type WbsMoveResult,
+  type WbsPlace,
+  type WbsSource
+} from '../../../domain/schedule4d/wbsMove';
+import { getIntlLocale, setLocale, t } from '../../i18n';
 import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, X } from '../icons';
 import styles from './GanttChart.module.css';
+import { GanttBulkBar } from './GanttBulkBar';
+import {
+  changeSteps,
+  pasteSteps,
+  removeSteps,
+  shiftSteps,
+  TASKS_MIME,
+  tasksFromClipboard,
+  tasksToClipboard,
+  type BulkResult
+} from './ganttBulk';
 import type { GanttZoom } from './ganttLayout';
 import { GanttTaskEditor } from './GanttTaskEditor';
-import { GanttTimeline } from './GanttTimeline';
+import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
+import { advanceLabel, GanttTimeline } from './GanttTimeline';
+import { ScheduleHealthPanel } from './ScheduleHealthPanel';
+import { TimeLocationChart } from './TimeLocationChart';
 import { GanttToolbar } from './GanttToolbar';
+import {
+  cleanColumns,
+  compareSteps,
+  filterSteps,
+  isFiltering,
+  nextSort,
+  NO_FILTER,
+  shownColumns,
+  type GanttColumnId,
+  type GanttFilter,
+  type GanttSort,
+  type GanttViewContext
+} from './ganttView';
+import { GanttViewBar } from './GanttViewBar';
+
+const COLUMNS_KEY = 'gubim-gantt-columns';
+
+/** The columns are a preference of this computer, the same in both windows; storage may be blocked. */
+function loadColumns(): GanttColumnId[] {
+  try {
+    return cleanColumns(JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? 'null'));
+  } catch {
+    return cleanColumns(null);
+  }
+}
+
+function saveColumns(columns: readonly GanttColumnId[]): void {
+  try {
+    localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
+  } catch {
+    // They last until the planner closes.
+  }
+}
 
 export interface GanttWorkspaceProps {
   /** State of the 4D schedule and the 3D viewer. The workspace keeps no copy of it. */
@@ -32,6 +89,20 @@ type EditorTarget = { stepId: string | null };
 const isTextField = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+const isInGroup = (step: ScheduleStep, source: WbsSource): boolean =>
+  source.kind === 'group' &&
+  wbsParts(source.path).every((part, i) => wbsParts(step.phase)[i] === part);
+
+/** Copy and paste belong to a field with selected text, and to any field outside the task table. */
+const ownsClipboard = (target: EventTarget | null, copying: boolean): boolean => {
+  const text = () => window.getSelection()?.toString() !== '';
+  if (!isTextField(target)) return copying && text();
+  if (!(target as HTMLElement).closest('[role="row"]')) return true;
+  if (!copying) return false;
+  const { selectionStart, selectionEnd } = target as HTMLInputElement; // null in date and number fields
+  return selectionStart !== selectionEnd || text();
+};
 
 const EmptySchedule: Component<{ snapshot: GanttHostSnapshot; onCommand: GanttWorkspaceProps['onCommand'] }> = (
   props
@@ -79,6 +150,196 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     return current ? resolveScheduleDates(current) : null;
   });
   const steps = (): ScheduleStep[] => schedule()?.steps ?? [];
+
+  const [filter, setFilter] = createSignal<GanttFilter>(NO_FILTER);
+  const [sort, setSort] = createSignal<GanttSort | null>(null);
+  const [columns, setColumns] = createSignal<GanttColumnId[]>(loadColumns());
+  const changeColumns = (next: GanttColumnId[]) => {
+    const clean = cleanColumns(next);
+    setColumns(clean);
+    saveColumns(clean);
+  };
+  const viewContext = createMemo<GanttViewContext | null>(() => {
+    const current = schedule();
+    return current
+      ? {
+          schedule: current,
+          cpmByStepId: resolved()?.cpmByStepId,
+          stepMatchCounts: props.snapshot.stepMatchCounts,
+          today: todayIsoUtc()
+        }
+      : null;
+  });
+  const visible = createMemo(() => {
+    const ctx = viewContext();
+    return ctx ? filterSteps(filter(), ctx) : undefined;
+  });
+  const compare = createMemo(() => {
+    const ctx = viewContext();
+    return ctx ? compareSteps(sort(), ctx, getIntlLocale()) : undefined;
+  });
+  const drawnColumns = createMemo(() => shownColumns(columns(), Boolean(schedule()?.baseline)));
+
+  // --- Selection and bulk edits -------------------------------------------
+
+  const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const [notice, setNotice] = createSignal('');
+  const primaryId = createMemo(() => props.snapshot.selectedStepId);
+  // A task selected elsewhere (3D panel, other window) replaces the selection.
+  createEffect(
+    on(primaryId, (id) => {
+      if (id === null) setPicked(new Set<string>());
+      else if (!picked().has(id)) {
+        setPicked(new Set([id]));
+        setPickedGroup(null);
+      }
+    })
+  );
+  /** Only tasks that exist and pass the filter: nobody should change what they cannot see. */
+  const selection = createMemo<ReadonlySet<string>>(() => {
+    const ids = picked();
+    const shown = visible();
+    return new Set(steps().flatMap((s) => (ids.has(s.id) && (!shown || shown.has(s.id)) ? [s.id] : [])));
+  });
+  const [pickedGroup, setPickedGroup] = createSignal<string | null>(null);
+  const select = (ids: ReadonlySet<string>, primary: string | null, group: string | null = null) => {
+    setNotice('');
+    setPickedGroup(group);
+    setPicked(ids);
+    if (primary !== primaryId()) props.onCommand({ kind: 'select-step', stepId: primary });
+  };
+  const applyBulk = (result: BulkResult) => {
+    const total = selection().size;
+    if (result.changed) props.onCommand({ kind: 'batch-update-steps', steps: result.steps });
+    setNotice(result.done < total ? t('gantt.bulkPartial', { done: result.done, total }) : '');
+  };
+  const canReorder = () => sort() === null && !isFiltering(filter());
+  const applyOutline = (result: WbsMoveResult | null) => {
+    if (!result) return;
+    props.onCommand({ kind: 'batch-update-steps', steps: result.steps });
+    if (result.path !== undefined) setPickedGroup(result.path);
+  };
+  const moveOutline = (move: WbsMove) => {
+    if (!canReorder() || selection().size === 0) return;
+    const path = pickedGroup();
+    applyOutline(
+      moveInWbs(steps(), path === null ? { kind: 'steps', ids: selection() } : { kind: 'group', path }, move)
+    );
+  };
+  const placeOutline = (source: WbsSource, place: WbsPlace) => {
+    const result = placeInWbs(steps(), source, place);
+    if (result?.path !== undefined) {
+      const ids = steps().filter((s) => isInGroup(s, source)).map((s) => s.id);
+      select(new Set(ids), ids[0] ?? null);
+    } else if (source.kind === 'steps') {
+      select(source.ids, primaryId() && source.ids.has(primaryId()!) ? primaryId() : [...source.ids][0]);
+    }
+    applyOutline(result);
+  };
+  /** Alt+Shift+arrows, as in other planners. They work from the fields of a row too. */
+  const handleOutlineKey = (event: KeyboardEvent) => {
+    if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || editing()) return;
+    const move = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'outdent', ArrowRight: 'indent' } as const)[event.key];
+    if (!move || rootRef.closest('[inert]')) return;
+    if (isTextField(event.target) && !(event.target as HTMLElement).closest('[role="row"]')) return;
+    event.preventDefault();
+    rootRef.focus({ preventScroll: true }); // commits the field, whose row is about to move
+    moveOutline(move);
+  };
+  const moveSelection = (days: number) => {
+    const current = schedule();
+    if (current && selection().size > 0) applyBulk(shiftSteps(current, selection(), days));
+  };
+  const deleteSelection = () => {
+    if (selection().size === 0) return;
+    props.onCommand({ kind: 'batch-update-steps', steps: removeSteps(steps(), selection()) });
+    select(new Set<string>(), null);
+  };
+  const addCopies = (copied: readonly ScheduleStep[]) => {
+    if (copied.length === 0) return;
+    const equipment = new Set((schedule()?.site_equipment ?? []).map((e) => e.id));
+    const next = pasteSteps(steps(), copied, selection(), equipment, schedule()?.baseline);
+    props.onCommand({ kind: 'batch-update-steps', steps: next.steps });
+    setFilter(NO_FILTER);
+    select(new Set(next.added), next.added[0]);
+    setNotice(t('gantt.bulkPasted', { count: next.added.length }));
+  };
+  const handleCopy = (event: ClipboardEvent) => {
+    if (editing() || selection().size === 0 || ownsClipboard(event.target, true)) return;
+    if (!event.clipboardData || rootRef.closest('[inert]')) return;
+    const { tasks, text } = tasksToClipboard(steps(), selection());
+    event.clipboardData.setData(TASKS_MIME, tasks);
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const handlePaste = (event: ClipboardEvent) => {
+    if (editing() || ownsClipboard(event.target, false) || rootRef.closest('[inert]')) return;
+    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '');
+    if (copied.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    addCopies(copied);
+  };
+  const handleSelectionKey = (event: KeyboardEvent) => {
+    if (editing() || event.defaultPrevented || event.altKey || isTextField(event.target)) return;
+    if (rootRef.closest('[inert]')) return;
+    const command = event.ctrlKey || event.metaKey;
+    if (command && !event.shiftKey && event.key.toLowerCase() === 'a' && steps().length > 0) {
+      const shown = visible();
+      const all = steps().filter((s) => !shown || shown.has(s.id)).map((s) => s.id);
+      const primary = primaryId();
+      select(new Set(all), primary && all.includes(primary) ? primary : (all[0] ?? null));
+    } else if (event.key === 'Delete' && !command && selection().size > 0) {
+      deleteSelection();
+    } else if (event.key === 'Escape' && selection().size > 1) {
+      const primary = primaryId();
+      select(new Set(primary ? [primary] : []), primary);
+      event.stopPropagation(); // the next one may close the planner
+    } else {
+      return;
+    }
+    event.preventDefault();
+  };
+
+  // --- Quality check and time-location chart ------------------------------
+
+  const [qualityOpen, setQualityOpen] = createSignal(false);
+  const [timeLocationOpen, setTimeLocationOpen] = createSignal(false);
+  const toggleTimeLocation = () => {
+    const open = !timeLocationOpen();
+    setTimeLocationOpen(open);
+    props.onCommand({ kind: 'show-time-location', open });
+  };
+  onCleanup(() => {
+    if (timeLocationOpen()) props.onCommand({ kind: 'show-time-location', open: false });
+  });
+  // Every snapshot brings new objects: the same contents must not draw the chart again.
+  const timeLocationItems = createMemo(
+    () => {
+      const current = schedule();
+      if (!current || !timeLocationOpen()) return [];
+      const shown = visible();
+      return buildTimeLocation(current, props.snapshot.stations ?? {}).filter((i) => !shown || shown.has(i.stepId));
+    },
+    undefined,
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
+  );
+  const stationConflicts = createMemo(() =>
+    findStationConflicts(timeLocationItems(), schedule()?.crew_distance_m)
+  );
+  /** The one selected task, to say on the chart how it advances. */
+  const advancing = createMemo(() => {
+    const [id] = selection();
+    return selection().size === 1 ? steps().find((s) => s.id === id) : undefined;
+  });
+  const [revealed, setRevealed] = createSignal<{ stepId: string } | null>(null);
+  /** Selects a task from a list outside the table, and makes sure that its row can be seen. */
+  const showStep = (stepId: string) => {
+    if (visible() && !visible()!.has(stepId)) setFilter(NO_FILTER);
+    select(new Set([stepId]), stepId);
+    setRevealed({ stepId });
+  };
 
   /** A date chosen by the user stops playback. */
   const setActiveDate = (date: string) => {
@@ -134,15 +395,24 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   onMount(() => {
     if (!props.standalone) return;
     // Keys pressed inside the workspace are handled, and stopped, by its own listener.
-    window.addEventListener('keydown', handleHistoryKey);
-    onCleanup(() => window.removeEventListener('keydown', handleHistoryKey));
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener('keydown', handleHistoryKey, { signal });
+    window.addEventListener('keydown', handleSelectionKey, { signal });
+    window.addEventListener('keydown', handleOutlineKey, { signal });
+    window.addEventListener('copy', handleCopy, { signal });
+    window.addEventListener('paste', handlePaste, { signal });
+    onCleanup(() => listeners.abort());
   });
 
   const saveStep = (step: ScheduleStep) => {
     const created = editing()?.stepId === null;
     setEditing(null);
     props.onCommand({ kind: 'upsert-step', step });
-    if (created) props.onCommand({ kind: 'select-step', stepId: step.id });
+    if (!created) return;
+    props.onCommand({ kind: 'select-step', stepId: step.id });
+    // A detached planner gets the task later: its own filter would then hide what was just added.
+    setFilter(NO_FILTER);
   };
 
   return (
@@ -153,10 +423,14 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       data-testid="gantt-workspace"
       onKeyDown={(event) => {
         handleHistoryKey(event);
+        handleSelectionKey(event);
+        handleOutlineKey(event);
         // The viewer's one-letter CAD shortcuts must not fire from the planner. Escape goes on, so
         // the dialog around an embedded planner can close.
         if (event.key !== 'Escape') event.stopPropagation();
       }}
+      onCopy={handleCopy}
+      onPaste={handlePaste}
     >
       <Show when={props.onDetach || props.onClose}>
         <div class={styles.titleBar}>
@@ -200,8 +474,27 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onSpeed={setSpeed}
         onActiveDate={setActiveDate}
         onNewStep={() => setEditing({ stepId: null })}
+        qualityOpen={qualityOpen()}
+        onToggleQuality={() => setQualityOpen(!qualityOpen())}
+        timeLocationOpen={timeLocationOpen()}
+        onToggleTimeLocation={toggleTimeLocation}
         onCommand={(msg) => props.onCommand(msg)}
       />
+
+      <Show when={schedule()}>
+        <GanttViewBar
+          filter={filter()}
+          onFilter={setFilter}
+          shown={visible()?.size ?? steps().length}
+          total={steps().length}
+          columns={columns()}
+          onColumns={changeColumns}
+          hasBaseline={Boolean(schedule()?.baseline)}
+          canMove={selection().size > 0}
+          canReorder={canReorder()}
+          onMove={moveOutline}
+        />
+      </Show>
 
       <Show when={(resolved()?.cyclicStepIds.length ?? 0) > 0}>
         <div class={styles.warning} role="alert">
@@ -213,21 +506,123 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       <div class={styles.main}>
         <Show when={schedule()} fallback={<EmptySchedule snapshot={props.snapshot} onCommand={props.onCommand} />}>
           {(current) => (
-            <GanttTimeline
+            <Show
+              when={!timeLocationOpen()}
+              fallback={
+                <div class={styles.timeLocation} data-testid="gantt-time-location-view">
+                  <Show
+                    when={(props.snapshot.alignments ?? []).length > 0}
+                    fallback={<p class={styles.timeLocationEmpty}>{t('gantt.alignmentNone')}</p>}
+                  >
+                    <div class={styles.group}>
+                      <label class={styles.inlineField}>
+                        <span>{t('gantt.alignmentLabel')}</span>
+                        <select
+                          class="select"
+                          value={props.snapshot.activeAlignmentId ?? ''}
+                          data-testid="gantt-alignment"
+                          onChange={(e) =>
+                            props.onCommand({ kind: 'set-active-alignment', alignmentId: e.currentTarget.value })
+                          }
+                        >
+                          <For each={props.snapshot.alignments}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+                        </select>
+                      </label>
+                      <label class={styles.inlineField} title={t('gantt.crewDistanceTitle')}>
+                        <span>{t('gantt.crewDistance')}</span>
+                        <input
+                          type="number"
+                          class="input"
+                          min={0}
+                          step="any"
+                          value={schedule()?.crew_distance_m ?? 0}
+                          data-testid="gantt-crew-distance"
+                          onChange={(e) => {
+                            const metres = e.currentTarget.valueAsNumber;
+                            if (metres >= 0) props.onCommand({ kind: 'set-tracking', patch: { crew_distance_m: metres } });
+                            else e.currentTarget.value = String(schedule()?.crew_distance_m ?? 0);
+                          }}
+                        />
+                      </label>
+                      <Show when={advancing()} fallback={<span>{t('gantt.advanceHint')}</span>}>
+                        {(step) => (
+                          <label class={styles.inlineField} title={t('gantt.advanceTitle')}>
+                            <span>{t('gantt.advanceOf', { name: step().name })}</span>
+                            <select
+                              class="select"
+                              value={step().station_advance ?? 'forward'}
+                              data-testid="gantt-advance"
+                              onChange={(e) => {
+                                const current = schedule();
+                                const value = e.currentTarget.value as StationAdvance;
+                                if (current) applyBulk(changeSteps(current, selection(), { field: 'advance', value }));
+                              }}
+                            >
+                              <For each={STATION_ADVANCES}>{(id) => <option value={id}>{advanceLabel(id)}</option>}</For>
+                            </select>
+                          </label>
+                        )}
+                      </Show>
+                    </div>
+                    <TimeLocationChart
+                      items={timeLocationItems()}
+                      conflicts={stationConflicts()}
+                      activeDate={props.snapshot.activeDate}
+                      selectedStepId={advancing()?.id}
+                      onSelectStep={showStep}
+                    />
+                  </Show>
+                </div>
+              }
+            >
+              <GanttTimeline
+                reveal={revealed()}
+                schedule={current()}
+                minDate={resolved()?.minDate ?? current().start_date}
+                maxDate={resolved()?.maxDate ?? current().start_date}
+                activeDate={props.snapshot.activeDate}
+                zoom={zoom()}
+                selectedStepId={props.snapshot.selectedStepId}
+                showCriticalPath={props.snapshot.showCriticalPath}
+                useTaskColors={props.snapshot.useTaskColors}
+                stepMatchCounts={props.snapshot.stepMatchCounts}
+                issueCounts={props.snapshot.issueCountsByStepId}
+                cpmByStepId={resolved()?.cpmByStepId}
+                onCommand={(msg) => props.onCommand(msg)}
+                onActiveDate={setActiveDate}
+                onEditStep={(stepId) => setEditing({ stepId })}
+                columns={drawnColumns()}
+                view={{ visible: visible(), compare: compare() }}
+                filterKey={isFiltering(filter()) ? JSON.stringify(filter()) : ''}
+                sort={sort()}
+                onSort={(key) => setSort(nextSort(sort(), key))}
+                onClearFilter={() => setFilter(NO_FILTER)}
+                selection={selection()}
+                onSelect={(ids, primary, extended) => {
+                  select(ids, primary);
+                  // Out of the field being edited, which commits it, so keys act on the tasks.
+                  if (extended) rootRef.focus({ preventScroll: true });
+                }}
+                onMoveSelection={moveSelection}
+                selectedGroup={pickedGroup()}
+                onSelectGroup={(path, ids, primary) => {
+                  select(ids, primary, path);
+                  rootRef.focus({ preventScroll: true });
+                }}
+                canReorder={canReorder()}
+                onPlace={placeOutline}
+              />
+            </Show>
+          )}
+        </Show>
+        <Show when={qualityOpen() && !editing() ? schedule() : null}>
+          {(current) => (
+            <ScheduleHealthPanel
               schedule={current()}
-              minDate={resolved()?.minDate ?? current().start_date}
-              maxDate={resolved()?.maxDate ?? current().start_date}
-              activeDate={props.snapshot.activeDate}
-              zoom={zoom()}
-              selectedStepId={props.snapshot.selectedStepId}
-              showCriticalPath={props.snapshot.showCriticalPath}
-              useTaskColors={props.snapshot.useTaskColors}
-              stepMatchCounts={props.snapshot.stepMatchCounts}
-              issueCounts={props.snapshot.issueCountsByStepId}
-              cpmByStepId={resolved()?.cpmByStepId}
-              onCommand={(msg) => props.onCommand(msg)}
-              onActiveDate={setActiveDate}
-              onEditStep={(stepId) => setEditing({ stepId })}
+              // Without a model every task would lack elements.
+              stepMatchCounts={props.snapshot.modelSummary.readyCount > 0 ? props.snapshot.stepMatchCounts : undefined}
+              onSelectStep={showStep}
+              onClose={() => setQualityOpen(false)}
             />
           )}
         </Show>
@@ -238,6 +633,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               step={steps().find((s) => s.id === target.stepId) ?? null}
               steps={steps()}
               calendar={schedule()?.calendar}
+              statusDate={schedule()?.status_date}
+              baseline={schedule()?.baseline}
               equipment={schedule()?.site_equipment ?? []}
               modelSummary={props.snapshot.modelSummary}
               selectedElement={props.snapshot.selectedElement}
@@ -253,6 +650,22 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           )}
         </Show>
       </div>
+
+      <Show when={selection().size > 1 || (notice() !== '' && selection().size > 0)}>
+        <GanttBulkBar
+          count={selection().size}
+          notice={notice()}
+          phases={[...new Set(steps().map((s) => s.phase).filter(Boolean))]}
+          onMove={moveSelection}
+          onChange={(change) => {
+            const current = schedule();
+            if (current) applyBulk(changeSteps(current, selection(), change));
+          }}
+          onDuplicate={() => addCopies(steps().filter((s) => selection().has(s.id)))}
+          onDelete={deleteSelection}
+          onClear={() => select(new Set<string>(), null)}
+        />
+      </Show>
     </div>
   );
 };

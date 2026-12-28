@@ -5,6 +5,11 @@ import { SpatialTreePanel } from './ui/components/SpatialTreePanel';
 import { PropertiesPanel } from './ui/components/PropertiesPanel';
 import { QtoPanel } from './ui/components/QtoPanel';
 import { Schedule4dPanel } from './ui/components/Schedule4dPanel';
+import { bindAlignmentToModel, type HorizontalAlignment } from './domain/alignment/landXml';
+import { ganttToSvgPages } from './domain/schedule4d/ganttPrint';
+import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStations';
+import type { StepStations } from './domain/schedule4d/timeLocation';
+import { svgsToPdf } from './ui/viewer/svgToPdf';
 import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
@@ -114,6 +119,7 @@ import {
   type RightTabId
 } from './ui/stores';
 import {
+  todayIsoUtc,
   build4dVisualSnapshot,
   findUnlinkedElements,
   generateScheduleFromModel
@@ -129,6 +135,7 @@ import {
   type DetachedModelSummary,
   type DetachedSelectionSummary,
   type GanttHostSnapshot,
+  type GanttPrintRequest,
   type GanttPlannerToHostMsg,
   type ScheduleExportFormat
 } from './domain/schedule4d/ganttBridge';
@@ -282,7 +289,8 @@ export default function App() {
         ghostPending: s.ghostPending,
         colorCompletedOriginal: s.colorCompletedOriginal,
         useTaskColors: s.useTaskColors,
-        unscheduledMode: s.unscheduledMode
+        unscheduledMode: s.unscheduledMode,
+        visualPreset: s.visualPreset
       };
     },
     undefined,
@@ -305,6 +313,7 @@ export default function App() {
       colorCompletedOriginal: s4d.colorCompletedOriginal,
       useTaskColors: s4d.useTaskColors,
       unscheduledMode: s4d.unscheduledMode,
+      variance: s4d.visualPreset === 'variance',
       labels: {
         active: t('schedule4d.stateActive'),
         demolishing: t('schedule4d.stateDemolishing'),
@@ -374,6 +383,41 @@ export default function App() {
     return counts;
   });
 
+  const [stationsWanted, setStationsWanted] = createSignal(false);
+  const ganttAlignments = createMemo(() =>
+    alignmentState().entries.map((e) => ({ id: e.id, name: e.alignment.name || e.fileName }))
+  );
+  const ganttAlignment = createMemo(
+    () => alignmentState().entries.find((e) => e.id === alignmentState().activeId) ?? alignmentState().entries[0]
+  );
+  /** Stations of each element, kept while its model and the alignment are the same. */
+  let stationCache: { alignment: HorizontalAlignment; byModel: Map<ModelId, { boxes: unknown; spans: ElementSpans }> } | null =
+    null;
+  const computeStations = (): StepStations | undefined => {
+    const alignment = ganttAlignment()?.alignment;
+    if (!stationsWanted() || !alignment) return undefined;
+    if (stationCache?.alignment !== alignment) stationCache = { alignment, byModel: new Map() };
+    const { byModel } = stationCache;
+    const bound = new Map(
+      models()
+        .filter((m) => m.status === 'ready')
+        .map((m) => [m.id, bindAlignmentToModel(alignment, m.coordinateReference, m.bounds)])
+    );
+    return stationsOfSteps(
+      stepMatches4d(),
+      (id) => bound.get(id),
+      (id) => modelsStore.getElementBoxes(id),
+      (id) => {
+        const boxes = modelsStore.getElementBoxes(id);
+        let entry = byModel.get(id);
+        if (entry?.boxes !== boxes) byModel.set(id, (entry = { boxes, spans: new Map() }));
+        return entry!.spans;
+      }
+    );
+  };
+
+  const ganttStations = createMemo(computeStations);
+
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
     const s4d = schedule4dState();
     return {
@@ -393,6 +437,9 @@ export default function App() {
       issueCountsByStepId: s4d.constructabilityReport?.byStepId,
       modelSummary: ganttModelSummary(),
       selectedElement: ganttSelectedSummary(),
+      alignments: ganttAlignments(),
+      activeAlignmentId: ganttAlignment()?.id ?? null,
+      stations: ganttStations(),
       locale: uiLocale()
     };
   }, undefined, { equals: sameFields });
@@ -518,6 +565,28 @@ export default function App() {
     }
   };
 
+  const handlePrintGantt = async (request: GanttPrintRequest): Promise<void> => {
+    const sched = schedule4dStore.getState().schedule;
+    if (!sched) return;
+    const pages = ganttToSvgPages(sched, { ...request, title: sched.project_name, locale: getIntlLocale() });
+    const filename = t('gantt.printFilename');
+    const saved = await filePort.saveFile({
+      defaultName: filename,
+      // The pages are drawn in millimetres of paper, which at 1:100 is a tenth of a metre.
+      content: svgsToPdf(pages, {
+        scale: 100,
+        metresPerUnit: 0.1,
+        paper: request.paper,
+        title: sched.project_name,
+        footerLabel: `${todayIsoUtc()} - ${request.paper}`
+      }),
+      mimeType: 'application/pdf',
+      filterName: 'PDF',
+      extensions: ['pdf']
+    });
+    if (saved) workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+  };
+
   const dispatchGanttCommand = (msg: GanttPlannerToHostMsg): void => {
     switch (msg.kind) {
       case 'set-active-date':
@@ -563,6 +632,9 @@ export default function App() {
       case 'set-calendar':
         schedule4dStore.setCalendar(msg.calendar);
         break;
+      case 'set-tracking':
+        schedule4dStore.setTracking(msg.patch);
+        break;
       case 'set-schedule':
         schedule4dStore.setSchedule(msg.schedule, { enable: msg.enable });
         break;
@@ -591,6 +663,15 @@ export default function App() {
         break;
       case 'highlight-unlinked-3d':
         handleHighlightUnlinked4d();
+        break;
+      case 'print-gantt':
+        void handlePrintGantt(msg.request);
+        break;
+      case 'show-time-location':
+        setStationsWanted(msg.open);
+        break;
+      case 'set-active-alignment':
+        alignmentStore.setActiveId(msg.alignmentId);
         break;
       case 'export-schedule':
         void handleExportSchedule4d(msg.format);
@@ -730,8 +811,10 @@ export default function App() {
 
   onMount(() => {
     const stopMeasure = measure.subscribe(() => {
+      // The next click belongs to the measurement, not to a pick that was waiting for it.
       if (measure.getState().kind !== null) {
-        sectionStore.setPickingFace(false);
+        sectionStore.clearPickModes();
+        schedule4dStore.setPickingEquipmentId(null);
       }
     });
     const stopBackend = renderer.onBackendChange((backend) => workspaceStore.setActiveBackend(backend));
@@ -822,6 +905,7 @@ export default function App() {
       }
       if (msg.kind === 'planner-closing') {
         schedule4dStore.setDetachedOpen(false);
+        setStationsWanted(false);
         ganttPopupRef = null;
         return;
       }
@@ -845,20 +929,29 @@ export default function App() {
     });
   });
 
+  /** Picking and measuring share the pointer: back to selecting only when none is left. */
+  const restorePointerMode = () => {
+    const { isPickingFace: face, heightPick: height } = sectionStore.getState();
+    const busy = measure.getState().kind || face || height || schedule4dStore.getState().pickingEquipmentId;
+    renderer.setPointerMode(busy ? 'measure' : 'select');
+  };
+
   const handleTogglePickFace = (active?: boolean) => {
     const next = active ?? !isPickingFace();
     if (next) {
+      schedule4dStore.setPickingEquipmentId(null);
       measure.setKind(null);
       renderer.setPointerMode('measure');
       sectionStore.setPickingFace(true);
       workspaceStore.setStatusText(t('app.statusPickFace'));
     } else {
       sectionStore.setPickingFace(false);
-      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      restorePointerMode();
     }
   };
 
   const handlePickHeight = (target: 'top' | 'bottom' | null) => {
+    if (target) schedule4dStore.setPickingEquipmentId(null);
     sectionStore.setHeightPick(target);
     if (target) {
       measure.setKind(null);
@@ -867,7 +960,7 @@ export default function App() {
         target === 'top' ? t('app.statusPickHeightTop') : t('app.statusPickHeightBottom')
       );
     } else {
-      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      restorePointerMode();
     }
   };
 
@@ -881,9 +974,24 @@ export default function App() {
 
   const handleCancelPickEquipmentBase = () => {
     schedule4dStore.setPickingEquipmentId(null);
-    renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    restorePointerMode();
     workspaceStore.setStatusText('');
   };
+
+  // The store ends the picking by itself when the equipment is deleted or its creation undone.
+  createEffect(
+    on(
+      () => schedule4dState().pickingEquipmentId,
+      (id, before) => {
+        if (id || !before) return;
+        restorePointerMode();
+        // Its prompt goes too, but not the message that says where the equipment was placed.
+        if (workspaceStore.getState().statusText === t('constructability.statusPickEquipment')) {
+          workspaceStore.setStatusText('');
+        }
+      }
+    )
+  );
 
   const handleInspectConstructabilityIssue = (issue: ConstructabilityIssue) => {
     schedule4dStore.setActiveDate(issue.date);
@@ -1042,7 +1150,7 @@ export default function App() {
           );
         }
         schedule4dStore.setPickingEquipmentId(null);
-        renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+        restorePointerMode();
       }
       return;
     }
@@ -1095,7 +1203,7 @@ export default function App() {
     }
     if (curHeightPick) {
       sectionStore.recordPickedHeight(curHeightPick, hit.point[2]);
-      renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+      restorePointerMode();
       const value = formatLength(hit.point[2], 2);
       workspaceStore.setStatusText(
         curHeightPick === 'top'
@@ -1115,7 +1223,7 @@ export default function App() {
       }
     }));
     sectionStore.setPickingFace(false);
-    renderer.setPointerMode(measure.getState().kind ? 'measure' : 'select');
+    restorePointerMode();
     workspaceStore.setStatusText(t('app.statusFaceCutFixed'));
   };
 

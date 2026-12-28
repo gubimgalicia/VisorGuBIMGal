@@ -11,6 +11,7 @@ import {
   type IdsReport,
   type IdsSpecResult
 } from '../viewer/idsChecker';
+import { LazyRows } from './LazyRows';
 import { t } from '../i18n';
 
 interface IdsPanelProps {
@@ -248,47 +249,47 @@ export const IdsPanel: Component<IdsPanelProps> = (props) => {
                             <span>{t('ids.isolateFailuresBtn')}</span>
                           </button>
                         </div>
-                        <ul style={{ 'list-style': 'none', padding: 0, margin: 0, display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-                          <For each={spec.failures.slice(0, 50)}>
-                            {(f) => {
-                              const isSelected = () =>
-                                props.selectedRef?.modelId === f.modelId &&
-                                props.selectedRef?.expressId === f.expressId;
-                              return (
-                                <li
-                                  class={`ids-failure-item ${isSelected() ? 'selected' : ''}`}
-                                  onClick={() => props.onSelectElement({ modelId: f.modelId, expressId: f.expressId })}
-                                  style={{
-                                    padding: '5px 7px',
-                                    'border-radius': '4px',
-                                    cursor: 'pointer',
-                                    'background-color': isSelected()
-                                      ? 'rgba(56, 189, 248, 0.18)'
-                                      : 'rgba(30, 41, 59, 0.6)',
-                                    border: isSelected()
-                                      ? '1px solid rgba(56, 189, 248, 0.5)'
-                                      : '1px solid rgba(255, 255, 255, 0.05)',
-                                    'font-size': '11px'
-                                  }}
-                                >
-                                  <div style={{ display: 'flex', 'justify-content': 'space-between', color: '#f1f5f9', 'font-weight': 500 }}>
-                                    <span>{f.name}</span>
-                                    <span style={{ color: 'var(--text-muted)', 'font-size': '10px' }}>
-                                      {f.ifcClass} #{f.expressId}
-                                    </span>
-                                  </div>
-                                  <For each={f.reasons}>
-                                    {(reason) => (
-                                      <div style={{ color: '#fca5a5', 'font-size': '10px', 'margin-top': '2px' }}>
-                                        • {reason}
-                                      </div>
-                                    )}
-                                  </For>
-                                </li>
-                              );
-                            }}
-                          </For>
-                        </ul>
+                        <LazyRows items={spec.failures} rowPx={50}>
+                          {(f) => {
+                            const isSelected = () =>
+                              props.selectedRef?.modelId === f.modelId &&
+                              props.selectedRef?.expressId === f.expressId;
+                            return (
+                              <div
+                                role="listitem"
+                                class={`ids-failure-item ${isSelected() ? 'selected' : ''}`}
+                                onClick={() => props.onSelectElement({ modelId: f.modelId, expressId: f.expressId })}
+                                style={{
+                                  padding: '5px 7px',
+                                  'margin-bottom': '4px',
+                                  'border-radius': '4px',
+                                  cursor: 'pointer',
+                                  'background-color': isSelected()
+                                    ? 'rgba(56, 189, 248, 0.18)'
+                                    : 'rgba(30, 41, 59, 0.6)',
+                                  border: isSelected()
+                                    ? '1px solid rgba(56, 189, 248, 0.5)'
+                                    : '1px solid rgba(255, 255, 255, 0.05)',
+                                  'font-size': '11px'
+                                }}
+                              >
+                                <div style={{ display: 'flex', 'justify-content': 'space-between', color: '#f1f5f9', 'font-weight': 500 }}>
+                                  <span>{f.name}</span>
+                                  <span style={{ color: 'var(--text-muted)', 'font-size': '10px' }}>
+                                    {f.ifcClass} #{f.expressId}
+                                  </span>
+                                </div>
+                                <For each={f.reasons}>
+                                  {(reason) => (
+                                    <div style={{ color: '#fca5a5', 'font-size': '10px', 'margin-top': '2px' }}>
+                                      • {reason}
+                                    </div>
+                                  )}
+                                </For>
+                              </div>
+                            );
+                          }}
+                        </LazyRows>
                       </div>
                     </Show>
                   </div>

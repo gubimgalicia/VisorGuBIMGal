@@ -25,6 +25,30 @@ export interface StepDependency {
   lag_days: number;
 }
 
+/**
+ * Date constraint of a task, as in MS Project and P6:
+ * - `SNET` / `FNET` start / finish no earlier than: moves the task later, never earlier than its links;
+ * - `SNLT` / `FNLT` start / finish no later than: moves nothing, but limits the float (negative when missed);
+ * - `MSO` / `MFO` must start / finish on: sets the date even against the links.
+ */
+export type ConstraintType = 'SNET' | 'SNLT' | 'FNET' | 'FNLT' | 'MSO' | 'MFO';
+
+export const CONSTRAINT_TYPES: readonly ConstraintType[] = ['SNET', 'SNLT', 'FNET', 'FNLT', 'MSO', 'MFO'];
+
+export interface StepConstraint {
+  type: ConstraintType;
+  /** ISO YYYY-MM-DD. For finish constraints it is the last day of work (inclusive, unlike `end_date`). */
+  date: string;
+}
+
+/**
+ * How a task occupies its stretch of the alignment: a crew that advances through it, towards higher
+ * (`forward`) or lower stations, or a work that takes all of it all the time, such as a bridge.
+ */
+export type StationAdvance = 'forward' | 'backward' | 'fixed';
+
+export const STATION_ADVANCES: readonly StationAdvance[] = ['forward', 'backward', 'fixed'];
+
 /** Calendar configuration controlling whether durations/lags count calendar days or working days. */
 export interface WorkCalendar {
   mode: 'calendar' | 'workdays';
@@ -35,7 +59,7 @@ export interface WorkCalendar {
 }
 
 /** High-level 3D visualization preset for inspecting the model on a specific 4D date. */
-export type Visual4dPreset = 'status' | 'as-built' | 'task-colors';
+export type Visual4dPreset = 'status' | 'as-built' | 'task-colors' | 'variance';
 
 /** Critical Path Method (CPM) metrics calculated for a single schedule step. */
 export interface CpmStepMetrics {
@@ -43,6 +67,7 @@ export interface CpmStepMetrics {
   earlyFinish: string;
   lateStart: string;
   lateFinish: string;
+  /** Negative when a constraint or deadline cannot be met: the days the task is late. */
   totalFloatDays: number;
   freeFloatDays: number;
   isCritical: boolean;
@@ -62,8 +87,10 @@ export interface StepPsetFilter {
 export interface ScheduleStep {
   id: string;
   name: string;
+  /** Place in the work breakdown structure: levels separated by ` / ` (see `wbs.ts`). */
   phase: string;
   kind: StepKind;
+  /** Planned duration. `end_date` departs from it once the task has actual dates. */
   duration_days: number;
   /** ISO YYYY-MM-DD. Automatically recomputed from predecessors when dependencies exist. */
   start_date: string;
@@ -75,6 +102,23 @@ export interface ScheduleStep {
   lag_days: number;
   /** Canonical per-predecessor typed dependencies (FS/SS/FF/SF + individual lag). */
   links?: StepDependency[];
+  /** Optional date constraint. Without one the task starts as soon as its links allow. */
+  constraint?: StepConstraint;
+  /** Optional deadline: last day (inclusive) to finish. Moves nothing, but limits the float. */
+  deadline?: string;
+  /** 0 to 100. */
+  percent_complete?: number;
+  /**
+   * Days left after the status date, when they do not follow from the percentage (P6). Below 1 when
+   * the task was shortened by more than it had left; it counts as 1 (see `remainingDays`).
+   */
+  remaining_days?: number;
+  /** Real first day. It fixes the start: links and constraints no longer move the task. */
+  actual_start?: string;
+  /** Real last day of work (inclusive). Only with `actual_start`. */
+  actual_finish?: string;
+  /** Forward when absent. Only for the time-location chart. */
+  station_advance?: StationAdvance;
   color?: string;
   ifc_guids: string[];
   pset_filter?: StepPsetFilter;
@@ -89,6 +133,19 @@ export interface ScheduleStep {
   install?: StepInstallSpec;
 }
 
+/** Dates of a task in the baseline, with the same meaning as in `ScheduleStep`. */
+export interface BaselineDates {
+  start_date: string;
+  end_date: string;
+  duration_days: number;
+}
+
+/** The approved plan, to compare the current dates with. */
+export interface ScheduleBaseline {
+  saved_on?: string;
+  steps: Record<string, BaselineDates>;
+}
+
 /** Root 4D construction schedule document. */
 export interface ConstructionSchedule {
   version: string;
@@ -97,6 +154,11 @@ export interface ConstructionSchedule {
   start_date: string;
   /** Optional working-day calendar configuration (defaults to calendar days when omitted). */
   calendar?: WorkCalendar;
+  /** Last day whose progress is recorded; remaining work is forecast from the next one. */
+  status_date?: string;
+  baseline?: ScheduleBaseline;
+  /** Metres to keep between two crews that advance along the alignment. None when absent. */
+  crew_distance_m?: number;
   /** Optional project-wide default construction method (precast vs. cast-in-situ). */
   default_method?: ConstructionMethod;
   /** Optional site cranes and concrete pumps placed on the construction site. */
@@ -137,8 +199,31 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 export function isValidIsoDate(raw: unknown): raw is string {
   if (typeof raw !== 'string' || !ISO_DATE_RE.test(raw)) return false;
-  const ms = Date.parse(`${raw}T00:00:00Z`);
-  return Number.isFinite(ms);
+  return rollIsoDate(raw) === raw;
+}
+
+/** `2026-02-30` as `2026-03-02`; undefined for what is not a date at all. */
+export function rollIsoDate(raw: string): string | undefined {
+  if (!ISO_DATE_RE.test(raw)) return undefined;
+  const [month, day] = [Number(raw.slice(5, 7)), Number(raw.slice(8))];
+  if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  if (day <= 28) return raw;
+  const date = new Date(`${raw.slice(0, 8)}01T00:00:00Z`);
+  date.setUTCDate(day);
+  return date.toISOString().slice(0, 10);
+}
+
+const DATE_KEY_RE = /^(?:date|deadline|saved_on|holidays|actual_(?:start|finish)|\w+_date|\w+Date|activeFrom|activeTo)$/;
+
+/**
+ * Copy of plan data with the impossible dates of its date fields rolled over. Files, and sessions
+ * saved before those dates were refused, may hold one, and it must not cost the whole plan.
+ */
+export function rollPlanDates(raw: unknown, key = ''): unknown {
+  if (typeof raw === 'string') return DATE_KEY_RE.test(key) ? (rollIsoDate(raw) ?? raw) : raw;
+  if (Array.isArray(raw)) return raw.map((item) => rollPlanDates(item, key === 'holidays' ? key : ''));
+  if (!isRecord(raw)) return raw;
+  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, rollPlanDates(v, k)]));
 }
 
 export function isValidStepKind(raw: unknown): raw is StepKind {
@@ -150,7 +235,7 @@ export function isValidLinkType(raw: unknown): raw is LinkType {
 }
 
 export function isValidVisual4dPreset(raw: unknown): raw is Visual4dPreset {
-  return raw === 'status' || raw === 'as-built' || raw === 'task-colors';
+  return raw === 'status' || raw === 'as-built' || raw === 'task-colors' || raw === 'variance';
 }
 
 export function isValidStepDependency(raw: unknown): raw is StepDependency {
@@ -159,6 +244,18 @@ export function isValidStepDependency(raw: unknown): raw is StepDependency {
   if (!isValidLinkType(raw.type)) return false;
   if (typeof raw.lag_days !== 'number' || !Number.isFinite(raw.lag_days)) return false;
   return true;
+}
+
+export function isValidStepConstraint(raw: unknown): raw is StepConstraint {
+  return isRecord(raw) && CONSTRAINT_TYPES.includes(raw.type as ConstraintType) && isValidIsoDate(raw.date);
+}
+
+export function isValidStationAdvance(raw: unknown): raw is StationAdvance {
+  return STATION_ADVANCES.includes(raw as StationAdvance);
+}
+
+export function isValidCrewDistance(raw: unknown): raw is number {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0;
 }
 
 export function isValidWorkCalendar(raw: unknown): raw is WorkCalendar {
@@ -216,6 +313,23 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   if (raw.links !== undefined && (!Array.isArray(raw.links) || !raw.links.every(isValidStepDependency))) {
     return false;
   }
+  if (raw.constraint !== undefined && !isValidStepConstraint(raw.constraint)) return false;
+  if (raw.deadline !== undefined && !isValidIsoDate(raw.deadline)) return false;
+  if (raw.station_advance !== undefined && !isValidStationAdvance(raw.station_advance)) return false;
+  if (raw.actual_start !== undefined && !isValidIsoDate(raw.actual_start)) return false;
+  if (raw.actual_finish !== undefined && !isValidIsoDate(raw.actual_finish)) return false;
+  if (
+    raw.percent_complete !== undefined &&
+    !(typeof raw.percent_complete === 'number' && raw.percent_complete >= 0 && raw.percent_complete <= 100)
+  ) {
+    return false;
+  }
+  if (
+    raw.remaining_days !== undefined &&
+    !(typeof raw.remaining_days === 'number' && Number.isFinite(raw.remaining_days))
+  ) {
+    return false;
+  }
   if (raw.install !== undefined && !isValidStepInstallSpec(raw.install)) {
     return false;
   }
@@ -223,11 +337,30 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   return true;
 }
 
+export function isValidBaseline(raw: unknown): raw is ScheduleBaseline {
+  return (
+    isRecord(raw) &&
+    (raw.saved_on === undefined || isValidIsoDate(raw.saved_on)) &&
+    isRecord(raw.steps) &&
+    Object.values(raw.steps).every(
+      (s) =>
+        isRecord(s) &&
+        isValidIsoDate(s.start_date) &&
+        isValidIsoDate(s.end_date) &&
+        typeof s.duration_days === 'number' &&
+        s.duration_days >= 0
+    )
+  );
+}
+
 export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSchedule {
   if (!isRecord(raw)) return false;
   if (typeof raw.project_name !== 'string') return false;
   if (!isValidIsoDate(raw.start_date)) return false;
   if (raw.calendar !== undefined && !isValidWorkCalendar(raw.calendar)) return false;
+  if (raw.status_date !== undefined && !isValidIsoDate(raw.status_date)) return false;
+  if (raw.crew_distance_m !== undefined && !isValidCrewDistance(raw.crew_distance_m)) return false;
+  if (raw.baseline !== undefined && !isValidBaseline(raw.baseline)) return false;
   if (raw.default_method !== undefined && !isValidConstructionMethod(raw.default_method)) return false;
   if (
     raw.site_equipment !== undefined &&
