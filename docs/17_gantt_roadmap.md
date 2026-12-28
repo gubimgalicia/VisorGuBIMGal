@@ -237,7 +237,7 @@ export function criticalPaths(
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
 | C5 | Hecho | `fc5a931` | Mismas fechas que antes en 4.000 planes aleatorios. Sin probar a mano en la aplicación |
-| C6 | Pendiente | | |
+| C6 | Hecho | `0ffebbb`, `88c300a` | Sin probar con archivos reales de MS Project o P6 ni a mano. El segundo commit corrige las horas de P6 con coma decimal |
 | C7 | Pendiente | | |
 | C8 | Pendiente | | |
 | C9 | Pendiente | | |
@@ -260,6 +260,8 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Claude — C7, mediciones** — El estado de calidad de `qtoEngine.ts` solo juzga el volumen. Sin área declarada, `area` es la superficie total de la malla (todas las caras); sin longitud declarada, `length` es 0. Además, `collectQtoRows` omite los modelos ocultos si hay alguno visible. — Decidir la fiabilidad por magnitud, y medir también los modelos ocultos. Se concreta con el diseño de C7, pendiente del visto bueno de Nick.
 - **2026-12-28 — Claude — C8, archivos** — `resolveScheduleDates` y la lectura de JSON copian el plan campo a campo: `baselines` se perdería. — C8 edita también `schedule.ts` y `exchange.ts`.
 - **2026-12-28 — Claude — §6.9** — `npx tsc --noEmit` falla con `EBADDEVENGINES`: el proyecto solo admite pnpm. — Usar `pnpm run typecheck`.
+- **2026-12-28 — Claude — C6, `droppedCosts`** — El presupuesto de un nivel de la EDT de P6 y el coste fijo de una tarea de resumen de MS Project se perdían sin contarse. — También suman en `droppedCosts`; el aviso dice «tareas o niveles de la EDT».
+- **2026-12-28 — Nick — G6** — Aceptados los tres cambios de G6 anotados arriba.
 
 ## 9. Integración
 
