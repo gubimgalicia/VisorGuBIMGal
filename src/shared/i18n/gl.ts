@@ -1174,7 +1174,7 @@ export const gl: I18nCatalogue = {
     xerExternalLinks: 'Vínculos con outros proxectos omitidos: {count}.',
     xerCalendars: 'Calendarios que faltan no ficheiro: {count}. As súas tarefas usan o do proxecto.',
     importMovedTasks:
-      'Tarefas que comezan ou rematan noutra data que no ficheiro: {count} ({names}). Revisa as súas datas.',
+      'Tarefas que comezan ou acaban noutra data que no ficheiro: {count} ({names}). Revisa as súas datas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarefa(s); ignoráronse os ciclos.',
     jsonFilename: 'construction_steps.json',

@@ -42,6 +42,8 @@ export interface XerImport {
   warnings: XerImportWarnings;
   /** Projects found in the file; imports `projectId` or, when omitted, the first one with activities. */
   projects: Array<{ id: string; name: string }>;
+  /** The imported one: names may repeat. */
+  projectId: string;
 }
 
 type XerRow = Record<string, string>;
@@ -1020,5 +1022,5 @@ export function parseXer(text: string, projectId?: string): XerImport {
     resolved.steps
   );
 
-  return { schedule: resolved, warnings, projects };
+  return { schedule: resolved, warnings, projects, projectId: selectedProjId };
 }

@@ -291,8 +291,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
   const [xerSource, setXerSource] = createSignal<{ text: string; projects: XerImport['projects']; projectId: string } | null>(
     null
   );
-  const importXer = (text: string, projectId?: string) => {
-    const { schedule, warnings, projects } = parseXer(text, projectId);
+  const importXer = (text: string, chosenId?: string) => {
+    const { schedule, warnings, projects, projectId } = parseXer(text, chosenId);
     if (schedule.steps.length === 0) throw new Error(t('schedule4d.xerNoTasks'));
     const notices: string[] = [];
     const note = (count: number, message: (vars: { count: number }) => string) => {
@@ -308,8 +308,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     note(warnings.calendarExceptions, (v) => t('schedule4d.importExceptions', v));
     note(warnings.droppedCosts, (v) => t('schedule4d.importCosts', v));
     setStatusMsg(notices.length > 0 ? notices.join(' ') : null);
-    const current = projectId ?? projects.find((p) => p.name === schedule.project_name)?.id ?? projects[0]?.id ?? '';
-    setXerSource(projects.length > 1 ? { text, projects, projectId: current } : null);
+    setXerSource(projects.length > 1 ? { text, projects, projectId } : null);
     schedule4dStore.setSchedule(schedule, { enable: true });
   };
   const showImportError = (err: unknown) =>

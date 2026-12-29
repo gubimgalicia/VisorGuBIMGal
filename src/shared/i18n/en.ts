@@ -1174,7 +1174,7 @@ export const en: I18nCatalogue = {
     xerExternalLinks: 'Links to other projects left out: {count}.',
     xerCalendars: 'Calendars missing from the file: {count}. Their tasks use the calendar of the project.',
     importMovedTasks:
-      'Tasks that start or finish on another date than in the file: {count} ({names}). Check their dates.',
+      'Tasks that start or end on another date than in the file: {count} ({names}). Check their dates.',
     exportedStatus: '4D schedule exported to {filename}.',
     cycleWarning: 'Circular dependency detected in {count} task(s); cycles were ignored.',
     jsonFilename: 'construction_steps.json',

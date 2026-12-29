@@ -1124,7 +1124,7 @@ export interface MsProjectImportWarnings {
   calendarExceptions: number;
   /** Tasks with a cost of their own. The cost is left out, not the task. */
   droppedCosts: number;
-  /** Names of the tasks that start or finish on another date than in the file. */
+  /** Names of the tasks that start or end on another date than in the file. */
   movedTasks: string[];
 }
 
@@ -1945,14 +1945,17 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     steps
   }).schedule;
   schedule.steps.forEach((step, i) => {
-    const raw = rawEntries[i].fileStart;
+    const { fileStart: raw, fileFinish, fileDays } = rawEntries[i];
     const date = normalizeDateString(raw, '');
     if (!date) return;
     if (step.start_date === date) {
-      const { fileFinish, fileDays } = rawEntries[i];
       const time = (text: string | undefined) => text?.trim().slice(11, 16) ?? '';
-      const file = { lastDay: mspLastDay(fileFinish, false), startTime: time(raw), finishTime: time(fileFinish), days: fileDays };
-      if (finishMoved(step, file)) warnings.movedTasks.push(step.name);
+      const lastDay = mspLastDay(fileFinish, false);
+      const file = { lastDay, startTime: time(raw), finishTime: time(fileFinish), days: fileDays };
+      // Work left goes after the status date here; MS Project only does that when asked to.
+      const underWay = step.actual_start && !step.actual_finish && step.duration_days > 0;
+      const moved = underWay ? lastDay && addDaysIso(lastDay, 1) !== step.end_date : finishMoved(step, file);
+      if (moved) warnings.movedTasks.push(step.name);
       return;
     }
     // A milestone at the end of a day is the start of the next working day here.
