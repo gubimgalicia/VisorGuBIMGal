@@ -216,7 +216,7 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 |---|---|---|---|
 | G8 | Hecho | `cb8da00` | Test: `t214` (paridad con `overloadedSteps` en 200 planes aleatorios; 2.000 tareas × 20 recursos en ~46 ms). Sin probar a mano ni conectado a la ventana (C13) |
 | G9 | Hecho | `4abaec3` | Test: `t215` (prueba aleatoria en 250 planes × 2 modos; 2.000 tareas × 20 recursos en 219 ms / 319 ms). Sin probar a mano ni conectado a la ventana (C13) |
-| G10 | Pendiente | | |
+| G10 | Hecho | `a33bdda` | Test: `t216`, y ajustados `t196` y `t205`. Sin archivos reales de MS Project ni P6: usadas las opciones seguras de §7 (`SNET` si no tiene restricción y sin escribir `LevelingDelay` en XML; solo `RT_Labor`/`RT_Equip` en XER, tipos desconocidos a `droppedResources`, y sin adivinar la opción de calendario de demoras de P6). Sin probar a mano |
 
 ## 7. Preguntas, errores y cambios de contrato
 
