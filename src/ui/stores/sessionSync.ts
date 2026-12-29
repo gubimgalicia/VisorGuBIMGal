@@ -30,6 +30,13 @@ const DEFAULT_STORES: SessionStores = {
 
 let clearing = false;
 const cancelHooks = new Set<() => void>();
+const clearHooks = new Set<() => Promise<void>>();
+
+/** `hook` runs when the user clears the session, before storage is emptied. Returns its removal. */
+export function onClearSession(hook: () => Promise<void>): () => void {
+  clearHooks.add(hook);
+  return () => clearHooks.delete(hook);
+}
 
 function extractUiPrefs(ws: WorkspaceStore): PersistedUiPrefs {
   const s = ws.getState();
@@ -42,22 +49,18 @@ function extractUiPrefs(ws: WorkspaceStore): PersistedUiPrefs {
     rightTab: s.rightTab,
     locale: s.locale,
     edges: s.edges,
-    antialias: s.antialias
+    antialias: s.antialias,
+    isGisExpanded: s.isGisExpanded,
+    gisHeight: s.gisHeight,
+    showMinimap: s.showMinimap,
+    activeDockTool: s.activeDockTool,
+    terrain: s.terrain,
+    terrainOpacity: s.terrainOpacity
   };
 }
 
 function sameUiPrefs(a: PersistedUiPrefs, b: PersistedUiPrefs): boolean {
-  return (
-    a.leftDrawerOpen === b.leftDrawerOpen &&
-    a.leftDrawerWidth === b.leftDrawerWidth &&
-    a.rightDrawerOpen === b.rightDrawerOpen &&
-    a.rightDrawerWidth === b.rightDrawerWidth &&
-    a.leftTab === b.leftTab &&
-    a.rightTab === b.rightTab &&
-    a.locale === b.locale &&
-    a.edges === b.edges &&
-    a.antialias === b.antialias
-  );
+  return (Object.keys(a) as (keyof PersistedUiPrefs)[]).every((key) => a[key] === b[key]);
 }
 
 /**
@@ -259,6 +262,7 @@ export async function clearSessionAndReset(
   clearing = true;
   try {
     cancelHooks.forEach((cancel) => cancel());
+    for (const hook of clearHooks) await hook();
     await persistence.clearAll();
     stores.views.clearAll();
     stores.bcf.reset();

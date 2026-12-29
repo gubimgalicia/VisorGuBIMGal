@@ -1,30 +1,32 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type Component } from 'solid-js';
-import { Map as MapIcon } from './icons';
 import type { RendererPort, TerrainTile } from '../../domain/kernel/RendererPort';
 import type { ModelRecord } from '../../domain/models/ModelRecord';
 import { terrainAreaForModel, terrainRootsFor } from '../../domain/gis/terrain';
 import { TerrainStreamer, type TerrainStatus } from '../../domain/gis/terrainStreamer';
 import { IGN_MAX_ZOOM, ignTileLoader } from '../../infrastructure/gis/ignTerrain';
+import { MIN_TERRAIN_OPACITY } from '../stores/workspaceStore';
 import { t } from '../i18n';
 
 interface TerrainControlProps {
   models: readonly ModelRecord[];
   renderer: RendererPort;
   subscribeFrame: (cb: () => void) => () => void;
+  on: boolean;
+  /** Per cent. */
+  opacity: number;
+  onChangeOpacity: (opacity: number) => void;
 }
 
 /** The ground reaches at least this far from the model. */
 const REACH_M = 10_000;
 
 /**
- * Prototype: IGN terrain and orthophoto under the first visible georeferenced model, and under
+ * The header's button turns it on. IGN terrain and orthophoto under the first visible georeferenced model, and under
  * every other placed by the same reference.
  */
 export const TerrainControl: Component<TerrainControlProps> = (props) => {
-  const [on3d, setOn3d] = createSignal(false);
   const [progress, setProgress] = createSignal<TerrainStatus | null>(null);
-  const [opacity, setOpacity] = createSignal(100);
-  createEffect(() => props.renderer.setTerrainOpacity?.(opacity() / 100));
+  createEffect(() => props.renderer.setTerrainOpacity?.(props.opacity / 100));
   const model = createMemo(() =>
     props.models.find((m) => m.status === 'ready' && m.visible && terrainAreaForModel(m, 0) !== null)
   );
@@ -42,7 +44,7 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
   });
 
   createEffect(
-    on([on3d, ground], ([enabled]) => {
+    on([() => props.on, ground], ([enabled]) => {
       const target = model();
       if (!enabled || !target) return;
       const area = terrainAreaForModel(target, REACH_M);
@@ -85,33 +87,25 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
   };
 
   return (
-    <div class="terrain-control">
-      <button
-        type="button"
-        class={`btn btn-secondary btn-sm terrain-toggle-btn ${on3d() ? 'active' : ''}`}
-        aria-pressed={on3d()}
-        disabled={!model()}
-        onClick={() => setOn3d((value) => !value)}
-      >
-        <MapIcon size={14} />
-        <span>{t('terrain.toggle')}</span>
-      </button>
-      <span role="status" class="terrain-status">{status()}</span>
-      <Show when={progress()}>
-        <label class="gis-opacity-control terrain-opacity" title={t('terrain.opacityTitle')}>
-          <span>{t('gis.opacityLabel', { pct: opacity() })}</span>
-          <input
-            type="range"
-            min={10}
-            max={100}
-            step={5}
-            class="gis-opacity-slider"
-            value={opacity()}
-            onInput={(e) => setOpacity(Number(e.currentTarget.value))}
-          />
-        </label>
-        <span class="terrain-credit">{t('terrain.credit')}</span>
-      </Show>
-    </div>
+    <Show when={props.on}>
+      <div class="terrain-control">
+        <span role="status" class="terrain-status">{status()}</span>
+        <Show when={progress()}>
+          <label class="gis-opacity-control terrain-opacity" title={t('terrain.opacityTitle')}>
+            <span>{t('gis.opacityLabel', { pct: props.opacity })}</span>
+            <input
+              type="range"
+              min={MIN_TERRAIN_OPACITY}
+              max={100}
+              step={5}
+              class="gis-opacity-slider"
+              value={props.opacity}
+              onInput={(e) => props.onChangeOpacity(Number(e.currentTarget.value))}
+            />
+          </label>
+          <span class="terrain-credit">{t('terrain.credit')}</span>
+        </Show>
+      </div>
+    </Show>
   );
 };

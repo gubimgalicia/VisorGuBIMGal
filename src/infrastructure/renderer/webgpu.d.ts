@@ -16,7 +16,7 @@ type GPUCompareFunction =
   | 'not-equal'
   | 'greater-equal'
   | 'always';
-type GPUVertexFormat = 'float32x3' | 'uint32' | 'uint16x4' | 'snorm16x2';
+type GPUVertexFormat = 'float32x2' | 'float32x3' | 'uint32' | 'uint16x4' | 'snorm16x2';
 type GPUIndexFormat = 'uint16' | 'uint32';
 
 declare const GPUBufferUsage: {
@@ -85,6 +85,7 @@ interface GPUTextureDescriptor {
   format: GPUTextureFormat;
   usage: GPUFlagsConstant;
   sampleCount?: GPUSize32;
+  mipLevelCount?: GPUSize32;
 }
 
 interface GPUTextureView {
@@ -92,7 +93,7 @@ interface GPUTextureView {
 }
 
 interface GPUTexture {
-  createView(): GPUTextureView;
+  createView(descriptor?: { baseMipLevel?: GPUIndex32; mipLevelCount?: GPUSize32 }): GPUTextureView;
   destroy(): void;
 }
 
@@ -111,6 +112,8 @@ interface GPUBindGroupLayoutEntry {
   buffer?: {
     type?: 'uniform' | 'storage' | 'read-only-storage';
   };
+  texture?: Record<string, never>;
+  sampler?: Record<string, never>;
 }
 
 interface GPUBindGroupLayoutDescriptor {
@@ -126,6 +129,8 @@ interface GPUSamplerDescriptor {
   label?: string;
   magFilter?: 'nearest' | 'linear';
   minFilter?: 'nearest' | 'linear';
+  mipmapFilter?: 'nearest' | 'linear';
+  maxAnisotropy?: number;
   addressModeU?: 'clamp-to-edge' | 'repeat' | 'mirror-repeat';
   addressModeV?: 'clamp-to-edge' | 'repeat' | 'mirror-repeat';
 }
@@ -332,6 +337,11 @@ interface GPUQueue {
     data: BufferSource | ArrayBufferLike,
     dataOffset?: GPUSize64,
     size?: GPUSize64
+  ): void;
+  copyExternalImageToTexture(
+    source: { source: ImageBitmap },
+    destination: GPUImageCopyTexture,
+    copySize: GPUExtent3DDict
   ): void;
   onSubmittedWorkDone(): Promise<void>;
 }

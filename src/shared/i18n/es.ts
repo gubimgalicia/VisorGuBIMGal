@@ -170,11 +170,15 @@ export const es = {
   },
   session: {
     unavailable: 'Persistencia de sesión no disponible en este navegador.',
-    summary: 'Sesión local: {views} vistas, {topics} incidencias BCF.',
+    summary: 'Sesión local: {models} modelos, {views} vistas, {topics} incidencias BCF.',
     tooltip:
-      'Guarda localmente en IndexedDB tus vistas guardadas, incidencias BCF, reglas de choques y preferencias de paneles. Nada sale del navegador.',
-    clearTitle: 'Borrar la sesión guardada (vistas, BCF, reglas de choques y paneles)',
-    clearLabel: 'Limpiar sesión'
+      'Guarda en este navegador los modelos abiertos, el estado del visor, las vistas, las incidencias BCF, las reglas de choques y los paneles, para que al recargar todo siga igual. Nada sale del navegador.',
+    clearTitle:
+      'Cerrar los modelos y borrar la sesión guardada (modelos, vistas, BCF, reglas de choques y paneles)',
+    clearLabel: 'Limpiar sesión',
+    fileMissing: 'No se encuentra el archivo guardado de este modelo. Vuelve a abrirlo desde tu equipo.',
+    restoreStopped: 'La página se cerró mientras recuperaba los modelos. Pulsa Reintentar para abrir este.',
+    notKept: 'No se ha podido guardar {fileName} en este navegador: al recargar tendrás que abrirlo otra vez.'
   },
   alignments: {
     heading: 'Alineaciones ({count})',
@@ -623,11 +627,12 @@ export const es = {
     deleteTitle: 'Borrar {name}'
   },
   terrain: {
-    toggle: 'Terreno 3D (prueba)',
+    toggle: 'GIS 3D',
+    toggleTitle: 'Mostrar el terreno del IGN en 3D bajo los modelos georreferenciados',
+    noModel: 'El terreno necesita un modelo visible con georreferencia',
     loading: 'Cargando terreno…',
     failed: 'Parte del terreno no se ha podido cargar',
     opacityTitle: 'Opacidad del terreno: bájala para ver lo que está enterrado',
-    noModel: 'Hace falta un modelo visible con georreferencia',
     unsupportedCrs: 'El modelo usa {crs}. El terreno solo admite España, con EPSG:25829 o EPSG:25830',
     credit: 'Terreno y ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
   },

@@ -4,6 +4,7 @@ import {
   Upload,
   ChevronDown,
   Layers,
+  Map as MapIcon,
   MapPin,
   Globe,
   Cpu,
@@ -30,6 +31,8 @@ interface HeaderProps {
   onOpenLandXmlFiles?: (files: readonly File[]) => void;
   isGisExpanded: boolean;
   onToggleGis: () => void;
+  isTerrainOn: boolean;
+  onToggleTerrain: () => void;
   isWorking: boolean;
   activeBackend?: 'webgpu' | 'webgl2' | null;
   isWebGpuAvailable?: boolean;
@@ -211,6 +214,19 @@ export const Header: Component<HeaderProps> = (props) => {
         >
           <MapPin size={14} />
           <span>{t('header.gisLabel')}</span>
+        </button>
+
+        {/* 3D terrain toggle */}
+        <button
+          type="button"
+          class={`btn btn-sm ${props.isTerrainOn ? 'btn-primary' : 'btn-secondary'}`}
+          data-testid="terrain-toggle"
+          aria-pressed={props.isTerrainOn}
+          onClick={() => props.onToggleTerrain()}
+          title={t('terrain.toggleTitle')}
+        >
+          <MapIcon size={14} />
+          <span>{t('terrain.toggle')}</span>
         </button>
 
         {/* The language and the graphics backend are in «Acerca de». */}

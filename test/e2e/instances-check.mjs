@@ -14,7 +14,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, connect, sleep, applyMode } from './cdp.mjs';
+import { launch, connect, sleep, applyMode, forgetSession } from './cdp.mjs';
 
 const [mode, base, outDir] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
@@ -160,7 +160,8 @@ try {
   check('I6 the GLB has every drawn element, doors included', nodes === drawn, { nodes, drawn });
 
   // I5: two models with instances at once, streamed side by side.
-  // On a fresh page: the app keeps its own list of open files.
+  // On a fresh page, without the models of this one.
+  await forgetSession(cdp.send, base);
   await cdp.send('Page.navigate', { url: base });
   await waitFor(`!!window.__gubim_dev__ && !!document.querySelector('input[type=file][accept=".ifc"]')`);
   const { root } = await cdp.send('DOM.getDocument');

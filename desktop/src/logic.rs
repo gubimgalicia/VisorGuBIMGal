@@ -392,8 +392,8 @@ struct GrantEntry {
     path: PathBuf,
 }
 
-/// Files the user picked for plugins (`pickFile`), kept across sessions so a plugin can open
-/// them again later (`fetchExternalFile`) by grant id or by their exact path. Like
+/// Files the user picked for plugins (`pickFile`) or left open in the viewer (`keepFile`), kept
+/// across sessions so the page can open them again later (`fetchExternalFile`) by grant id or by their exact path. Like
 /// [`FileRegistry`], the page can never name a file the user did not choose: a path is only
 /// compared as text against the list and never touched on disk unless it is in it, so an
 /// unknown UNC path does not make Windows connect to that server.

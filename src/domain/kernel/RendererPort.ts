@@ -176,7 +176,7 @@ export interface RendererPort {
    */
   captureOrthoTopDown?(options: OrthoCaptureOptions): Promise<string | null>;
 
-  /** Prototype, WebGL2 only: ground under the models, cut by the sections and never picked. */
+  /** Ground under the models, cut by the sections and never picked. */
   addTerrainTile?(key: string, tile: TerrainTile): void;
   removeTerrainTile?(key: string): void;
   /** Which of the tiles added are drawn; none until this is called. */

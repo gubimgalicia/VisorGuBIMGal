@@ -42,3 +42,5 @@ export interface DisplayRule {
   hidden: DisplayTarget[];
   ghost: boolean;
 }
+
+export type ColorByMode = 'none' | 'class' | 'storey' | 'material' | 'property';

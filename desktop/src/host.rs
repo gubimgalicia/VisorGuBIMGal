@@ -1083,6 +1083,19 @@ fn handle_request(req: logic::HostRequest) {
             });
             post_to_page(&logic::reply_ok(id, json!(tok)));
         }
+        // A file the page already has: grant it, so a later session may open it again by its grant id.
+        "keepFile" => {
+            let grant_id = req.args.get("token").and_then(Value::as_str).and_then(|token| {
+                with_shell(|s| {
+                    let path = s.registry.resolve(token)?.to_path_buf();
+                    let grant_id = s.grants.grant(&path)?;
+                    s.grants.save(&s.grants_file).ok()?;
+                    Some(grant_id)
+                })
+                .flatten()
+            });
+            post_to_page(&logic::reply_ok(id, json!(grant_id)));
+        }
         "pickIfcFiles" => post_job(move || {
             let hwnd = main_hwnd();
             let picked = pick_ifc_files(hwnd);

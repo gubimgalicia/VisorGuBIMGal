@@ -37,8 +37,10 @@ import type {
   RendererEventHandlers,
   RendererPort,
   SectionPlane,
+  TerrainTile,
   ViewPreset
 } from '../../domain/kernel/RendererPort';
+import type { TerrainView } from '../../domain/gis/terrainStreamer';
 import type { Ray, Vec3 } from '../../domain/measure/geometry';
 import { Camera, resolveOrbitPivot, type SurfacePickSample } from './Camera';
 import { attachCanvasInput, PICKER_CURSOR } from './canvasInput';
@@ -46,6 +48,7 @@ import { canvasPoint, canvasRay } from './canvasView';
 import { boxMayShow, markBatchesInView, rectWindow } from './frustum';
 import { groupIndices } from './indexGroups';
 import { RENDERER_WGSL } from './shaders';
+import { WebGpuTerrainLayer } from './WebGpuTerrainLayer';
 import { SECTION_FLOATS, keptSectionPlanes, writeSectionPlanes } from './sectionPlanes';
 import {
   FLAG_SELECTED,
@@ -242,6 +245,10 @@ export class WebGpuRenderer implements RendererPort {
   /** Accumulation reading each scene texture; resolve reading sample 0, and the average. */
   private aaAccumulateGroups: GPUBindGroup[] = [];
   private aaResolveGroups: { first: GPUBindGroup; average: GPUBindGroup } | null = null;
+
+  /** Created with the first tile. */
+  private terrain: WebGpuTerrainLayer | null = null;
+  private terrainOpacity = 1;
 
   private readonly camera = new Camera();
   /** Projection, view, then the section planes relative to the eye. */
@@ -1968,6 +1975,12 @@ export class WebGpuRenderer implements RendererPort {
       pass.setBindGroup(0, this.sceneBindGroup);
     }
 
+    // After the edges, which would outline every hill, and before what is seen through.
+    if (this.terrain) {
+      this.terrain.draw(pass, eye, this.terrainOpacity);
+      pass.setBindGroup(0, this.sceneBindGroup);
+    }
+
     // Pass 2: Transparent geometry
     if (hasTransparent) {
       batchIdx = 0;
@@ -2028,6 +2041,42 @@ export class WebGpuRenderer implements RendererPort {
     this.renderCount++;
     this.lastFrameCpuMs = performance.now() - t0;
     this.handlers.onFrame?.();
+  }
+
+  addTerrainTile(key: string, tile: TerrainTile): void {
+    if (!this.device || !this.sceneUniformBuffer) return;
+    this.terrain ??= new WebGpuTerrainLayer(this.device, this.sceneUniformBuffer, this.canvasFormat);
+    this.terrain.add(key, tile);
+    // Nothing on screen changes yet, so a still view keeps its antialiasing.
+    this.scheduleFrame();
+  }
+
+  removeTerrainTile(key: string): void {
+    this.terrain?.remove(key);
+  }
+
+  setDrawnTerrain(keys: readonly string[]): void {
+    this.terrain?.setDrawn(keys);
+    this.requestRender(this.viewMoving);
+  }
+
+  setTerrainOpacity(opacity: number): void {
+    this.terrainOpacity = Math.min(1, Math.max(0, opacity));
+    this.requestRender();
+  }
+
+  getTerrainView(): TerrainView | null {
+    if (!this.device || !this.canvas) return null;
+    const eye = this.camera.getEye();
+    const frustum = this.camera.frustum();
+    // CSS pixels: a dense screen does not need four times the tiles.
+    const { scale, perspective } = this.camera.lodPixelScale(this.canvas.clientHeight || 1);
+    return { eye, pixelScale: scale, perspective, mayShow: (min, max) => boxMayShow(frustum, min, max, eye) };
+  }
+
+  clearTerrain(): void {
+    this.terrain?.clear();
+    this.requestRender();
   }
 
   /**
@@ -2494,7 +2543,7 @@ export class WebGpuRenderer implements RendererPort {
     let batchCount = 0;
     let recordCount = 0;
     let liveGpuBuffers = 0;
-    let allocatedGpuBytes = 0;
+    let allocatedGpuBytes = this.terrain?.gpuBytes ?? 0;
 
     if (this.sceneUniformBuffer) {
       liveGpuBuffers++;
@@ -2576,6 +2625,9 @@ export class WebGpuRenderer implements RendererPort {
       model.recordWords.length = 0;
       model.expressIdToRecords.clear();
     }
+
+    this.terrain?.clear();
+    this.terrain = null;
 
     this.sceneUniformBuffer?.destroy();
     this.sceneUniformBuffer = null;

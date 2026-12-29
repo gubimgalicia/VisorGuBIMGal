@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, connect, sleep, applyMode } from './cdp.mjs';
+import { launch, connect, sleep, applyMode, forgetSession } from './cdp.mjs';
 
 const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
@@ -62,6 +62,7 @@ const run = (body) => ev(`(async () => { ${STORES} ${body} })()`);
 
 async function openPage() {
   await ev(`window.__oldPage = true`);
+  await forgetSession(cdp.send, base);
   await cdp.send('Page.navigate', { url: base });
   await waitFor(`!window.__oldPage && !!window.__gubim_dev__ && !!document.querySelector('input[type=file][accept=".ifc"]')`);
 }

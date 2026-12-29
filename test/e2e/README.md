@@ -38,6 +38,7 @@ Needs Google Chrome and Node 22 or later (global `WebSocket`).
 - `f5-check.mjs`: F1–F5 (`docs/12`). Clash sections along a LandXML axis, the DXF ZIP, and the DXF → IFC round trip on a generated bridge with a decoy copy: every DXF value fits R12, a re-import is idempotent, a DXF from an earlier session never patches another model, and the downloaded IFC is checked by the kernel in Node.
 - `k1-check.mjs`: K1 (`docs/14`). «Ignorar penetraciones menores de XX mm» on a generated slab with beams 3, 15 and 40 mm into it and one 30 mm above: the threshold filters the current result without a new detection, and the hidden clashes leave the list, the counts, the DXF ZIP, `summary.csv` and BCF; «Ver» lists them; a new run keeps the threshold.
 - `placement-check.mjs`: `docs/17`. Two buildingSMART models of one site with different map conversions: the second lands where the IFC text says, its switch takes it back and forth without mixing cached geometry, switching the reference off moves the scene to the other model, and the clash DXF records the placement.
+- `session-check.mjs`: `docs/18`. After a real reload two models, their place and the state of the viewer are as they were; closing the reference model moves nothing, a second tab does not take the session, and clearing it closes the models for good.
 - `smoke.mjs`: the production build (`vite preview`) loads a sample: `node test/e2e/smoke.mjs gpu "http://127.0.0.1:4173/VisorGuBIMGal/?model=/VisorGuBIMGal/samples/ManySimpleWalls.ifc" "$TEMP/gubim-e2e"`.
 
 ## CI

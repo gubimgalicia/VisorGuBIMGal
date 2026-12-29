@@ -188,6 +188,10 @@ export class DesktopFilePort implements FilePort {
     return this.sources(await this.call<DesktopFileToken[]>('takePendingFiles'));
   }
 
+  async keepFile(source: OpenedFileSource): Promise<string | null> {
+    return source.nativeToken ? this.call<string | null>('keepFile', { token: source.nativeToken }) : null;
+  }
+
   async pickFile(options?: PickFileOptions): Promise<ExternalFileSource | null> {
     const meta = await this.call<DesktopExternalFileToken | null>('pickFile', {
       title: options?.title ?? null,
