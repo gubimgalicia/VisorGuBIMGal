@@ -222,11 +222,14 @@ await test('nothing is dropped silently: skipped activities, external links, uns
   const res = parseXer(xer, '1');
   assert.deepEqual(res.schedule.steps.map((s) => s.id), ['A1', 'A2']);
   assert.equal(res.schedule.steps[1].duration_days, 2, '20h / 10h per day from task calendar');
+  // Task calendar 20 (7d 10h) is now imported into schedule.calendars (G10).
+  assert.deepEqual(res.schedule.calendars, [{ id: 'C20', name: '7d 10h', mode: 'calendar' }]);
+  assert.equal(res.schedule.steps[1].calendar_id, 'C20');
   assert.deepEqual(res.warnings, {
     unsupportedConstraints: 2, // CS_ALAP on A1 + secondary CS_MSOB on A2
     externalLinks: 1,          // EXT1 (proj 2) -> A1 (proj 1)
     skippedActivities: 2,      // LOE1 + WBS1
-    otherCalendars: 1,         // calendar 20
+    otherCalendars: 0,         // calendar 20 is imported (G10)
     shiftedTasks: 1,           // A2 moved from Jan 5 to Jan 8 after A1
     droppedResources: 0,
     droppedCosts: 0

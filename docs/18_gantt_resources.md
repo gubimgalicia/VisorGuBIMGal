@@ -214,9 +214,9 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 
 | Id | Estado | Commit | Notas |
 |---|---|---|---|
-| G8 | Pendiente | | |
-| G9 | Pendiente | | |
-| G10 | Pendiente | | |
+| G8 | Hecho | `cb8da00` | Test: `t214` (paridad con `overloadedSteps` en 200 planes aleatorios; 2.000 tareas × 20 recursos en ~46 ms). Sin probar a mano ni conectado a la ventana (C13) |
+| G9 | Hecho | `4abaec3`, `31d599a` | Test: `t215` (prueba aleatoria en 250 planes × 2 modos; 2.000 tareas × 20 recursos en ~480 ms). El segundo commit corrige los puntos 1–3 de la revisión (no empeorar faltas de recursos, listar tareas empujadas por vínculos y avisar de límites `deadline`/`SNLT`/`FNLT` incumplidos; §7). Sin probar a mano ni conectado a la ventana (C13) |
+| G10 | Hecho | `a33bdda`, `34e9411` | Test: `t216`, y ajustados `t196` y `t205`. Sin archivos reales de MS Project ni P6: usadas las opciones seguras de §7 (`SNET` si no tiene restricción y sin escribir `LevelingDelay` en XML; solo `RT_Labor`/`RT_Equip` en XER, tipos desconocidos a `droppedResources`, y sin adivinar la opción de calendario de demoras de P6). El segundo commit respeta los cambios hechos en MS Project sobre tareas niveladas y corrige las unidades en calendarios P6 de 10 h (§7). Sin probar a mano |
 
 ## 7. Preguntas, errores y cambios de contrato
 
@@ -234,6 +234,8 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Claude — C11, portapapeles** — Dos planes pueden dar el mismo id a calendarios distintos. — Las tareas copiadas llevan el nombre de sus calendarios y se buscan por nombre al pegar. C12 hará lo mismo con los recursos.
 - **2026-12-28 — Claude — C11, error anterior corregido** — Con la línea de la fecha fuera de la vista, pulsar una barra devolvía el gráfico a esa línea, y el arrastre acababa en otra fecha. — Corregido en `GanttTimeline.tsx`. También está en `feat/gantt-planner-v2`.
 - **2026-12-28 — Claude — C12, «Con exceso»** — G8 aún no estaba hecha y el filtro la necesita. — `overloadedSteps(resolved)` en `resources.ts`: qué recursos le faltan a cada tarea. En C13 se compara con `resourceLoads` y se deja solo un cálculo. Las reglas son las de G8: días laborables de la tarea, sin hitos ni ciclos, y con margen para los decimales.
+- **2026-12-29 — Gemini — G9, `LevelingProposal` y `LevelingMove`** — Revisión de Claude: (a) con `withinFloat: false`, las tareas movidas pueden incumplir `deadline`, `SNLT` o `FNLT` sin que el panel lo avise; (b) las tareas empujadas solo por sus vínculos no salían en `moves`, así que el recuento de tareas movidas era bajo. — Añadir `missedLimits: MissedLimit[]` a `LevelingProposal` (con `stepId`, `kind: 'deadline' | 'SNLT' | 'FNLT'`, `limit_date`, `actual_date`, `lateDays`) y mostrarlas en `LevelingPanel`; incluir en `moves` también las tareas empujadas por vínculos con `resourceIds: []` (`applyLeveling` solo pone `step.leveling` en las de `resourceIds.length > 0`).
+- **2026-12-29 — Gemini — G10, P6 unidades** — Revisión de Claude: multiplicar `qty_per_hr` por `taskHours / resHours` convertía 1 cuadrilla en calendario de 10 h en 1,25 sobre 1 (falso exceso). — Usar `qty_per_hr` directamente como unidades diarias (y en el respaldo con `target_qty`, dividir por `duration_days × hoursPerDay` del calendario de la tarea).
 
 ## 8. Decisiones de Nick
 
