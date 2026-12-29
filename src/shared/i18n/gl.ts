@@ -1416,6 +1416,12 @@ export const gl: I18nCatalogue = {
     colElements: '3D',
     collapsePhaseTitle: 'Pregar fase',
     expandPhaseTitle: 'Despregar fase',
+    barPending: 'Sen comezar',
+    barDone: 'Rematada',
+    barOverdue: 'Atrasada',
+    legendLabel: 'Cores das barras',
+    legendOwnColors: 'As barras usan a cor propia de cada tarefa',
+    legendSimulation: 'Segundo a data 3D:',
     dragPreview: '{start} → {end} ({days} d)'
   },
   constructability: {

@@ -7,7 +7,7 @@ import type {
   UnresolvedReason
 } from '../../../domain/schedule4d/leveling';
 import { addDaysIso, diffDaysIso } from '../../../domain/schedule4d/schedule';
-import { formatNumber, t } from '../../i18n';
+import { formatDay, formatNumber, t } from '../../i18n';
 import { LazyRows } from '../LazyRows';
 import { AlertTriangle, CheckCircle2, Info, RotateCcw, Sliders, X } from '../icons';
 import styles from './LevelingPanel.module.css';
@@ -38,7 +38,7 @@ function inclusiveEnd(exclusiveIso: string): string {
 
 function spanRangeLabel(fromIso: string, toExclusiveIso: string): string {
   const last = inclusiveEnd(toExclusiveIso);
-  return last <= fromIso ? fromIso : `${fromIso} – ${last}`;
+  return last <= fromIso ? formatDay(fromIso) : `${formatDay(fromIso)} – ${formatDay(last)}`;
 }
 
 function reasonLabel(reason: UnresolvedReason): string {
@@ -172,7 +172,7 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                   <CheckCircle2 size={13} aria-hidden="true" />
                   <span>
                     {t('planning.leveling.finishUnchanged', {
-                      date: props.proposal.lastDayBefore
+                      date: formatDay(props.proposal.lastDayBefore)
                     })}
                   </span>
                 </span>
@@ -182,8 +182,8 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                 <AlertTriangle size={13} aria-hidden="true" />
                 <span>
                   {t('planning.leveling.finishDelayed', {
-                    before: props.proposal.lastDayBefore,
-                    after: props.proposal.lastDayAfter,
+                    before: formatDay(props.proposal.lastDayBefore),
+                    after: formatDay(props.proposal.lastDayAfter),
                     days: finishDeltaDays()
                   })}
                 </span>
@@ -289,7 +289,7 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                         </span>
                       </div>
                       <div class={styles.moveMeta}>
-                        <span>{t('planning.leveling.dateShift', { from: move.from_date, to: move.to_date })}</span>
+                        <span>{t('planning.leveling.dateShift', { from: formatDay(move.from_date), to: formatDay(move.to_date) })}</span>
                         <span class={styles.resNames}>
                           {resList().length > 0 ? resList() : t('planning.leveling.pushedByLinks')}
                         </span>
@@ -333,8 +333,8 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                         <span>{limitKindLabel(item.kind, nameOfStep(item.successorId ?? ''))}</span>
                         <span>
                           {t('planning.leveling.dateShift', {
-                            from: item.limit_date,
-                            to: item.actual_date
+                            from: formatDay(item.limit_date),
+                            to: formatDay(item.actual_date)
                           })}
                         </span>
                       </div>

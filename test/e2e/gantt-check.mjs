@@ -145,6 +145,9 @@ async function key(name, code, modifiers = 0) {
   }
   await frames(3);
 }
+const MONTHS = 'ene feb mar abr may jun jul ago sept oct nov dic'.split(' ');
+/** The dates that a text shows, `05 ene 2026`, as ISO. */
+const isoIn = (text) => [...text.matchAll(/(\d\d) (\p{L}+) (\d{4})/gu)].map(([, d, m, y]) => `${y}-${String(MONTHS.indexOf(m) + 1).padStart(2, '0')}-${d}`);
 const shot = async (name) => {
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(path.join(outDir, `gantt-${mode}-${name}.png`), Buffer.from(data, 'base64'));
@@ -238,13 +241,13 @@ try {
   );
 
   await click(q('gantt-quality'));
-  await waitFor(`!!document.querySelector('${q('gantt-quality-panel')} li button')`, 5000);
+  await waitFor(`!!document.querySelector('${q('gantt-quality-panel')} [role=listitem] button')`, 5000);
   const phase = `[class*=phaseRow] button[aria-expanded="true"]`;
   while (await ev(`!!document.querySelector('${phase}')`)) await click(phase); // everything closed
   await frames();
   const closed = await ev(`document.querySelectorAll('${q('gantt-row')}').length`);
-  const target = await ev(`document.querySelector('${q('gantt-quality-panel')} li button').textContent`);
-  await click(`${q('gantt-quality-panel')} li button`);
+  const target = await ev(`document.querySelector('${q('gantt-quality-panel')} [role=listitem] button').textContent`);
+  await click(`${q('gantt-quality-panel')} [role=listitem] button`);
   await frames(4);
   const shown = await selected();
   await shot('quality');
@@ -387,7 +390,7 @@ try {
       step('A', { duration_days: 20 }), step('FF', { links: [{ pred_id: 'A', type: 'FF', lag_days: 0 }] }),
       step('HALF', { duration_days: 10, actual_start: '2026-01-05', percent_complete: 50 })] }); return true; })()`);
   await waitFor(`document.querySelectorAll('${q('gantt-bar')}').length === 3`, 5000);
-  const dates = (id) => ev(`document.querySelector('${q('gantt-bar')}[data-step-id="${id}"] [role=button]').title.match(/\\d{4}-\\d\\d-\\d\\d/g).slice(0, 2).join()`);
+  const dates = async (id) => isoIn(await ev(`document.querySelector('${q('gantt-bar')}[data-step-id="${id}"] [role=button]').title`)).slice(0, 2).join();
   const drags = {};
   for (const id of ['FF', 'HALF']) {
     const [x, y] = await ev(`(() => { const el = document.querySelector('${q('gantt-bar')}[data-step-id="${id}"] ${q('gantt-resize-end')}');
@@ -764,9 +767,9 @@ try {
     const barDates = [await dates('A'), await dates('M')];
     await ev(`document.querySelector('${q('gantt-leveling-panel')}') ? true : (document.querySelector('${q('gantt-leveling')}').click(), true)`);
     await waitFor(`!!document.querySelector('${q('gantt-leveling-panel')}')`, 5000);
-    const levelFinish = await ev(`document.querySelector('${q('gantt-leveling-panel')}').textContent.match(/2026-01-\\d\\d/)[0]`);
+    const levelFinish = isoIn(await ev(`document.querySelector('${q('gantt-leveling-panel')}').textContent`))[0];
     await click(q('gantt-tracking-btn'));
-    const trackFinish = await ev(`document.querySelector('${q('gantt-tracking-summary')}').textContent.match(/2026-01-\\d\\d/)[0]`);
+    const trackFinish = isoIn(await ev(`document.querySelector('${q('gantt-tracking-summary')}').textContent`))[0];
     await click(q('gantt-tracking-btn'));
     check('G23 a bar says its last day, and levelling the same finish as tracking when the end is a milestone',
       barDates.join() === '2026-01-05,2026-01-09,2026-01-20,2026-01-20' && levelFinish === '2026-01-20' && trackFinish === levelFinish,
@@ -848,7 +851,130 @@ try {
     const missed = await ev(`document.querySelector('${q('gantt-leveling-missed-section')} [role=listitem]').textContent`);
     await shot('mandatory');
     check('G27 levelling warns when a mandatory task no longer waits for the one before it',
-      missed.includes('Task Wall') && missed.includes('Task Pour') && missed.includes('2026-03-12'), { missed });
+      missed.includes('Task Wall') && missed.includes('Task Pour') && isoIn(missed).includes('2026-03-12'), { missed });
+  }
+  // What the table, the bars and the panels say must be true, and nothing may stay hidden.
+  {
+    const store = (code) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); ${code}; return true; })()`);
+    await ev(`document.querySelector('${q('gantt-leveling-panel')}') ? (document.querySelector('${q('gantt-leveling')}').click(), true) : true`);
+    await ev(`document.querySelector('${q('gantt-resource-histogram')}') ? (document.querySelector('${q('gantt-load')}').click(), true) : true`);
+    await store(`const step = (id, start, days, over) => ({ id, name: 'Task ' + id, phase: over?.phase ?? 'P', kind: 'construct', ifc_guids: [], start_date: start, end_date: start, duration_days: days, depends_on: [], lag_days: 0, links: [], ...over });
+      s.setSchedule({ version: '1.0', project_name: 'Honest', start_date: '2026-01-05', status_date: '2026-01-14',
+        resources: [{ id: 'R1', name: 'Fine', kind: 'crew', units: 1 }, { id: 'R2', name: 'Short', kind: 'crew', units: 1 }],
+        steps: [step('A', '2026-01-05', 5, { percent_complete: 100, actual_start: '2026-01-05', actual_finish: '2026-01-09' }), step('B', '2026-01-12', 5, { percent_complete: 40, actual_start: '2026-01-12' }),
+          step('C', '2026-01-12', 4, { phase: 'Q' }), step('D', '2026-01-19', 6, { phase: 'Q', assignments: [{ resource_id: 'R1', units: 1 }] }), step('E', '2026-09-01', 5, { phase: 'Q', assignments: [{ resource_id: 'R2', units: 2 }] })] });
+      s.setActiveDate('2026-12-01'); s.setActiveDate('2026-01-20')`);
+    await frames();
+    const field = (id, column) => `${row(id, column)} input`;
+    const focused = () => ev(`(() => { const e = document.activeElement; return [e.closest('[data-step-id]')?.dataset.stepId, e.closest('[data-column]')?.dataset.column].join(); })()`);
+    const planned = () => ev(`(async () => (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule.steps.map((x) => [x.start_date, x.duration_days, x.percent_complete ?? 0].join('/')).join())()`);
+    const focus = (selector) => ev(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.select(); return true; })()`);
+    const type = (text) => cdp.send('Input.insertText', { text });
+
+    const before = await planned();
+    const walked = [];
+    await focus(field('C', 'duration'));
+    for (const [name, code] of [['ArrowDown', 40], ['ArrowUp', 38], ['ArrowUp', 38]]) {
+      await key(name, code);
+      walked.push(await focused());
+    }
+    await focus(field('C', 'percent'));
+    await key('ArrowUp', 38);
+    walked.push(await focused());
+    await focus(field('C', 'start'));
+    await key('ArrowDown', 40);
+    walked.push(await focused());
+    const afterKeys = await planned();
+    await focus(field('D', 'duration'));
+    await type('9');
+    await key('Escape', 27);
+    const afterEscape = await planned();
+    await focus(field('D', 'duration'));
+    await type('9');
+    await key('ArrowDown', 40);
+    const typed = (await planned()).split(',')[3];
+    await store(`s.undo()`);
+    // The first part of the date field is the day (or the month): one digit is already a date.
+    await focus(field('D', 'start'));
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50, text: '2' });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50 });
+    const half = [await ev(`document.activeElement.value`), await planned()];
+    await key('Escape', 27);
+    const dateEscape = await planned();
+    await focus(field('D', 'start'));
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50, text: '2' });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50 });
+    await key('Enter', 13);
+    const dateTyped = (await planned()).split(',')[3];
+    await store(`s.undo()`);
+    await frames();
+    check('G28 the arrows move through the table and never change the plan, and Escape leaves no half-written value',
+      walked.join(' ') === 'D,duration C,duration B,duration B,percent D,start' && afterKeys === before && afterEscape === before && typed === '2026-01-19/9/0' &&
+        half[0] !== '2026-01-19' && half[1] === before && dateEscape === before && !dateTyped.startsWith('2026-01-19') && (await planned()) === before,
+      { walked, before, afterKeys, afterEscape, typed, half, dateEscape, dateTyped });
+
+    const looks = () => ev(`['A', 'B', 'C', 'D'].map((id) => document.querySelector('${q('gantt-bar')}[data-step-id="' + id + '"]')?.dataset.state).join()`);
+    const states = await looks();
+    const legend = await ev(`document.querySelector('${q('gantt-legend')}').textContent`);
+    const aria = await ev(`document.querySelector('${q('gantt-bar')}[data-step-id="C"] [role=button]').getAttribute('aria-label')`);
+    await shot('progress');
+    const shownDates = await ev(`[...document.querySelectorAll('${q('gantt-start-text')}')].slice(0, 2).map((e) => e.textContent).join()`);
+    const cells = await ev(`document.querySelector('${q('gantt-timeline')} [role=table]').textContent`);
+    await ev(`document.querySelector('${q('gantt-legend')}').closest('body').querySelector('[data-testid="gantt-play"]')?.click(); true`);
+    await frames();
+    const playing = await looks();
+    await ev(`document.querySelector('[data-testid="gantt-play"]')?.click(); true`);
+    await frames();
+    check('G29 the bars show the real progress, and the 3D date only while the simulation plays; dates have one format',
+      states === 'done,active,overdue,pending' && /Atrasada/.test(legend) && /Atrasada/.test(aria) && playing.startsWith('completed,completed,completed,active') &&
+        (await looks()) === states && shownDates === '05 ene 2026,12 ene 2026' && !/\d{4}-\d\d-\d\d/.test(cells),
+      { states, legend, aria, playing, shownDates });
+
+    // Without a choice the histogram opens on the resource in trouble, and showing its tasks scrolls to them.
+    await store(`s.setActiveDate('2026-01-05')`);
+    await frames();
+    await click(q('gantt-load'));
+    await waitFor(`!!document.querySelector('${q('gantt-histogram-select-overloaded')}')`, 5000);
+    const opened = await ev(`document.querySelector('${q('gantt-histogram-resource-select')}').value`);
+    const inView = () => ev(`(() => { const b = document.querySelector('${q('gantt-bar')}[data-step-id="E"]').getBoundingClientRect(), c = document.querySelector('${q('gantt-timeline')}').firstElementChild.getBoundingClientRect(),
+      t = document.querySelector('${q('gantt-timeline')} [role=table]').getBoundingClientRect(); return b.left >= t.right && b.right <= c.right; })()`);
+    const hidden = await inView();
+    await click(q('gantt-histogram-select-overloaded'));
+    await frames(6);
+    const seen = await inView();
+    await click(q('gantt-load'));
+    check('G30 the histogram opens on the overloaded resource, and a task chosen outside the table brings its bar into view',
+      opened === 'R2' && !hidden && seen, { opened, hidden, seen });
+
+    // A long plan with several findings: every card keeps its height and the panel scrolls.
+    await store(`s.setSchedule({ version: '1.0', project_name: 'Cards', start_date: '2026-01-05', status_date: '2026-03-01', steps: Array.from({ length: 204 }, (_, i) => ({ id: 'K' + i, name: 'Task ' + i, phase: 'P',
+      kind: 'construct', ifc_guids: [], start_date: '2026-01-05', end_date: '2026-01-06', duration_days: 30 - (i % 7), depends_on: [], lag_days: 0, links: (i === 203 ? Array.from({ length: 29 }, (_, n) => n * 7 + 6).filter((n) => n < 203) : i % 7 ? [i - 1] : []).map((n) => ({ pred_id: 'K' + n, type: 'FS', lag_days: 0 })) })) })`);
+    const cut = {};
+    for (const [button, panel] of [['gantt-quality', 'gantt-quality-panel'], ['gantt-paths', 'gantt-paths-panel']]) {
+      await click(q(button));
+      await waitFor(`!!document.querySelector('${q(panel)} section')`, 5000);
+      await frames();
+      cut[button] = await ev(`(() => { const cards = [...document.querySelectorAll('${q(panel)} section')]; const body = cards[0].parentElement;
+        return { cards: cards.length, cut: cards.filter((c) => c.scrollHeight > c.clientHeight + 1).length, scrolls: body.scrollHeight > body.clientHeight, drawn: document.querySelectorAll('${q(panel)} [role=listitem]').length }; })()`);
+      await shot(button.slice(6));
+      await click(q(button));
+    }
+    const widths = [];
+    const width = () => ev(`document.querySelector('${q('gantt-timeline')} [role=table]').offsetWidth`);
+    widths.push(await width());
+    const size = (w) => cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: 800, deviceScaleFactor: 1, mobile: false });
+    const full = await ev(`innerWidth`);
+    await size(700);
+    await frames(6);
+    widths.push(await width());
+    await size(full);
+    await frames(6);
+    widths.push(await width());
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await frames(6);
+    check('G31 long panels scroll instead of cutting their cards, and the table recovers its width',
+      Object.values(cut).every((c) => c.cards > 1 && c.cut === 0 && c.scrolls) && cut['gantt-quality'].drawn < 400 && widths[1] < widths[0] && widths[2] === widths[0],
+      { cut, widths });
   }
   // The task list of the 4D panel, behind the planner: a long plan draws only what is near.
   {

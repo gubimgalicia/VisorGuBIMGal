@@ -1416,6 +1416,12 @@ export const es = {
     colElements: '3D',
     collapsePhaseTitle: 'Plegar fase',
     expandPhaseTitle: 'Desplegar fase',
+    barPending: 'Sin empezar',
+    barDone: 'Terminada',
+    barOverdue: 'Atrasada',
+    legendLabel: 'Colores de las barras',
+    legendOwnColors: 'Las barras usan el color propio de cada tarea',
+    legendSimulation: 'Según la fecha 3D:',
     dragPreview: '{start} → {end} ({days} d)'
   },
   constructability: {

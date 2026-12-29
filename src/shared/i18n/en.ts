@@ -1416,6 +1416,12 @@ export const en: I18nCatalogue = {
     colElements: '3D',
     collapsePhaseTitle: 'Collapse phase',
     expandPhaseTitle: 'Expand phase',
+    barPending: 'Not started',
+    barDone: 'Finished',
+    barOverdue: 'Overdue',
+    legendLabel: 'Bar colours',
+    legendOwnColors: 'The bars use the own colour of each task',
+    legendSimulation: 'By the 3D date:',
     dragPreview: '{start} → {end} ({days} d)'
   },
   constructability: {

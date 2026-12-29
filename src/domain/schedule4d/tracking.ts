@@ -170,6 +170,17 @@ export function lateStarts(schedule: ConstructionSchedule): ScheduleStep[] {
   return schedule.steps.filter((s) => !s.actual_start && !isMandatory(s) && s.start_date <= status);
 }
 
+export type ProgressState = 'pending' | 'active' | 'done' | 'overdue';
+
+/** Real progress of a task. Overdue: by the end of the status date it should have started, or finished. */
+export function progressState(step: ScheduleStep, statusDate?: string): ProgressState {
+  const percent = step.percent_complete ?? 0;
+  if (step.actual_finish || percent >= 100) return 'done';
+  const started = Boolean(step.actual_start) || percent > 0;
+  if (statusDate && (started ? lastDayOf(step) : step.start_date) <= statusDate) return 'overdue';
+  return started ? 'active' : 'pending';
+}
+
 /**
  * Moves work that has not started to after the status date. Only the first tasks of each chain are
  * moved: the links bring the others along.

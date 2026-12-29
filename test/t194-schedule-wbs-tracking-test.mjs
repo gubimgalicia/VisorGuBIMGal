@@ -29,6 +29,7 @@ const { build4dVisualSnapshot, resolveScheduleDates } = await import('../src/dom
 const X = await import('../src/domain/schedule4d/exchange.ts');
 const W = await import('../src/domain/schedule4d/wbs.ts');
 const K = await import('../src/domain/schedule4d/tracking.ts');
+const { formatDay } = await import('../src/shared/i18n/format.ts');
 const L = await import('../src/ui/components/gantt/ganttLayout.ts');
 const { createSchedule4dStore } = await import('../src/ui/stores/schedule4dStore.ts');
 const { sanitizeSchedule4dPayload, SESSION_SCHEMA_VERSION } = await import('../src/infrastructure/storage/sessionDb.ts');
@@ -54,6 +55,24 @@ const fs = (pred_id) => ({ pred_id, type: 'FS', lag_days: 0 });
 const plan = (steps, extra = {}) =>
   resolveScheduleDates({ version: '1.0', project_name: 'x', start_date: '2026-01-05', steps, ...extra });
 const dates = (r) => r.schedule.steps.map((s) => [s.start_date, s.end_date]);
+
+await test('Progress of a bar: real, and overdue only against the status date', () => {
+  const of = (extra, status) => K.progressState(step('a', 5, { end_date: '2026-01-10', ...extra }), status);
+  assert.equal(of({}), 'pending');
+  assert.equal(of({}, '2026-01-04'), 'pending');
+  assert.equal(of({}, '2026-01-05'), 'overdue');
+  const begun = { percent_complete: 40, actual_start: '2026-01-05' };
+  assert.equal(of(begun), 'active');
+  assert.equal(of(begun, '2026-01-08'), 'active');
+  assert.equal(of(begun, '2026-01-09'), 'overdue');
+  assert.equal(of({ percent_complete: 100, actual_start: '2026-01-05', actual_finish: '2026-01-09' }, '2026-02-01'), 'done');
+});
+
+await test('A shown date has its month in letters in every language, and a wrong one stays as it is', () => {
+  for (const locale of ['es', 'gl', 'en']) assert.match(formatDay('2026-01-05', locale), /\p{L}{3}.*2026/u);
+  assert.equal(formatDay('2026-01-05', 'es'), '05 ene 2026');
+  assert.equal(formatDay('nope', 'es'), 'nope');
+});
 
 await test('WBS: phases become nested groups with outline numbers, spans and collapse', () => {
   const steps = plan([

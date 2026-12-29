@@ -19,7 +19,7 @@ import {
   type Visual4dPreset,
   type WorkCalendar
 } from '../../../domain/schedule4d/types';
-import { t } from '../../i18n';
+import { formatDay, t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import {
   Activity,
@@ -177,12 +177,12 @@ const CalendarControl: Component<{
             <For each={holidays()}>
               {(date) => (
                 <li>
-                  <span>{date}</span>
+                  <span>{formatDay(date)}</span>
                   <button
                     type="button"
                     class={styles.iconBtn}
                     title={t('gantt.removeHolidayTitle')}
-                    aria-label={`${t('gantt.removeHolidayTitle')}: ${date}`}
+                    aria-label={`${t('gantt.removeHolidayTitle')}: ${formatDay(date)}`}
                     onClick={() =>
                       props.onChange({ ...calendar(), holidays: holidays().filter((h) => h !== date) })
                     }
@@ -337,7 +337,7 @@ const TrackingControl: Component<{
                     </label>
                     <div class={styles.hint}>
                       {current().saved_on
-                        ? t('gantt.baselineSavedOn', { date: current().saved_on! })
+                        ? t('gantt.baselineSavedOn', { date: formatDay(current().saved_on!) })
                         : t('gantt.baselineImported')}
                     </div>
                     <div class={styles.fieldRow}>
@@ -377,10 +377,10 @@ const TrackingControl: Component<{
                 {(s) => (
                   <dl class={styles.summary} data-testid="gantt-tracking-summary">
                     <dt>{t('gantt.summaryFinish')}</dt>
-                    <dd>{s().finish}</dd>
+                    <dd>{formatDay(s().finish)}</dd>
                     <Show when={s().baselineFinish}>
                       <dt>{t('gantt.summaryBaselineFinish')}</dt>
-                      <dd>{s().baselineFinish}</dd>
+                      <dd>{formatDay(s().baselineFinish!)}</dd>
                       <dt>{t('gantt.colVarianceTitle')}</dt>
                       <dd class={(s().varianceDays ?? 0) > 0 ? styles.criticalText : undefined}>
                         {(s().varianceDays ?? 0) > 0

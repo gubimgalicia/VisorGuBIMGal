@@ -1,7 +1,7 @@
 import { createSignal, createUniqueId, For, Index, Show, type Component } from 'solid-js';
 import { DEFAULT_WORKDAYS } from '../../../domain/schedule4d/calendar';
 import type { ConstructionSchedule, NamedCalendar, WorkCalendar } from '../../../domain/schedule4d/types';
-import { getIntlLocale, t } from '../../i18n';
+import { formatDay, getIntlLocale, t } from '../../i18n';
 import { Plus, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import { isPlausibleDate } from './ganttLayout';
@@ -95,12 +95,12 @@ const CalendarFields: Component<{
           <For each={holidays()}>
             {(date) => (
               <li>
-                <span>{date}</span>
+                <span>{formatDay(date)}</span>
                 <button
                   type="button"
                   class={styles.iconBtn}
                   title={t('gantt.removeHolidayTitle')}
-                  aria-label={`${t('gantt.removeHolidayTitle')}: ${date}`}
+                  aria-label={`${t('gantt.removeHolidayTitle')}: ${formatDay(date)}`}
                   onClick={() => change({ holidays: holidays().filter((h) => h !== date) })}
                 >
                   <X size={12} />

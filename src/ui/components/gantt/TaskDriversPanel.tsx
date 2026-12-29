@@ -1,7 +1,7 @@
 import { For, Show, type Component } from 'solid-js';
 import type { StartDriver, StartExplanation } from '../../../domain/schedule4d/scheduleDrivers';
 import type { StepDependency } from '../../../domain/schedule4d/types';
-import { t } from '../../i18n';
+import { formatDay, t } from '../../i18n';
 import { LazyRows } from '../LazyRows';
 import {
   AlertTriangle,
@@ -56,9 +56,9 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
                 <CheckCircle2 size={11} aria-hidden="true" />
                 <span>{t('planning.drivers.kindActual')}</span>
               </span>
-              <span class={styles.dateMono}>{driver.date}</span>
+              <span class={styles.dateMono}>{formatDay(driver.date)}</span>
             </div>
-            <p class={styles.detail}>{t('planning.drivers.driverActual', { date: driver.date })}</p>
+            <p class={styles.detail}>{t('planning.drivers.driverActual', { date: formatDay(driver.date) })}</p>
           </div>
         );
 
@@ -70,12 +70,12 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
                 <Pin size={11} aria-hidden="true" />
                 <span>{t('planning.drivers.kindConstraint')}</span>
               </span>
-              <span class={styles.dateMono}>{driver.constraint.date}</span>
+              <span class={styles.dateMono}>{formatDay(driver.constraint.date)}</span>
             </div>
             <p class={styles.detail}>
               {t('planning.drivers.driverConstraint', {
                 type: constraintLabel(driver.constraint.type),
-                date: driver.constraint.date
+                date: formatDay(driver.constraint.date)
               })}
             </p>
           </div>
@@ -95,7 +95,7 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
                 <Link2 size={11} aria-hidden="true" />
                 <span>{formatLinkSpec(driver.link)}</span>
               </span>
-              <span class={styles.dateMono}>{driver.candidateStart}</span>
+              <span class={styles.dateMono}>{formatDay(driver.candidateStart)}</span>
             </div>
             <div class={styles.predRow}>
               <span class={styles.predName}>{predName()}</span>
@@ -115,9 +115,9 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
                 <Users size={11} aria-hidden="true" />
                 <span>{t('planning.drivers.kindLeveling')}</span>
               </span>
-              <span class={styles.dateMono}>{driver.date}</span>
+              <span class={styles.dateMono}>{formatDay(driver.date)}</span>
             </div>
-            <p class={styles.detail}>{t('planning.drivers.driverLeveling', { date: driver.date })}</p>
+            <p class={styles.detail}>{t('planning.drivers.driverLeveling', { date: formatDay(driver.date) })}</p>
           </div>
         );
 
@@ -131,7 +131,7 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
               </span>
             </div>
             <p class={styles.detail}>
-              {t('planning.drivers.driverCalendar', { from: driver.from, to: driver.to })}
+              {t('planning.drivers.driverCalendar', { from: formatDay(driver.from), to: formatDay(driver.to) })}
             </p>
           </div>
         );
@@ -191,7 +191,7 @@ export const TaskDriversPanel: Component<TaskDriversPanelProps> = (props) => {
                 </Show>
               </div>
               <div class={styles.startMeta}>
-                {t('planning.drivers.startDateLabel', { date: exp().start })}
+                {t('planning.drivers.startDateLabel', { date: formatDay(exp().start) })}
               </div>
             </div>
 

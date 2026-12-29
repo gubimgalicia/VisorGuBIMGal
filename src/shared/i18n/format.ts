@@ -84,6 +84,28 @@ export function formatDate(
   return new Intl.DateTimeFormat(getIntlLocale(locale), options).format(date);
 }
 
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * An ISO date (`2026-01-05`) as people read it: `05 ene 2026`. The month goes in letters, so day and
+ * month cannot be confused with those of the date fields, which follow the browser.
+ */
+export function formatDay(iso: string, locale: LocaleId = getLocale()): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return iso;
+  let formatter = dayFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(getIntlLocale(locale), {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC'
+    });
+    dayFormatters.set(locale, formatter);
+  }
+  return formatter.format(time);
+}
+
 /**
  * Formats a fixed-decimal number via `Intl.NumberFormat` without thousands grouping.
  *

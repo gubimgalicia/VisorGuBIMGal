@@ -646,6 +646,41 @@
   background: var(--surface-canvas);
 }
 
+/* The date as everywhere else in the planner; the field of the browser shows while it is edited. */
+.dateCell {
+  position: relative;
+  display: block;
+}
+
+.dateText {
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  transform: translateY(-50%);
+  color: var(--text-primary);
+  font-variant-numeric: var(--font-numeric);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dateCell .cellInput:not(:focus) {
+  color: transparent;
+}
+
+.dateCell .cellInput:focus + .dateText {
+  display: none;
+}
+
+.dateCell .cellInput:disabled + .dateText {
+  color: var(--text-secondary);
+}
+
+@media (forced-colors: active) {
+  .dateText {
+    display: none;
+  }
+}
+
 .iconBtn {
   display: inline-flex;
   flex-shrink: 0;
@@ -903,6 +938,55 @@
     var(--status-danger) 0 4px,
     var(--surface-elevated) 4px 8px
   );
+}
+
+.progress_pending .barFill {
+  background: var(--border-strong);
+}
+
+.progress_active .barFill {
+  background: var(--accent);
+}
+
+.progress_done .barFill {
+  background: var(--status-ok);
+}
+
+/* Hatched, so late work does not depend on its colour alone. */
+.progress_overdue .barFill {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--status-warn) 0 5px,
+    var(--surface-elevated) 5px 7px
+  );
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 2px var(--space-3);
+  padding: 4px var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.legendSwatch {
+  position: relative;
+  width: 18px;
+  height: 10px;
+}
+
+.legendSwatch .barFill {
+  cursor: default;
 }
 
 .milestone .barFill {

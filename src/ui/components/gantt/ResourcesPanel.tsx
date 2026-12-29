@@ -6,7 +6,7 @@ import {
   type PlanResource,
   type ResourceKind
 } from '../../../domain/schedule4d/types';
-import { t } from '../../i18n';
+import { formatDay, t } from '../../i18n';
 import { AlertTriangle, Plus, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import { isPlausibleDate } from './ganttLayout';
@@ -39,12 +39,12 @@ const AvailabilityFields: Component<{
         <For each={list()}>
           {(change) => (
             <li data-testid="gantt-resources-change">
-              <span>{t('planning.resources.fromDate', { date: change.from_date, units: change.units })}</span>
+              <span>{t('planning.resources.fromDate', { date: formatDay(change.from_date), units: change.units })}</span>
               <button
                 type="button"
                 class={styles.iconBtn}
                 title={t('planning.resources.removeChange')}
-                aria-label={`${t('planning.resources.removeChange')}: ${change.from_date}`}
+                aria-label={`${t('planning.resources.removeChange')}: ${formatDay(change.from_date)}`}
                 onClick={() => save(list().filter((c) => c.from_date !== change.from_date))}
               >
                 <X size={12} />

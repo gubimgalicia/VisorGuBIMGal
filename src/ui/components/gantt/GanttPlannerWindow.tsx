@@ -744,6 +744,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 selectedStepId={props.snapshot.selectedStepId}
                 showCriticalPath={props.snapshot.showCriticalPath}
                 useTaskColors={props.snapshot.useTaskColors}
+                playing={playing()}
                 stepMatchCounts={props.snapshot.stepMatchCounts}
                 overloaded={overloaded()}
                 issueCounts={props.snapshot.issueCountsByStepId}

@@ -99,6 +99,7 @@
 }
 
 .card {
+  flex-shrink: 0; /* the panel scrolls instead of cutting its cards */
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--surface-elevated);

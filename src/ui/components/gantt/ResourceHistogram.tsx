@@ -9,7 +9,7 @@ import {
 import { unitsOn } from '../../../domain/schedule4d/resources';
 import { addDaysIso } from '../../../domain/schedule4d/schedule';
 import type { PlanResource } from '../../../domain/schedule4d/types';
-import { formatNumber, t } from '../../i18n';
+import { formatDay, formatNumber, t } from '../../i18n';
 import { AlertTriangle, CheckCircle2, Users, X } from '../icons';
 import { dateToPx, isoFromDayNumber, type GanttScale } from './ganttLayout';
 import styles from './ResourceHistogram.module.css';
@@ -40,7 +40,7 @@ function fmtUnits(n: number): string {
 
 function spanDateLabel(span: LoadSpan): string {
   const lastDay = addDaysIso(span.to_date, -1);
-  return lastDay <= span.from_date ? span.from_date : `${span.from_date} – ${lastDay}`;
+  return lastDay <= span.from_date ? formatDay(span.from_date) : `${formatDay(span.from_date)} – ${formatDay(lastDay)}`;
 }
 
 /**
@@ -52,14 +52,18 @@ export const ResourceHistogram: Component<ResourceHistogramProps> = (props) => {
 
   const loadByResource = createMemo(() => new Map(props.loads.map((l) => [l.resourceId, l])));
 
-  const activeResource = createMemo<PlanResource | null>(() => {
-    if (props.resources.length === 0) return null;
-    if (props.selectedResourceId) {
-      const found = props.resources.find((r) => r.id === props.selectedResourceId);
-      if (found) return found;
-    }
-    return props.resources[0];
-  });
+  /** The chosen resource or, without one, the most overloaded. That one stays while the plan is corrected. */
+  const activeId = createMemo<string | null>((previous) => {
+    const has = (id: string | null) => props.resources.some((r) => r.id === id);
+    if (has(props.selectedResourceId)) return props.selectedResourceId;
+    if (has(previous)) return previous;
+    const overload = (id: string) => loadByResource().get(id)?.overloadedDays ?? 0;
+    return props.resources.reduce<PlanResource | null>(
+      (worst, r) => (worst && overload(worst.id) >= overload(r.id) ? worst : r),
+      null
+    )?.id ?? null;
+  }, null);
+  const activeResource = createMemo(() => props.resources.find((r) => r.id === activeId()) ?? null);
 
   const activeLoad = createMemo<ResourceLoad | null>(() => {
     const res = activeResource();
