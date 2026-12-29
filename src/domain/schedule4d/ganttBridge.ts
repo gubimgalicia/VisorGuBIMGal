@@ -1,5 +1,6 @@
 import type { ModelId } from '../models/ModelRecord';
 import type { GanttPrintOptions } from './ganttPrint';
+import type { ImportReport } from './importPlan';
 import type { MeasureState } from './quantityDuration';
 import type { StepStations } from './timeLocation';
 import type {
@@ -70,6 +71,10 @@ export interface GanttHostSnapshot {
   stations?: StepStations;
   /** Quantities of the tasks last measured in the model; null when the models changed since. */
   measured?: MeasureState | null;
+  /** What the last import changed or left out, until the user closes it. */
+  importReport?: ImportReport | null;
+  /** What came of the last file saved for the planner. Each one has its own `id`. */
+  notice?: { id: number; text: string; failed?: boolean } | null;
   locale: GanttBridgeLocale;
 }
 
@@ -139,7 +144,10 @@ export type GanttPlannerToHostMsg =
   | { kind: 'measure-steps'; requestId: string; stepIds: string[] }
   | { kind: 'cancel-measure'; requestId: string }
   | { kind: 'set-active-alignment'; alignmentId: string }
-  | { kind: 'export-schedule'; format: ScheduleExportFormat };
+  | { kind: 'export-schedule'; format: ScheduleExportFormat }
+  | { kind: 'import-schedule'; name: string; bytes: Uint8Array }
+  | { kind: 'choose-import-project'; projectId: string }
+  | { kind: 'close-import-report' };
 
 export type GanttBridgeEnvelope =
   | { source: 'host'; msg: GanttHostToPlannerMsg }

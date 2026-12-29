@@ -1152,7 +1152,7 @@ export const en: I18nCatalogue = {
     jumpStepTitle: 'Jump to start date and isolate elements of “{name}”',
     stepElemCount: '{count} elem.',
     emptyHint:
-      'Import a construction_steps.json, MS Project XML, or CSV file, or click “Generate” to build an automatic 4D schedule from the IFC model.',
+      'Import a construction_steps.json, MS Project XML, Primavera P6 (.xer), or CSV file, or click “Generate” to build an automatic 4D schedule from the IFC model.',
     resolvingMatches: 'Linking 4D tasks with IFC elements…',
     importError: 'Error importing 4D schedule: {message}',
     importNonFsLinks:
@@ -1168,13 +1168,25 @@ export const en: I18nCatalogue = {
     importAssignments: 'Resource assignments not imported (on summary tasks, or without a duration): {count}.',
     importExceptions: 'Calendar exceptions not imported (extra working days, or repeats not supported): {count}.',
     importCosts: 'Tasks or WBS levels with costs: {count}. The costs were not imported.',
+    importGroupDates: 'Other dates than in the file',
+    importGroupChanged: 'Imported with changes',
+    importGroupDropped: 'Not imported',
+    importReportLabel: 'Import report',
+    importShowTasks: 'Show tasks',
+    saveError: 'The file could not be saved: {message}',
+    importDone: {
+      one: '{file}: {count} task imported',
+      other: '{file}: {count} tasks imported'
+    },
+    importNoteCount: {
+      one: '{count} warning',
+      other: '{count} warnings'
+    },
     xerProject: 'Project in the file:',
     xerNoTasks: 'The project has no activities to import.',
     xerSkipped: 'Level-of-effort and summary activities left out: {count}.',
     xerExternalLinks: 'Links to other projects left out: {count}.',
     xerCalendars: 'Calendars missing from the file: {count}. Their tasks use the calendar of the project.',
-    importMovedTasks:
-      'Tasks that start or end on another date than in the file: {count} ({names}). Check their dates.',
     exportedStatus: '4D schedule exported to {filename}.',
     cycleWarning: 'Circular dependency detected in {count} task(s); cycles were ignored.',
     jsonFilename: 'construction_steps.json',
@@ -1235,9 +1247,7 @@ export const en: I18nCatalogue = {
     disconnectedWarning: 'The main 3D viewer window was closed or disconnected.',
     popupBlockedNotice: 'Browser blocked the popup window; showing the embedded planner.',
     closeModalBtn: 'Close planner',
-    datePickerLabel: 'Inspection date',
-    prevWeekTitle: 'Back 7 days',
-    nextWeekTitle: 'Forward 7 days',
+    datePickerLabel: '3D date',
     todayLabel: 'Today',
     jumpTodayTitle: 'Jump to today',
     zoomDay: 'Day',
@@ -1298,7 +1308,6 @@ export const en: I18nCatalogue = {
     reorderBlocked: 'Clear the filters and the sorting to reorder',
     dragRowTitle: 'Drag to reorder',
     dragGroupTitle: 'Click to select the tasks of the group; drag to move it',
-    qualityBtn: 'Quality',
     qualityTitle: 'Check the logic and dates of the schedule',
     timeLocationBtn: 'Time-location',
     timeLocationTitle: 'Tasks by station and date, for linear works',
@@ -1375,7 +1384,6 @@ export const en: I18nCatalogue = {
     calendarModeCalendar: 'Calendar days',
     calendarModeWorkdays: 'Workdays (Mon–Fri)',
     holidaysLabel: 'Holidays',
-    holidaysPlaceholder: 'YYYY-MM-DD',
     addHolidayBtn: 'Add holiday',
     removeHolidayTitle: 'Remove holiday',
     undoTitle: 'Undo (Ctrl+Z)',
@@ -1416,6 +1424,27 @@ export const en: I18nCatalogue = {
     colElements: '3D',
     collapsePhaseTitle: 'Collapse phase',
     expandPhaseTitle: 'Expand phase',
+    menuPlan: 'Plan',
+    menuAnalyse: 'Analyse',
+    menu3d: '3D',
+    importPlan: 'Import plan…',
+    exportXml: 'Export to MS Project XML',
+    exportCsv: 'Export to CSV',
+    exportJson: 'Export to JSON (with the 3D links)',
+    printMenu: 'Print to PDF…',
+    clearPlan: 'Clear the plan',
+    highlightCritical: 'Highlight critical path',
+    selectTaskFirst: 'Select a task first',
+    speedLabel: 'Speed',
+    view4d: '4D view in the viewer',
+    isolateStepBtn: 'Isolate in 3D',
+    showUnlinked: 'Show unlinked elements',
+    showUnlinkedCount: 'Show {count} unlinked elements',
+    shiftForWeek: '(with Shift, 7)',
+    zoomLabel: 'Time scale',
+    linkToTask: 'Link to “{name}”',
+    emptyPlan: 'The plan is empty. Import a file from MS Project (.xml), Primavera P6 (.xer), CSV or JSON, or create the first task.',
+    emptyNoModel: 'To generate a plan from the model, load an IFC file in the viewer first.',
     barPending: 'Not started',
     barDone: 'Finished',
     barOverdue: 'Overdue',
@@ -1624,7 +1653,7 @@ export const en: I18nCatalogue = {
   },
   planning: {
     calendars: {
-      btn: 'Task calendars…',
+      btn: 'Calendars…',
       title: 'Calendars',
       close: 'Close calendars panel',
       project: 'Project calendar',
@@ -1759,7 +1788,6 @@ export const en: I18nCatalogue = {
       empty: 'No tasks have assigned station ranges to plot.'
     },
     compare: {
-      btn: 'Compare',
       sourceLabel: 'Compare with',
       openFile: 'Open file…',
       currentPlan: 'Current plan',
@@ -1804,7 +1832,6 @@ export const en: I18nCatalogue = {
       }
     },
     drivers: {
-      btn: 'Why this date',
       title: 'Why it starts here',
       close: 'Close start drivers panel',
       empty: 'Cannot explain start date: select a task that is not in a dependency cycle.',
@@ -1831,7 +1858,6 @@ export const en: I18nCatalogue = {
       selectPredecessorTitle: 'Select predecessor “{name}”'
     },
     paths: {
-      btn: 'Paths',
       title: 'Critical & near-critical paths',
       close: 'Close critical paths panel',
       empty: 'No valid tasks available to compute critical paths.',
@@ -1849,7 +1875,6 @@ export const en: I18nCatalogue = {
       selectTaskTitle: 'Select task “{name}”'
     },
     load: {
-      btn: 'Histogram',
       title: 'Resource histogram',
       close: 'Close resource histogram',
       selectResource: 'Select resource',
@@ -1873,7 +1898,6 @@ export const en: I18nCatalogue = {
       barHint: 'Click a bar to select the tasks using this resource on those days.'
     },
     leveling: {
-      btn: 'Level',
       applied: 'Levelling applied',
       worse: 'More {name} would be lacking than now, adding up the days: {before} → {after}',
       title: 'Level resources',

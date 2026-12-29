@@ -166,7 +166,7 @@ try {
   await setFile('.s4d-panel input[type=file]', xerPath);
   await waitFor(`!!document.querySelector('${q('s4d-xer-project')}')`, 10000);
   const north = await steps();
-  const notice = await ev(`document.querySelector('.s4d-panel .qto-status').textContent`);
+  const notice = await ev(`document.querySelector('.s4d-panel ${q('s4d-import-report')}').textContent`);
   await setValue(q('s4d-xer-project'), '2');
   await frames();
   const south = await steps();
@@ -494,7 +494,6 @@ try {
   await waitFor(`document.querySelectorAll('${q('gantt-bar')}').length === 3`, 5000);
   const own = () => ev(`(async () => { const s = (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule;
     return { calendars: (s.calendars ?? []).map((c) => [c.name, c.workdays]), steps: s.steps.map((x) => [x.start_date, x.end_date, x.calendar_id ?? '', x.leveling ? 'levelled' : '']) }; })()`);
-  await click(q('gantt-calendar-btn'));
   await click(q('gantt-calendars-open'));
   await click(q('gantt-calendars-add'));
   await frames();
@@ -538,7 +537,6 @@ try {
   const far = await move('B', 45, true);
   check('G15 a drag after scrolling away from the date line goes where the pointer goes', far.shown > far.before && far.shown === far.saved, far);
 
-  await click(q('gantt-calendar-btn'));
   await click(q('gantt-calendars-open'));
   await waitFor(`!!document.querySelector('${q('gantt-calendars-panel')}')`, 5000);
   await ev(`document.querySelectorAll('${q('gantt-calendars-item')}')[1].click(); true`);
@@ -657,7 +655,7 @@ try {
         step('E', '2026-01-21', 3, [{ resource_id: 'C', units: 4 }]), step('Z', '2026-01-05', 10, [], { depends_on: ['D'], links: [{ pred_id: 'D', type: 'FS', lag_days: 0 }] })] });
     return true; })()`);
   await frames();
-  await ev(`document.querySelector('${q('gantt-leveling')}[aria-pressed=true], ${q('gantt-resources')}[aria-pressed=true]')?.click(); true`);
+  await ev(`document.querySelector('${q('gantt-leveling')}[aria-checked=true], ${q('gantt-resources')}[aria-checked=true]')?.click(); true`);
   await click(q('gantt-load'));
   await waitFor(`!!document.querySelector('${q('gantt-histogram-overload-bar')}')`, 5000);
   // The excess is on days 7 to 9: its bar must lie under those days, also after scrolling.
@@ -710,7 +708,7 @@ try {
   await ev(`[...document.querySelectorAll('${q('gantt-leveling-panel')} button[aria-pressed]')][0].click(); true`);
   await frames();
   const chips = await ev(`[...document.querySelectorAll('${q('gantt-leveling-panel')} button[aria-pressed]')].map((b) => b.textContent + ':' + b.getAttribute('aria-pressed')).join()`);
-  const isOpen = () => ev(`[!!document.querySelector('${q('gantt-resource-histogram')}'), document.querySelector('${q('gantt-load')}').getAttribute('aria-pressed')].join()`);
+  const isOpen = () => ev(`[!!document.querySelector('${q('gantt-resource-histogram')}'), document.querySelector('${q('gantt-load')}').getAttribute('aria-checked')].join()`);
   await click(q('gantt-time-location'));
   await frames();
   const hidden = await isOpen();
@@ -975,6 +973,109 @@ try {
     check('G31 long panels scroll instead of cutting their cards, and the table recovers its width',
       Object.values(cut).every((c) => c.cards > 1 && c.cut === 0 && c.scrolls) && cut['gantt-quality'].drawn < 400 && widths[1] < widths[0] && widths[2] === widths[0],
       { cut, widths });
+  }
+  // The menus of the toolbar, and a file that comes in and goes out from the planner.
+  {
+    const shown = (id) => ev(`(() => { const e = document.querySelector('${q(id)}'); return !!e && e.getClientRects().length > 0; })()`);
+    const focused = () => ev(`document.activeElement?.dataset.testid ?? ''`);
+    const plan = () => ev(`(async () => { const s = (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState();
+      return { names: s.schedule?.steps.map((x) => x.name).join() ?? '', preset: s.visualPreset, critical: s.showCriticalPath }; })()`);
+    const enter = async () => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await frames(3);
+    };
+    const saved = async (end) => {
+      for (let i = 0; i < 100; i++) {
+        const name = readdirSync(downloads).find((f) => f.endsWith(end));
+        if (name) return readFileSync(path.join(downloads, name), 'utf8');
+        await sleep(100);
+      }
+      return '';
+    };
+
+    const before = await plan();
+    await mouse(q('gantt-menu-plan'));
+    const opened = [await shown('gantt-import'), await focused()];
+    await key('ArrowDown', 40);
+    const second = await focused();
+    await key('End', 35);
+    const last = await focused();
+    await key('Delete', 46);
+    await key('Escape', 27);
+    const closed = [await shown('gantt-import'), await focused(), await shown('gantt-workspace')];
+    await key('ArrowUp', 38);
+    const fromBelow = await focused();
+    await key('Tab', 9);
+    const tabbed = await shown('gantt-import');
+    await mouse(q('gantt-menu-analyse'));
+    await mouse(q('gantt-critical'));
+    const toggled = [(await plan()).critical !== before.critical, await ev(`document.querySelector('${q('gantt-critical')}').getAttribute('aria-checked')`), await shown('gantt-critical'), await focused()];
+    await click(q('gantt-critical'));
+    await mouse(q('gantt-menu-analyse'));
+    await mouse(q('gantt-quality'));
+    const quality = [await shown('gantt-quality-panel'), await ev(`document.querySelector('${q('gantt-menu-analyse')}').className !== document.querySelector('${q('gantt-menu-plan')}').className`)];
+    await click(q('gantt-quality'));
+    check('G32 the menus of the toolbar work with mouse and keys, and their keys never touch the plan',
+      opened.join() === 'true,gantt-import' && second === 'gantt-export-xml' && last === 'gantt-clear' && closed.join() === 'false,gantt-menu-plan,true' &&
+        fromBelow === 'gantt-clear' && !tabbed && toggled.join() === `true,${!before.critical},false,gantt-menu-analyse` && quality.join() === 'true,true' && (await plan()).names === before.names,
+      { opened, second, last, closed, fromBelow, tabbed, toggled, quality });
+
+    const taskXml = (uid, name, start, finish, extra = '') => `<Task><UID>${uid}</UID><Name>${name}</Name><OutlineLevel>1</OutlineLevel><Start>${start}T08:00:00</Start><Finish>${finish}T17:00:00</Finish><Duration>PT40H0M0S</Duration>${extra}</Task>`;
+    const planPath = path.join(outDir, `gantt-project-${mode}.xml`);
+    const badPath = path.join(outDir, `gantt-bad-${mode}.json`);
+    writeFileSync(planPath, `<Project><Name>P</Name><StartDate>2026-01-05T08:00:00</StartDate><Tasks>${taskXml(1, 'Dig', '2026-01-05', '2026-01-09')}${taskXml(2, 'Pour', '2026-01-07', '2026-01-13', '<PredecessorLink><PredecessorUID>1</PredecessorUID><Type>1</Type></PredecessorLink>')}${taskXml(3, 'Off', '2026-01-05', '2026-01-09', '<Active>0</Active>')}</Tasks></Project>`);
+    writeFileSync(badPath, '{');
+    const workspace = q('gantt-workspace');
+    const report = () => ev(`document.querySelector('${workspace} ${q('s4d-import-report')}')?.textContent ?? ''`);
+    await setFile(q('gantt-import-file'), planPath);
+    await waitFor(`/Pour/.test(document.querySelector('${workspace}').textContent) && !!document.querySelector('${workspace} ${q('s4d-import-report')}')`, 10000);
+    const said = await report();
+    await shot('import-report');
+    await click(`${workspace} ${q('s4d-import-show-steps')}`);
+    await frames();
+    const moved = (await selected()).join();
+    await mouse(q('gantt-menu-plan'));
+    await mouse(q('gantt-export-csv'));
+    const csv = await saved('.csv');
+    await waitFor(`!!document.querySelector('${q('gantt-toast')}')?.textContent`, 5000);
+    const toast = await ev(`document.querySelector('${q('gantt-toast')}').textContent`);
+    const afterExport = await report();
+    await setFile(q('gantt-import-file'), badPath);
+    await waitFor(`!!document.querySelector('${workspace} ${q('s4d-import-report')} [role=alert]')`, 5000);
+    const afterBad = (await plan()).names;
+    await click(`${workspace} ${q('s4d-import-report-close')}`);
+    await frames();
+    check('G33 the planner imports a file and says what changed, and exports without losing the report',
+      /gantt-project/.test(said) && /2 tareas/.test(said) && moved === 'T2' && /Pour/.test(csv) && /\.csv/.test(toast) && afterExport === said && afterBad === 'Dig,Pour' && (await report()) === '',
+      { said, moved, toast, csv: csv.length, afterBad });
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+    await frames(6);
+    const tops = await ev(`(() => { const bar = document.querySelector('${q('gantt-menu-plan')}').closest('[class*=toolRow]');
+      const all = [...bar.querySelectorAll('button, input')].filter((b) => b.getClientRects().length); const right = Math.max(...all.map((b) => b.getBoundingClientRect().right));
+      return { rows: new Set([...bar.children].map((g) => Math.round(g.getBoundingClientRect().top / 12))).size, free: Math.round(bar.getBoundingClientRect().right - right) }; })()`);
+    await shot('toolbar-1366');
+    for (const menu of ['plan', 'analyse', 'resources', '3d']) {
+      await mouse(q('gantt-menu-' + menu));
+      await shot('menu-' + menu);
+      await key('Escape', 27);
+    }
+    await mouse(q('gantt-menu-plan'));
+    await mouse(q('gantt-print-btn'));
+    const form = await ev(`(() => { const r = document.querySelector('${q('gantt-print-popover')}')?.getBoundingClientRect(); return r ? r.left >= 0 && r.right <= innerWidth : false; })()`);
+    await shot('print-form');
+    await key('Escape', 27);
+    const formGone = [await shown('gantt-print-popover'), await focused()];
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await mouse(q('gantt-menu-plan'));
+    await mouse(q('gantt-clear'));
+    await waitFor(`!!document.querySelector('${q('gantt-empty-import')}')`, 5000);
+    await shot('empty');
+    await click(q('gantt-undo'));
+    await frames();
+    check('G34 the toolbar takes one row at 1366 px, and clearing the plan can be undone',
+      tops.rows === 1 && tops.free >= 0 && form && formGone.join() === 'false,gantt-menu-plan' && (await plan()).names === 'Dig,Pour', { tops, form, formGone });
   }
   // The task list of the 4D panel, behind the planner: a long plan draws only what is near.
   {

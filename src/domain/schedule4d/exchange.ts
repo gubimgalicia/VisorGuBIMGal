@@ -1131,6 +1131,8 @@ export interface MsProjectImportWarnings {
 export interface MsProjectImport {
   schedule: ConstructionSchedule;
   warnings: MsProjectImportWarnings;
+  /** The tasks of `movedTasks`, in the same order. */
+  movedIds: string[];
 }
 
 /**
@@ -1944,6 +1946,11 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     ...importedBaselines(baselineSteps),
     steps
   }).schedule;
+  const movedIds: string[] = [];
+  const noteMoved = (step: ScheduleStep) => {
+    warnings.movedTasks.push(step.name);
+    movedIds.push(step.id);
+  };
   schedule.steps.forEach((step, i) => {
     const { fileStart: raw, fileFinish, fileDays } = rawEntries[i];
     const date = normalizeDateString(raw, '');
@@ -1955,19 +1962,19 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       // Work left goes after the status date here; MS Project only does that when asked to.
       const underWay = step.actual_start && !step.actual_finish && step.duration_days > 0;
       const moved = underWay ? lastDay && addDaysIso(lastDay, 1) !== step.end_date : finishMoved(step, file);
-      if (moved) warnings.movedTasks.push(step.name);
+      if (moved) noteMoved(step);
       return;
     }
     // A milestone at the end of a day is the start of the next working day here.
     const nextDay = snapToWorkingDay(addDaysIso(date, 1), calendarOf(schedule, step), 'forward');
     const endOfDay = (raw?.trim().slice(11, 16) ?? '') >= '17:00';
     if (endOfDay && step.start_date >= date && step.start_date <= nextDay) return;
-    warnings.movedTasks.push(step.name);
+    noteMoved(step);
   });
   const usedCalendars = new Set(rawEntries.map((e) => e.taskCalUid || (useTag || allElapsed ? '' : parsedCalendars.projectUid)));
   warnings.calendarExceptions = countLeftOut(
     [...usedCalendars].flatMap((uid) => parsedCalendars.byUid.get(uid) ?? []),
     schedule.steps
   );
-  return { schedule, warnings };
+  return { schedule, warnings, movedIds };
 }

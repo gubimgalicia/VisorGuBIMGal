@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component } from 'solid-js';
-import { decodeXer, parseXer, type XerImport } from '../../domain/schedule4d/exchangeXer';
+import { PLAN_FILES } from '../../domain/schedule4d/importPlan';
 import {
   Activity,
   ChevronLeft,
@@ -23,21 +23,14 @@ import {
   Unlink2
 } from './icons';
 import type { ElementBoxes } from '../../domain/kernel/elementBoxes';
-import type { FilePort, SaveFileOptions } from '../../domain/files/FilePort';
+import type { FilePort } from '../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import type { ConstructabilityIssue } from '../../domain/schedule4d/constructabilityTypes';
-import {
-  exportMsProjectXml,
-  exportScheduleCsv,
-  parseMsProjectXmlDetailed,
-  parseScheduleCsv,
-  parseScheduleJson,
-  serializeScheduleJson
-} from '../../domain/schedule4d/exchange';
 import type {
   DetachedModelSummary,
-  DetachedSelectionSummary
+  DetachedSelectionSummary,
+  ScheduleExportFormat
 } from '../../domain/schedule4d/ganttBridge';
 import {
   addDaysIso,
@@ -67,13 +60,15 @@ import { ConstructabilitySection } from './ConstructabilitySection';
 import { isPlausibleDate } from './gantt/ganttLayout';
 import { LazyRows } from './LazyRows';
 import { GanttTaskEditor } from './gantt/GanttTaskEditor';
+import { ImportReportView } from './gantt/ImportReportView';
+import { chooseImportedProject, importScheduleFile, saveScheduleFile } from '../stores/scheduleFiles';
 
 interface Schedule4dPanelProps {
   models: ModelRecord[];
   spatialTrees: Record<ModelId, SpatialTree>;
   getElementBoxes?: (modelId: ModelId) => ElementBoxes | undefined;
   kernel: Pick<KernelPort, 'findElements' | 'getElementDetails' | 'elementMesh' | 'detectSweptCollisions'>;
-  filePort?: Pick<FilePort, 'saveFile'>;
+  filePort: Pick<FilePort, 'saveFile'>;
   onIsolate: (target: DisplayTarget) => void;
   modelSummary?: DetachedModelSummary;
   selectedElement?: DetachedSelectionSummary | null;
@@ -92,29 +87,6 @@ interface Schedule4dPanelProps {
 }
 
 const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
-
-async function saveOutputWithFallback(
-  filePort: Pick<FilePort, 'saveFile'> | undefined,
-  options: SaveFileOptions
-): Promise<void> {
-  if (filePort) {
-    await filePort.saveFile(options);
-    return;
-  }
-  const blobPart =
-    typeof options.content === 'string'
-      ? options.content
-      : (options.content as Uint8Array<ArrayBuffer>);
-  const blob = new Blob([blobPart], { type: options.mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = options.defaultName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 const PHASE_KEY = 'phase:';
 const STEP_KEY = 'step:';
@@ -287,35 +259,6 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     return Object.values(byModel).reduce((sum, ids) => sum + ids.length, 0);
   };
 
-  /** The P6 file just imported, when it has more projects to choose from. */
-  const [xerSource, setXerSource] = createSignal<{ text: string; projects: XerImport['projects']; projectId: string } | null>(
-    null
-  );
-  const importXer = (text: string, chosenId?: string) => {
-    const { schedule, warnings, projects, projectId } = parseXer(text, chosenId);
-    if (schedule.steps.length === 0) throw new Error(t('schedule4d.xerNoTasks'));
-    const notices: string[] = [];
-    const note = (count: number, message: (vars: { count: number }) => string) => {
-      if (count > 0) notices.push(message({ count }));
-    };
-    note(warnings.skippedActivities, (v) => t('schedule4d.xerSkipped', v));
-    note(warnings.externalLinks, (v) => t('schedule4d.xerExternalLinks', v));
-    note(warnings.otherCalendars, (v) => t('schedule4d.xerCalendars', v));
-    note(warnings.unsupportedConstraints, (v) => t('schedule4d.importConstraints', v));
-    note(warnings.shiftedTasks, (v) => t('schedule4d.importShifted', v));
-    note(warnings.droppedResources, (v) => t('schedule4d.importResources', v));
-    note(warnings.droppedAssignments, (v) => t('schedule4d.importAssignments', v));
-    note(warnings.calendarExceptions, (v) => t('schedule4d.importExceptions', v));
-    note(warnings.droppedCosts, (v) => t('schedule4d.importCosts', v));
-    setStatusMsg(notices.length > 0 ? notices.join(' ') : null);
-    setXerSource(projects.length > 1 ? { text, projects, projectId } : null);
-    schedule4dStore.setSchedule(schedule, { enable: true });
-  };
-  const showImportError = (err: unknown) =>
-    setErrorMsg(
-      t('schedule4d.importError', { message: err instanceof Error ? err.message : t('common.unknownError') })
-    );
-
   const handleImportFile = async (event: Event & { currentTarget: HTMLInputElement }) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
@@ -323,63 +266,11 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const lower = file.name.toLowerCase();
-      setXerSource(null);
-      if (lower.endsWith('.xer')) {
-        importXer(decodeXer(new Uint8Array(await file.arrayBuffer())));
-        return;
-      }
-      const text = await file.text();
-      let parsed;
-      if (lower.endsWith('.xml')) {
-        const imported = parseMsProjectXmlDetailed(text);
-        parsed = imported.schedule;
-        const notices: string[] = [];
-        if (imported.warnings.nonFinishToStartLinks > 0) {
-          notices.push(
-            t('schedule4d.importNonFsLinks', { count: imported.warnings.nonFinishToStartLinks })
-          );
-        }
-        if (imported.warnings.percentLags > 0) {
-          notices.push(t('schedule4d.importPercentLags', { count: imported.warnings.percentLags }));
-        }
-        if (imported.warnings.summaryLinks > 0) {
-          notices.push(t('schedule4d.importSummaryLinks', { count: imported.warnings.summaryLinks }));
-        }
-        if (imported.warnings.unsupportedConstraints > 0) {
-          notices.push(
-            t('schedule4d.importConstraints', { count: imported.warnings.unsupportedConstraints })
-          );
-        }
-        if (imported.warnings.inactiveTasks > 0) {
-          notices.push(t('schedule4d.importInactive', { count: imported.warnings.inactiveTasks }));
-        }
-        if (imported.warnings.droppedResources > 0) {
-          notices.push(t('schedule4d.importResources', { count: imported.warnings.droppedResources }));
-        }
-        if (imported.warnings.droppedAssignments > 0) {
-          notices.push(t('schedule4d.importAssignments', { count: imported.warnings.droppedAssignments }));
-        }
-        if (imported.warnings.calendarExceptions > 0) {
-          notices.push(t('schedule4d.importExceptions', { count: imported.warnings.calendarExceptions }));
-        }
-        if (imported.warnings.droppedCosts > 0) {
-          notices.push(t('schedule4d.importCosts', { count: imported.warnings.droppedCosts }));
-        }
-        const moved = imported.warnings.movedTasks;
-        if (moved.length > 0) {
-          const names = moved.slice(0, 3).join(', ') + (moved.length > 3 ? '…' : '');
-          notices.push(t('schedule4d.importMovedTasks', { count: moved.length, names }));
-        }
-        if (notices.length > 0) setStatusMsg(notices.join(' '));
-      } else if (lower.endsWith('.csv')) {
-        parsed = parseScheduleCsv(text, file.name.replace(/\.csv$/i, ''));
-      } else {
-        parsed = parseScheduleJson(text);
-      }
-      schedule4dStore.setSchedule(parsed, { enable: true });
+      importScheduleFile(file.name, new Uint8Array(await file.arrayBuffer()));
     } catch (err) {
-      showImportError(err);
+      setErrorMsg(
+        t('schedule4d.importError', { message: err instanceof Error ? err.message : t('common.unknownError') })
+      );
     }
   };
 
@@ -392,39 +283,16 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     schedule4dStore.setSchedule(sched, { enable: true });
   };
 
-  const handleExport = async (format: 'json' | 'xml' | 'csv') => {
+  const handleExport = async (format: ScheduleExportFormat) => {
     const r = resolved();
     if (!r) return;
-    if (format === 'json') {
-      const filename = t('schedule4d.jsonFilename');
-      await saveOutputWithFallback(props.filePort, {
-        defaultName: filename,
-        content: serializeScheduleJson(r.schedule),
-        mimeType: 'application/json;charset=utf-8',
-        filterName: 'JSON',
-        extensions: ['json']
-      });
-      setStatusMsg(t('schedule4d.exportedStatus', { filename }));
-    } else if (format === 'xml') {
-      const filename = t('schedule4d.xmlFilename');
-      await saveOutputWithFallback(props.filePort, {
-        defaultName: filename,
-        content: exportMsProjectXml(r.schedule),
-        mimeType: 'application/xml;charset=utf-8',
-        filterName: 'MS Project XML',
-        extensions: ['xml']
-      });
-      setStatusMsg(t('schedule4d.exportedStatus', { filename }));
-    } else {
-      const filename = t('schedule4d.csvFilename');
-      await saveOutputWithFallback(props.filePort, {
-        defaultName: filename,
-        content: exportScheduleCsv(r.schedule),
-        mimeType: 'text/csv;charset=utf-8',
-        filterName: 'CSV',
-        extensions: ['csv']
-      });
-      setStatusMsg(t('schedule4d.exportedStatus', { filename }));
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const filename = await saveScheduleFile(props.filePort, r.schedule, format);
+      if (filename) setStatusMsg(t('schedule4d.exportedStatus', { filename }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('common.unknownError'));
     }
   };
 
@@ -472,7 +340,7 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.xml,.csv,.xer"
+        accept={PLAN_FILES}
         style={{ display: 'none' }}
         onChange={(e) => void handleImportFile(e)}
       />
@@ -588,28 +456,13 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       <Show when={statusMsg()}>
         <div class="qto-status">{statusMsg()}</div>
       </Show>
-      <Show when={xerSource()}>
-        {(source) => (
-          <label class="qto-status">
-            {t('schedule4d.xerProject')}{' '}
-            <select
-              class="select"
-              value={source().projectId}
-              data-testid="s4d-xer-project"
-              onChange={(e) => {
-                setErrorMsg(null);
-                const { value } = e.currentTarget;
-                try {
-                  importXer(source().text, value);
-                } catch (err) {
-                  e.currentTarget.value = source().projectId;
-                  showImportError(err);
-                }
-              }}
-            >
-              <For each={source().projects}>{(p) => <option value={p.id}>{p.name}</option>}</For>
-            </select>
-          </label>
+      <Show when={s4dState().importReport}>
+        {(report) => (
+          <ImportReportView
+            report={report()}
+            onProject={chooseImportedProject}
+            onClose={() => schedule4dStore.setImportReport(null)}
+          />
         )}
       </Show>
       <Show when={resolving()}>

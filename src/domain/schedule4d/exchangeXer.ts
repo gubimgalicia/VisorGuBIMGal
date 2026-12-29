@@ -40,6 +40,8 @@ export interface XerImportWarnings {
 export interface XerImport {
   schedule: ConstructionSchedule;
   warnings: XerImportWarnings;
+  /** The tasks counted in `shiftedTasks`. */
+  movedIds: string[];
   /** Projects found in the file; imports `projectId` or, when omitted, the first one with activities. */
   projects: Array<{ id: string; name: string }>;
   /** The imported one: names may repeat. */
@@ -997,6 +999,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
     steps
   }).schedule;
 
+  const movedIds: string[] = [];
   resolved.steps.forEach((step, idx) => {
     const entry = entries[idx];
     if (!entry.fileStartDate) return;
@@ -1007,7 +1010,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
         finishTime: parseP6DateTime(entry.fileEndRaw)?.time ?? '',
         days: entry.fileDays
       };
-      if (finishMoved(step, file)) warnings.shiftedTasks++;
+      if (finishMoved(step, file)) movedIds.push(step.id);
       return;
     }
     // A finish milestone stamped at the end of a workday sits on the next working day in CPM.
@@ -1015,12 +1018,13 @@ export function parseXer(text: string, projectId?: string): XerImport {
     const time = parseP6DateTime(entry.fileStartRaw)?.time ?? '';
     const endOfDay = entry.isFinishMilestone && time >= '17:00';
     if (endOfDay && step.start_date >= entry.fileStartDate && step.start_date <= nextDay) return;
-    warnings.shiftedTasks++;
+    movedIds.push(step.id);
   });
+  warnings.shiftedTasks = movedIds.length;
   warnings.calendarExceptions = countLeftOut(
     usedCalendars.map((c) => ({ ...c, skipped: [] })),
     resolved.steps
   );
 
-  return { schedule: resolved, warnings, projects, projectId: selectedProjId };
+  return { schedule: resolved, warnings, movedIds, projects, projectId: selectedProjId };
 }

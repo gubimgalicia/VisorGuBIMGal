@@ -1152,7 +1152,7 @@ export const es = {
     jumpStepTitle: 'Ir a fecha de inicio y aislar elementos de «{name}»',
     stepElemCount: '{count} elem.',
     emptyHint:
-      'Importa un archivo construction_steps.json, MS Project XML o CSV, o pulsa «Generar» para crear una planificación 4D automática desde el modelo IFC.',
+      'Importa un archivo construction_steps.json, MS Project XML, Primavera P6 (.xer) o CSV, o pulsa «Generar» para crear una planificación 4D automática desde el modelo IFC.',
     resolvingMatches: 'Vinculando tareas 4D con elementos IFC…',
     importError: 'Error al importar planificación 4D: {message}',
     importNonFsLinks:
@@ -1168,13 +1168,25 @@ export const es = {
     importAssignments: 'Asignaciones de recursos no importadas (en tareas de resumen o sin duración): {count}.',
     importExceptions: 'Excepciones de calendario no importadas (días laborables extra o repeticiones no admitidas): {count}.',
     importCosts: 'Tareas o niveles de la EDT con costes: {count}. Los costes no se han importado.',
+    importGroupDates: 'Fechas distintas a las del archivo',
+    importGroupChanged: 'Importado con cambios',
+    importGroupDropped: 'No importado',
+    importReportLabel: 'Informe de importación',
+    importShowTasks: 'Ver tareas',
+    saveError: 'No se pudo guardar el archivo: {message}',
+    importDone: {
+      one: '{file}: {count} tarea importada',
+      other: '{file}: {count} tareas importadas'
+    },
+    importNoteCount: {
+      one: '{count} aviso',
+      other: '{count} avisos'
+    },
     xerProject: 'Proyecto del archivo:',
     xerNoTasks: 'El proyecto no tiene actividades que importar.',
     xerSkipped: 'Actividades de nivel de esfuerzo o de resumen omitidas: {count}.',
     xerExternalLinks: 'Vínculos con otros proyectos omitidos: {count}.',
     xerCalendars: 'Calendarios que faltan en el archivo: {count}. Sus tareas usan el del proyecto.',
-    importMovedTasks:
-      'Tareas que empiezan o acaban en otra fecha que en el archivo: {count} ({names}). Revisa sus fechas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarea(s); se han ignorado los ciclos.',
     jsonFilename: 'construction_steps.json',
@@ -1235,9 +1247,7 @@ export const es = {
     disconnectedWarning: 'La ventana principal del visor 3D se ha cerrado o desconectado.',
     popupBlockedNotice: 'El navegador bloqueó la ventana emergente; mostrando el planificador integrado.',
     closeModalBtn: 'Cerrar planificador',
-    datePickerLabel: 'Fecha de inspección',
-    prevWeekTitle: 'Retroceder 7 días',
-    nextWeekTitle: 'Avanzar 7 días',
+    datePickerLabel: 'Fecha 3D',
     todayLabel: 'Hoy',
     jumpTodayTitle: 'Ir a la fecha de hoy',
     zoomDay: 'Día',
@@ -1298,7 +1308,6 @@ export const es = {
     reorderBlocked: 'Quite los filtros y el orden por columna para reordenar',
     dragRowTitle: 'Arrastre para reordenar',
     dragGroupTitle: 'Haga clic para seleccionar las tareas del grupo; arrastre para moverlo',
-    qualityBtn: 'Calidad',
     qualityTitle: 'Comprobar la lógica y las fechas de la planificación',
     timeLocationBtn: 'Espacio-tiempo',
     timeLocationTitle: 'Tareas por PK y fecha, para obras lineales',
@@ -1375,7 +1384,6 @@ export const es = {
     calendarModeCalendar: 'Días naturales',
     calendarModeWorkdays: 'Laborables (L–V)',
     holidaysLabel: 'Festivos',
-    holidaysPlaceholder: 'AAAA-MM-DD',
     addHolidayBtn: 'Añadir festivo',
     removeHolidayTitle: 'Quitar festivo',
     undoTitle: 'Deshacer (Ctrl+Z)',
@@ -1416,6 +1424,27 @@ export const es = {
     colElements: '3D',
     collapsePhaseTitle: 'Plegar fase',
     expandPhaseTitle: 'Desplegar fase',
+    menuPlan: 'Plan',
+    menuAnalyse: 'Analizar',
+    menu3d: '3D',
+    importPlan: 'Importar plan…',
+    exportXml: 'Exportar a MS Project XML',
+    exportCsv: 'Exportar a CSV',
+    exportJson: 'Exportar a JSON (con los vínculos 3D)',
+    printMenu: 'Imprimir en PDF…',
+    clearPlan: 'Vaciar el plan',
+    highlightCritical: 'Resaltar ruta crítica',
+    selectTaskFirst: 'Selecciona antes una tarea',
+    speedLabel: 'Velocidad',
+    view4d: 'Vista 4D en el visor',
+    isolateStepBtn: 'Aislar en 3D',
+    showUnlinked: 'Ver elementos sin vincular',
+    showUnlinkedCount: 'Ver {count} elementos sin vincular',
+    shiftForWeek: '(con Mayús, 7)',
+    zoomLabel: 'Escala de tiempo',
+    linkToTask: 'Vincular a «{name}»',
+    emptyPlan: 'El plan está vacío. Importa un archivo de MS Project (.xml), Primavera P6 (.xer), CSV o JSON, o crea la primera tarea.',
+    emptyNoModel: 'Para generar un plan desde el modelo, carga antes un archivo IFC en el visor.',
     barPending: 'Sin empezar',
     barDone: 'Terminada',
     barOverdue: 'Atrasada',
@@ -1624,7 +1653,7 @@ export const es = {
   },
   planning: {
     calendars: {
-      btn: 'Calendarios de las tareas…',
+      btn: 'Calendarios…',
       title: 'Calendarios',
       close: 'Cerrar panel de calendarios',
       project: 'Del proyecto',
@@ -1759,7 +1788,6 @@ export const es = {
       empty: 'No hay tareas con PK asignado para representar.'
     },
     compare: {
-      btn: 'Comparar',
       sourceLabel: 'Comparar con',
       openFile: 'Abrir archivo…',
       currentPlan: 'Plan actual',
@@ -1804,7 +1832,6 @@ export const es = {
       }
     },
     drivers: {
-      btn: 'Por qué esta fecha',
       title: 'Por qué empieza en esta fecha',
       close: 'Cerrar panel de causas de inicio',
       empty: 'No se puede explicar el inicio: selecciona una tarea sin ciclos de dependencias.',
@@ -1831,7 +1858,6 @@ export const es = {
       selectPredecessorTitle: 'Seleccionar la predecesora «{name}»'
     },
     paths: {
-      btn: 'Caminos',
       title: 'Caminos críticos y casi críticos',
       close: 'Cerrar panel de caminos críticos',
       empty: 'No hay tareas válidas para calcular caminos críticos.',
@@ -1849,7 +1875,6 @@ export const es = {
       selectTaskTitle: 'Seleccionar la tarea «{name}»'
     },
     load: {
-      btn: 'Histograma',
       title: 'Histograma de recursos',
       close: 'Cerrar histograma de recursos',
       selectResource: 'Seleccionar recurso',
@@ -1873,7 +1898,6 @@ export const es = {
       barHint: 'Pulsa una barra para seleccionar las tareas que usan este recurso ese día.'
     },
     leveling: {
-      btn: 'Nivelar',
       applied: 'Nivelación aplicada',
       worse: 'Falta más {name} que antes, sumando los días: {before} → {after}',
       title: 'Nivelar recursos',

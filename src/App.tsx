@@ -127,13 +127,10 @@ import {
   build4dVisualSnapshot,
   findUnlinkedElements,
   generateScheduleFromModel,
+  resolveSharedPlan,
   stepBindingKey
 } from './domain/schedule4d/schedule';
-import {
-  exportMsProjectXml,
-  exportScheduleCsv,
-  serializeScheduleJson
-} from './domain/schedule4d/exchange';
+import { chooseImportedProject, importScheduleFile, saveScheduleFile } from './ui/stores/scheduleFiles';
 import {
   buildDetachedGanttUrl,
   createGanttBridgeTransport,
@@ -486,6 +483,7 @@ export default function App() {
     }
   };
 
+  const [ganttNotice, setGanttNotice] = createSignal<GanttHostSnapshot['notice']>(null);
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
     const s4d = schedule4dState();
     return {
@@ -509,6 +507,8 @@ export default function App() {
       activeAlignmentId: ganttAlignment()?.id ?? null,
       stations: ganttStations(),
       measured: measured4d(),
+      importReport: s4d.importReport,
+      notice: ganttNotice(),
       locale: uiLocale()
     };
   }, undefined, { equals: sameFields });
@@ -598,45 +598,28 @@ export default function App() {
     void handleFrameMatches(unlinked.unlinkedByModel);
   };
 
-  const handleExportSchedule4d = async (format: ScheduleExportFormat): Promise<void> => {
-    const sched = schedule4dStore.getState().schedule;
-    if (!sched) return;
-    if (format === 'json') {
-      const filename = t('schedule4d.jsonFilename');
-      await filePort.saveFile({
-        defaultName: filename,
-        content: serializeScheduleJson(sched),
-        mimeType: 'application/json;charset=utf-8',
-        filterName: 'JSON',
-        extensions: ['json']
-      });
-      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
-    } else if (format === 'xml') {
-      const filename = t('schedule4d.xmlFilename');
-      await filePort.saveFile({
-        defaultName: filename,
-        content: exportMsProjectXml(sched),
-        mimeType: 'application/xml;charset=utf-8',
-        filterName: 'MS Project XML',
-        extensions: ['xml']
-      });
-      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
-    } else {
-      const filename = t('schedule4d.csvFilename');
-      await filePort.saveFile({
-        defaultName: filename,
-        content: exportScheduleCsv(sched),
-        mimeType: 'text/csv;charset=utf-8',
-        filterName: 'CSV',
-        extensions: ['csv']
-      });
-      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+  /** The planner may be in another window, which does not see the status bar. */
+  const tellPlanner = (text: string, failed?: boolean): void => {
+    workspaceStore.setStatusText(text);
+    setGanttNotice((last) => ({ id: (last?.id ?? 0) + 1, text, ...(failed ? { failed } : {}) }));
+  };
+  const tellSaved = async (saving: Promise<string | null>): Promise<void> => {
+    try {
+      const filename = await saving;
+      if (filename) tellPlanner(t('schedule4d.exportedStatus', { filename }));
+    } catch (err) {
+      tellPlanner(t('schedule4d.saveError', { message: err instanceof Error ? err.message : t('common.unknownError') }), true);
     }
   };
 
-  const handlePrintGantt = async (request: GanttPrintRequest): Promise<void> => {
+  const handleExportSchedule4d = async (format: ScheduleExportFormat): Promise<string | null> => {
     const sched = schedule4dStore.getState().schedule;
-    if (!sched) return;
+    return sched ? saveScheduleFile(filePort, resolveSharedPlan(sched).schedule, format) : null;
+  };
+
+  const handlePrintGantt = async (request: GanttPrintRequest): Promise<string | null> => {
+    const sched = schedule4dStore.getState().schedule;
+    if (!sched) return null;
     const pages = ganttToSvgPages(sched, { ...request, title: sched.project_name, locale: getIntlLocale() });
     const filename = t('gantt.printFilename');
     const saved = await filePort.saveFile({
@@ -653,7 +636,7 @@ export default function App() {
       filterName: 'PDF',
       extensions: ['pdf']
     });
-    if (saved) workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+    return saved ? filename : null;
   };
 
   const dispatchGanttCommand = (msg: GanttPlannerToHostMsg): void => {
@@ -740,7 +723,7 @@ export default function App() {
         handleHighlightUnlinked4d();
         break;
       case 'print-gantt':
-        void handlePrintGantt(msg.request);
+        void tellSaved(handlePrintGantt(msg.request));
         break;
       case 'show-time-location':
         setStationsWanted(msg.open);
@@ -755,7 +738,16 @@ export default function App() {
         alignmentStore.setActiveId(msg.alignmentId);
         break;
       case 'export-schedule':
-        void handleExportSchedule4d(msg.format);
+        void tellSaved(handleExportSchedule4d(msg.format));
+        break;
+      case 'import-schedule':
+        importScheduleFile(msg.name, msg.bytes);
+        break;
+      case 'choose-import-project':
+        chooseImportedProject(msg.projectId);
+        break;
+      case 'close-import-report':
+        schedule4dStore.setImportReport(null);
         break;
       case 'ready':
       case 'ping':

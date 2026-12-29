@@ -1152,7 +1152,7 @@ export const gl: I18nCatalogue = {
     jumpStepTitle: 'Ir á data de inicio e illar elementos de «{name}»',
     stepElemCount: '{count} elem.',
     emptyHint:
-      'Importa un ficheiro construction_steps.json, MS Project XML ou CSV, ou preme «Xerar» para crear unha planificación 4D automática desde o modelo IFC.',
+      'Importa un ficheiro construction_steps.json, MS Project XML, Primavera P6 (.xer) ou CSV, ou preme «Xerar» para crear unha planificación 4D automática desde o modelo IFC.',
     resolvingMatches: 'Vinculando tarefas 4D con elementos IFC…',
     importError: 'Erro ao importar planificación 4D: {message}',
     importNonFsLinks:
@@ -1168,13 +1168,25 @@ export const gl: I18nCatalogue = {
     importAssignments: 'Asignacións de recursos non importadas (en tarefas de resumo ou sen duración): {count}.',
     importExceptions: 'Excepcións de calendario non importadas (días laborables extra ou repeticións non admitidas): {count}.',
     importCosts: 'Tarefas ou niveis da EDT con custos: {count}. Os custos non se importaron.',
+    importGroupDates: 'Datas distintas ás do ficheiro',
+    importGroupChanged: 'Importado con cambios',
+    importGroupDropped: 'Non importado',
+    importReportLabel: 'Informe de importación',
+    importShowTasks: 'Ver tarefas',
+    saveError: 'Non se puido gardar o ficheiro: {message}',
+    importDone: {
+      one: '{file}: {count} tarefa importada',
+      other: '{file}: {count} tarefas importadas'
+    },
+    importNoteCount: {
+      one: '{count} aviso',
+      other: '{count} avisos'
+    },
     xerProject: 'Proxecto do ficheiro:',
     xerNoTasks: 'O proxecto non ten actividades que importar.',
     xerSkipped: 'Actividades de nivel de esforzo ou de resumo omitidas: {count}.',
     xerExternalLinks: 'Vínculos con outros proxectos omitidos: {count}.',
     xerCalendars: 'Calendarios que faltan no ficheiro: {count}. As súas tarefas usan o do proxecto.',
-    importMovedTasks:
-      'Tarefas que comezan ou acaban noutra data que no ficheiro: {count} ({names}). Revisa as súas datas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarefa(s); ignoráronse os ciclos.',
     jsonFilename: 'construction_steps.json',
@@ -1235,9 +1247,7 @@ export const gl: I18nCatalogue = {
     disconnectedWarning: 'A xanela principal do visor 3D pechouse ou desconectouse.',
     popupBlockedNotice: 'O navegador bloqueou a xanela emerxente; mostrando o planificador integrado.',
     closeModalBtn: 'Pechar planificador',
-    datePickerLabel: 'Data de inspección',
-    prevWeekTitle: 'Retroceder 7 días',
-    nextWeekTitle: 'Avanzar 7 días',
+    datePickerLabel: 'Data 3D',
     todayLabel: 'Hoxe',
     jumpTodayTitle: 'Ir á data de hoxe',
     zoomDay: 'Día',
@@ -1298,7 +1308,6 @@ export const gl: I18nCatalogue = {
     reorderBlocked: 'Quite os filtros e a orde por columna para reordenar',
     dragRowTitle: 'Arrastre para reordenar',
     dragGroupTitle: 'Prema para seleccionar as tarefas do grupo; arrastre para movelo',
-    qualityBtn: 'Calidade',
     qualityTitle: 'Comprobar a lóxica e as datas da planificación',
     timeLocationBtn: 'Espazo-tempo',
     timeLocationTitle: 'Tarefas por PK e data, para obras lineais',
@@ -1375,7 +1384,6 @@ export const gl: I18nCatalogue = {
     calendarModeCalendar: 'Días naturais',
     calendarModeWorkdays: 'Laborables (L–V)',
     holidaysLabel: 'Festivos',
-    holidaysPlaceholder: 'AAAA-MM-DD',
     addHolidayBtn: 'Engadir festivo',
     removeHolidayTitle: 'Quitar festivo',
     undoTitle: 'Desfacer (Ctrl+Z)',
@@ -1416,6 +1424,27 @@ export const gl: I18nCatalogue = {
     colElements: '3D',
     collapsePhaseTitle: 'Pregar fase',
     expandPhaseTitle: 'Despregar fase',
+    menuPlan: 'Plan',
+    menuAnalyse: 'Analizar',
+    menu3d: '3D',
+    importPlan: 'Importar plan…',
+    exportXml: 'Exportar a MS Project XML',
+    exportCsv: 'Exportar a CSV',
+    exportJson: 'Exportar a JSON (cos vínculos 3D)',
+    printMenu: 'Imprimir en PDF…',
+    clearPlan: 'Baleirar o plan',
+    highlightCritical: 'Resaltar ruta crítica',
+    selectTaskFirst: 'Selecciona antes unha tarefa',
+    speedLabel: 'Velocidade',
+    view4d: 'Vista 4D no visor',
+    isolateStepBtn: 'Illar en 3D',
+    showUnlinked: 'Ver elementos sen vincular',
+    showUnlinkedCount: 'Ver {count} elementos sen vincular',
+    shiftForWeek: '(con Maiús, 7)',
+    zoomLabel: 'Escala de tempo',
+    linkToTask: 'Vincular a «{name}»',
+    emptyPlan: 'O plan está baleiro. Importa un ficheiro de MS Project (.xml), Primavera P6 (.xer), CSV ou JSON, ou crea a primeira tarefa.',
+    emptyNoModel: 'Para xerar un plan desde o modelo, carga antes un ficheiro IFC no visor.',
     barPending: 'Sen comezar',
     barDone: 'Rematada',
     barOverdue: 'Atrasada',
@@ -1624,7 +1653,7 @@ export const gl: I18nCatalogue = {
   },
   planning: {
     calendars: {
-      btn: 'Calendarios das tarefas…',
+      btn: 'Calendarios…',
       title: 'Calendarios',
       close: 'Pechar panel de calendarios',
       project: 'Do proxecto',
@@ -1759,7 +1788,6 @@ export const gl: I18nCatalogue = {
       empty: 'Non hai tarefas con PK asignado para representar.'
     },
     compare: {
-      btn: 'Comparar',
       sourceLabel: 'Comparar con',
       openFile: 'Abrir ficheiro…',
       currentPlan: 'Plan actual',
@@ -1804,7 +1832,6 @@ export const gl: I18nCatalogue = {
       }
     },
     drivers: {
-      btn: 'Por que esta data',
       title: 'Por que comeza nesta data',
       close: 'Pechar panel de causas de inicio',
       empty: 'Non se pode explicar o inicio: selecciona unha tarefa sen ciclos de dependencias.',
@@ -1831,7 +1858,6 @@ export const gl: I18nCatalogue = {
       selectPredecessorTitle: 'Seleccionar a predecesora «{name}»'
     },
     paths: {
-      btn: 'Camiños',
       title: 'Camiños críticos e case críticos',
       close: 'Pechar panel de camiños críticos',
       empty: 'Non hai tarefas válidas para calcular camiños críticos.',
@@ -1849,7 +1875,6 @@ export const gl: I18nCatalogue = {
       selectTaskTitle: 'Seleccionar a tarefa «{name}»'
     },
     load: {
-      btn: 'Histograma',
       title: 'Histograma de recursos',
       close: 'Pechar histograma de recursos',
       selectResource: 'Seleccionar recurso',
@@ -1873,7 +1898,6 @@ export const gl: I18nCatalogue = {
       barHint: 'Preme unha barra para seleccionar as tarefas que usan este recurso ese día.'
     },
     leveling: {
-      btn: 'Nivelar',
       applied: 'Nivelación aplicada',
       worse: 'Falta máis {name} ca antes, sumando os días: {before} → {after}',
       title: 'Nivelar recursos',

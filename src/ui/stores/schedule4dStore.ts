@@ -2,6 +2,7 @@ import { t } from '../i18n';
 import { removeSteps } from '../components/gantt/ganttBulk';
 import { createStore } from './createStore';
 import { endOvertakenLeveling } from '../../domain/schedule4d/leveling';
+import type { ImportReport } from '../../domain/schedule4d/importPlan';
 import { withKnownResources } from '../../domain/schedule4d/resources';
 import {
   resolveScheduleDates,
@@ -63,6 +64,8 @@ export interface Schedule4dState {
   showEquipmentOverlay: boolean;
   /** Equipment ID currently awaiting a 3D viewport click to pick its `[x, y, z]` base position. */
   pickingEquipmentId: string | null;
+  /** What the last import changed or left out. Goes with its plan (not persisted). */
+  importReport: ImportReport | null;
 }
 
 const MAX_HISTORY = 50;
@@ -118,7 +121,8 @@ function initialSchedule4dState(): Schedule4dState {
     inspectedIssueId: null,
     maneuverScrubT: 0.5,
     showEquipmentOverlay: true,
-    pickingEquipmentId: null
+    pickingEquipmentId: null,
+    importReport: null
   };
 }
 
@@ -151,10 +155,15 @@ export function createSchedule4dStore() {
   const store = createStore<Schedule4dState>(initialSchedule4dState);
   let undoStack: Array<ConstructionSchedule | null> = [];
   let redoStack: Array<ConstructionSchedule | null> = [];
+  /** Undo steps there were just after the last import: with fewer, its plan is gone. */
+  let importedAt = 0;
 
   const pushUndo = (prevSchedule: ConstructionSchedule | null): void => {
     undoStack.push(cloneScheduleSnapshot(prevSchedule));
-    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    if (undoStack.length > MAX_HISTORY) {
+      undoStack.shift();
+      importedAt--;
+    }
     redoStack = [];
   };
 
@@ -186,7 +195,8 @@ export function createSchedule4dStore() {
     matchesStale: false,
     constructabilityReport: null,
     inspectedIssueId: null,
-    pickingEquipmentId: null
+    pickingEquipmentId: null,
+    importReport: null
   });
 
   /**
@@ -255,7 +265,8 @@ export function createSchedule4dStore() {
       // Undoing its creation, or another plan, may take away the equipment being placed.
       pickingEquipmentId: resolved.schedule.site_equipment?.some((e) => e.id === cur.pickingEquipmentId)
         ? cur.pickingEquipmentId
-        : null
+        : null,
+      importReport: opts?.resetActiveDate ? null : cur.importReport
     }));
   };
 
@@ -270,6 +281,17 @@ export function createSchedule4dStore() {
         return;
       }
       commitSchedule(raw, { resetActiveDate: true, enable: options?.enable, recordUndo: true });
+    },
+
+    /** A plan read from a file, with what the user should know about it. */
+    loadImported(schedule: ConstructionSchedule, report: ImportReport): void {
+      commitSchedule(schedule, { resetActiveDate: true, enable: true, recordUndo: true });
+      importedAt = undoStack.length;
+      store.setState({ importReport: report });
+    },
+
+    setImportReport(importReport: ImportReport | null): void {
+      store.setState({ importReport });
     },
 
     upsertStep(step: ScheduleStep): void {
@@ -545,6 +567,7 @@ export function createSchedule4dStore() {
       redoStack.push(cloneScheduleSnapshot(prev.schedule));
       if (redoStack.length > MAX_HISTORY) redoStack.shift();
       const restored = undoStack.pop() ?? null;
+      if (undoStack.length < importedAt) store.setState({ importReport: null });
       if (!restored) {
         store.setState(withoutSchedule);
         return true;

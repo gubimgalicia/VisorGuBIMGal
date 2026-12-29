@@ -16,20 +16,23 @@ import {
 import {
   MAX_BASELINES,
   type ConstructionSchedule,
-  type Visual4dPreset,
-  type WorkCalendar
+  type Visual4dPreset
 } from '../../../domain/schedule4d/types';
 import { formatDay, t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import {
   Activity,
+  Box,
   Calendar,
   ChartColumn,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
+  Download,
   Eye,
+  FileText,
+  FileUp,
   Flag,
   Focus,
   GitBranch,
@@ -38,19 +41,20 @@ import {
   Pause,
   Play,
   Plus,
+  Printer,
   Redo2,
   Route,
   Ruler,
   ShieldCheck,
   Sliders,
+  Trash2,
   Users,
   Undo2,
   Unlink2,
-  X
 } from '../icons';
 import styles from './GanttChart.module.css';
-import { workdaysLabel } from './CalendarsPanel';
-import { PrintControl } from './PrintControl';
+import { PrintForm } from './PrintControl';
+import { MenuItem, ToolMenu } from './ToolMenu';
 import { GANTT_ZOOMS, isPlausibleDate, type GanttZoom } from './ganttLayout';
 
 export const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
@@ -100,131 +104,9 @@ export interface GanttToolbarProps {
   onToggleDurations: () => void;
   timeLocationOpen: boolean;
   onToggleTimeLocation: () => void;
+  onImport: () => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
 }
-
-const CalendarControl: Component<{
-  calendar: WorkCalendar | undefined;
-  disabled: boolean;
-  onChange: (calendar: WorkCalendar) => void;
-  /** Opens the list with the calendars of the tasks. */
-  onMore: () => void;
-  moreDisabled: boolean;
-}> = (props) => {
-  let rootRef: HTMLDivElement | undefined;
-  let buttonRef: HTMLButtonElement | undefined;
-  const popoverId = createUniqueId();
-  const radioName = createUniqueId();
-  const [open, setOpen] = createSignal(false);
-  const [draft, setDraft] = createSignal('');
-  dismissable(open, () => setOpen(false), () => rootRef, () => buttonRef);
-
-  const calendar = (): WorkCalendar => props.calendar ?? { mode: 'calendar' };
-  const holidays = () => [...(calendar().holidays ?? [])].sort();
-  const addHoliday = (event: SubmitEvent) => {
-    event.preventDefault();
-    const date = draft();
-    if (!isPlausibleDate(date)) return;
-    setDraft('');
-    if (holidays().includes(date)) return;
-    props.onChange({ ...calendar(), holidays: [...holidays(), date].sort() });
-  };
-
-  return (
-    <div class={styles.popoverAnchor} ref={rootRef}>
-      <button
-        type="button"
-        ref={buttonRef}
-        class="btn btn-secondary btn-xs"
-        disabled={props.disabled}
-        aria-expanded={open()}
-        aria-controls={popoverId}
-        data-testid="gantt-calendar-btn"
-        onClick={() => setOpen(!open())}
-      >
-        <Calendar size={12} />
-        <span>{t('gantt.calendarLabel')}</span>
-        <ChevronDown size={12} />
-      </button>
-      <Show when={open() && !props.disabled}>
-        <div
-          id={popoverId}
-          class={styles.popover}
-          role="dialog"
-          aria-label={t('gantt.calendarLabel')}
-          data-testid="gantt-calendar-popover"
-        >
-          <label class={styles.option}>
-            <input
-              type="radio"
-              name={radioName}
-              checked={calendar().mode === 'calendar'}
-              onChange={() => props.onChange({ ...calendar(), mode: 'calendar' })}
-            />
-            <span>{t('gantt.calendarModeCalendar')}</span>
-          </label>
-          <label class={styles.option}>
-            <input
-              type="radio"
-              name={radioName}
-              checked={calendar().mode === 'workdays'}
-              onChange={() => props.onChange({ ...calendar(), mode: 'workdays' })}
-            />
-            <span>{workdaysLabel(calendar())}</span>
-          </label>
-          <div class={styles.popoverHeader}>{t('gantt.holidaysLabel')}</div>
-          <ul class={styles.holidayList}>
-            <For each={holidays()}>
-              {(date) => (
-                <li>
-                  <span>{formatDay(date)}</span>
-                  <button
-                    type="button"
-                    class={styles.iconBtn}
-                    title={t('gantt.removeHolidayTitle')}
-                    aria-label={`${t('gantt.removeHolidayTitle')}: ${formatDay(date)}`}
-                    onClick={() =>
-                      props.onChange({ ...calendar(), holidays: holidays().filter((h) => h !== date) })
-                    }
-                  >
-                    <X size={12} />
-                  </button>
-                </li>
-              )}
-            </For>
-          </ul>
-          <form class={styles.fieldRow} onSubmit={addHoliday}>
-            <input
-              type="date"
-              class="input"
-              min="1900-01-01"
-              max="2200-12-31"
-              value={draft()}
-              placeholder={t('gantt.holidaysPlaceholder')}
-              aria-label={t('gantt.holidaysLabel')}
-              onInput={(e) => setDraft(e.currentTarget.value)}
-            />
-            <button type="submit" class="btn btn-secondary btn-xs" disabled={!isPlausibleDate(draft())}>
-              {t('gantt.addHolidayBtn')}
-            </button>
-          </form>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            disabled={props.moreDisabled}
-            data-testid="gantt-calendars-open"
-            onClick={() => {
-              setOpen(false);
-              props.onMore();
-            }}
-          >
-            {t('planning.calendars.btn')}
-          </button>
-        </div>
-      </Show>
-    </div>
-  );
-};
 
 /** Baseline, status date and how the work stands against the plan. */
 const TrackingControl: Component<{
@@ -407,11 +289,14 @@ const TrackingControl: Component<{
   );
 };
 
+const ANALYSIS_PANELS: readonly (SidePanel | null)[] = ['quality', 'compare', 'paths', 'drivers'];
+
 export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
   const snap = () => props.snapshot;
   const hasSchedule = () => (snap().schedule?.steps.length ?? 0) > 0;
   const hasResources = () => hasSchedule() && (snap().schedule?.resources?.length ?? 0) > 0;
-  const shiftDate = (days: number) => props.onActiveDate(addDaysIso(snap().activeDate, days));
+  const shiftDate = (event: MouseEvent, direction: 1 | -1) =>
+    props.onActiveDate(addDaysIso(snap().activeDate, direction * (event.shiftKey ? 7 : 1)));
   const selectedStep = () => snap().schedule?.steps.find((s) => s.id === snap().selectedStepId);
   const element = () => snap().selectedElement;
   const elementName = () => {
@@ -422,6 +307,12 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
     const step = selectedStep();
     if (step) props.onCommand(make(step.id));
   };
+  const linkSelected = () => onSelectedStep((stepId) => ({ kind: 'link-selected-3d', stepId }));
+  const needsTask = () => (selectedStep() ? undefined : t('gantt.selectTaskFirst'));
+
+  let planRef: HTMLDivElement | undefined;
+  const [printing, setPrinting] = createSignal(false);
+  dismissable(printing, () => setPrinting(false), () => planRef, () => planRef?.querySelector('button'));
 
   return (
     <div class={styles.toolbar}>
@@ -456,21 +347,286 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
         </div>
 
         <div class={styles.group}>
+          <div class={styles.popoverAnchor} ref={planRef}>
+            <ToolMenu
+              label={t('gantt.menuPlan')}
+              icon={<FileText size={12} />}
+              testid="gantt-menu-plan"
+              active={props.side === 'calendars'}
+              onOpen={() => setPrinting(false)}
+            >
+              <MenuItem
+                label={t('gantt.importPlan')}
+                icon={<FileUp size={12} />}
+                title={t('schedule4d.importTitle')}
+                testid="gantt-import"
+                onSelect={() => props.onImport()}
+              />
+              <div class={styles.menuSeparator} role="separator" />
+              <MenuItem
+                label={t('gantt.exportXml')}
+                icon={<Download size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-export-xml"
+                onSelect={() => props.onCommand({ kind: 'export-schedule', format: 'xml' })}
+              />
+              <MenuItem
+                label={t('gantt.exportCsv')}
+                icon={<Download size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-export-csv"
+                onSelect={() => props.onCommand({ kind: 'export-schedule', format: 'csv' })}
+              />
+              <MenuItem
+                label={t('gantt.exportJson')}
+                icon={<Download size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-export-json"
+                onSelect={() => props.onCommand({ kind: 'export-schedule', format: 'json' })}
+              />
+              <MenuItem
+                label={t('gantt.printMenu')}
+                icon={<Printer size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-print-btn"
+                onSelect={() => setPrinting(true)}
+              />
+              <div class={styles.menuSeparator} role="separator" />
+              <MenuItem
+                label={t('planning.calendars.btn')}
+                icon={<Calendar size={12} />}
+                disabled={!snap().schedule}
+                testid="gantt-calendars-open"
+                onSelect={() => {
+                  if (props.side !== 'calendars') props.onToggleSide('calendars');
+                }}
+              />
+              <div class={styles.menuSeparator} role="separator" />
+              <MenuItem
+                label={t('gantt.clearPlan')}
+                icon={<Trash2 size={12} />}
+                title={t('schedule4d.clearTitle')}
+                disabled={!snap().schedule}
+                testid="gantt-clear"
+                onSelect={() => props.onCommand({ kind: 'set-schedule', schedule: null })}
+              />
+            </ToolMenu>
+            <Show when={printing() && hasSchedule()}>
+              <PrintForm
+                hasBaseline={Boolean(snap().schedule?.baseline)}
+                onPrint={(request) => props.onCommand({ kind: 'print-gantt', request })}
+                onClose={() => setPrinting(false)}
+              />
+            </Show>
+          </div>
+
+          <ToolMenu
+            label={t('gantt.menuAnalyse')}
+            icon={<Compass size={12} />}
+            testid="gantt-menu-analyse"
+            active={ANALYSIS_PANELS.includes(props.side) || props.durationsOpen || props.timeLocationOpen}
+          >
+            <MenuItem
+              label={t('gantt.highlightCritical')}
+              icon={<GitBranch size={12} />}
+              title={t('gantt.criticalPathTitle')}
+              checked={snap().showCriticalPath}
+              testid="gantt-critical"
+              onSelect={() =>
+                props.onCommand({ kind: 'set-visual-opts', patch: { showCriticalPath: !snap().showCriticalPath } })
+              }
+            />
+            <div class={styles.menuSeparator} role="separator" />
+            <MenuItem
+              label={t('planning.drivers.title')}
+              icon={<Compass size={12} />}
+              title={needsTask()}
+              disabled={props.side !== 'drivers' && !selectedStep()}
+              checked={props.side === 'drivers'}
+              testid="gantt-drivers"
+              onSelect={() => props.onToggleSide('drivers')}
+            />
+            <MenuItem
+              label={t('planning.paths.title')}
+              icon={<GitBranch size={12} />}
+              disabled={!hasSchedule()}
+              checked={props.side === 'paths'}
+              testid="gantt-paths"
+              onSelect={() => props.onToggleSide('paths')}
+            />
+            <MenuItem
+              label={t('planning.compare.title')}
+              icon={<GitCompareArrows size={12} />}
+              disabled={!hasSchedule()}
+              checked={props.side === 'compare'}
+              testid="gantt-compare"
+              onSelect={() => props.onToggleSide('compare')}
+            />
+            <MenuItem
+              label={t('planning.health.title')}
+              icon={<ShieldCheck size={12} />}
+              title={t('gantt.qualityTitle')}
+              disabled={!hasSchedule()}
+              checked={props.side === 'quality'}
+              testid="gantt-quality"
+              onSelect={() => props.onToggleSide('quality')}
+            />
+            <div class={styles.menuSeparator} role="separator" />
+            <MenuItem
+              label={t('gantt.production.reviewBtn')}
+              icon={<Ruler size={12} />}
+              title={t('gantt.production.reviewTitle')}
+              disabled={!snap().schedule?.steps.some((s) => s.production)}
+              checked={props.durationsOpen}
+              testid="gantt-durations"
+              onSelect={() => props.onToggleDurations()}
+            />
+            <MenuItem
+              label={t('gantt.timeLocationBtn')}
+              icon={<Route size={12} />}
+              title={snap().alignments?.length ? t('gantt.timeLocationTitle') : t('gantt.alignmentNone')}
+              disabled={!props.timeLocationOpen && (!hasSchedule() || !snap().alignments?.length)}
+              checked={props.timeLocationOpen}
+              testid="gantt-time-location"
+              onSelect={() => props.onToggleTimeLocation()}
+            />
+          </ToolMenu>
+
+          <ToolMenu
+            label={t('planning.resources.title')}
+            icon={<Users size={12} />}
+            testid="gantt-menu-resources"
+            active={props.side === 'resources' || props.side === 'leveling' || props.loadOpen}
+          >
+            <MenuItem
+              label={t('planning.resources.btnTitle')}
+              icon={<Users size={12} />}
+              disabled={!hasSchedule()}
+              checked={props.side === 'resources'}
+              testid="gantt-resources"
+              onSelect={() => props.onToggleSide('resources')}
+            />
+            <MenuItem
+              label={t('planning.load.title')}
+              icon={<ChartColumn size={12} />}
+              title={hasResources() ? undefined : t('planning.resources.needed')}
+              disabled={!props.loadOpen && !hasResources()}
+              checked={props.loadOpen}
+              testid="gantt-load"
+              onSelect={() => props.onToggleLoad()}
+            />
+            <MenuItem
+              label={t('planning.leveling.title')}
+              icon={<Sliders size={12} />}
+              title={hasResources() ? undefined : t('planning.resources.needed')}
+              disabled={props.side !== 'leveling' && !hasResources()}
+              checked={props.side === 'leveling'}
+              testid="gantt-leveling"
+              onSelect={() => props.onToggleSide('leveling')}
+            />
+          </ToolMenu>
+
+          <ToolMenu
+            label={t('gantt.menu3d')}
+            icon={<Box size={12} />}
+            testid="gantt-menu-3d"
+            active={snap().enabled}
+            fields={
+              <>
+                <label>
+                  <span>{t('gantt.presetLabel')}</span>
+                  <select
+                    class="select"
+                    value={snap().visualPreset}
+                    data-testid="gantt-preset"
+                    onChange={(e) =>
+                      props.onCommand({ kind: 'set-visual-preset', preset: e.currentTarget.value as Visual4dPreset })
+                    }
+                  >
+                    <For each={PRESETS}>{(preset) => <option value={preset}>{presetLabel(preset)}</option>}</For>
+                  </select>
+                </label>
+                <label>
+                  <span>{t('gantt.speedLabel')}</span>
+                  <select class="select" value={props.speed} onChange={(e) => props.onSpeed(Number(e.currentTarget.value))}>
+                    <For each={PLAY_SPEEDS}>
+                      {(days) => <option value={days}>{t('schedule4d.speedOption', { days })}</option>}
+                    </For>
+                  </select>
+                </label>
+              </>
+            }
+          >
+            <MenuItem
+              label={t('gantt.view4d')}
+              icon={<Activity size={12} />}
+              disabled={!hasSchedule() && !snap().enabled}
+              checked={snap().enabled}
+              testid="gantt-enable-3d"
+              onSelect={() => props.onCommand({ kind: 'set-enabled', enabled: !snap().enabled })}
+            />
+            <div class={styles.menuSeparator} role="separator" />
+            <MenuItem
+              label={t('gantt.linkSelectedBtn')}
+              icon={<Link2 size={12} />}
+              title={element() ? (needsTask() ?? t('gantt.linkSelectedTitle')) : t('gantt.noSelectionHint')}
+              disabled={!element() || !selectedStep()}
+              testid="gantt-menu-link-selected"
+              onSelect={linkSelected}
+            />
+            <MenuItem
+              label={t('gantt.focusStepBtn')}
+              icon={<Focus size={12} />}
+              title={needsTask() ?? t('gantt.focusStepTitle')}
+              disabled={!selectedStep()}
+              testid="gantt-focus-3d"
+              onSelect={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: false }))}
+            />
+            <MenuItem
+              label={t('gantt.isolateStepBtn')}
+              icon={<Eye size={12} />}
+              title={needsTask() ?? t('gantt.isolateStepTitle')}
+              disabled={!selectedStep()}
+              testid="gantt-isolate-3d"
+              onSelect={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: true }))}
+            />
+            <MenuItem
+              label={
+                snap().modelSummary.unlinkedCount > 0
+                  ? t('gantt.showUnlinkedCount', { count: snap().modelSummary.unlinkedCount })
+                  : t('gantt.showUnlinked')
+              }
+              icon={<Unlink2 size={12} />}
+              title={t('gantt.unlinkedTitle')}
+              disabled={snap().modelSummary.unlinkedCount === 0}
+              testid="gantt-unlinked"
+              onSelect={() => props.onCommand({ kind: 'highlight-unlinked-3d' })}
+            />
+          </ToolMenu>
+          <TrackingControl schedule={snap().schedule} onCommand={(msg) => props.onCommand(msg)} />
+        </div>
+
+        <div class={styles.group} role="group" aria-label={t('gantt.datePickerLabel')}>
           <button
             type="button"
-            class="btn btn-secondary btn-xs"
-            title={t('gantt.prevWeekTitle')}
-            aria-label={t('gantt.prevWeekTitle')}
-            onClick={() => shiftDate(-7)}
+            class={`btn btn-icon ${props.playing ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            title={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
+            aria-label={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
+            data-testid="gantt-play"
+            onClick={() => props.onTogglePlay()}
           >
-            −7
+            <Show when={props.playing} fallback={<Play size={12} />}>
+              <Pause size={12} />
+            </Show>
           </button>
           <button
             type="button"
             class="btn btn-secondary btn-icon"
-            title={t('schedule4d.prevDayTitle')}
+            title={`${t('schedule4d.prevDayTitle')} ${t('gantt.shiftForWeek')}`}
             aria-label={t('schedule4d.prevDayTitle')}
-            onClick={() => shiftDate(-1)}
+            data-testid="gantt-prev-day"
+            onClick={(e) => shiftDate(e, -1)}
           >
             <ChevronLeft size={12} />
           </button>
@@ -493,20 +649,12 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           <button
             type="button"
             class="btn btn-secondary btn-icon"
-            title={t('schedule4d.nextDayTitle')}
+            title={`${t('schedule4d.nextDayTitle')} ${t('gantt.shiftForWeek')}`}
             aria-label={t('schedule4d.nextDayTitle')}
-            onClick={() => shiftDate(1)}
+            data-testid="gantt-next-day"
+            onClick={(e) => shiftDate(e, 1)}
           >
             <ChevronRight size={12} />
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            title={t('gantt.nextWeekTitle')}
-            aria-label={t('gantt.nextWeekTitle')}
-            onClick={() => shiftDate(7)}
-          >
-            +7
           </button>
           <button
             type="button"
@@ -518,33 +666,7 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           </button>
         </div>
 
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-icon ${props.playing ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            title={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
-            aria-label={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
-            data-testid="gantt-play"
-            onClick={() => props.onTogglePlay()}
-          >
-            <Show when={props.playing} fallback={<Play size={12} />}>
-              <Pause size={12} />
-            </Show>
-          </button>
-          <select
-            class="select"
-            value={props.speed}
-            aria-label={t('schedule4d.playTitle')}
-            onChange={(e) => props.onSpeed(Number(e.currentTarget.value))}
-          >
-            <For each={PLAY_SPEEDS}>
-              {(days) => <option value={days}>{t('schedule4d.speedOption', { days })}</option>}
-            </For>
-          </select>
-        </div>
-
-        <div class={styles.segmented} role="group">
+        <div class={styles.segmented} role="group" aria-label={t('gantt.zoomLabel')}>
           <For each={GANTT_ZOOMS}>
             {(zoom) => (
               <button
@@ -559,239 +681,30 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
             )}
           </For>
         </div>
-
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-xs ${snap().showCriticalPath ? 'btn-primary' : 'btn-secondary'}`}
-            aria-pressed={snap().showCriticalPath}
-            title={t('gantt.criticalPathTitle')}
-            data-testid="gantt-critical"
-            onClick={() =>
-              props.onCommand({
-                kind: 'set-visual-opts',
-                patch: { showCriticalPath: !snap().showCriticalPath }
-              })
-            }
-          >
-            <GitBranch size={12} />
-            <span>{t('gantt.criticalPathLabel')}</span>
-          </button>
-          <CalendarControl
-            calendar={snap().schedule?.calendar}
-            disabled={!snap().schedule}
-            onChange={(calendar) => props.onCommand({ kind: 'set-calendar', calendar })}
-            moreDisabled={!hasSchedule()}
-            onMore={() => {
-              if (props.side !== 'calendars') props.onToggleSide('calendars');
-            }}
-          />
-          <TrackingControl schedule={snap().schedule} onCommand={(msg) => props.onCommand(msg)} />
-        </div>
       </div>
 
-      <div class={styles.toolRow}>
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-xs ${snap().enabled ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule() && !snap().enabled}
-            aria-pressed={snap().enabled}
-            data-testid="gantt-enable-3d"
-            onClick={() => props.onCommand({ kind: 'set-enabled', enabled: !snap().enabled })}
-          >
-            <Activity size={12} />
-            <span>{snap().enabled ? t('schedule4d.disable3dBtn') : t('schedule4d.enable3dBtn')}</span>
-          </button>
-          <label class={styles.inlineField}>
-            <span>{t('gantt.presetLabel')}</span>
-            <select
-              class="select"
-              value={snap().visualPreset}
-              data-testid="gantt-preset"
-              onChange={(e) =>
-                props.onCommand({
-                  kind: 'set-visual-preset',
-                  preset: e.currentTarget.value as Visual4dPreset
-                })
-              }
-            >
-              <For each={PRESETS}>{(preset) => <option value={preset}>{presetLabel(preset)}</option>}</For>
-            </select>
-          </label>
-        </div>
-
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.side === 'resources' ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            aria-pressed={props.side === 'resources'}
-            title={t('planning.resources.btnTitle')}
-            data-testid="gantt-resources"
-            onClick={() => props.onToggleSide('resources')}
-          >
-            <Users size={12} />
-            <span>{t('planning.resources.title')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.loadOpen ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!props.loadOpen && !hasResources()}
-            aria-pressed={props.loadOpen}
-            title={hasResources() ? t('planning.load.title') : t('planning.resources.needed')}
-            data-testid="gantt-load"
-            onClick={() => props.onToggleLoad()}
-          >
-            <ChartColumn size={12} />
-            <span>{t('planning.load.btn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.side === 'leveling' ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={props.side !== 'leveling' && !hasResources()}
-            aria-pressed={props.side === 'leveling'}
-            title={hasResources() ? t('planning.leveling.title') : t('planning.resources.needed')}
-            data-testid="gantt-leveling"
-            onClick={() => props.onToggleSide('leveling')}
-          >
-            <Sliders size={12} />
-            <span>{t('planning.leveling.btn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.side === 'quality' ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            aria-pressed={props.side === 'quality'}
-            title={t('gantt.qualityTitle')}
-            data-testid="gantt-quality"
-            onClick={() => props.onToggleSide('quality')}
-          >
-            <ShieldCheck size={12} />
-            <span>{t('gantt.qualityBtn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.durationsOpen ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!snap().schedule?.steps.some((s) => s.production)}
-            aria-pressed={props.durationsOpen}
-            title={t('gantt.production.reviewTitle')}
-            data-testid="gantt-durations"
-            onClick={() => props.onToggleDurations()}
-          >
-            <Ruler size={12} />
-            <span>{t('gantt.production.reviewBtn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.side === 'compare' ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            aria-pressed={props.side === 'compare'}
-            title={t('planning.compare.title')}
-            data-testid="gantt-compare"
-            onClick={() => props.onToggleSide('compare')}
-          >
-            <GitCompareArrows size={12} />
-            <span>{t('planning.compare.btn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.side === 'paths' ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            aria-pressed={props.side === 'paths'}
-            title={t('planning.paths.title')}
-            data-testid="gantt-paths"
-            onClick={() => props.onToggleSide('paths')}
-          >
-            <GitBranch size={12} />
-            <span>{t('planning.paths.btn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.side === 'drivers' ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={props.side !== 'drivers' && !selectedStep()}
-            aria-pressed={props.side === 'drivers'}
-            title={t('planning.drivers.title')}
-            data-testid="gantt-drivers"
-            onClick={() => props.onToggleSide('drivers')}
-          >
-            <Compass size={12} />
-            <span>{t('planning.drivers.btn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.timeLocationOpen ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            aria-pressed={props.timeLocationOpen}
-            title={t('gantt.timeLocationTitle')}
-            data-testid="gantt-time-location"
-            onClick={() => props.onToggleTimeLocation()}
-          >
-            <Route size={12} />
-            <span>{t('gantt.timeLocationBtn')}</span>
-          </button>
-          <PrintControl
-            disabled={!hasSchedule()}
-            hasBaseline={Boolean(snap().schedule?.baseline)}
-            onPrint={(request) => props.onCommand({ kind: 'print-gantt', request })}
-          />
-        </div>
-
-        <div class={styles.group}>
-          <span class={styles.selectionBadge} data-testid="gantt-3d-selection">
-            <Show when={element()} fallback={t('gantt.noSelectionHint')}>
+      <Show when={element()}>
+        <div class={styles.toolRow}>
+          <div class={styles.group}>
+            <span class={styles.selectionBadge} data-testid="gantt-3d-selection">
               {t('gantt.selectedElementBadge', { name: elementName() })}
-            </Show>
-          </span>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            disabled={!element() || !selectedStep()}
-            title={t('gantt.linkSelectedTitle')}
-            data-testid="gantt-link-selected"
-            onClick={() => onSelectedStep((stepId) => ({ kind: 'link-selected-3d', stepId }))}
-          >
-            <Link2 size={12} />
-            <span>{t('gantt.linkSelectedBtn')}</span>
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            disabled={!selectedStep()}
-            title={t('gantt.focusStepTitle')}
-            data-testid="gantt-focus-3d"
-            onClick={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: false }))}
-          >
-            <Focus size={12} />
-            <span>{t('gantt.focusStepBtn')}</span>
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-icon"
-            disabled={!selectedStep()}
-            title={t('gantt.isolateStepTitle')}
-            aria-label={t('gantt.isolateStepTitle')}
-            onClick={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: true }))}
-          >
-            <Eye size={12} />
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            disabled={snap().modelSummary.unlinkedCount === 0}
-            title={t('gantt.unlinkedTitle')}
-            data-testid="gantt-unlinked"
-            onClick={() => props.onCommand({ kind: 'highlight-unlinked-3d' })}
-          >
-            <Unlink2 size={12} />
-            <span>
-              {snap().modelSummary.unlinkedCount > 0
-                ? t('gantt.unlinkedCountBadge', { count: snap().modelSummary.unlinkedCount })
-                : t('gantt.unlinkedBtn')}
             </span>
-          </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              disabled={!selectedStep()}
+              title={needsTask() ?? t('gantt.linkSelectedTitle')}
+              data-testid="gantt-link-selected"
+              onClick={linkSelected}
+            >
+              <Link2 size={12} />
+              <span>
+                {selectedStep() ? t('gantt.linkToTask', { name: selectedStep()!.name }) : t('gantt.linkSelectedBtn')}
+              </span>
+            </button>
+          </div>
         </div>
-      </div>
+      </Show>
     </div>
   );
 };

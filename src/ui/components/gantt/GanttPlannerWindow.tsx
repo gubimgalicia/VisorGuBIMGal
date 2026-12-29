@@ -9,6 +9,7 @@ import {
 import { applyLeveling, clearLeveling, isLevelingApplied, levelSchedule } from '../../../domain/schedule4d/leveling';
 import { overloadedSteps, resourceLoads } from '../../../domain/schedule4d/resourceLoad';
 import { criticalPaths } from '../../../domain/schedule4d/criticalPaths';
+import { PLAN_FILES } from '../../../domain/schedule4d/importPlan';
 import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
 import { addDaysIso, resolveSharedPlan, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import { explainStart } from '../../../domain/schedule4d/scheduleDrivers';
@@ -25,7 +26,7 @@ import {
   type WbsSource
 } from '../../../domain/schedule4d/wbsMove';
 import { getIntlLocale, setLocale, t } from '../../i18n';
-import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, X } from '../icons';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, Plus, Sparkles, X, XCircle } from '../icons';
 import styles from './GanttChart.module.css';
 import { GanttBulkBar } from './GanttBulkBar';
 import {
@@ -45,6 +46,7 @@ import { CriticalPathsPanel } from './CriticalPathsPanel';
 import { DurationReviewPanel } from './DurationReviewPanel';
 import type { GanttZoom } from './ganttLayout';
 import { newMeasureId } from './production';
+import { ImportReportView } from './ImportReportView';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
 import { advanceLabel, GanttTimeline } from './GanttTimeline';
@@ -121,15 +123,28 @@ const ownsClipboard = (target: EventTarget | null, copying: boolean): boolean =>
   return selectionStart !== selectionEnd || text();
 };
 
-const EmptySchedule: Component<{ snapshot: GanttHostSnapshot; onCommand: GanttWorkspaceProps['onCommand'] }> = (
-  props
-) => {
+const EmptySchedule: Component<{
+  snapshot: GanttHostSnapshot;
+  onCommand: GanttWorkspaceProps['onCommand'];
+  onImport: () => void;
+  onNewStep: () => void;
+}> = (props) => {
   const generate = (strategy: AutoScheduleStrategyKind) => props.onCommand({ kind: 'auto-generate', strategy });
   const hasModel = () => props.snapshot.modelSummary.readyCount > 0;
   return (
     <div class={styles.empty} data-testid="gantt-empty">
-      <p>{hasModel() ? t('schedule4d.emptyHint') : t('schedule4d.needModel')}</p>
-      <Show when={hasModel()}>
+      <p>{t('gantt.emptyPlan')}</p>
+      <div class={styles.group}>
+        <button type="button" class="btn btn-primary btn-xs" data-testid="gantt-empty-import" onClick={() => props.onImport()}>
+          <FileUp size={12} />
+          <span>{t('gantt.importPlan')}</span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-xs" data-testid="gantt-empty-new" onClick={() => props.onNewStep()}>
+          <Plus size={12} />
+          <span>{t('schedule4d.newStepBtn')}</span>
+        </button>
+      </div>
+      <Show when={hasModel()} fallback={<p>{t('gantt.emptyNoModel')}</p>}>
         <div class={styles.group}>
           <Sparkles size={14} />
           <span>{t('schedule4d.autoGenLabel')}</span>
@@ -488,6 +503,50 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setRevealed({ stepId: ids[0] });
   };
 
+  let fileRef!: HTMLInputElement;
+  /** The 3D window reads the file, as it keeps the plan. What it found comes in `importReport`. */
+  const importFile = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      props.onCommand({ kind: 'import-schedule', name: file.name, bytes });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t('common.unknownError');
+      setToast({ id: 0, text: t('schedule4d.importError', { message }), failed: true });
+    }
+  };
+  // Memos: every change of the plan brings a new snapshot, mostly with the same report and notice.
+  const importReport = createMemo(() => props.snapshot.importReport);
+  const hostNotice = createMemo(() => props.snapshot.notice);
+  // Nothing of the plan before goes on in the imported one.
+  createEffect(
+    on(
+      importReport,
+      (report) => {
+        if (!report || report.error !== undefined) return;
+        setPlaying(false);
+        setFilter(NO_FILTER);
+        setEditing(null);
+      },
+      { defer: true }
+    )
+  );
+  const [toast, setToast] = createSignal<GanttHostSnapshot['notice']>(null);
+  createEffect(
+    on(
+      hostNotice,
+      (next) => {
+        setToast(next);
+        if (!next || next.failed) return;
+        const timer = window.setTimeout(() => setToast(null), 6000);
+        onCleanup(() => window.clearTimeout(timer));
+      },
+      { defer: true }
+    )
+  );
+
   /** A date chosen by the user stops playback. */
   const setActiveDate = (date: string) => {
     setPlaying(false);
@@ -629,8 +688,54 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onToggleDurations={() => (review() ? closeReview() : measureForReview(withProduction()))}
         timeLocationOpen={timeLocationOpen()}
         onToggleTimeLocation={toggleTimeLocation}
+        onImport={() => fileRef.click()}
         onCommand={(msg) => props.onCommand(msg)}
       />
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept={PLAN_FILES}
+        hidden
+        data-testid="gantt-import-file"
+        onChange={(e) => void importFile(e.currentTarget)}
+      />
+      <div class={`${styles.toast} ${toast()?.failed ? styles.toastFailed : ''}`} role="status" data-testid="gantt-toast">
+        <Show when={toast()}>
+          {(shown) => (
+            <>
+              <Show when={shown().failed} fallback={<CheckCircle2 size={14} />}>
+                <XCircle size={14} />
+              </Show>
+              <span>{shown().text}</span>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => setToast(null)}
+              >
+                <X size={12} />
+              </button>
+            </>
+          )}
+        </Show>
+      </div>
+
+      <Show when={importReport()}>
+        {(report) => (
+          <ImportReportView
+            report={report()}
+            onShowSteps={(ids) => {
+              const known = new Set(steps().map((s) => s.id));
+              if (timeLocationOpen()) toggleTimeLocation();
+              showSteps(ids.filter((id) => known.has(id)));
+            }}
+            onProject={(projectId) => props.onCommand({ kind: 'choose-import-project', projectId })}
+            onClose={() => props.onCommand({ kind: 'close-import-report' })}
+          />
+        )}
+      </Show>
 
       <Show when={schedule()}>
         <GanttViewBar
@@ -656,7 +761,14 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       </Show>
 
       <div class={styles.main}>
-        <Show when={schedule()} fallback={<EmptySchedule snapshot={props.snapshot} onCommand={props.onCommand} />}>
+        <Show when={schedule()} fallback={
+            <EmptySchedule
+              snapshot={props.snapshot}
+              onCommand={props.onCommand}
+              onImport={() => fileRef.click()}
+              onNewStep={() => setEditing({ stepId: null })}
+            />
+          }>
           {(current) => (
             <Show
               when={!timeLocationOpen()}
@@ -792,7 +904,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             </Show>
           )}
         </Show>
-        <Show when={side() === 'calendars' && !editing() ? schedule() : null}>
+        <Show when={side() === 'calendars' && !editing() ? props.snapshot.schedule : null}>
           {(current) => (
             <CalendarsPanel
               schedule={current()}
