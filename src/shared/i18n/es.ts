@@ -1169,7 +1169,7 @@ export const es = {
     xerExternalLinks: 'Vínculos con otros proyectos omitidos: {count}.',
     xerCalendars: 'Otros calendarios en el archivo: {count}. Todas las tareas usan el calendario del proyecto.',
     importMovedTasks:
-      'Tareas que empiezan en otra fecha que en el archivo: {count} ({names}). Revisa sus fechas.',
+      'Tareas que empiezan o acaban en otra fecha que en el archivo: {count} ({names}). Revisa sus fechas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
     cycleWarning: 'Dependencia circular detectada en {count} tarea(s); se han ignorado los ciclos.',
     jsonFilename: 'construction_steps.json',
