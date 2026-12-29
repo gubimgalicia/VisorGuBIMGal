@@ -1,5 +1,5 @@
 import { For, Show, type Component } from 'solid-js';
-import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, RotateCcw, Navigation } from './icons';
+import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, LocateFixed, RotateCcw, Navigation } from './icons';
 import type { ElementRef, ModelRecord, ModelId } from '../../domain/models/ModelRecord';
 import { formatStationPk } from '../../domain/alignment/landXml';
 import type { LoadedAlignmentEntry } from '../stores/alignmentStore';
@@ -9,6 +9,8 @@ import { formatBytes, formatFixed, formatLength, t } from '../i18n';
 
 interface ModelsPanelProps {
   models: ModelRecord[];
+  /** Frames the model in the 3D view. */
+  onCenterModel: (model: ModelRecord) => void;
   onToggleVisibility: (id: ModelId) => void;
   onRemoveModel: (id: ModelId) => void;
   onLocateOnGis: (model: ModelRecord) => void;
@@ -61,6 +63,16 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
                     {model.fileName}
                   </span>
                   <div style={{ display: 'flex', gap: '4px' }}>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-icon model-center-btn"
+                      disabled={!model.visible || !model.bounds}
+                      onClick={() => props.onCenterModel(model)}
+                      title={t('models.centerModelTitle')}
+                      aria-label={t('models.centerModelTitle')}
+                    >
+                      <LocateFixed size={14} />
+                    </button>
                     <button
                       class="btn btn-ghost btn-icon"
                       onClick={() => props.onToggleVisibility(model.id)}

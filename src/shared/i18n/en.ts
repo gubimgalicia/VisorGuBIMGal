@@ -116,6 +116,7 @@ export const en: I18nCatalogue = {
     emptyHint: 'Drop an IFC file here or click "Open IFC" in the top bar.',
     federatedHeading: 'Federated models ({count})',
     hideModelTitle: 'Hide model',
+    centerModelTitle: 'Center the 3D view on the model',
     showModelTitle: 'Show model',
     removeModelTitle: 'Remove model from federation',
     schemaFallback: 'IFC',

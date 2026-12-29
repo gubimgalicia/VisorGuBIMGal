@@ -37,6 +37,7 @@ export { default as Globe } from 'lucide-solid/icons/globe';
 export { default as Hash } from 'lucide-solid/icons/hash';
 export { default as Copy } from 'lucide-solid/icons/copy';
 export { default as Printer } from 'lucide-solid/icons/printer';
+export { default as LocateFixed } from 'lucide-solid/icons/locate-fixed';
 export { default as Route } from 'lucide-solid/icons/route';
 export { default as ArrowDown } from 'lucide-solid/icons/arrow-down';
 export { default as ArrowUp } from 'lucide-solid/icons/arrow-up';

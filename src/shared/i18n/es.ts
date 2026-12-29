@@ -116,6 +116,7 @@ export const es = {
     emptyHint: 'Arrastra un archivo IFC o pulsa "Abrir IFC" en la barra superior.',
     federatedHeading: 'Modelos federados ({count})',
     hideModelTitle: 'Ocultar modelo',
+    centerModelTitle: 'Centrar la vista 3D en el modelo',
     showModelTitle: 'Mostrar modelo',
     removeModelTitle: 'Retirar modelo de la federación',
     schemaFallback: 'IFC',

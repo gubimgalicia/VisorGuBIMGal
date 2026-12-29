@@ -116,6 +116,7 @@ export const gl: I18nCatalogue = {
     emptyHint: 'Arrastra un ficheiro IFC ou preme "Abrir IFC" na barra superior.',
     federatedHeading: 'Modelos federados ({count})',
     hideModelTitle: 'Ocultar modelo',
+    centerModelTitle: 'Centrar a vista 3D no modelo',
     showModelTitle: 'Mostrar modelo',
     removeModelTitle: 'Retirar modelo da federación',
     schemaFallback: 'IFC',

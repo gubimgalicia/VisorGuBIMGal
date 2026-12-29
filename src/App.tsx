@@ -2508,6 +2508,7 @@ export default function App() {
             <Show when={workspaceState().leftTab === 'models'}>
               <ModelsPanel
                 models={models()}
+                onCenterModel={(model) => model.bounds && renderer.fitToBounds(model.bounds, true)}
                 onToggleVisibility={handleToggleVisibility}
                 onRemoveModel={handleRemoveModel}
                 onLocateOnGis={handleLocateOnGis}
