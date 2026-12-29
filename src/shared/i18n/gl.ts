@@ -627,7 +627,7 @@ export const gl: I18nCatalogue = {
     deleteTitle: 'Borrar {name}'
   },
   terrain: {
-    toggle: 'Terreo 3D',
+    toggle: 'GIS 3D',
     toggleTitle: 'Mostrar o terreo do IGN en 3D baixo os modelos xeorreferenciados',
     noModel: 'O terreo necesita un modelo visible con xeorreferencia',
     loading: 'Cargando terreo…',

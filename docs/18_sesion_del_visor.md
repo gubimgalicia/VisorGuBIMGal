@@ -10,7 +10,7 @@ Todo queda en el equipo del usuario, en la base IndexedDB `visor-gubim-session`:
 |---|---|
 | `file:<id del modelo>` | El IFC entero, como `File`. El navegador lo copia a su disco sin pasarlo por la memoria de la página |
 | `scene` | Lista de modelos (orden, visibilidad, ajustes de georreferencia), referencia de la escena, cámara, aislar y ocultar, colores, corte, selección, mediciones, ejes LandXML y si el 4D está activo |
-| `ui`, `views`, `bcf`, `clash`, `selectionSets`, `schedule4d` | Lo que ya se guardaba. `ui` añade el panel GIS, el minimapa, la herramienta abierta y el terreno 3D |
+| `ui`, `views`, `bcf`, `clash`, `selectionSets`, `schedule4d` | Lo que ya se guardaba. `ui` añade el panel GIS, el minimapa, la herramienta abierta y el GIS 3D |
 
 En el escritorio no se copia el IFC: el shell guarda su ruta (`keepFile`) y da a la página un identificador con el que volver a abrirlo.
 

@@ -627,7 +627,7 @@ export const es = {
     deleteTitle: 'Borrar {name}'
   },
   terrain: {
-    toggle: 'Terreno 3D',
+    toggle: 'GIS 3D',
     toggleTitle: 'Mostrar el terreno del IGN en 3D bajo los modelos georreferenciados',
     noModel: 'El terreno necesita un modelo visible con georreferencia',
     loading: 'Cargando terreno…',

@@ -627,7 +627,7 @@ export const en: I18nCatalogue = {
     deleteTitle: 'Delete {name}'
   },
   terrain: {
-    toggle: '3D terrain',
+    toggle: '3D GIS',
     toggleTitle: 'Show the IGN terrain in 3D under georeferenced models',
     noModel: 'Terrain needs a visible georeferenced model',
     loading: 'Loading terrain…',
