@@ -2,7 +2,14 @@ import { t } from '../../shared/i18n';
 import { activeBaseline, baselinesOf } from './tracking';
 import { buildWbsTree, wbsPartFromName, WBS_SEPARATOR, type WbsNode } from './wbs';
 import { child, children, childText, leaf, parseXml, writeXml, type XmlOut } from '../xml/xmlTree';
-import { compileWorkCalendar, DEFAULT_WORKDAYS, diffScheduleDays, snapToWorkingDay } from './calendar';
+import {
+  calendarOf,
+  compileWorkCalendar,
+  DEFAULT_WORKDAYS,
+  diffScheduleDays,
+  snapToWorkingDay
+} from './calendar';
+import { demandOf } from './resources';
 import {
   addDaysIso,
   diffDaysIso,
@@ -559,12 +566,16 @@ export function parseScheduleCsv(
   }).schedule;
 }
 
+function isPinnedByLeveling(step: ScheduleStep): boolean {
+  return Boolean(step.leveling && !step.constraint && !step.actual_start);
+}
+
 /**
  * A task with neither links nor constraint keeps its own start date here, but MS Project would move
  * it to the project start: it goes out with a "start no earlier than" that the import removes again.
  */
 function isPinnedByStartOnly(step: ScheduleStep): boolean {
-  return !step.constraint && normalizeStepLinks(step).length === 0;
+  return !step.constraint && !step.leveling && normalizeStepLinks(step).length === 0;
 }
 
 /** Encodes step metadata inside MS Project `<Notes>` so round-trips preserve IFC bindings. */
@@ -579,7 +590,9 @@ function encodeMsProjectNotes(step: ScheduleStep, extra: Record<string, unknown>
   if (step.storey) meta.storey = step.storey;
   if (step.station_advance) meta.station_advance = step.station_advance;
   if (step.install && Object.keys(step.install).length > 0) meta.install = step.install;
-  if (isPinnedByStartOnly(step)) meta.pinned_start = true;
+  if (step.leveling) meta.leveling = step.leveling;
+  if (isPinnedByLeveling(step)) meta.pinned_leveling = true;
+  else if (isPinnedByStartOnly(step)) meta.pinned_start = true;
   const metaTag = Object.keys(meta).length > 0 ? `[gubim4d:${JSON.stringify(meta)}]` : '';
   const userNotes = step.notes?.trim() ?? '';
   const combined = [userNotes, metaTag].filter(Boolean).join('\n');
@@ -739,8 +752,13 @@ function mspBaseline(planned: BaselineDates | undefined, number: number): XmlOut
 
 /** The constraint of a step as MS Project writes it. */
 function mspConstraintLeaves(step: ScheduleStep): Array<XmlOut | null> {
+  // Until MS Project's LevelingDelay units are confirmed on a real file, keep levelled dates with SNET
+  // when the task has no other constraint of its own (section 7 safe fallback).
   const constraint: StepConstraint | undefined =
-    step.constraint ?? (isPinnedByStartOnly(step) ? { type: 'SNET', date: step.start_date } : undefined);
+    step.constraint ??
+    (isPinnedByLeveling(step) || isPinnedByStartOnly(step)
+      ? { type: 'SNET', date: step.start_date }
+      : undefined);
   const out: Array<XmlOut | null> = [];
   if (constraint) {
     const atEnd =
@@ -759,11 +777,7 @@ function mspConstraintLeaves(step: ScheduleStep): Array<XmlOut | null> {
 
 const MSP_CALENDAR_UID = 1;
 
-/**
- * The working calendar as a real MS Project calendar. A schedule in calendar days gets a week of
- * seven working days, so MS Project does not stretch its tasks over the weekends.
- */
-function mspCalendarNode(calendar: WorkCalendar | undefined): XmlOut {
+function mspSingleCalendar(uid: number, name: string, calendar: WorkCalendar | undefined): XmlOut {
   const compiled = compileWorkCalendar(calendar);
   const workdays = new Set(
     compiled.isWorkdaysMode ? (calendar?.workdays ?? DEFAULT_WORKDAYS) : [0, 1, 2, 3, 4, 5, 6]
@@ -774,58 +788,86 @@ function mspCalendarNode(calendar: WorkCalendar | undefined): XmlOut {
     children: [leaf('FromTime', from), leaf('ToTime', to)]
   });
   return {
-    tag: 'Calendars',
+    tag: 'Calendar',
     children: [
+      leaf('UID', uid),
+      leaf('Name', name),
+      leaf('IsBaseCalendar', 1),
+      leaf('BaseCalendarUID', -1),
       {
-        tag: 'Calendar',
-        children: [
-          leaf('UID', MSP_CALENDAR_UID),
-          leaf('Name', 'GuBIM 4D'),
-          leaf('IsBaseCalendar', 1),
-          leaf('BaseCalendarUID', -1),
-          {
-            tag: 'WeekDays',
-            children: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
-              tag: 'WeekDay',
-              children: [
-                leaf('DayType', day + 1),
-                leaf('DayWorking', workdays.has(day) ? 1 : 0),
-                ...(workdays.has(day)
-                  ? [{ tag: 'WorkingTimes', children: [shift('08:00:00', '12:00:00'), shift('13:00:00', '17:00:00')] }]
-                  : [])
-              ]
-            }))
-          },
-          ...(holidays.length > 0
-            ? [
-                {
-                  tag: 'Exceptions',
-                  children: holidays.map((date) => ({
-                    tag: 'Exception',
-                    children: [
-                      leaf('EnteredByOccurrences', 0),
-                      {
-                        tag: 'TimePeriod',
-                        children: [leaf('FromDate', `${date}T00:00:00`), leaf('ToDate', `${date}T23:59:00`)]
-                      },
-                      leaf('Occurrences', 1),
-                      leaf('Name', date),
-                      leaf('Type', 1),
-                      leaf('DayWorking', 0)
-                    ]
-                  }))
-                }
-              ]
-            : [])
-        ]
-      }
+        tag: 'WeekDays',
+        children: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+          tag: 'WeekDay',
+          children: [
+            leaf('DayType', day + 1),
+            leaf('DayWorking', workdays.has(day) ? 1 : 0),
+            ...(workdays.has(day)
+              ? [{ tag: 'WorkingTimes', children: [shift('08:00:00', '12:00:00'), shift('13:00:00', '17:00:00')] }]
+              : [])
+          ]
+        }))
+      },
+      ...(holidays.length > 0
+        ? [
+            {
+              tag: 'Exceptions',
+              children: holidays.map((date) => ({
+                tag: 'Exception',
+                children: [
+                  leaf('EnteredByOccurrences', 0),
+                  {
+                    tag: 'TimePeriod',
+                    children: [leaf('FromDate', `${date}T00:00:00`), leaf('ToDate', `${date}T23:59:00`)]
+                  },
+                  leaf('Occurrences', 1),
+                  leaf('Name', date),
+                  leaf('Type', 1),
+                  leaf('DayWorking', 0)
+                ]
+              }))
+            }
+          ]
+        : [])
     ]
   };
 }
 
+/**
+ * The project calendar and every task calendar as real MS Project calendars. A schedule in calendar
+ * days gets a week of seven working days, so MS Project does not stretch its tasks over weekends.
+ */
+function mspCalendarsNode(
+  projectCalendar: WorkCalendar | undefined,
+  namedCalendars: readonly NamedCalendar[] = []
+): { node: XmlOut; uidByCalendarId: Map<string, number> } {
+  const uidByCalendarId = new Map<string, number>();
+  const calNodes: XmlOut[] = [mspSingleCalendar(MSP_CALENDAR_UID, 'GuBIM 4D', projectCalendar)];
+  let nextUid = MSP_CALENDAR_UID + 1;
+  for (const cal of namedCalendars) {
+    const uid = nextUid++;
+    uidByCalendarId.set(cal.id, uid);
+    calNodes.push(mspSingleCalendar(uid, cal.name || cal.id, cal));
+  }
+  return { node: { tag: 'Calendars', children: calNodes }, uidByCalendarId };
+}
+
+interface MspCalendarTagEntry {
+  uid: number;
+  id: string;
+  mode: 'calendar' | 'workdays';
+  holidays?: string[];
+}
+
+interface MspResourceTagEntry {
+  uid: number;
+  id: string;
+  kind: 'crew' | 'machine';
+  availability?: Array<{ from_date: string; units: number }>;
+}
+
 function decodeMsProjectCalendarTag(rawNotes: string | undefined): WorkCalendar | undefined {
   if (!rawNotes) return undefined;
-  const match = /\[gubim4d-cal:(\{[\s\S]*\})\]/.exec(rawNotes);
+  const match = /\[gubim4d-cal:(\{[^\r\n]*\})\]/.exec(rawNotes);
   if (!match) return undefined;
   try {
     return coerceCalendar(rollPlanDates(JSON.parse(match[1])));
@@ -834,59 +876,162 @@ function decodeMsProjectCalendarTag(rawNotes: string | undefined): WorkCalendar 
   }
 }
 
+function decodeMsProjectCalendarsTag(rawNotes: string | undefined): MspCalendarTagEntry[] {
+  if (!rawNotes) return [];
+  const match = /\[gubim4d-cals:(\[[^\r\n]*\])\]/.exec(rawNotes);
+  if (!match) return [];
+  try {
+    const parsed: unknown = rollPlanDates(JSON.parse(match[1]));
+    if (!Array.isArray(parsed)) return [];
+    const out: MspCalendarTagEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const uid = Number(rec.uid);
+      const id = idText(rec.id);
+      const mode = rec.mode === 'workdays' ? 'workdays' : rec.mode === 'calendar' ? 'calendar' : null;
+      if (!Number.isInteger(uid) || uid <= 0 || !id || !mode) continue;
+      const holidays = Array.isArray(rec.holidays) ? rec.holidays.filter(isValidIsoDate) : undefined;
+      out.push({ uid, id, mode, ...(holidays?.length ? { holidays } : {}) });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function decodeMsProjectResourcesTag(rawNotes: string | undefined): MspResourceTagEntry[] {
+  if (!rawNotes) return [];
+  const match = /\[gubim4d-res:(\[[^\r\n]*\])\]/.exec(rawNotes);
+  if (!match) return [];
+  try {
+    const parsed: unknown = rollPlanDates(JSON.parse(match[1]));
+    if (!Array.isArray(parsed)) return [];
+    const out: MspResourceTagEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const uid = Number(rec.uid);
+      const id = idText(rec.id);
+      const kind = rec.kind === 'machine' ? 'machine' : rec.kind === 'crew' ? 'crew' : null;
+      if (!Number.isInteger(uid) || uid <= 0 || !id || !kind) continue;
+      const availability = Array.isArray(rec.availability)
+        ? rec.availability
+            .filter(
+              (a): a is { from_date: string; units: number } =>
+                Boolean(a && typeof a === 'object' && isValidIsoDate((a as Record<string, unknown>).from_date)) &&
+                typeof (a as Record<string, unknown>).units === 'number' &&
+                Number.isFinite((a as Record<string, unknown>).units) &&
+                ((a as Record<string, unknown>).units as number) >= 0
+            )
+            .map((a) => ({ from_date: a.from_date, units: a.units }))
+        : undefined;
+      out.push({ uid, id, kind, ...(availability?.length ? { availability } : {}) });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 /** Longest closure read from one exception; a longer one is a pattern, not a holiday. */
 const MSP_MAX_EXCEPTION_DAYS = 366;
 
-/**
- * Working days and holidays of the project's own calendar (`<Calendars>`), as MS Project writes
- * them. Without it a "10 days" task would take ten calendar days and finish before its real date.
- */
-function parseMsProjectCalendar(root: ReturnType<typeof parseXml>): WorkCalendar | undefined {
-  const calendars = children(child(root, 'Calendars'), 'Calendar');
-  const uid = childText(root, 'CalendarUID');
-  const calendar =
-    calendars.find((c) => childText(c, 'UID') === uid) ??
-    calendars.find((c) => childText(c, 'IsBaseCalendar') === '1') ??
-    calendars[0];
-  if (!calendar) return undefined;
+type XmlNode = ReturnType<typeof parseXml>;
 
-  const holidays = new Set<string>();
-  const addPeriod = (node: typeof calendar) => {
+function parseSingleMsProjectCalendar(
+  uid: string,
+  byUid: ReadonlyMap<string, XmlNode>,
+  seen = new Set<string>()
+): { name: string; calendar?: WorkCalendar } | null {
+  const calendar = byUid.get(uid);
+  if (!calendar || seen.has(uid)) return null;
+  seen.add(uid);
+
+  const baseUid = childText(calendar, 'BaseCalendarUID') ?? '';
+  const parent =
+    baseUid && baseUid !== '-1' && baseUid !== uid ? parseSingleMsProjectCalendar(baseUid, byUid, seen) : null;
+
+  const holidays = new Set<string>(parent?.calendar?.holidays ?? []);
+  const addPeriod = (node: XmlNode, addHoliday: boolean) => {
     const period = child(node, 'TimePeriod');
     const from = normalizeDateString(childText(period, 'FromDate'), '');
     const to = normalizeDateString(childText(period, 'ToDate'), from);
     if (!from) return;
     const days = diffDaysIso(from, to);
     if (days < 0 || days >= MSP_MAX_EXCEPTION_DAYS) return;
-    for (let i = 0; i <= days; i++) holidays.add(addDaysIso(from, i));
+    for (let i = 0; i <= days; i++) {
+      const d = addDaysIso(from, i);
+      if (addHoliday) holidays.add(d);
+      else holidays.delete(d);
+    }
   };
 
   // DayType: 1 Sunday … 7 Saturday; 0 is a dated exception (files before Project 2007).
-  const workdays = new Set(DEFAULT_WORKDAYS);
+  const workdays = new Set<number>(
+    parent
+      ? (parent.calendar?.workdays ?? [0, 1, 2, 3, 4, 5, 6])
+      : DEFAULT_WORKDAYS
+  );
   for (const day of children(child(calendar, 'WeekDays'), 'WeekDay')) {
     const type = numberOr(childText(day, 'DayType'), -1);
     const works = childText(day, 'DayWorking') === '1';
     if (type >= 1 && type <= 7) {
       if (works) workdays.add(type - 1);
       else workdays.delete(type - 1);
-    } else if (type === 0 && !works) {
-      addPeriod(day);
+    } else if (type === 0) {
+      addPeriod(day, !works);
     }
   }
   for (const exception of children(child(calendar, 'Exceptions'), 'Exception')) {
-    if (childText(exception, 'DayWorking') === '1') continue;
     // Only plain dates (type 1, daily): the period of a weekly or yearly one spans every repeat.
     if (numberOr(childText(exception, 'Type'), 1) !== 1) continue;
     if (numberOr(childText(exception, 'Period'), 1) > 1) continue;
-    addPeriod(exception);
+    addPeriod(exception, childText(exception, 'DayWorking') !== '1');
   }
 
-  if (workdays.size === 0) return undefined;
-  if (workdays.size === 7 && holidays.size === 0) return undefined;
+  const name = (childText(calendar, 'Name') ?? '').trim();
+  if (workdays.size === 0) return { name, calendar: undefined };
+  if (workdays.size === 7 && holidays.size === 0) return { name, calendar: undefined };
   return {
-    mode: 'workdays',
-    workdays: [...workdays].sort((a, b) => a - b),
-    ...(holidays.size > 0 ? { holidays: [...holidays].sort() } : {})
+    name,
+    calendar: {
+      mode: 'workdays',
+      workdays: [...workdays].sort((a, b) => a - b),
+      ...(holidays.size > 0 ? { holidays: [...holidays].sort() } : {})
+    }
+  };
+}
+
+/** Parses every calendar in `<Calendars>` and identifies the project calendar UID. */
+function parseMsProjectCalendars(root: XmlNode): {
+  projectUid: string;
+  projectCalendar?: WorkCalendar;
+  byUid: Map<string, { name: string; calendar?: WorkCalendar }>;
+} {
+  const calNodes = children(child(root, 'Calendars'), 'Calendar');
+  const nodeByUid = new Map<string, XmlNode>();
+  for (const c of calNodes) {
+    const uid = (childText(c, 'UID') ?? '').trim();
+    if (uid && !nodeByUid.has(uid)) nodeByUid.set(uid, c);
+  }
+  const declaredUid = (childText(root, 'CalendarUID') ?? '').trim();
+  const projectNode =
+    (declaredUid ? nodeByUid.get(declaredUid) : undefined) ??
+    calNodes.find((c) => childText(c, 'IsBaseCalendar') === '1') ??
+    calNodes[0];
+  const projectUid = projectNode ? (childText(projectNode, 'UID') ?? '').trim() : '';
+
+  const byUid = new Map<string, { name: string; calendar?: WorkCalendar }>();
+  for (const uid of nodeByUid.keys()) {
+    const parsed = parseSingleMsProjectCalendar(uid, nodeByUid);
+    if (parsed) byUid.set(uid, parsed);
+  }
+
+  return {
+    projectUid,
+    projectCalendar: projectUid ? byUid.get(projectUid)?.calendar : undefined,
+    byUid
   };
 }
 
@@ -949,6 +1094,62 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
     steps.map(mspFinish).reduce((max, f) => (f > max ? f : max), `${minDate}T08:00:00`);
   const projectFinish = lastFinish(clean.steps);
 
+  const { node: calendarsNode, uidByCalendarId } = mspCalendarsNode(clean.calendar, clean.calendars);
+  const resourceUidById = new Map<string, number>();
+  const resourceNodes: XmlOut[] = [];
+  for (const res of clean.resources ?? []) {
+    const uid = resourceNodes.length + 1;
+    resourceUidById.set(res.id, uid);
+    const avail = res.availability
+      ? [...res.availability].sort((a, b) => a.from_date.localeCompare(b.from_date))
+      : [];
+    resourceNodes.push({
+      tag: 'Resource',
+      children: [
+        leaf('UID', uid),
+        leaf('ID', uid),
+        leaf('Name', res.name || res.id),
+        leaf('Type', 1),
+        leaf('MaxUnits', res.units),
+        ...(avail.length > 0
+          ? [
+              {
+                tag: 'AvailabilityPeriods',
+                children: avail.map((period) => ({
+                  tag: 'AvailabilityPeriod',
+                  children: [
+                    leaf('AvailableFrom', `${period.from_date}T00:00:00`),
+                    leaf('AvailableUnits', period.units)
+                  ]
+                }))
+              }
+            ]
+          : [])
+      ]
+    });
+  }
+
+  const rootNoteParts: string[] = [];
+  if (clean.calendar) rootNoteParts.push(`[gubim4d-cal:${JSON.stringify(clean.calendar)}]`);
+  if (clean.calendars?.length) {
+    const calMeta: MspCalendarTagEntry[] = clean.calendars.map((c) => ({
+      uid: uidByCalendarId.get(c.id)!,
+      id: c.id,
+      mode: c.mode,
+      ...(c.mode === 'calendar' && c.holidays?.length ? { holidays: c.holidays } : {})
+    }));
+    rootNoteParts.push(`[gubim4d-cals:${JSON.stringify(calMeta)}]`);
+  }
+  if (clean.resources?.length) {
+    const resMeta: MspResourceTagEntry[] = clean.resources.map((r) => ({
+      uid: resourceUidById.get(r.id)!,
+      id: r.id,
+      kind: r.kind,
+      ...(r.availability?.length ? { availability: r.availability } : {})
+    }));
+    rootNoteParts.push(`[gubim4d-res:${JSON.stringify(resMeta)}]`);
+  }
+
   const uidByStepId = new Map<string, number>();
 
   // Assign deterministic UIDs: UID 0 = project summary, then per-phase summary + phase leaf tasks.
@@ -966,9 +1167,7 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
       leaf('Summary', 1),
       leaf('Start', `${minDate}T08:00:00`),
       leaf('Finish', projectFinish),
-      ...(clean.calendar
-        ? [leaf('Notes', `[gubim4d-cal:${JSON.stringify(clean.calendar)}]`)]
-        : [])
+      ...(rootNoteParts.length > 0 ? [leaf('Notes', rootNoteParts.join('\n'))] : [])
     ]
   });
 
@@ -983,6 +1182,8 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
   };
   for (const group of buildWbsTree(clean.steps)) number(group, 1);
   const anchors = new Map(phaseGroups.map((g) => [g.phase, g]));
+  const assignmentNodes: XmlOut[] = [];
+  let nextAssignmentUid = 1;
 
   for (const { node, uid, level } of outline) {
     if (node.kind === 'group') {
@@ -1031,7 +1232,9 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         ]
       });
     }
-    const progress = mspProgress(step, clean.calendar);
+    const stepCal = calendarOf(clean, step);
+    const stepCalUid = step.calendar_id ? uidByCalendarId.get(step.calendar_id) : undefined;
+    const progress = mspProgress(step, stepCal);
     taskNodes.push({
       tag: 'Task',
       children: [
@@ -1047,6 +1250,7 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         leaf('Duration', `PT${progress.duration * hoursPerDay}H0M0S`),
         leaf('DurationFormat', durationFormat),
         leaf('Milestone', step.duration_days === 0 ? 1 : 0),
+        ...(stepCalUid !== undefined ? [leaf('CalendarUID', stepCalUid)] : []),
         ...progress.leaves,
         ...mspConstraintLeaves(step),
         leaf('Notes', encodeMsProjectNotes(step, progress.extra)),
@@ -1054,6 +1258,20 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         ...savedBaselines.flatMap((b, number) => mspBaseline(b.steps[step.id], number))
       ]
     });
+
+    for (const { resource_id, units } of demandOf(clean, step)) {
+      const resUid = resourceUidById.get(resource_id);
+      if (resUid === undefined) continue;
+      assignmentNodes.push({
+        tag: 'Assignment',
+        children: [
+          leaf('UID', nextAssignmentUid++),
+          leaf('TaskUID', uid),
+          leaf('ResourceUID', resUid),
+          leaf('Units', units)
+        ]
+      });
+    }
   }
 
   return writeXml({
@@ -1066,8 +1284,10 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
       leaf('CalendarUID', MSP_CALENDAR_UID),
       leaf('MinutesPerDay', 480),
       ...(clean.status_date ? [leaf('StatusDate', `${clean.status_date}T17:00:00`)] : []),
-      mspCalendarNode(clean.calendar),
-      { tag: 'Tasks', children: taskNodes }
+      calendarsNode,
+      { tag: 'Tasks', children: taskNodes },
+      ...(resourceNodes.length > 0 ? [{ tag: 'Resources', children: resourceNodes }] : []),
+      ...(assignmentNodes.length > 0 ? [{ tag: 'Assignments', children: assignmentNodes }] : [])
     ]
   });
 }
@@ -1189,11 +1409,105 @@ const MSP_UNASSIGNED_RESOURCE = '0';
 const hasCost = (node: ReturnType<typeof parseXml> | undefined, tags: readonly string[]) =>
   tags.some((tag) => numberOr(childText(node, tag), 0) > 0);
 
-function countMspResources(root: ReturnType<typeof parseXml>): number {
-  return children(child(root, 'Resources'), 'Resource').filter(
-    // Blank rows of the resource sheet are written too, marked as null.
-    (r) => childText(r, 'UID') !== MSP_UNASSIGNED_RESOURCE && childText(r, 'IsNull') !== '1'
-  ).length;
+/**
+ * Parses MS Project `<Resources>`: Work resources (`Type` 1 or omitted) are imported as crews
+ * (or machines when our own export tag says so); Material (`0`), Cost (`2`) and unknown types are
+ * dropped and counted in `droppedResources`.
+ */
+function parseMsProjectResources(
+  root: XmlNode,
+  resTagByUid: ReadonlyMap<string, MspResourceTagEntry>
+): {
+  resources: PlanResource[];
+  idByUid: Map<string, string>;
+  droppedResources: number;
+} {
+  const resources: PlanResource[] = [];
+  const idByUid = new Map<string, string>();
+  const seenUids = new Set<string>();
+  const usedIds = new Set<string>();
+  let droppedResources = 0;
+
+  for (const rNode of children(child(root, 'Resources'), 'Resource')) {
+    const uid = (childText(rNode, 'UID') ?? '').trim();
+    if (!uid || uid === MSP_UNASSIGNED_RESOURCE || childText(rNode, 'IsNull') === '1' || seenUids.has(uid)) continue;
+    seenUids.add(uid);
+    // MSPDI Resource Type: 0 = Material, 1 = Work (default when omitted), 2 = Cost.
+    const rawType = childText(rNode, 'Type');
+    const typeCode = rawType === undefined || rawType.trim() === '' ? 1 : numberOr(rawType, -1);
+    if (typeCode !== 1) {
+      droppedResources++;
+      continue;
+    }
+
+    const tag = resTagByUid.get(uid);
+    let id = tag?.id || `R${uid}`;
+    if (usedIds.has(id)) {
+      let n = 2;
+      while (usedIds.has(`${id}-${n}`)) n++;
+      id = `${id}-${n}`;
+    }
+    usedIds.add(id);
+
+    const name = (childText(rNode, 'Name') ?? '').trim() || id;
+    const rawMaxUnits = numberOr(childText(rNode, 'MaxUnits'), 1);
+    const units = rawMaxUnits >= 0 ? Math.round(rawMaxUnits * 1e6) / 1e6 : 1;
+
+    let availability: Array<{ from_date: string; units: number }> | undefined = tag?.availability;
+    if (!availability) {
+      const periods: Array<{ from_date: string; units: number }> = [];
+      for (const pNode of children(child(rNode, 'AvailabilityPeriods'), 'AvailabilityPeriod')) {
+        const from = normalizeDateString(childText(pNode, 'AvailableFrom'), '');
+        const pUnits = numberOr(childText(pNode, 'AvailableUnits'), NaN);
+        if (from && Number.isFinite(pUnits) && pUnits >= 0) {
+          periods.push({ from_date: from, units: Math.round(pUnits * 1e6) / 1e6 });
+        }
+      }
+      if (periods.length > 0) {
+        periods.sort((a, b) => a.from_date.localeCompare(b.from_date));
+        availability = periods;
+      }
+    }
+
+    idByUid.set(uid, id);
+    resources.push({
+      id,
+      name,
+      kind: tag?.kind ?? 'crew',
+      units,
+      ...(availability?.length ? { availability } : {})
+    });
+  }
+
+  return { resources, idByUid, droppedResources };
+}
+
+/** Reads `<Assignments>` keyed by Task UID, summing duplicate assignments of the same resource. */
+function parseMsProjectAssignments(
+  root: XmlNode,
+  resourceIdByUid: ReadonlyMap<string, string>
+): Map<string, StepAssignment[]> {
+  const byTaskUid = new Map<string, Map<string, number>>();
+  for (const aNode of children(child(root, 'Assignments'), 'Assignment')) {
+    const taskUid = (childText(aNode, 'TaskUID') ?? '').trim();
+    const resUid = (childText(aNode, 'ResourceUID') ?? '').trim();
+    if (!taskUid || !resUid || resUid === MSP_UNASSIGNED_RESOURCE) continue;
+    const resId = resourceIdByUid.get(resUid);
+    if (!resId) continue;
+    const rawUnits = numberOr(childText(aNode, 'Units'), 1);
+    if (!Number.isFinite(rawUnits) || rawUnits <= 0) continue;
+    let map = byTaskUid.get(taskUid);
+    if (!map) byTaskUid.set(taskUid, (map = new Map()));
+    map.set(resId, Math.round(((map.get(resId) ?? 0) + rawUnits) * 1e6) / 1e6);
+  }
+  const out = new Map<string, StepAssignment[]>();
+  for (const [taskUid, map] of byTaskUid) {
+    out.set(
+      taskUid,
+      [...map.entries()].map(([resource_id, units]) => ({ resource_id, units }))
+    );
+  }
+  return out;
 }
 
 function countMspCosts(root: ReturnType<typeof parseXml>): number {
@@ -1252,7 +1566,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     summaryLinks: 0,
     unsupportedConstraints: 0,
     inactiveTasks: 0,
-    droppedResources: countMspResources(root),
+    droppedResources: 0,
     droppedCosts: countMspCosts(root),
     movedTasks: []
   };
@@ -1260,13 +1574,36 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const taskNodes = children(tasksNode, 'Task');
 
   let calendarTag: WorkCalendar | undefined;
+  let calTagEntries: MspCalendarTagEntry[] = [];
+  let resTagEntries: MspResourceTagEntry[] = [];
+  for (const tNode of taskNodes) {
+    const uid = childText(tNode, 'UID') ?? '';
+    const outlineLevel = Number(childText(tNode, 'OutlineLevel') ?? '1');
+    if (uid === '0' || outlineLevel === 0) {
+      const rootNotes = childText(tNode, 'Notes');
+      calendarTag = decodeMsProjectCalendarTag(rootNotes) ?? calendarTag;
+      const cals = decodeMsProjectCalendarsTag(rootNotes);
+      if (cals.length > 0) calTagEntries = cals;
+      const ress = decodeMsProjectResourcesTag(rootNotes);
+      if (ress.length > 0) resTagEntries = ress;
+    }
+  }
+  const calTagByUid = new Map(calTagEntries.map((c) => [String(c.uid), c]));
+  const resTagByUid = new Map(resTagEntries.map((r) => [String(r.uid), r]));
+
+  const parsedResources = parseMsProjectResources(root, resTagByUid);
+  warnings.droppedResources = parsedResources.droppedResources;
+  const assignmentsByTaskUid = parseMsProjectAssignments(root, parsedResources.idByUid);
+
   let allElapsed = true;
-  const ownCalendar = parseMsProjectCalendar(root);
+  const parsedCalendars = parseMsProjectCalendars(root);
+  const ownCalendar = parsedCalendars.projectCalendar;
+  const referencedCalUids = new Set<string>(calTagByUid.keys());
   /** Summary tasks around the current one, outermost first. */
   let summaries: Array<{ uid: string; name: string; level: number }> = [];
   const uidToStepId = new Map<string, string>();
   const usedStepIds = new Set<string>();
-  const rawEntries: MspTaskEntry[] = [];
+  const rawEntries: Array<MspTaskEntry & { taskCalUid: string }> = [];
   const summaryPreds = new Map<string, MspPredLink[]>();
   /** Dates of each baseline, by its number in the file. */
   const baselineSteps = new Map<number, Record<string, BaselineDates>>();
@@ -1304,7 +1641,6 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const outlineLevel = Number(childText(tNode, 'OutlineLevel') ?? '1');
 
     if (uid === '0' || outlineLevel === 0) {
-      calendarTag = decodeMsProjectCalendarTag(childText(tNode, 'Notes')) ?? calendarTag;
       continue;
     }
     // A task without a level belongs to the summary before it.
@@ -1343,6 +1679,19 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const durationFormat = numberOr(childText(tNode, 'DurationFormat'), 7);
     if (!MSP_ELAPSED_FORMATS.has(durationFormat)) allElapsed = false;
     const hoursPerDay = MSP_ELAPSED_FORMATS.has(durationFormat) ? 24 : minutesPerDay / 60;
+    const rawTaskCalUid = (childText(tNode, 'CalendarUID') ?? '').trim();
+    const taskCalUid =
+      rawTaskCalUid &&
+      rawTaskCalUid !== '-1' &&
+      rawTaskCalUid !== parsedCalendars.projectUid &&
+      parsedCalendars.byUid.has(rawTaskCalUid)
+        ? rawTaskCalUid
+        : '';
+    if (taskCalUid) referencedCalUids.add(taskCalUid);
+    const taskCalForDur = taskCalUid
+      ? parsedCalendars.byUid.get(taskCalUid)?.calendar
+      : (ownCalendar ?? calendarTag);
+
     const parsedDur = parseMsProjectDurationDays(childText(tNode, 'Duration'), hoursPerDay);
     // The day after the last one of work. A task that ends when it starts is a milestone.
     const lastDay = finishRaw === childText(tNode, 'Start') ? '' : mspLastDay(finishRaw, false);
@@ -1350,7 +1699,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const durationDays = isMilestone
       ? 0
       : (parsedDur ??
-        (!finishRaw ? 7 : fileEnd === startDate ? 0 : Math.max(1, diffScheduleDays(startDate, fileEnd, ownCalendar ?? calendarTag))));
+        (!finishRaw ? 7 : fileEnd === startDate ? 0 : Math.max(1, diffScheduleDays(startDate, fileEnd, taskCalForDur))));
 
     const { notes, meta } = decodeMsProjectNotes(childText(tNode, 'Notes'));
     const predUids = readPredLinks(tNode);
@@ -1359,8 +1708,12 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     if (constraintCode !== 0 && !constraint) warnings.unsupportedConstraints++;
     // A manually scheduled task stays on its dates whatever its links say.
     if (childText(tNode, 'Manual') === '1' && predUids.length > 0) constraint = { type: 'MSO', date: startDate };
-    // The start that this program's own export pinned comes back as the plain start date.
-    if (meta.pinned_start === true && constraint?.type === 'SNET' && constraint.date === startDate) {
+    // The start that this program's own export pinned (free start or safe levelling SNET) comes back cleanly.
+    if (
+      (meta.pinned_start === true || meta.pinned_leveling === true) &&
+      constraint?.type === 'SNET' &&
+      constraint.date === startDate
+    ) {
       constraint = undefined;
     }
     let percent = numberOr(childText(tNode, 'PercentComplete'), 0);
@@ -1388,6 +1741,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       };
     }
 
+    const xmlAssignments = uid ? (assignmentsByTaskUid.get(uid) ?? []) : [];
+
     const step = coerceRawStep(
       {
         ...meta,
@@ -1404,7 +1759,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
         lag_days: predUids[0]?.lagDays ?? 0,
         constraint,
         deadline: mspLastDay(childText(tNode, 'Deadline'), durationDays === 0),
-        notes
+        notes,
+        assignments: xmlAssignments.length > 0 ? xmlAssignments : undefined
       },
       rawEntries.length,
       baseDate
@@ -1415,7 +1771,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       step,
       predUids,
       summaryUids: summaries.map((s) => s.uid),
-      fileStart: childText(tNode, 'Start')
+      fileStart: childText(tNode, 'Start'),
+      taskCalUid
     });
   }
 
@@ -1429,12 +1786,42 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const useTag = !child(root, 'Calendars') || (calendarTag?.mode === 'calendar' && !fileCalendar);
   const projectCalendar = useTag ? (calendarTag ?? fileCalendar) : fileCalendar;
 
+  // Build named calendars for every non-project calendar used by tasks or preserved by our export tag.
+  const namedCalendars: NamedCalendar[] = [];
+  const calIdByUid = new Map<string, string>();
+  const usedCalIds = new Set<string>();
+  for (const [uid, parsed] of parsedCalendars.byUid) {
+    if (uid === parsedCalendars.projectUid || !referencedCalUids.has(uid)) continue;
+    const tag = calTagByUid.get(uid);
+    let id = tag?.id || `C${uid}`;
+    if (usedCalIds.has(id)) {
+      let n = 2;
+      while (usedCalIds.has(`${id}-${n}`)) n++;
+      id = `${id}-${n}`;
+    }
+    usedCalIds.add(id);
+    calIdByUid.set(uid, id);
+    const name = parsed.name || id;
+    if (parsed.calendar) {
+      namedCalendars.push({ id, name, ...parsed.calendar });
+    } else {
+      namedCalendars.push({
+        id,
+        name,
+        mode: 'calendar',
+        ...(tag?.holidays?.length ? { holidays: tag.holidays } : {})
+      });
+    }
+  }
+
   const statusDate = normalizeDateString(childText(root, 'StatusDate'), '');
   const linksByStepId = resolveMspLinks(rawEntries, uidToStepId, summaryPreds, warnings);
-  const steps = rawEntries.map(({ step }) => {
+  const steps = rawEntries.map(({ step, taskCalUid }) => {
     const resolvedLinks = linksByStepId.get(step.id) ?? [];
+    const calendar_id = taskCalUid ? calIdByUid.get(taskCalUid) : undefined;
     return {
       ...step,
+      ...(calendar_id ? { calendar_id } : {}),
       depends_on: [...new Set(resolvedLinks.map((l) => l.pred_id))],
       lag_days: resolvedLinks[0]?.lag_days ?? step.lag_days,
       links: resolvedLinks
@@ -1446,6 +1833,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     project_name: projectName,
     start_date: steps[0]?.start_date ?? baseDate,
     ...(projectCalendar ? { calendar: projectCalendar } : {}),
+    ...(namedCalendars.length > 0 ? { calendars: namedCalendars } : {}),
+    ...(parsedResources.resources.length > 0 ? { resources: parsedResources.resources } : {}),
     ...(statusDate ? { status_date: statusDate } : {}),
     ...importedBaselines(baselineSteps),
     steps
@@ -1455,7 +1844,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     const date = normalizeDateString(raw, '');
     if (!date || step.start_date === date) return;
     // A milestone at the end of a day is the start of the next working day here.
-    const nextDay = snapToWorkingDay(addDaysIso(date, 1), projectCalendar, 'forward');
+    const nextDay = snapToWorkingDay(addDaysIso(date, 1), calendarOf(schedule, step), 'forward');
     const endOfDay = (raw?.trim().slice(11, 16) ?? '') >= '17:00';
     if (endOfDay && step.start_date >= date && step.start_date <= nextDay) return;
     warnings.movedTasks.push(step.name);

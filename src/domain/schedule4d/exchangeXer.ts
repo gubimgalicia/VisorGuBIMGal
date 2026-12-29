@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n';
-import { DEFAULT_WORKDAYS, snapToWorkingDay } from './calendar';
+import { calendarOf, DEFAULT_WORKDAYS, snapToWorkingDay } from './calendar';
 import { addDaysIso, diffDaysIso, remainingDays, resolveScheduleDates, todayIsoUtc } from './schedule';
 import {
   isValidIsoDate,
@@ -7,7 +7,11 @@ import {
   type ConstraintType,
   type ConstructionSchedule,
   type LinkType,
+  type NamedCalendar,
+  type PlanResource,
+  type ResourceKind,
   type ScheduleStep,
+  type StepAssignment,
   type StepConstraint,
   type StepDependency,
   type WorkCalendar
@@ -18,9 +22,10 @@ export interface XerImportWarnings {
   unsupportedConstraints: number;
   externalLinks: number;
   skippedActivities: number;
+  /** Task calendars referenced in `TASK.clndr_id` that were missing from `CALENDAR` and fell back to the project one. */
   otherCalendars: number;
   shiftedTasks: number;
-  /** Resources of the file, and roles assigned with no resource. */
+  /** Resources not imported (materials, unknown/unconfirmed `rsrc_type`), and role-only assignments. */
   droppedResources: number;
   /** Activities, and WBS levels with a budget, of the imported project. Only the cost is left out. */
   droppedCosts: number;
@@ -217,6 +222,7 @@ function nodeHasShift(node: SExprNode): boolean {
 
 interface ParsedXerCalendar {
   id: string;
+  name: string;
   baseId: string;
   isDefault: boolean;
   hoursPerDay: number;
@@ -226,6 +232,7 @@ interface ParsedXerCalendar {
 
 function parseCalendarRow(row: XerRow): ParsedXerCalendar {
   const id = (row.clndr_id ?? '').trim();
+  const name = (row.clndr_name ?? '').trim();
   const baseId = (row.base_clndr_id ?? '').trim();
   const isDefault = (row.default_flag ?? '').trim().toUpperCase() === 'Y';
   const rawHours = finiteNumber(row.day_hr_cnt);
@@ -267,6 +274,7 @@ function parseCalendarRow(row: XerRow): ParsedXerCalendar {
 
   return {
     id,
+    name,
     baseId,
     isDefault,
     hoursPerDay,
@@ -377,18 +385,126 @@ function mapP6LinkType(raw: string | undefined): LinkType | null {
   }
 }
 
-function countXerResources(tables: Map<string, XerRow[]>): number {
-  const ids = new Set<string>();
-  for (const table of ['RSRC', 'TASKRSRC']) {
-    for (const row of tables.get(table) ?? []) {
-      const resource = (row.rsrc_id ?? '').trim();
-      const role = (row.role_id ?? '').trim();
-      if (resource) ids.add(resource);
-      // In RSRC the role is only the usual one of that resource.
-      else if (role && table === 'TASKRSRC') ids.add(`role:${role}`);
+function roundUnits(n: number): number {
+  return Math.round(n * 1e6) / 1e6;
+}
+
+/**
+ * Maps known P6 `RSRC.rsrc_type` values to crew/machine. Unknown or missing types return null and
+ * are counted as dropped rather than guessed (section 7 safe fallback).
+ */
+function mapP6ResourceKind(rawType: string | undefined): ResourceKind | null {
+  switch ((rawType ?? '').trim().toUpperCase()) {
+    case 'RT_LABOR':
+      return 'crew';
+    case 'RT_EQUIP':
+      return 'machine';
+    default:
+      return null;
+  }
+}
+
+interface ImportedXerResources {
+  resources: PlanResource[];
+  idByRsrcId: Map<string, string>;
+  hoursByRsrcId: Map<string, number>;
+  defPerHrByRsrcId: Map<string, number>;
+  droppedResources: number;
+}
+
+/**
+ * Parses P6 `RSRC` and `RSRCRATE` tables into `PlanResource[]`, counting materials, unknown types,
+ * dangling `TASKRSRC` resource IDs, and role-only assignments in `droppedResources`.
+ */
+function parseXerResources(
+  tables: Map<string, XerRow[]>,
+  calendarsById: ReadonlyMap<string, ParsedXerCalendar>,
+  projectHoursPerDay: number
+): ImportedXerResources {
+  const ratesByRsrcId = new Map<string, Array<{ from_date: string; maxPerHr: number }>>();
+  for (const row of tables.get('RSRCRATE') ?? []) {
+    const rsrcId = (row.rsrc_id ?? '').trim();
+    const fromDate = parseP6Date(row.start_date);
+    const maxPerHr = finiteNumber(row.max_qty_per_hr);
+    if (!rsrcId || !fromDate || maxPerHr === null || maxPerHr < 0) continue;
+    let list = ratesByRsrcId.get(rsrcId);
+    if (!list) ratesByRsrcId.set(rsrcId, (list = []));
+    list.push({ from_date: fromDate, maxPerHr });
+  }
+
+  const resources: PlanResource[] = [];
+  const idByRsrcId = new Map<string, string>();
+  const hoursByRsrcId = new Map<string, number>();
+  const defPerHrByRsrcId = new Map<string, number>();
+  const knownRsrcIds = new Set<string>();
+  const droppedIds = new Set<string>();
+  const usedIds = new Set<string>();
+
+  for (const row of tables.get('RSRC') ?? []) {
+    const rsrcId = (row.rsrc_id ?? '').trim();
+    if (!rsrcId || knownRsrcIds.has(rsrcId)) continue;
+    knownRsrcIds.add(rsrcId);
+
+    const kind = mapP6ResourceKind(row.rsrc_type);
+    if (!kind) {
+      droppedIds.add(rsrcId);
+      continue;
+    }
+
+    const calId = (row.clndr_id ?? '').trim();
+    const resolvedCal = calId ? resolveXerCalendar(calId, calendarsById) : null;
+    const resHours = resolvedCal?.hoursPerDay ?? projectHoursPerDay;
+    hoursByRsrcId.set(rsrcId, resHours);
+
+    const shortName = (row.rsrc_short_name ?? '').trim();
+    let id = shortName || `R${rsrcId}`;
+    if (usedIds.has(id)) {
+      const base = `${id}-${rsrcId}`;
+      id = base;
+      for (let n = 2; usedIds.has(id); n++) id = `${base}-${n}`;
+    }
+    usedIds.add(id);
+
+    const name = (row.rsrc_name ?? '').trim() || shortName || id;
+    const defPerHr = finiteNumber(row.def_qty_per_hr);
+    if (defPerHr !== null && defPerHr >= 0) defPerHrByRsrcId.set(rsrcId, defPerHr);
+    const rates = (ratesByRsrcId.get(rsrcId) ?? []).sort((a, b) => a.from_date.localeCompare(b.from_date));
+
+    let baseUnits = defPerHr !== null && defPerHr >= 0 ? roundUnits(defPerHr) : 1;
+    const availability: Array<{ from_date: string; units: number }> = [];
+    if (rates.length > 0) {
+      baseUnits = roundUnits(rates[0].maxPerHr);
+      let prev = baseUnits;
+      for (let i = 1; i < rates.length; i++) {
+        const u = roundUnits(rates[i].maxPerHr);
+        if (Math.abs(u - prev) > 1e-6) {
+          availability.push({ from_date: rates[i].from_date, units: u });
+          prev = u;
+        }
+      }
+    }
+
+    idByRsrcId.set(rsrcId, id);
+    resources.push({
+      id,
+      name,
+      kind,
+      units: baseUnits,
+      ...(availability.length > 0 ? { availability } : {})
+    });
+  }
+
+  for (const row of tables.get('TASKRSRC') ?? []) {
+    const rsrcId = (row.rsrc_id ?? '').trim();
+    const roleId = (row.role_id ?? '').trim();
+    if (rsrcId) {
+      if (!idByRsrcId.has(rsrcId)) droppedIds.add(rsrcId);
+    } else if (roleId) {
+      droppedIds.add(`role:${roleId}`);
     }
   }
-  return ids.size;
+
+  return { resources, idByRsrcId, hoursByRsrcId, defPerHrByRsrcId, droppedResources: droppedIds.size };
 }
 
 function countXerCosts(
@@ -484,7 +600,6 @@ export function parseXer(text: string, projectId?: string): XerImport {
   // Filter activities belonging to the selected project.
   const inProject = (row: XerRow) => !selectedProjId || (row.proj_id ?? '').trim() === selectedProjId;
   const projectTasks = taskRows.filter(inProject);
-  warnings.droppedResources = countXerResources(tables);
   warnings.droppedCosts = countXerCosts(tables, projectTasks, inProject);
 
   // Determine the project calendar: PROJECT.clndr_id, else most-used by imported tasks, else default.
@@ -515,12 +630,29 @@ export function parseXer(text: string, projectId?: string): XerImport {
   const projectHoursPerDay = resolvedProjectCal?.hoursPerDay ?? DEFAULT_HOURS_PER_DAY;
   const projectCalendar = resolvedProjectCal?.calendar;
 
-  // Count distinct calendars other than the project calendar actually used by imported tasks.
-  const otherCalendarIds = new Set<string>();
+  // Import every distinct task calendar present in `CALENDAR`; count only missing ones in `otherCalendars`.
+  const namedCalendars: NamedCalendar[] = [];
+  const calIdByXerId = new Map<string, string>();
+  const missingCalendarIds = new Set<string>();
   for (const cId of taskCalendarCounts.keys()) {
-    if (projectCalendarId && cId !== projectCalendarId) otherCalendarIds.add(cId);
+    if (projectCalendarId && cId === projectCalendarId) continue;
+    const resolved = resolveXerCalendar(cId, calendarsById);
+    if (!resolved) {
+      missingCalendarIds.add(cId);
+      continue;
+    }
+    const rawCal = calendarsById.get(cId)!;
+    const id = `C${cId}`;
+    const name = rawCal.name || id;
+    calIdByXerId.set(cId, id);
+    namedCalendars.push(
+      resolved.calendar ? { id, name, ...resolved.calendar } : { id, name, mode: 'calendar' }
+    );
   }
-  warnings.otherCalendars = otherCalendarIds.size;
+  warnings.otherCalendars = missingCalendarIds.size;
+
+  const importedResources = parseXerResources(tables, calendarsById, projectHoursPerDay);
+  warnings.droppedResources = importedResources.droppedResources;
 
   // P6 Data Date (`last_recalc_date`) is the start of remaining work; our `status_date` is inclusive
   // (last day of recorded progress), so it is the calendar day before.
@@ -593,6 +725,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
     const taskCalId = (row.clndr_id ?? '').trim();
     const taskCal = taskCalId ? resolveXerCalendar(taskCalId, calendarsById) : null;
     const hoursPerDay = taskCal?.hoursPerDay ?? projectHoursPerDay;
+    const stepCalendarId = taskCalId ? calIdByXerId.get(taskCalId) : undefined;
 
     const targetHours = finiteNumber(row.target_drtn_hr_cnt);
     const remainHours = finiteNumber(row.remain_drtn_hr_cnt);
@@ -702,6 +835,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
       depends_on: [],
       lag_days: 0,
       links: [],
+      ...(stepCalendarId ? { calendar_id: stepCalendarId } : {}),
       ...(constraint ? { constraint } : {}),
       ...(deadline ? { deadline } : {}),
       ...(actual_start ? { actual_start, percent_complete } : {}),
@@ -747,10 +881,49 @@ export function parseXer(text: string, projectId?: string): XerImport {
     }
   }
 
+  // Resolve resource assignments (`TASKRSRC`) for imported activities of the selected project.
+  // Daily units derive from units/hour and calendar hours/day (normalizing task vs. resource day length).
+  const assignmentsByStepId = new Map<string, Map<string, number>>();
+  for (const row of tables.get('TASKRSRC') ?? []) {
+    const taskId = (row.task_id ?? '').trim();
+    const rsrcId = (row.rsrc_id ?? '').trim();
+    if (!taskId || !rsrcId) continue;
+    const stepId = taskIdToStepId.get(taskId);
+    const resId = importedResources.idByRsrcId.get(rsrcId);
+    if (!stepId || !resId) continue;
+
+    const entry = entryByStepId.get(stepId)!;
+    const resHours = importedResources.hoursByRsrcId.get(rsrcId) ?? projectHoursPerDay;
+    const perHr = finiteNumber(row.target_qty_per_hr) ?? finiteNumber(row.remain_qty_per_hr);
+    const totalQty = finiteNumber(row.target_qty) ?? finiteNumber(row.remain_qty);
+    let units = 0;
+    if (perHr !== null) {
+      units = perHr > 0 ? roundUnits((perHr * entry.hoursPerDay) / resHours) : 0;
+    } else if (totalQty !== null) {
+      units =
+        totalQty > 0 && entry.step.duration_days > 0
+          ? roundUnits(totalQty / (entry.step.duration_days * resHours))
+          : 0;
+    } else {
+      const defPerHr = importedResources.defPerHrByRsrcId.get(rsrcId) ?? 1;
+      units = defPerHr > 0 ? roundUnits((defPerHr * entry.hoursPerDay) / resHours) : 0;
+    }
+    if (units <= 0) continue;
+
+    let map = assignmentsByStepId.get(stepId);
+    if (!map) assignmentsByStepId.set(stepId, (map = new Map()));
+    map.set(resId, roundUnits((map.get(resId) ?? 0) + units));
+  }
+
   const steps: ScheduleStep[] = entries.map(({ step }) => {
     const links = linksByStepId.get(step.id) ?? [];
+    const assignMap = assignmentsByStepId.get(step.id);
+    const assignments: StepAssignment[] = assignMap
+      ? [...assignMap.entries()].map(([resource_id, units]) => ({ resource_id, units }))
+      : [];
     return {
       ...step,
+      ...(assignments.length > 0 ? { assignments } : {}),
       depends_on: [...new Set(links.map((l) => l.pred_id))],
       lag_days: links[0]?.lag_days ?? 0,
       links
@@ -762,6 +935,8 @@ export function parseXer(text: string, projectId?: string): XerImport {
     project_name: selectedProjectName,
     start_date: steps[0]?.start_date ?? baseDate,
     ...(projectCalendar ? { calendar: projectCalendar } : {}),
+    ...(namedCalendars.length > 0 ? { calendars: namedCalendars } : {}),
+    ...(importedResources.resources.length > 0 ? { resources: importedResources.resources } : {}),
     ...(statusDate ? { status_date: statusDate } : {}),
     steps
   }).schedule;
@@ -770,7 +945,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
     const entry = entries[idx];
     if (!entry.fileStartDate || step.start_date === entry.fileStartDate) return;
     // A finish milestone stamped at the end of a workday sits on the next working day in CPM.
-    const nextDay = snapToWorkingDay(addDaysIso(entry.fileStartDate, 1), projectCalendar, 'forward');
+    const nextDay = snapToWorkingDay(addDaysIso(entry.fileStartDate, 1), calendarOf(resolved, step), 'forward');
     const time = parseP6DateTime(entry.fileStartRaw)?.time ?? '';
     const endOfDay = entry.isFinishMilestone && time >= '17:00';
     if (endOfDay && step.start_date >= entry.fileStartDate && step.start_date <= nextDay) return;

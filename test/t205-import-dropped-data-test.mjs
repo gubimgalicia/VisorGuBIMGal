@@ -63,12 +63,18 @@ const mspFile = (tasks, rest = '') =>
   `<?xml version="1.0"?><Project xmlns="http://schemas.microsoft.com/project"><Name>P</Name>` +
   `<StartDate>2026-01-05T08:00:00</StartDate><Tasks>${tasks}</Tasks>${rest}</Project>`;
 
-await test('MS Project: counts real resources, not the unassigned one or the blank rows', () => {
+await test('MS Project: imports Work resources and counts only dropped Material/Cost resources, not UID 0 or blank rows', () => {
   const resources =
-    '<Resources><Resource><UID>0</UID></Resource><Resource><UID>1</UID><Name>Crew</Name></Resource>' +
-    '<Resource><UID>2</UID><Name>Crane</Name></Resource><Resource><UID>3</UID><IsNull>1</IsNull></Resource></Resources>';
+    '<Resources><Resource><UID>0</UID></Resource><Resource><UID>1</UID><Name>Crew</Name><Type>1</Type></Resource>' +
+    '<Resource><UID>2</UID><Name>Concrete</Name><Type>0</Type></Resource>' +
+    '<Resource><UID>3</UID><IsNull>1</IsNull></Resource>' +
+    '<Resource><UID>4</UID><Name>Permit Fee</Name><Type>2</Type></Resource></Resources>';
   const read = parseMsProjectXmlDetailed(mspFile(mspTask(1), resources));
   assert.deepEqual(dropped(read), [2, 0]);
+  assert.deepEqual(
+    read.schedule.resources?.map((r) => [r.name, r.kind, r.units]),
+    [['Crew', 'crew', 1]]
+  );
   assert.equal(read.schedule.steps.length, 1);
 });
 
@@ -110,9 +116,14 @@ const xerFile = (extra = []) =>
     ...extra
   ]);
 
-await test('P6: counts resources and roles once, and the costs of the imported project only', () => {
+await test('P6: imports RT_Labor/RT_Equip, counts only dropped materials/unknown types and roles once, and costs of imported project only', () => {
   const xer = xerFile([
-    ['RSRC', ['rsrc_id', 'role_id', 'rsrc_name'], [['1', '7', 'Crew'], ['2', '', 'Crane']]],
+    ['RSRC', ['rsrc_id', 'role_id', 'rsrc_name', 'rsrc_type'], [
+      ['1', '7', 'Crew', 'RT_Labor'],
+      ['2', '', 'Crane', 'RT_Equip'],
+      ['3', '', 'Concrete', 'RT_Mat'],
+      ['4', '', 'Unknown', '']
+    ]],
     ['TASKRSRC', ['taskrsrc_id', 'task_id', 'rsrc_id', 'role_id', 'target_cost', 'act_reg_cost', 'act_ot_cost', 'remain_cost'], [
       ['1', '100', '1', '7', '500', '0', '0', '500'],
       ['2', '100', '2', '', '300', '0', '0', '300'],
@@ -122,8 +133,13 @@ await test('P6: counts resources and roles once, and the costs of the imported p
     ]],
     ['PROJCOST', ['cost_item_id', 'task_id', 'target_cost', 'act_cost', 'remain_cost'], [['1', '100', '10', '0', '10'], ['2', '102', '0', '25', '0']]]
   ]);
-  // Resources 1 and 2 and role 9. Costs: A, C, L and the budget of the floor.
-  assert.deepEqual(dropped(parseXer(xer, '1')), [3, 4]);
+  // Dropped resources: Material (3), unknown type (4), and role-only (9). Costs: A, C, L and the budget of the floor.
+  const p1 = parseXer(xer, '1');
+  assert.deepEqual(dropped(p1), [3, 4]);
+  assert.deepEqual(
+    p1.schedule.resources?.map((r) => [r.name, r.kind]),
+    [['Crew', 'crew'], ['Crane', 'machine']]
+  );
   assert.deepEqual(dropped(parseXer(xer, '2')), [3, 1]);
 });
 
