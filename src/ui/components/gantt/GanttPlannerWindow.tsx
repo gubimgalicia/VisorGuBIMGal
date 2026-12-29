@@ -170,11 +170,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   });
   const steps = (): ScheduleStep[] => schedule()?.steps ?? [];
 
-  const [chosenFilter, setFilter] = createSignal<GanttFilter>(NO_FILTER);
-  /** Without resources nothing is over-allocated, and the box that says so is not shown. */
-  const filter = createMemo((): GanttFilter => {
-    const chosen = chosenFilter();
-    return chosen.overloadedOnly && !schedule()?.resources?.length ? { ...chosen, overloadedOnly: false } : chosen;
+  const [filter, setFilter] = createSignal<GanttFilter>(NO_FILTER);
+  // Without resources the box of this filter is not shown, so it goes off and stays off.
+  createEffect(() => {
+    if (filter().overloadedOnly && !schedule()?.resources?.length) setFilter({ ...filter(), overloadedOnly: false });
   });
   const [sort, setSort] = createSignal<GanttSort | null>(null);
   const [columns, setColumns] = createSignal<GanttColumnId[]>(loadColumns());

@@ -823,9 +823,13 @@ try {
     await store('s.setResources([])');
     await frames();
     const noResources = [await rows(), await ev(`!!document.querySelector('${q('gantt-filter-count')}')`)].join();
+    // Resources that come back do not bring back a filter that nobody could see.
+    await store('s.undo()');
+    await frames();
+    const resourcesBack = [await rows(), await ev(`document.querySelector('${q('gantt-filter-overloaded')}').checked`)].join();
     check('G25 without calendars or resources, what asked for them gives way',
-      bulkBefore === 'calendar,SELECT' && bulkAfter === 'duration,INPUT' && bulkBack === bulkBefore && short === 2 && noResources === '3,false',
-      { bulkBefore, bulkAfter, bulkBack, short, noResources });
+      bulkBefore === 'calendar,SELECT' && bulkAfter === 'duration,INPUT' && bulkBack === bulkBefore && short === 2 && noResources === '3,false' && resourcesBack === '3,false',
+      { bulkBefore, bulkAfter, bulkBack, short, noResources, resourcesBack });
   }
   // Levelling past a mandatory task that waits: the panel names both.
   {
