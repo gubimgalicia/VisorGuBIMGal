@@ -82,7 +82,10 @@ export function shiftSteps(input: ConstructionSchedule, ids: Ids, days: number):
   const move = (id: string, preds: readonly ScheduleStep[]) => {
     const target = targets.get(id);
     let step = now.get(id)!;
-    if (preds.some((p) => p !== before.get(p.id))) step = settle(step, preds);
+    // The user has decided its date, even when a link already takes it there.
+    const freed = step.leveling !== undefined && target !== undefined && target !== step.start_date;
+    if (freed) step = { ...step, leveling: undefined };
+    if (freed || preds.some((p) => p !== before.get(p.id))) step = settle(step, preds);
     if (target !== undefined && step.start_date !== target) {
       const linkStart = preds.length > 0 ? settle({ ...step, constraint: undefined, leveling: undefined }, preds).start_date : undefined;
       const next = rescheduleStep(step, target, step.duration_days, calendarOf(schedule, step), linkStart);

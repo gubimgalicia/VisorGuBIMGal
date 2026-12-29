@@ -714,6 +714,39 @@ try {
   const back = await isOpen();
   check('G21 choosing what to level, and the histogram instead of the time-location chart',
     chips === 'Grúa:false,Cuadrilla:true' && hidden === 'false,false' && back === 'true,true', { chips, hidden, back });
+
+  // Without tasks the plan keeps its calendars, resources and baseline, for new and for pasted tasks.
+  await ev(`(async () => {
+    const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const t = { id: 'T1', name: 'Old', phase: 'P', kind: 'construct', ifc_guids: [], start_date: '2026-01-05', end_date: '2026-01-10', duration_days: 5,
+      depends_on: [], lag_days: 0, links: [], calendar_id: 'C1', assignments: [{ resource_id: 'R1', units: 1 }] };
+    const dates = { start_date: '2026-01-05', end_date: '2026-01-10', duration_days: 5 };
+    s.setSchedule({ version: '1.0', project_name: 'Empty', start_date: '2026-01-05', calendars: [{ id: 'C1', name: 'Six days', mode: 'workdays', workdays: [1, 2, 3, 4, 5, 6] }],
+      resources: [{ id: 'R1', name: 'Crew', kind: 'crew', units: 1 }], baseline: { steps: { T1: dates, T2: dates } }, steps: [t] });
+    return true; })()`);
+  await frames();
+  const clip = await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const { tasksToClipboard } = await import('/src/ui/components/gantt/ganttBulk.ts');
+    const plan = s.getState().schedule; const { tasks } = tasksToClipboard(plan.steps, new Set(['T1']), plan); s.batchUpdateSteps([]); return tasks; })()`);
+  await waitFor(`!!document.querySelector('${q('gantt-empty')}')`, 5000);
+  const whole = () => ev(`(async () => (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule.steps
+    .map((s) => [s.id, s.calendar_id ?? '', (s.assignments ?? []).map((a) => a.resource_id).join('+')].join('/')).join())()`);
+  await ev(`(() => { const data = new DataTransfer(); data.setData('application/x-gubim-gantt-tasks', ${JSON.stringify(clip)});
+    document.querySelector('${q('gantt-workspace')}').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true; })()`);
+  await frames();
+  const pasted = await whole();
+  await ev(`(async () => { (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.batchUpdateSteps([]); return true; })()`);
+  await waitFor(`!!document.querySelector('${q('gantt-empty')}')`, 5000);
+  await click(q('gantt-new-step'));
+  await waitFor(`!!document.querySelector('${q('gantt-task-editor')}')`, 5000);
+  const offered = await ev(`[!!document.querySelector('${q('gantt-editor-calendar')}'), !!document.querySelector('${q('gantt-editor-resources')}')].join()`);
+  await setValue(q('gantt-editor-name'), 'Brand new', 'input');
+  await frames();
+  await click(q('gantt-editor-save'));
+  await frames();
+  const created = await whole();
+  check('G22 a plan left without tasks offers its calendars and resources, and gives no id of its baseline again',
+    pasted === 'T3/C1/R1' && offered === 'true,true' && /^T3\//.test(created), { pasted, offered, created });
 } catch (err) {
   await shot('error').catch(() => {});
   check('HARNESS', false, String(err));

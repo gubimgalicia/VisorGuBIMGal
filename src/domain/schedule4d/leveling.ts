@@ -219,6 +219,32 @@ export function clearLeveling(plan: ConstructionSchedule): ConstructionSchedule 
 }
 
 /**
+ * An edit that takes away the last link or the constraint of a task leaves it where it is. A levelled
+ * one would go back to the dates of the day it was levelled, so a delay that no longer held it ends.
+ */
+export function endOvertakenLeveling(
+  before: ConstructionSchedule | null,
+  after: ConstructionSchedule
+): ConstructionSchedule {
+  if (!before || !after.steps.some((s) => s.leveling)) return after;
+  const old = new Map(before.steps.map((s) => [s.id, s]));
+  const ids = new Set(after.steps.map((s) => s.id));
+  const overtaken = (step: ScheduleStep): boolean => {
+    const was = old.get(step.id);
+    if (!step.leveling || !was?.leveling || step.actual_start || step.start_date !== was.start_date) return false;
+    if (normalizeStepLinks(step).some((l) => ids.has(l.pred_id))) return false;
+    const freed =
+      normalizeStepLinks(was).length > 0 || (was.constraint !== undefined && step.constraint === undefined);
+    // After a change of holidays the delay itself may start later than its date.
+    return freed && was.start_date > snapToWorkingDay(step.leveling.start_date, calendarOf(before, was));
+  };
+  return {
+    ...after,
+    steps: after.steps.map((s) => (overtaken(s) ? { ...s, leveling: undefined } : s))
+  };
+}
+
+/**
  * Applies a levelling proposal to the plan, replacing any previous levelling delays.
  * Only tasks directly held back by resources (`resourceIds.length > 0`) receive `step.leveling`;
  * tasks pushed solely by predecessor links follow automatically through `resolveScheduleDates`.

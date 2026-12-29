@@ -247,7 +247,10 @@ function latestStartLimits(
   const c = step.constraint;
   const started = Boolean(step.actual_start);
   if (!started && (c?.type === 'MSO' || c?.type === 'MFO')) limits.push(earlyStart);
-  if (!started && c?.type === 'SNLT') limits.push(snapToWorkingDay(c.date, calendar, 'backward'));
+  // A milestone may fall on a day off.
+  if (!started && c?.type === 'SNLT') {
+    limits.push(durationDays === 0 ? c.date : snapToWorkingDay(c.date, calendar, 'backward'));
+  }
   if (c?.type === 'FNLT') limits.push(finishBy(c.date));
   if (step.deadline) limits.push(finishBy(step.deadline));
   return limits;

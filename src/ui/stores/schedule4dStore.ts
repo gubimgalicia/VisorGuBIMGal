@@ -1,6 +1,7 @@
 import { t } from '../i18n';
 import { removeSteps } from '../components/gantt/ganttBulk';
 import { createStore } from './createStore';
+import { endOvertakenLeveling } from '../../domain/schedule4d/leveling';
 import { withKnownResources } from '../../domain/schedule4d/resources';
 import {
   resolveScheduleDates,
@@ -219,7 +220,8 @@ export function createSchedule4dStore() {
     }
   ): void => {
     const prev = store.getState();
-    const resolved = resolveScheduleDates(nextRaw);
+    // Loading a plan and undo bring their own dates.
+    const resolved = resolveScheduleDates(opts ? nextRaw : endOvertakenLeveling(prev.schedule, nextRaw));
     // An edit that changes nothing must not cost the redo history. Loading a plan and undo go on.
     if (!opts && sameData(prev.schedule, resolved.schedule)) return;
     if (opts?.recordUndo !== false) {

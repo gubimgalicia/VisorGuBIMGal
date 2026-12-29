@@ -136,7 +136,8 @@ export function finishVariance(
 
 /**
  * The deadline that goes on with a "no later than" constraint when another one takes its place, as
- * a task has only one. A limit on the start becomes the finish that it allows.
+ * a task has only one. A limit on the start becomes the finish that it allows. That of a milestone is
+ * the day before, as one right after its last day is on time (`latestStartLimits`).
  */
 export function limitAsDeadline(
   step: ScheduleStep,
@@ -145,10 +146,8 @@ export function limitAsDeadline(
 ): Pick<ScheduleStep, 'deadline'> {
   const c = step.constraint;
   if (c?.type !== 'FNLT' && c?.type !== 'SNLT') return {};
-  const last =
-    c.type === 'FNLT'
-      ? c.date
-      : addDaysIso(addWorkDuration(snapToWorkingDay(c.date, calendar, 'backward'), durationDays, calendar), -1);
+  const start = durationDays === 0 ? c.date : snapToWorkingDay(c.date, calendar, 'backward');
+  const last = c.type === 'FNLT' ? c.date : addDaysIso(addWorkDuration(start, durationDays, calendar), -1);
   return { deadline: step.deadline && step.deadline < last ? step.deadline : last };
 }
 

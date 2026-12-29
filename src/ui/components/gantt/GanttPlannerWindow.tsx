@@ -161,6 +161,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const current = props.snapshot.schedule;
     return current && current.steps.length > 0 ? current : null;
   });
+  /** The plan also without tasks: it keeps its calendars, resources, equipment and baselines. */
+  const plan = (): Partial<ConstructionSchedule> => props.snapshot.schedule ?? {};
   const resolved = createMemo(() => {
     const current = schedule();
     return current ? resolveScheduleDates(current) : null;
@@ -284,9 +286,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   };
   const addCopies = (copied: readonly ScheduleStep[]) => {
     if (copied.length === 0) return;
-    const equipment = new Set((schedule()?.site_equipment ?? []).map((e) => e.id));
-    const plan = schedule() ?? {};
-    const next = pasteSteps(steps(), copied, selection(), equipment, everyBaselineStep(plan), plan);
+    const equipment = new Set((plan().site_equipment ?? []).map((e) => e.id));
+    const next = pasteSteps(steps(), copied, selection(), equipment, everyBaselineStep(plan()), plan());
     props.onCommand({ kind: 'batch-update-steps', steps: next.steps });
     setFilter(NO_FILTER);
     select(new Set(next.added), next.added[0]);
@@ -308,7 +309,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   };
   const handlePaste = (event: ClipboardEvent) => {
     if (editing() || ownsClipboard(event.target, false) || rootRef.closest('[inert]')) return;
-    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '', schedule() ?? {});
+    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '', plan());
     if (copied.length === 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -880,10 +881,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             <GanttTaskEditor
               step={steps().find((s) => s.id === target.stepId) ?? null}
               steps={steps()}
-              plan={schedule() ?? {}}
-              statusDate={schedule()?.status_date}
-              baseline={everyBaselineStep(schedule() ?? {})}
-              equipment={schedule()?.site_equipment ?? []}
+              plan={plan()}
+              statusDate={plan().status_date}
+              baseline={everyBaselineStep(plan())}
+              equipment={plan().site_equipment ?? []}
               modelSummary={props.snapshot.modelSummary}
               selectedElement={props.snapshot.selectedElement}
               onSave={saveStep}

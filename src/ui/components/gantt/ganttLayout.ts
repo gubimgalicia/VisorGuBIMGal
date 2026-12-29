@@ -13,6 +13,7 @@ import {
   diffDaysIso,
   formatIsoDateUtc,
   parseIsoDateUtc,
+  remainingDays,
   resolveScheduleDates
 } from '../../../domain/schedule4d/schedule';
 import { limitAsDeadline } from '../../../domain/schedule4d/tracking';
@@ -789,7 +790,8 @@ export type BarDragMode = 'move' | 'resize-start' | 'resize-end';
 /**
  * Applies the dates of a dragged bar. Dragging the finish moves a constraint on it too: otherwise
  * the old date would hold the finish and push the start back. An FNET that the links already meet
- * holds nothing, and stays.
+ * holds nothing, and stays. In a task under way the percentage also takes its part of the new days,
+ * so the days left are stated when it would not give all of them.
  */
 export function applyBarDrag(
   step: ScheduleStep,
@@ -800,6 +802,10 @@ export function applyBarDrag(
   linkStart?: string
 ): ScheduleStep {
   const next = rescheduleStep(step, startIso, durationDays, calendar, linkStart);
+  if (next !== step && mode === 'resize-end' && next.actual_start) {
+    const left = Math.max(1, remainingDays(step) + next.duration_days - step.duration_days);
+    return remainingDays(next) === left ? next : { ...next, remaining_days: left };
+  }
   const type = next.constraint?.type;
   if (next === step || mode !== 'resize-end' || next.actual_start || (type !== 'MFO' && type !== 'FNET')) return next;
   const lastDay = addDaysIso(next.end_date, -1);
