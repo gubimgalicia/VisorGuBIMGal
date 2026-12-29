@@ -185,6 +185,7 @@ export const ResourceHistogram: Component<ResourceHistogramProps> = (props) => {
                 props.onSelectResource(e.currentTarget.value);
               }}
             >
+              {/* `selected`: a change of the plan makes the options again. */}
               <For each={props.resources}>
                 {(res) => {
                   const resLoad = () => loadByResource().get(res.id);
@@ -194,7 +195,11 @@ export const ResourceHistogram: Component<ResourceHistogramProps> = (props) => {
                       ? t('planning.load.optionOverloaded', { name: res.name, days: over })
                       : res.name;
                   };
-                  return <option value={res.id}>{label()}</option>;
+                  return (
+                    <option value={res.id} selected={res.id === activeResource()?.id}>
+                      {label()}
+                    </option>
+                  );
                 }}
               </For>
             </select>

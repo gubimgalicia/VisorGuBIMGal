@@ -244,7 +244,10 @@ export const ResourcesPanel: Component<ResourcesPanelProps> = (props) => {
                   />
                 </label>
               </div>
-              <AvailabilityFields resource={resource()} onChange={(availability) => change({ availability })} />
+              {/* Keyed: what is half written belongs to one resource. */}
+              <Show when={resource().id} keyed>
+                <AvailabilityFields resource={resource()} onChange={(availability) => change({ availability })} />
+              </Show>
               <Show
                 when={deleting()}
                 fallback={

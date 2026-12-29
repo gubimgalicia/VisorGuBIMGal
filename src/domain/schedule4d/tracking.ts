@@ -18,6 +18,16 @@ export function lastDayOf(dates: Pick<BaselineDates, 'start_date' | 'end_date'>)
   return dates.end_date > dates.start_date ? addDaysIso(dates.end_date, -1) : dates.start_date;
 }
 
+/** The dates that end last. */
+function latestOf<T extends Pick<BaselineDates, 'start_date' | 'end_date'>>(list: readonly T[]): T {
+  return list.reduce((a, b) => (b.end_date > a.end_date ? b : a));
+}
+
+/** Last day of the project, undefined without tasks. */
+export function projectLastDay(steps: readonly ScheduleStep[]): string | undefined {
+  return steps.length > 0 ? lastDayOf(latestOf(steps)) : undefined;
+}
+
 /** Copies the current dates as the plan to compare with. */
 export function makeBaseline(schedule: ConstructionSchedule, savedOn: string): ScheduleBaseline {
   const { steps } = resolveScheduleDates(schedule).schedule;
@@ -223,9 +233,7 @@ export function percentOf(steps: readonly ScheduleStep[]): number {
 export function trackingSummary(schedule: ConstructionSchedule): TrackingSummary | null {
   const { steps, calendar, baseline, status_date: status } = schedule;
   if (steps.length === 0) return null;
-  const latest = (list: readonly Pick<BaselineDates, 'start_date' | 'end_date'>[]) =>
-    list.reduce((a, b) => (b.end_date > a.end_date ? b : a));
-  const end = latest(steps);
+  const end = latestOf(steps);
   const summary: TrackingSummary = { finish: lastDayOf(end), actualPercent: percentOf(steps) };
   const byId = new Map(steps.map((s) => [s.id, s]));
   // A deleted task counts in the project calendar: its own is no longer known.
@@ -234,7 +242,7 @@ export function trackingSummary(schedule: ConstructionSchedule): TrackingSummary
     calendar: calendarOf(schedule, byId.get(id) ?? {})
   }));
   if (planned.length === 0) return summary;
-  const plannedEnd = latest(planned);
+  const plannedEnd = latestOf(planned);
   summary.baselineFinish = lastDayOf(plannedEnd);
   summary.varianceDays = diffScheduleDays(plannedEnd.end_date, end.end_date, calendar) || 0;
   if (status) {

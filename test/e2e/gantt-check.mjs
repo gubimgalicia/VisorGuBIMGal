@@ -747,6 +747,84 @@ try {
   const created = await whole();
   check('G22 a plan left without tasks offers its calendars and resources, and gives no id of its baseline again',
     pasted === 'T3/C1/R1' && offered === 'true,true' && /^T3\//.test(created), { pasted, offered, created });
+
+  {
+    // Labels, lists and filters keep saying what the planner does when the plan changes under them.
+    await ev(`(async () => {
+      const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+      const step = (id, start, days, over) => ({ id, name: 'Task ' + id, phase: 'P', kind: 'construct', ifc_guids: [], start_date: start, end_date: start, duration_days: days, depends_on: [], lag_days: 0, links: [], ...over });
+      const use = { assignments: [{ resource_id: 'R2', units: 1 }] };
+      s.setSchedule({ version: '1.0', project_name: 'Labels', start_date: '2026-01-05', calendar: { mode: 'workdays', workdays: [1, 2, 3, 4, 5] }, calendars: [{ id: 'C1', name: 'Six days', mode: 'workdays', workdays: [1, 2, 3, 4, 5, 6] }],
+        resources: [{ id: 'R1', name: 'Crew', kind: 'crew', units: 1 }, { id: 'R2', name: 'Crane', kind: 'machine', units: 1 }],
+        steps: [step('A', '2026-01-05', 5, use), step('B', '2026-01-05', 5, use), step('M', '2026-01-20', 0)] });
+      return true; })()`);
+    await frames();
+    const barDates = [await dates('A'), await dates('M')];
+    await ev(`document.querySelector('${q('gantt-leveling-panel')}') ? true : (document.querySelector('${q('gantt-leveling')}').click(), true)`);
+    await waitFor(`!!document.querySelector('${q('gantt-leveling-panel')}')`, 5000);
+    const levelFinish = await ev(`document.querySelector('${q('gantt-leveling-panel')}').textContent.match(/2026-01-\\d\\d/)[0]`);
+    await click(q('gantt-tracking-btn'));
+    const trackFinish = await ev(`document.querySelector('${q('gantt-tracking-summary')}').textContent.match(/2026-01-\\d\\d/)[0]`);
+    await click(q('gantt-tracking-btn'));
+    check('G23 a bar says its last day, and levelling the same finish as tracking when the end is a milestone',
+      barDates.join() === '2026-01-05,2026-01-09,2026-01-20,2026-01-20' && levelFinish === '2026-01-20' && trackFinish === levelFinish,
+      { barDates, levelFinish, trackFinish });
+
+    await ev(`document.querySelector('${q('gantt-resource-histogram')}') ? true : (document.querySelector('${q('gantt-load')}').click(), true)`);
+    await waitFor(`!!document.querySelector('${q('gantt-histogram-resource-select')}')`, 5000);
+    await setValue(q('gantt-histogram-resource-select'), 'R2');
+    await click(q('gantt-resources'));
+    await waitFor(`document.querySelectorAll('${q('gantt-resources-item')}').length === 2`, 5000);
+    await ev(`document.querySelectorAll('${q('gantt-resources-item')}')[1].click(); true`);
+    await frames();
+    await setValue(q('gantt-resources-units'), '1.5');
+    await frames();
+    const named = () => ev(`document.querySelector('${q('gantt-histogram-resource-select')}').value`);
+    const drawn = [await named()];
+    // The detached window gets new objects with every message, as here.
+    for (const units of [2, 1.5]) {
+      await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+        s.setResources(s.getState().schedule.resources.map((r) => ({ ...r, units: ${units} }))); return true; })()`);
+      await frames();
+      drawn.push(await named());
+    }
+    await setValue(q('gantt-resources-change-date'), '2026-02-02', 'input');
+    await setValue(q('gantt-resources-change-units'), '7', 'input');
+    // The same resource keeps what is being written when its units change.
+    await setValue(q('gantt-resources-units'), '1');
+    await frames();
+    const written = () => ev(`['gantt-resources-change-date', 'gantt-resources-change-units'].map((id) => document.querySelector('[data-testid=' + id + ']').value).join()`);
+    const kept = await written();
+    await ev(`document.querySelectorAll('${q('gantt-resources-item')}')[0].click(); true`);
+    await frames();
+    const other = await written();
+    check('G24 the histogram names the resource it draws, and a half-written change stays with its resource',
+      drawn.join() === 'R2,R2,R2' && kept === '2026-02-02,7' && other === ',', { drawn, kept, other });
+
+    await mouse(row('A'));
+    await mouse(row('B'), { modifiers: 2 });
+    const bulk = () => ev(`(() => { const f = document.querySelector('${q('gantt-bulk-field')}'), v = document.querySelector('${q('gantt-bulk-value')}'); return [f.value, v.tagName].join(); })()`);
+    const store = (code) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); ${code}; return true; })()`);
+    await setValue(q('gantt-bulk-field'), 'calendar');
+    await frames();
+    const bulkBefore = await bulk();
+    await store('s.setCalendars([])');
+    await frames();
+    const bulkAfter = await bulk();
+    await store('s.undo()');
+    await frames();
+    const bulkBack = await bulk();
+    await click(q('gantt-filter-overloaded'));
+    await frames();
+    const rows = () => ev(`document.querySelectorAll('${q('gantt-row')}').length`);
+    const short = await rows();
+    await store('s.setResources([])');
+    await frames();
+    const noResources = [await rows(), await ev(`!!document.querySelector('${q('gantt-filter-count')}')`)].join();
+    check('G25 without calendars or resources, what asked for them gives way',
+      bulkBefore === 'calendar,SELECT' && bulkAfter === 'duration,INPUT' && bulkBack === bulkBefore && short === 2 && noResources === '3,false',
+      { bulkBefore, bulkAfter, bulkBack, short, noResources });
+  }
 } catch (err) {
   await shot('error').catch(() => {});
   check('HARNESS', false, String(err));

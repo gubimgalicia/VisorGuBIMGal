@@ -18,6 +18,7 @@ import {
   type ResolvedScheduleResult,
   type StepDates
 } from './schedule';
+import { projectLastDay } from './tracking';
 import {
   isValidIsoDate,
   normalizeStepLinks,
@@ -78,8 +79,11 @@ export interface WorseShortage {
 
 export interface LevelingProposal {
   moves: LevelingMove[];
+  /** Exclusive, except when a milestone is the last thing: to show them, use the last days. */
   finishBefore: string;
   finishAfter: string;
+  lastDayBefore: string;
+  lastDayAfter: string;
   unresolved: UnresolvedOverload[];
   /** Deadlines, SNLT, and FNLT limits missed by tasks moved during levelling. */
   missedLimits: MissedLimit[];
@@ -296,6 +300,7 @@ export function levelSchedule(
   const basePlan = baseResolved.schedule;
   const steps = basePlan.steps;
   const finishBefore = baseResolved.maxDate;
+  const lastDayBefore = projectLastDay(steps) ?? finishBefore;
 
   const allResources = basePlan.resources ?? [];
   const requestedIds = options.resourceIds ? new Set(options.resourceIds) : null;
@@ -308,6 +313,8 @@ export function levelSchedule(
       moves: [],
       finishBefore,
       finishAfter: finishBefore,
+      lastDayBefore,
+      lastDayAfter: lastDayBefore,
       unresolved: [],
       missedLimits: [],
       worse: []
@@ -719,6 +726,8 @@ export function levelSchedule(
     moves,
     finishBefore,
     finishAfter,
+    lastDayBefore,
+    lastDayAfter: projectLastDay(finalSteps) ?? finishAfter,
     unresolved,
     missedLimits,
     worse

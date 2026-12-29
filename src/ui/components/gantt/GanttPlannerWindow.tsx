@@ -169,7 +169,12 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   });
   const steps = (): ScheduleStep[] => schedule()?.steps ?? [];
 
-  const [filter, setFilter] = createSignal<GanttFilter>(NO_FILTER);
+  const [chosenFilter, setFilter] = createSignal<GanttFilter>(NO_FILTER);
+  /** Without resources nothing is over-allocated, and the box that says so is not shown. */
+  const filter = createMemo((): GanttFilter => {
+    const chosen = chosenFilter();
+    return chosen.overloadedOnly && !schedule()?.resources?.length ? { ...chosen, overloadedOnly: false } : chosen;
+  });
   const [sort, setSort] = createSignal<GanttSort | null>(null);
   const [columns, setColumns] = createSignal<GanttColumnId[]>(loadColumns());
   const changeColumns = (next: GanttColumnId[]) => {
@@ -672,7 +677,14 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                             props.onCommand({ kind: 'set-active-alignment', alignmentId: e.currentTarget.value })
                           }
                         >
-                          <For each={props.snapshot.alignments}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+                          {/* `selected`: every snapshot makes the options again. */}
+                          <For each={props.snapshot.alignments}>
+                            {(a) => (
+                              <option value={a.id} selected={a.id === props.snapshot.activeAlignmentId}>
+                                {a.name}
+                              </option>
+                            )}
+                          </For>
                         </select>
                       </label>
                       <label class={styles.inlineField} title={t('gantt.crewDistanceTitle')}>

@@ -750,7 +750,7 @@ const TaskBar: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const dates = () =>
     t('gantt.dragPreview', {
       start: step().start_date,
-      end: step().end_date,
+      end: lastDayOf(step()),
       days: step().duration_days
     });
   const label = () =>

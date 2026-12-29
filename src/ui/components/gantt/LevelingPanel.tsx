@@ -88,7 +88,7 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
   };
 
   const finishDeltaDays = createMemo(() =>
-    diffDaysIso(props.proposal.finishBefore, props.proposal.finishAfter)
+    diffDaysIso(props.proposal.lastDayBefore, props.proposal.lastDayAfter)
   );
 
   const unresolvedSummary = (item: UnresolvedOverload): string =>
@@ -170,7 +170,7 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                   <CheckCircle2 size={13} aria-hidden="true" />
                   <span>
                     {t('planning.leveling.finishUnchanged', {
-                      date: inclusiveEnd(props.proposal.finishBefore)
+                      date: props.proposal.lastDayBefore
                     })}
                   </span>
                 </span>
@@ -180,8 +180,8 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                 <AlertTriangle size={13} aria-hidden="true" />
                 <span>
                   {t('planning.leveling.finishDelayed', {
-                    before: inclusiveEnd(props.proposal.finishBefore),
-                    after: inclusiveEnd(props.proposal.finishAfter),
+                    before: props.proposal.lastDayBefore,
+                    after: props.proposal.lastDayAfter,
                     days: finishDeltaDays()
                   })}
                 </span>

@@ -59,7 +59,7 @@ export interface GanttBulkBarProps {
 export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
   const listId = createUniqueId();
   const [days, setDays] = createSignal('1');
-  const [field, setField] = createSignal<BulkField>('duration');
+  const [chosenField, setField] = createSignal<BulkField>('duration');
   const [number, setNumber] = createSignal('');
   const [phase, setPhase] = createSignal('');
   const [kind, setKind] = createSignal<StepKind>('construct');
@@ -70,6 +70,8 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
     FIELDS.filter(
       (id) => (id !== 'calendar' || props.calendars.length > 0) && (id !== 'resource' || props.resources.length > 0)
     );
+  // The last calendar or resource may be deleted while its field is chosen.
+  const field = () => (fields().includes(chosenField()) ? chosenField() : fields()[0]);
   const [resource, setResource] = createSignal('');
   const resourceId = () => (props.resources.find((r) => r.id === resource()) ?? props.resources[0])?.id;
   const [units, setUnits] = createSignal('1');
@@ -140,7 +142,13 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
           data-testid="gantt-bulk-field"
           onChange={(e) => setField(e.currentTarget.value as BulkField)}
         >
-          <For each={fields()}>{(id) => <option value={id}>{fieldLabel(id)}</option>}</For>
+          <For each={fields()}>
+            {(id) => (
+              <option value={id} selected={id === field()}>
+                {fieldLabel(id)}
+              </option>
+            )}
+          </For>
         </select>
         <Switch>
           <Match when={field() === 'duration' || field() === 'percent'}>

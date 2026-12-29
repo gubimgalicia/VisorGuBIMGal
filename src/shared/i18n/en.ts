@@ -1869,7 +1869,7 @@ export const en: I18nCatalogue = {
     leveling: {
       btn: 'Level',
       applied: 'Levelling applied',
-      worse: '{name} would be shorter than now, adding up the days: {before} → {after}',
+      worse: 'More {name} would be lacking than now, adding up the days: {before} → {after}',
       title: 'Level resources',
       close: 'Close levelling panel',
       allowDelay: 'Allow delaying project finish',
