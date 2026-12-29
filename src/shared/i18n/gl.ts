@@ -1424,6 +1424,39 @@ export const gl: I18nCatalogue = {
     colElements: '3D',
     collapsePhaseTitle: 'Pregar fase',
     expandPhaseTitle: 'Despregar fase',
+    statusLabel: 'Estado do plan',
+    statusFinish: 'Fin: {date}',
+    statusFinishTitle: 'Ver os camiños críticos, que marcan a data de fin',
+    statusLate: {
+      one: '{count} día de atraso',
+      other: '{count} días de atraso'
+    },
+    statusEarly: {
+      one: '{count} día de adianto',
+      other: '{count} días de adianto'
+    },
+    statusOnTime: 'Igual que a liña base',
+    statusNoBaseline: 'Sen liña base',
+    statusVarianceTitle: '«{name}» remata o {date}. Días laborables do proxecto. Ver que cambiou.',
+    statusProgress: 'Avance: {percent} %',
+    statusProgressAt: 'Avance a {date}: {percent} %',
+    statusPlanned: '(previsto {percent} %)',
+    statusProgressTitle: 'Abrir o seguimento',
+    statusDateMissing: 'Sen data de estado non se detecta o traballo atrasado. Ábreo para poñela.',
+    statusNotStarted: {
+      one: '{count} tarefa debería ter empezado',
+      other: '{count} tarefas deberían ter empezado'
+    },
+    statusNotStartedTitle: 'A data de fin aínda non conta este atraso. Selecciona as tarefas e abre o seguimento, onde se poden mover.',
+    statusOverload: {
+      one: '{name}: {count} día con exceso',
+      other: '{name}: {count} días con exceso'
+    },
+    statusMore: {
+      one: 'e {count} recurso máis',
+      other: 'e {count} recursos máis'
+    },
+    statusOverloadTitle: 'Ver o histograma do recurso',
     menuPlan: 'Plan',
     menuAnalyse: 'Analizar',
     menu3d: '3D',

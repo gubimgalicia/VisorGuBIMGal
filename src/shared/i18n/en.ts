@@ -1424,6 +1424,39 @@ export const en: I18nCatalogue = {
     colElements: '3D',
     collapsePhaseTitle: 'Collapse phase',
     expandPhaseTitle: 'Expand phase',
+    statusLabel: 'Plan status',
+    statusFinish: 'Finish: {date}',
+    statusFinishTitle: 'See the critical paths, which set the finish date',
+    statusLate: {
+      one: '{count} day late',
+      other: '{count} days late'
+    },
+    statusEarly: {
+      one: '{count} day early',
+      other: '{count} days early'
+    },
+    statusOnTime: 'Same as the baseline',
+    statusNoBaseline: 'No baseline',
+    statusVarianceTitle: '“{name}” finishes on {date}. Working days of the project. See what changed.',
+    statusProgress: 'Progress: {percent} %',
+    statusProgressAt: 'Progress at {date}: {percent} %',
+    statusPlanned: '(planned {percent} %)',
+    statusProgressTitle: 'Open tracking',
+    statusDateMissing: 'Without a status date, late work is not detected. Open this to set it.',
+    statusNotStarted: {
+      one: '{count} task should have started',
+      other: '{count} tasks should have started'
+    },
+    statusNotStartedTitle: 'The finish date does not count this delay yet. Selects the tasks and opens tracking, where they can be moved.',
+    statusOverload: {
+      one: '{name}: {count} day overloaded',
+      other: '{name}: {count} days overloaded'
+    },
+    statusMore: {
+      one: 'and {count} more resource',
+      other: 'and {count} more resources'
+    },
+    statusOverloadTitle: 'See the histogram of the resource',
     menuPlan: 'Plan',
     menuAnalyse: 'Analyse',
     menu3d: '3D',

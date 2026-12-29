@@ -17,7 +17,7 @@ export interface TimeLocationChartProps {
 
 /** Smallest drawing; a smaller window scrolls. */
 const MIN_W = 640;
-const MIN_H = 280;
+const MIN_H = 240;
 const MARGIN = { top: 32, right: 24, bottom: 44, left: 96 };
 /** Drawn at most: works that share one place can conflict in thousands of pairs. */
 const MAX_CONFLICTS = 100;

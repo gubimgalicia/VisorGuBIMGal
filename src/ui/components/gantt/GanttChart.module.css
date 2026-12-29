@@ -275,7 +275,7 @@
 .toast {
   position: absolute;
   right: var(--space-3);
-  bottom: var(--space-4);
+  bottom: 44px; /* above the status line */
   z-index: var(--z-popover);
   display: flex;
   align-items: center;
@@ -539,6 +539,40 @@
 }
 
 /* Under the chart: a bar above it would push the rows down in the middle of a selection. */
+.planStatus {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0 var(--space-2);
+  padding: 2px var(--space-1);
+  background: var(--surface-panel);
+  border-top: 1px solid var(--border-strong);
+}
+
+.statusItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.statusItem:hover {
+  background: var(--surface-hover);
+}
+
+.statusAlert {
+  color: var(--status-warn);
+  font-weight: 600;
+}
+
 .bulkBar {
   display: flex;
   flex-wrap: wrap;

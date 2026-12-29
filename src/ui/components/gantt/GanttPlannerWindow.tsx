@@ -7,7 +7,7 @@ import {
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
 import { applyLeveling, clearLeveling, isLevelingApplied, levelSchedule } from '../../../domain/schedule4d/leveling';
-import { overloadedSteps, resourceLoads } from '../../../domain/schedule4d/resourceLoad';
+import { isOverloaded, overloadedSteps, resourceLoads } from '../../../domain/schedule4d/resourceLoad';
 import { criticalPaths } from '../../../domain/schedule4d/criticalPaths';
 import { PLAN_FILES } from '../../../domain/schedule4d/importPlan';
 import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
@@ -54,6 +54,7 @@ import { LevelingPanel } from './LevelingPanel';
 import { ResourceHistogram } from './ResourceHistogram';
 import { ResourcesPanel } from './ResourcesPanel';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
+import { StatusLine } from './StatusLine';
 import { TaskDriversPanel } from './TaskDriversPanel';
 import { TimeLocationChart } from './TimeLocationChart';
 import { GanttToolbar, type SidePanel } from './GanttToolbar';
@@ -503,6 +504,28 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setRevealed({ stepId: ids[0] });
   };
 
+  /** Selects tasks of a report or count in the table, which the time-location chart may be covering. */
+  const showInTable = (ids: readonly string[]) => {
+    const known = new Set(steps().map((s) => s.id));
+    if (timeLocationOpen()) toggleTimeLocation();
+    showSteps(ids.filter((id) => known.has(id)));
+  };
+
+  const [trackingOpen, setTrackingOpen] = createSignal(false);
+  /** Opened from the other end of the window: the focus goes there too. */
+  const openTracking = () => {
+    setTrackingOpen(true);
+    rootRef.querySelector<HTMLElement>('[data-testid="gantt-status-date"]')?.focus();
+  };
+  const showOverload = (resourceId: string) => {
+    setLoadResource(resourceId);
+    if (!loadShown()) toggleLoad();
+    const over = loads()
+      .find((l) => l.resourceId === resourceId)
+      ?.spans.find((s) => isOverloaded(s.demand, s.available));
+    if (over) setRevealed({ stepId: over.stepIds[0] });
+  };
+
   let fileRef!: HTMLInputElement;
   /** The 3D window reads the file, as it keeps the plan. What it found comes in `importReport`. */
   const importFile = async (input: HTMLInputElement) => {
@@ -688,6 +711,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onToggleDurations={() => (review() ? closeReview() : measureForReview(withProduction()))}
         timeLocationOpen={timeLocationOpen()}
         onToggleTimeLocation={toggleTimeLocation}
+        trackingOpen={trackingOpen()}
+        onTrackingOpen={setTrackingOpen}
         onImport={() => fileRef.click()}
         onCommand={(msg) => props.onCommand(msg)}
       />
@@ -726,11 +751,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         {(report) => (
           <ImportReportView
             report={report()}
-            onShowSteps={(ids) => {
-              const known = new Set(steps().map((s) => s.id));
-              if (timeLocationOpen()) toggleTimeLocation();
-              showSteps(ids.filter((id) => known.has(id)));
-            }}
+            onShowSteps={showInTable}
             onProject={(projectId) => props.onCommand({ kind: 'choose-import-project', projectId })}
             onClose={() => props.onCommand({ kind: 'close-import-report' })}
           />
@@ -1049,6 +1070,23 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           onDelete={deleteSelection}
           onClear={() => select(new Set<string>(), null)}
         />
+      </Show>
+
+      <Show when={schedule()}>
+        {(current) => (
+          <StatusLine
+            schedule={current()}
+            loads={loads()}
+            onFinish={() => toggleSide('paths')}
+            onVariance={() => toggleSide('compare')}
+            onTracking={openTracking}
+            onOverload={showOverload}
+            onLate={(ids) => {
+              showInTable(ids);
+              openTracking();
+            }}
+          />
+        )}
       </Show>
     </div>
   );

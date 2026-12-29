@@ -102,6 +102,8 @@ export interface GanttToolbarProps {
   onToggleLoad: () => void;
   durationsOpen: boolean;
   onToggleDurations: () => void;
+  trackingOpen: boolean;
+  onTrackingOpen: (open: boolean) => void;
   timeLocationOpen: boolean;
   onToggleTimeLocation: () => void;
   onImport: () => void;
@@ -111,13 +113,15 @@ export interface GanttToolbarProps {
 /** Baseline, status date and how the work stands against the plan. */
 const TrackingControl: Component<{
   schedule: ConstructionSchedule | null;
+  open: boolean;
+  onOpen: (open: boolean) => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
 }> = (props) => {
   let rootRef: HTMLDivElement | undefined;
   let buttonRef: HTMLButtonElement | undefined;
   const popoverId = createUniqueId();
-  const [open, setOpen] = createSignal(false);
-  dismissable(open, () => setOpen(false), () => rootRef, () => buttonRef);
+  const open = () => props.open;
+  dismissable(open, () => props.onOpen(false), () => rootRef, () => buttonRef);
   const track = (patch: BaselinePatch | null) => {
     if (patch) props.onCommand({ kind: 'set-tracking', patch });
   };
@@ -132,7 +136,7 @@ const TrackingControl: Component<{
         aria-expanded={open()}
         aria-controls={popoverId}
         data-testid="gantt-tracking-btn"
-        onClick={() => setOpen(!open())}
+        onClick={() => props.onOpen(!open())}
       >
         <Flag size={12} />
         <span>{t('gantt.trackingLabel')}</span>
@@ -603,7 +607,12 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
               onSelect={() => props.onCommand({ kind: 'highlight-unlinked-3d' })}
             />
           </ToolMenu>
-          <TrackingControl schedule={snap().schedule} onCommand={(msg) => props.onCommand(msg)} />
+          <TrackingControl
+            schedule={snap().schedule}
+            open={props.trackingOpen}
+            onOpen={(open) => props.onTrackingOpen(open)}
+            onCommand={(msg) => props.onCommand(msg)}
+          />
         </div>
 
         <div class={styles.group} role="group" aria-label={t('gantt.datePickerLabel')}>

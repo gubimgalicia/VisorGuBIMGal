@@ -1424,6 +1424,39 @@ export const es = {
     colElements: '3D',
     collapsePhaseTitle: 'Plegar fase',
     expandPhaseTitle: 'Desplegar fase',
+    statusLabel: 'Estado del plan',
+    statusFinish: 'Fin: {date}',
+    statusFinishTitle: 'Ver los caminos críticos, que marcan la fecha de fin',
+    statusLate: {
+      one: '{count} día de retraso',
+      other: '{count} días de retraso'
+    },
+    statusEarly: {
+      one: '{count} día de adelanto',
+      other: '{count} días de adelanto'
+    },
+    statusOnTime: 'Igual que la línea base',
+    statusNoBaseline: 'Sin línea base',
+    statusVarianceTitle: '«{name}» termina el {date}. Días laborables del proyecto. Ver qué ha cambiado.',
+    statusProgress: 'Avance: {percent} %',
+    statusProgressAt: 'Avance a {date}: {percent} %',
+    statusPlanned: '(previsto {percent} %)',
+    statusProgressTitle: 'Abrir el seguimiento',
+    statusDateMissing: 'Sin fecha de estado no se detecta el trabajo atrasado. Ábrelo para ponerla.',
+    statusNotStarted: {
+      one: '{count} tarea debería haber empezado',
+      other: '{count} tareas deberían haber empezado'
+    },
+    statusNotStartedTitle: 'La fecha de fin aún no cuenta este atraso. Selecciona las tareas y abre el seguimiento, donde se pueden mover.',
+    statusOverload: {
+      one: '{name}: {count} día con exceso',
+      other: '{name}: {count} días con exceso'
+    },
+    statusMore: {
+      one: 'y {count} recurso más',
+      other: 'y {count} recursos más'
+    },
+    statusOverloadTitle: 'Ver el histograma del recurso',
     menuPlan: 'Plan',
     menuAnalyse: 'Analizar',
     menu3d: '3D',

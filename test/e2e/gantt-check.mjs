@@ -1077,6 +1077,50 @@ try {
     check('G34 the toolbar takes one row at 1366 px, and clearing the plan can be undone',
       tops.rows === 1 && tops.free >= 0 && form && formGone.join() === 'false,gantt-menu-plan' && (await plan()).names === 'Dig,Pour', { tops, form, formGone });
   }
+  // The line under the chart says how the plan stands, and each part leads to its cause.
+  {
+    const line = () => ev(`[...document.querySelectorAll('${q('gantt-status-line')} button')].map((b) => b.dataset.testid.slice(13) + '=' + b.textContent)`);
+    const open = (id) => ev(`!!document.querySelector('${q(id)}')`);
+    await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+      const step = (id, start, days, over = {}) => ({ id, name: 'Task ' + id, phase: 'P', kind: 'construct', ifc_guids: [], start_date: start, end_date: start, duration_days: days, depends_on: [], lag_days: 0, links: [], ...over });
+      const crane = [{ resource_id: 'G', units: 1 }], dates = (a, b, d) => ({ start_date: a, end_date: b, duration_days: d });
+      s.setSchedule({ version: '1.0', project_name: 'Status', start_date: '2026-01-05', calendar: { mode: 'workdays', workdays: [1, 2, 3, 4, 5] },
+        resources: [{ id: 'P', name: 'Pump', kind: 'machine', units: 1 }, { id: 'G', name: 'Crane', kind: 'machine', units: 1 }],
+        steps: [step('A', '2026-01-05', 5, { assignments: crane }), step('B', '2026-01-08', 4, { assignments: crane }), step('C', '2026-05-04', 5)] }); return true; })()`);
+    await frames(6);
+    const plain = await line();
+    await mouse(q('gantt-status-variance'));
+    const noBaseline = [await open('gantt-tracking-popover'), await ev(`document.activeElement?.dataset.testid`)];
+    await click(q('gantt-baseline-save'));
+    await setValue(q('gantt-status-date'), '2026-01-08');
+    await key('Escape', 27);
+    await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+      s.batchUpdateSteps(s.getState().schedule.steps.map((x) => (x.id === 'C' ? { ...x, duration_days: 8 } : x))); return true; })()`);
+    await frames(6);
+    const full = await line();
+    await shot('status-line');
+    await mouse(q('gantt-status-finish'));
+    const paths = await open('gantt-paths-panel');
+    await mouse(q('gantt-status-variance'));
+    const compare = [await open('gantt-compare-panel'), await open('gantt-paths-panel')];
+    await mouse(q('gantt-status-variance'));
+    await mouse(q('gantt-status-overload'));
+    await frames(6);
+    const histogram = await ev(`document.querySelector('${q('gantt-resource-histogram')}')?.textContent ?? ''`);
+    await mouse(q('gantt-status-late'));
+    const late = [(await selected()).sort().join('+'), await open('gantt-reschedule-late')];
+    await shot('status-late');
+    await click(q('gantt-reschedule-late'));
+    await frames(6);
+    const moved = await line();
+    await key('Escape', 27);
+    await click(q('gantt-load'));
+    check('G35 the status line tells finish, delay, progress, late starts and overloads, and opens the cause of each',
+      plain.length === 4 && plain[0] === 'finish=Fin: 08 may 2026' && /Sin línea base/.test(plain[1]) && plain[3] === 'overload=Crane: 2 días con exceso' &&
+        noBaseline.join() === 'true,gantt-status-date' && full.length === 5 && /3 días de retraso/.test(full[1]) && /08 ene 2026: 0 % \(previsto \d+ %/.test(full[2]) && /2 tareas/.test(full[3]) &&
+        paths && compare.join() === 'true,false' && /Crane/.test(histogram) && late.join() === 'A+B,true' && !moved.some((x) => x.startsWith('late')),
+      { plain, noBaseline, full, paths, compare, late, moved });
+  }
   // The task list of the 4D panel, behind the planner: a long plan draws only what is near.
   {
     const store = (code) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); ${code}; return true; })()`);
