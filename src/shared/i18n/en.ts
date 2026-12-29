@@ -172,9 +172,13 @@ export const en: I18nCatalogue = {
     unavailable: 'Session persistence unavailable in this browser.',
     summary: 'Local session: {views} views, {topics} BCF issues.',
     tooltip:
-      'Locally saves your saved views, BCF issues, clash rules, and panel preferences in IndexedDB. Nothing leaves the browser.',
-    clearTitle: 'Clear saved session (views, BCF, clash rules, and panels)',
-    clearLabel: 'Clear session'
+      'Keeps the open models, the state of the viewer, saved views, BCF issues, clash rules and panels in this browser, so a reload leaves everything as it was. Nothing leaves the browser.',
+    clearTitle:
+      'Close the models and delete the saved session (models, views, BCF, clash rules and panels)',
+    clearLabel: 'Clear session',
+    fileMissing: 'The saved file of this model cannot be found. Open it again from your computer.',
+    restoreStopped: 'The page closed while it was bringing the models back. Press Retry to open this one.',
+    notKept: '{fileName} could not be kept in this browser: after a reload you will have to open it again.'
   },
   alignments: {
     heading: 'Alignments ({count})',
@@ -623,11 +627,10 @@ export const en: I18nCatalogue = {
     deleteTitle: 'Delete {name}'
   },
   terrain: {
-    toggle: '3D terrain (trial)',
+    toggle: '3D terrain',
     loading: 'Loading terrain…',
     failed: 'Some of the terrain could not be loaded',
     opacityTitle: 'Terrain opacity: lower it to see what is buried',
-    noModel: 'Needs a visible georeferenced model',
     unsupportedCrs: 'The model uses {crs}. Terrain only covers Spain, with EPSG:25829 or EPSG:25830',
     credit: 'Terrain and PNOA orthophoto: CC BY 4.0 scne.es (IGN)'
   },

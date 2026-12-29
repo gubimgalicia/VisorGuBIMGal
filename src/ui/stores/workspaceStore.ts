@@ -1,10 +1,9 @@
 import { createStore } from './createStore';
 import { getLocale, setLocale as applyI18nLocale, subscribeLocale, t, type LocaleId } from '../i18n';
 import type { WalkStorey } from '../viewer/storeyWalk';
-export type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
-import type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+export type { DockToolId, LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import type { DockToolId, LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
 
-export type DockToolId = 'display' | 'section' | 'measure' | 'color' | 'views' | null;
 export type ActiveBackend = 'webgpu' | 'webgl2' | null;
 
 export interface WorkspaceState {
@@ -28,6 +27,10 @@ export interface WorkspaceState {
   edges: boolean;
   /** C25 antialiasing; on by default, remembered between sessions. */
   antialias: boolean;
+  /** The IGN's ground in 3D under a georeferenced model. */
+  terrain: boolean;
+  /** Per cent. */
+  terrainOpacity: number;
 }
 
 const DEFAULT_DRAWER_WIDTH = 300;
@@ -82,7 +85,9 @@ function initialWorkspaceState(): WorkspaceState {
     activeBackend: null,
     locale: getLocale(),
     edges: true,
-    antialias: true
+    antialias: true,
+    terrain: true,
+    terrainOpacity: 100
   };
 }
 
@@ -189,6 +194,15 @@ export function createWorkspaceStore() {
       store.setState({ antialias });
     },
 
+    setTerrain(terrain: boolean): void {
+      store.setState({ terrain });
+    },
+
+    setTerrainOpacity(terrainOpacity: number): void {
+      if (!Number.isFinite(terrainOpacity)) return;
+      store.setState({ terrainOpacity: Math.max(10, Math.min(100, Math.round(terrainOpacity))) });
+    },
+
     setLocale(locale: LocaleId): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -210,6 +224,12 @@ export function createWorkspaceStore() {
       /** Absent in sessions saved before they were remembered: left as they are. */
       edges?: boolean;
       antialias?: boolean;
+      isGisExpanded?: boolean;
+      gisHeight?: number;
+      showMinimap?: boolean;
+      activeDockTool?: DockToolId;
+      terrain?: boolean;
+      terrainOpacity?: number;
     }): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -224,8 +244,14 @@ export function createWorkspaceStore() {
         locale: getLocale(),
         ...(prefs.edges !== undefined ? { edges: prefs.edges } : {}),
         ...(prefs.antialias !== undefined ? { antialias: prefs.antialias } : {}),
+        ...(prefs.isGisExpanded !== undefined ? { isGisExpanded: prefs.isGisExpanded } : {}),
+        ...(prefs.gisHeight !== undefined ? { gisHeight: clampGisHeight(prefs.gisHeight) } : {}),
+        ...(prefs.showMinimap !== undefined ? { showMinimap: prefs.showMinimap } : {}),
+        ...(prefs.activeDockTool !== undefined ? { activeDockTool: prefs.activeDockTool } : {}),
+        ...(prefs.terrain !== undefined ? { terrain: prefs.terrain } : {}),
         ...(wasReady ? { statusText: t('app.statusReady') } : {})
       });
+      if (prefs.terrainOpacity !== undefined) this.setTerrainOpacity(prefs.terrainOpacity);
     },
 
     resetLayoutPrefs(): void {
@@ -236,9 +262,14 @@ export function createWorkspaceStore() {
         rightDrawerWidth: DEFAULT_DRAWER_WIDTH,
         leftTab: 'models',
         rightTab: 'props',
+        isGisExpanded: false,
         gisHeight: DEFAULT_GIS_HEIGHT,
+        showMinimap: false,
+        activeDockTool: null,
         edges: true,
-        antialias: true
+        antialias: true,
+        terrain: true,
+        terrainOpacity: 100
       });
     }
   };

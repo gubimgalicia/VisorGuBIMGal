@@ -54,7 +54,7 @@ import {
   type ColorSchemeResult,
   type ColorableElement
 } from './ui/viewer/colorByProperty';
-import { parseModelUrlParam } from './ui/viewer/urlModel';
+import { parseModelUrlParam, type ModelUrlTarget } from './ui/viewer/urlModel';
 import type { ModelFileSource } from './ui/viewer/modelRetry';
 import {
   buildMedicionesCsv,
@@ -141,7 +141,9 @@ import {
   type ScheduleExportFormat
 } from './domain/schedule4d/ganttBridge';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
-import { startSessionSync } from './ui/stores/sessionSync';
+import { createSceneSession } from './ui/stores/sceneSession';
+import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
+import { sessionPersistence } from './infrastructure/storage/sessionDb';
 import type {
   ElementRef,
   GeoreferenceSettings,
@@ -151,7 +153,7 @@ import type {
 } from './domain/models/ModelRecord';
 import type { KernelDiagnostic, SpatialTree } from './domain/kernel/KernelPort';
 import type { ViewPreset } from './domain/kernel/RendererPort';
-import { filePort, kernel, renderer, terrainPrototype } from './infrastructure/composition';
+import { filePort, kernel, renderer } from './infrastructure/composition';
 import { leafletService } from './infrastructure/gis/LeafletService';
 import { withPinAtModel } from './domain/coordinates/Coordinates';
 import { describeGeoreference } from './domain/coordinates/scenePlacement';
@@ -209,8 +211,7 @@ export default function App() {
 
   let glbAbortController: AbortController | null = null;
   let bcfSeq = 0;
-  let urlModelLoaded = false;
-  let externalFilesConsumed = false;
+  let started = false;
   const snapshotWaiters: Array<() => void> = [];
 
   const models = () => modelsState().models;
@@ -897,6 +898,13 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalKeyDown);
     const stopSessionSync = startSessionSync();
+    const stopClearHook = onClearSession(async () => {
+      for (const { id } of models()) handleRemoveModel(id);
+      alignmentStore.clearAll();
+      sectionStore.resetSection();
+      displayStore.clearAll();
+      await sceneSession.forget();
+    });
     const stopGanttBridge = ganttBridge.onMessage((msg) => {
       if (msg.kind === 'ready') {
         schedule4dStore.setDetachedOpen(true);
@@ -926,6 +934,8 @@ export default function App() {
       ganttBridge.dispose();
       window.removeEventListener('beforeunload', onBeforeUnloadGantt);
       stopSessionSync();
+      stopClearHook();
+      sceneSession.stop();
       stopMeasure();
       stopBackend();
       stopCrash?.();
@@ -1378,7 +1388,8 @@ export default function App() {
     modelsStore.setSource(modelId, fileInput);
     const previous = modelsStore.getState().models.find((m) => m.id === modelId);
     const settings = previous?.georeference?.settings ?? { enabled: true };
-    const visible = previous?.status === 'ready' ? previous.visible : true;
+    // Queued: a saved session's, on its way back.
+    const visible = previous?.status === 'ready' || previous?.status === 'queued' ? previous.visible : true;
     let opened = false;
     workspaceStore.setIsWorking(true);
     workspaceStore.setStatusText(t('app.statusLoadingFile', { fileName: fileInput.name }));
@@ -1570,33 +1581,35 @@ export default function App() {
     if (bounds) renderer.fitToBounds(bounds, true);
   };
 
-  // Load public model from ?model= or ?ifc= URL parameter once renderer is ready
-  createEffect(() => {
-    if (!activeBackend() || urlModelLoaded || typeof window === 'undefined') return;
-    const target = parseModelUrlParam(window.location.search, window.location.href);
-    if (!target) return;
-    urlModelLoaded = true;
-    void (async () => {
-      try {
-        workspaceStore.setIsWorking(true);
-        workspaceStore.setStatusText(t('app.statusDownloadingFile', { fileName: target.fileName }));
-        const resp = await fetch(target.url);
-        if (!resp.ok) throw new Error(t('app.httpStatusError', { status: resp.status }));
-        const blob = await resp.blob();
-        const file = new File([blob], target.fileName, { type: 'application/octet-stream' });
-        await loadIfcFile(file);
-      } catch (err) {
-        console.error(err);
-        workspaceStore.setStatusText(
-          t('app.statusDownloadFileError', {
-            fileName: target.fileName,
-            message: err instanceof Error ? err.message : t('common.error')
-          })
-        );
-        workspaceStore.setIsWorking(false);
-      }
-    })();
-  });
+  const loadModelLink = async (target: ModelUrlTarget) => {
+    try {
+      workspaceStore.setIsWorking(true);
+      workspaceStore.setStatusText(t('app.statusDownloadingFile', { fileName: target.fileName }));
+      const resp = await fetch(target.url);
+      if (!resp.ok) throw new Error(t('app.httpStatusError', { status: resp.status }));
+      const blob = await resp.blob();
+      const file = new File([blob], target.fileName, { type: 'application/octet-stream' });
+      await loadIfcFile(file);
+    } catch (err) {
+      console.error(err);
+      workspaceStore.setStatusText(
+        t('app.statusDownloadFileError', {
+          fileName: target.fileName,
+          message: err instanceof Error ? err.message : t('common.error')
+        })
+      );
+      workspaceStore.setIsWorking(false);
+    }
+  };
+
+  /** Opens what the page starts with: files from the OS, a ?model= or ?ifc= link, or the saved session. */
+  const openInitialModels = async () => {
+    const files = await filePort.consumeInitialFiles();
+    const link = parseModelUrlParam(window.location.search, window.location.href);
+    const restored = await sceneSession.start(link?.url ?? null, files.length > 0);
+    if (link && !restored) await loadModelLink(link);
+    for (const file of files) await loadIfcFile(file);
+  };
 
   // Initialize external / local plugin registry with viewer context
   onMount(() => {
@@ -1651,15 +1664,31 @@ export default function App() {
     const stop = filePort.onExternalOpen((source) => {
       void loadIfcFile(source);
     });
-    if (!externalFilesConsumed) {
-      externalFilesConsumed = true;
-      void filePort.consumeInitialFiles().then(async (initial) => {
-        for (const source of initial) {
-          await loadIfcFile(source);
-        }
-      });
+    if (!started) {
+      started = true;
+      void openInitialModels();
     }
     onCleanup(stop);
+  });
+
+  const sceneSession = createSceneSession({
+    persistence: sessionPersistence,
+    models: modelsStore,
+    display: displayStore,
+    section: sectionStore,
+    selection: selectionStore,
+    alignments: alignmentStore,
+    schedule4d: schedule4dStore,
+    measure,
+    getCamera: () => renderer.getCameraPose(),
+    setCamera: (pose) => renderer.setCameraPose(pose),
+    load: loadIfcFile,
+    select: (ref) => handleSelectElement(ref, true),
+    keepFile: filePort.keepFile && ((source) => filePort.keepFile!(source)),
+    openKept:
+      filePort.fetchExternalFile &&
+      ((grantId) => filePort.fetchExternalFile!(grantId, { allowedExtensions: ['ifc'] })),
+    onNotKept: (fileName) => workspaceStore.setStatusText(t('session.notKept', { fileName }))
   });
 
   // Selection handler keyed by ElementRef
@@ -1889,6 +1918,7 @@ export default function App() {
   const handleViewportFrame = () => {
     measure.frame();
     minimapFrames.notify();
+    sceneSession.changed();
     if (snapshotWaiters.length > 0) {
       const waiters = snapshotWaiters.splice(0);
       for (const w of waiters) w();
@@ -2644,9 +2674,15 @@ export default function App() {
             onRequestOpenLandXml={() => openers?.landXml()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
-            <Show when={terrainPrototype}>
-              <TerrainControl models={models()} renderer={renderer} subscribeFrame={minimapFrames.subscribe} />
-            </Show>
+            <TerrainControl
+              models={models()}
+              renderer={renderer}
+              subscribeFrame={minimapFrames.subscribe}
+              on={workspaceState().terrain}
+              opacity={workspaceState().terrainOpacity}
+              onChangeOn={workspaceStore.setTerrain}
+              onChangeOpacity={workspaceStore.setTerrainOpacity}
+            />
             <AlignmentOverlay
               entries={alignmentState().entries}
               activeId={alignmentState().activeId}

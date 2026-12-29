@@ -11,20 +11,23 @@ interface TerrainControlProps {
   models: readonly ModelRecord[];
   renderer: RendererPort;
   subscribeFrame: (cb: () => void) => () => void;
+  on: boolean;
+  /** Per cent. */
+  opacity: number;
+  onChangeOn: (on: boolean) => void;
+  onChangeOpacity: (opacity: number) => void;
 }
 
 /** The ground reaches at least this far from the model. */
 const REACH_M = 10_000;
 
 /**
- * Prototype: IGN terrain and orthophoto under the first visible georeferenced model, and under
+ * IGN terrain and orthophoto under the first visible georeferenced model, and under
  * every other placed by the same reference.
  */
 export const TerrainControl: Component<TerrainControlProps> = (props) => {
-  const [on3d, setOn3d] = createSignal(false);
   const [progress, setProgress] = createSignal<TerrainStatus | null>(null);
-  const [opacity, setOpacity] = createSignal(100);
-  createEffect(() => props.renderer.setTerrainOpacity?.(opacity() / 100));
+  createEffect(() => props.renderer.setTerrainOpacity?.(props.opacity / 100));
   const model = createMemo(() =>
     props.models.find((m) => m.status === 'ready' && m.visible && terrainAreaForModel(m, 0) !== null)
   );
@@ -42,7 +45,7 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
   });
 
   createEffect(
-    on([on3d, ground], ([enabled]) => {
+    on([() => props.on, ground], ([enabled]) => {
       const target = model();
       if (!enabled || !target) return;
       const area = terrainAreaForModel(target, REACH_M);
@@ -79,19 +82,20 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
     const p = progress();
     const crs = unsupportedCrs();
     if (crs) return t('terrain.unsupportedCrs', { crs });
-    if (!model()) return t('terrain.noModel');
     if (p?.loading) return t('terrain.loading');
     return p && p.failed > 0 ? t('terrain.failed') : '';
   };
 
+  // Without a georeferenced model there is no ground to offer.
   return (
+    <Show when={model() || unsupportedCrs()}>
     <div class="terrain-control">
       <button
         type="button"
-        class={`btn btn-secondary btn-sm terrain-toggle-btn ${on3d() ? 'active' : ''}`}
-        aria-pressed={on3d()}
+        class={`btn btn-secondary btn-sm terrain-toggle-btn ${props.on ? 'active' : ''}`}
+        aria-pressed={props.on}
         disabled={!model()}
-        onClick={() => setOn3d((value) => !value)}
+        onClick={() => props.onChangeOn(!props.on)}
       >
         <MapIcon size={14} />
         <span>{t('terrain.toggle')}</span>
@@ -99,19 +103,20 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
       <span role="status" class="terrain-status">{status()}</span>
       <Show when={progress()}>
         <label class="gis-opacity-control terrain-opacity" title={t('terrain.opacityTitle')}>
-          <span>{t('gis.opacityLabel', { pct: opacity() })}</span>
+          <span>{t('gis.opacityLabel', { pct: props.opacity })}</span>
           <input
             type="range"
             min={10}
             max={100}
             step={5}
             class="gis-opacity-slider"
-            value={opacity()}
-            onInput={(e) => setOpacity(Number(e.currentTarget.value))}
+            value={props.opacity}
+            onInput={(e) => props.onChangeOpacity(Number(e.currentTarget.value))}
           />
         </label>
         <span class="terrain-credit">{t('terrain.credit')}</span>
       </Show>
     </div>
+    </Show>
   );
 };

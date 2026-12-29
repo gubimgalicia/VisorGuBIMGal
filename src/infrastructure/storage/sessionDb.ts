@@ -12,12 +12,17 @@ import type { ClashPresetId } from '../../domain/clash/ClashTypes';
 import type { SavedView } from '../../domain/views/savedViewTypes';
 import type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
 import type { LocaleId } from '../../shared/i18n';
+import type { DockToolId } from '../../domain/session/workspaceTabs';
+import {
+  sanitizeScene,
+  type PersistedScene
+} from '../../domain/session/persistedScene';
 
 /**
  * Local-only browser session persistence backed by IndexedDB (P1).
  * Persists saved 3D views, BCF issues/viewpoints (including binary snapshots),
  * clash detection rules (including K1 penetration threshold), and UI layout
- * preferences. Nothing leaves the browser; corrupt or outdated envelopes
+ * preferences, and the open models with the state of the viewer (docs/18). Nothing leaves the browser; corrupt or outdated envelopes
  * degrade safely to `null` (R8).
  */
 
@@ -26,7 +31,9 @@ export const SESSION_DB_VERSION = 1;
 export const SESSION_STORE_NAME = 'records';
 export const SESSION_SCHEMA_VERSION = 1;
 
-export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui' | 'selectionSets' | 'schedule4d';
+export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui' | 'selectionSets' | 'schedule4d' | 'scene';
+/** A model's file is kept whole, under its model's id. */
+export type SessionRecordKey = SessionSectionKey | `file:${string}`;
 
 export interface SessionEnvelope<T> {
   version: number;
@@ -67,6 +74,13 @@ export interface PersistedUiPrefs {
   /** View settings (C17 edges, C25 antialiasing); both on when absent or invalid. */
   edges: boolean;
   antialias: boolean;
+  /** Absent in sessions saved before they were remembered. */
+  isGisExpanded?: boolean;
+  gisHeight?: number;
+  showMinimap?: boolean;
+  activeDockTool?: DockToolId;
+  terrain?: boolean;
+  terrainOpacity?: number;
 }
 
 export interface PersistedSelectionSetsData {
@@ -99,15 +113,18 @@ export interface SessionSummary {
 
 export interface SessionBackend {
   readonly available: boolean;
-  get(key: SessionSectionKey): Promise<unknown>;
-  put(key: SessionSectionKey, value: unknown): Promise<void>;
-  delete(key: SessionSectionKey): Promise<void>;
+  get(key: SessionRecordKey): Promise<unknown>;
+  /** Rejects when the value could not be stored, for want of room for example. */
+  put(key: SessionRecordKey, value: unknown): Promise<void>;
+  delete(key: SessionRecordKey): Promise<void>;
+  keys(): Promise<string[]>;
   clear(): Promise<void>;
 }
 
 const VALID_PRESETS = new Set<ClashPresetId>(['all-vs-all', 'pipes-vs-structure', 'custom']);
 const VALID_LEFT_TABS = new Set<LeftTabId>(['models', 'tree', 'search', 'compare', 'clash']);
 const VALID_RIGHT_TABS = new Set<RightTabId>(['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf']);
+const VALID_DOCK_TOOLS = new Set<unknown>(['display', 'section', 'measure', 'color', 'views', null]);
 const VALID_LOCALES = new Set<LocaleId>(['es', 'gl', 'en']);
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -380,13 +397,19 @@ export function sanitizeUiPrefsPayload(raw: unknown): PersistedUiPrefs | null {
     rightTab: VALID_RIGHT_TABS.has(data.rightTab as RightTabId) ? (data.rightTab as RightTabId) : 'props',
     locale: VALID_LOCALES.has(data.locale as LocaleId) ? (data.locale as LocaleId) : 'es',
     edges: typeof data.edges === 'boolean' ? data.edges : true,
-    antialias: typeof data.antialias === 'boolean' ? data.antialias : true
+    antialias: typeof data.antialias === 'boolean' ? data.antialias : true,
+    ...(typeof data.isGisExpanded === 'boolean' ? { isGisExpanded: data.isGisExpanded } : {}),
+    ...(typeof data.gisHeight === 'number' ? { gisHeight: data.gisHeight } : {}),
+    ...(typeof data.showMinimap === 'boolean' ? { showMinimap: data.showMinimap } : {}),
+    ...(VALID_DOCK_TOOLS.has(data.activeDockTool) ? { activeDockTool: data.activeDockTool as DockToolId } : {}),
+    ...(typeof data.terrain === 'boolean' ? { terrain: data.terrain } : {}),
+    ...(typeof data.terrainOpacity === 'number' ? { terrainOpacity: data.terrainOpacity } : {})
   };
 }
 
 /** In-memory backend used by unit tests and environments without IndexedDB. */
 export function createMemorySessionBackend(available = true): SessionBackend {
-  const map = new Map<SessionSectionKey, unknown>();
+  const map = new Map<SessionRecordKey, unknown>();
   return {
     available,
     async get(key) {
@@ -397,6 +420,9 @@ export function createMemorySessionBackend(available = true): SessionBackend {
     },
     async delete(key) {
       map.delete(key);
+    },
+    async keys() {
+      return [...map.keys()];
     },
     async clear() {
       map.clear();
@@ -450,17 +476,13 @@ export function createIndexedDbBackend(dbName = SESSION_DB_NAME): SessionBackend
     },
     async put(key, value) {
       const db = await openDb();
-      if (!db) return;
-      await new Promise<void>((resolve) => {
-        try {
-          const tx = db.transaction(SESSION_STORE_NAME, 'readwrite');
-          tx.objectStore(SESSION_STORE_NAME).put(value, key);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
-        } catch {
-          resolve();
-        }
+      if (!db) throw new Error('IndexedDB is not available');
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(SESSION_STORE_NAME, 'readwrite');
+        tx.objectStore(SESSION_STORE_NAME).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
       });
     },
     async delete(key) {
@@ -475,6 +497,20 @@ export function createIndexedDbBackend(dbName = SESSION_DB_NAME): SessionBackend
           tx.onabort = () => resolve();
         } catch {
           resolve();
+        }
+      });
+    },
+    async keys() {
+      const db = await openDb();
+      if (!db) return [];
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(SESSION_STORE_NAME, 'readonly');
+          const req = tx.objectStore(SESSION_STORE_NAME).getAllKeys();
+          req.onsuccess = () => resolve(req.result.map(String));
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
         }
       });
     },
@@ -580,6 +616,36 @@ export function createSessionPersistence(backend: SessionBackend) {
         await backend.put('schedule4d', wrapEnvelope(data));
       } catch {
         // Ignore quota / private-mode storage errors
+      }
+    },
+
+    /** Never rejects: a scene that cannot be read is no scene. */
+    async loadScene(): Promise<PersistedScene | null> {
+      try {
+        return sanitizeScene(unwrapEnvelope(await backend.get('scene')));
+      } catch {
+        return null;
+      }
+    },
+
+    async saveScene(scene: PersistedScene): Promise<void> {
+      await backend.put('scene', wrapEnvelope(scene));
+    },
+
+    async loadFile(modelId: string): Promise<File | null> {
+      const file = await backend.get(`file:${modelId}`);
+      return file instanceof File ? file : null;
+    },
+
+    /** The browser copies the bytes to its disk without reading them into the page's memory. */
+    async saveFile(modelId: string, file: File): Promise<void> {
+      await backend.put(`file:${modelId}`, file);
+    },
+
+    /** Drops the files of every model that is not in `keep`. */
+    async pruneFiles(keep: ReadonlySet<string>): Promise<void> {
+      for (const key of await backend.keys()) {
+        if (key.startsWith('file:') && !keep.has(key.slice(5))) await backend.delete(key as SessionRecordKey);
       }
     },
 

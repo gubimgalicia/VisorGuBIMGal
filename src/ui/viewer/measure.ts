@@ -1,8 +1,8 @@
 import { angleAt, distanceBetween, polygonArea, type Vec3 } from '../../domain/measure/geometry';
-import type { ElementRef } from '../../domain/models/ModelRecord';
+import type { MeasureKind, Measurement, PointSource } from '../../domain/measure/measurement';
 import { formatFixed, formatLength, t } from '../i18n';
 
-export type MeasureKind = 'distance' | 'height' | 'area' | 'angle' | 'coordinate' | 'chain';
+export type { MeasureKind, Measurement, PointSource } from '../../domain/measure/measurement';
 
 export function getMeasureKinds(): readonly { kind: MeasureKind; label: string; hint: string }[] {
   return [
@@ -13,26 +13,6 @@ export function getMeasureKinds(): readonly { kind: MeasureKind; label: string; 
     { kind: 'coordinate', label: t('measure.kinds.coordinateLabel'), hint: t('measure.kinds.coordinateHint') },
     { kind: 'chain', label: t('measure.kinds.chainLabel'), hint: t('measure.kinds.chainHint') }
   ];
-}
-
-/** Where a point came from: what it snapped to, on which element. */
-export interface PointSource {
-  /** `chain`: a corner of a line of edges. */
-  snap: 'vertex' | 'edge' | 'surface' | 'chain';
-  ref: ElementRef | null;
-}
-
-/** Points in absolute model coordinates, in the order they were marked. */
-export interface Measurement {
-  id: number;
-  kind: MeasureKind;
-  points: Vec3[];
-  /** One per point, for coordinates and chains: what each point is on. */
-  sources?: PointSource[];
-  /** A chain that came back to its first point. */
-  closed?: boolean;
-  /** A chain cut short at its most points. */
-  truncated?: boolean;
 }
 
 /**

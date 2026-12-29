@@ -156,6 +156,12 @@ export class MeasureController {
     });
   }
 
+  /** Puts back the finished measurements of a saved session. */
+  restore(measurements: readonly Measurement[]): void {
+    this.nextId = Math.max(this.nextId, ...measurements.map((m) => m.id + 1));
+    this.set({ measurements });
+  }
+
   /** Starts the measurement in hand again, keeping the tool. */
   cancelDraft(): void {
     const { kind } = this.state;

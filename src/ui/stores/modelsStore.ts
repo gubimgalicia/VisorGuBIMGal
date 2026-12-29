@@ -45,6 +45,8 @@ export function createModelsStore() {
   const boxesByModel = new Map<ModelId, ElementBoxes>();
   /** The models drawn in the scene's coordinates. All hold the same `localToMap`: the scene's. */
   const sceneReferences = new Map<ModelId, CoordinateReference>();
+  /** Those of a session being restored, whose reference model may load late or no longer be there. */
+  let restoredScene: CoordinateReference | undefined;
 
   return {
     ...store,
@@ -80,7 +82,7 @@ export function createModelsStore() {
      */
     placeModel(modelId: ModelId, file: CoordinateReference, settings: GeoreferenceSettings): ScenePlacement {
       sceneReferences.delete(modelId);
-      const [scene] = sceneReferences.values();
+      const [scene = restoredScene] = sceneReferences.values();
       const placed = placeInScene(scene, effectiveOwnReference(file, settings), settings.enabled);
       if (definesScene(placed.status)) sceneReferences.set(modelId, placed.reference);
       return placed;
@@ -89,6 +91,18 @@ export function createModelsStore() {
     /** The next model placed becomes the reference. The caller loads the others again. */
     forgetScene(): void {
       sceneReferences.clear();
+      restoredScene = undefined;
+    },
+
+    getSceneReference(): CoordinateReference | undefined {
+      const [scene = restoredScene] = sceneReferences.values();
+      return scene;
+    },
+
+    /** Lists the models of a saved session before they load, in their order and with their settings. */
+    restoreModels(records: readonly ModelRecord[], scene: CoordinateReference | undefined): void {
+      restoredScene = scene;
+      store.setState((prev) => ({ ...prev, models: [...records, ...prev.models] }));
     },
 
     setGeoreferenceSettings(modelId: ModelId, settings: GeoreferenceSettings): void {
@@ -166,6 +180,7 @@ export function createModelsStore() {
       batchMetaByModel.delete(modelId);
       boxesByModel.delete(modelId);
       sceneReferences.delete(modelId);
+      if (store.getState().models.every((m) => m.id === modelId)) restoredScene = undefined;
       store.setState((prev) => {
         const nextTrees = { ...prev.spatialTrees };
         delete nextTrees[modelId];
@@ -181,6 +196,7 @@ export function createModelsStore() {
       batchMetaByModel.clear();
       boxesByModel.clear();
       sceneReferences.clear();
+      restoredScene = undefined;
       store.reset();
     }
   };

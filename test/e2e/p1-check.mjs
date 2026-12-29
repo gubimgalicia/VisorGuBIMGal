@@ -75,6 +75,10 @@ async function openModel() {
     selector: 'input[type=file][accept=".ifc"]'
   });
   await cdp.send('DOM.setFileInputFiles', { nodeId, files: [MODEL] });
+  await modelDrawn();
+}
+
+async function modelDrawn() {
   await waitFor(
     `(() => { const s = window.__gubim_dev__?.renderer?.getDebugStats?.(); return !!s && s.modelCount === 1 && s.batchCount > 0; })()`
   );
@@ -137,9 +141,9 @@ try {
     savedBefore
   });
 
-  // 2. Reload the page in the same profile and verify IndexedDB hydration
+  // 2. Reload the page in the same profile and verify IndexedDB hydration; the model comes back too
   await hardReload();
-  await openModel();
+  await modelDrawn();
 
   // Check layout tabs restored (leftTab: clash, rightTab: bcf)
   const restoredTabs = await ev(`({
@@ -151,8 +155,7 @@ try {
     clashClearance: document.querySelector('.clash-form input[type="number"]')?.value ?? ''
   })`);
 
-  // Open Views dock to verify saved view persisted
-  await ev(`document.querySelector('[data-testid="dock-views"]').click(); true`);
+  // The Views dock was left open, and comes back open with the saved view
   await frames(2);
   const restoredViews = await ev(`[...document.querySelectorAll('.saved-view-apply')].map(b => b.textContent.trim())`);
 

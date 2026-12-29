@@ -7,7 +7,8 @@ import type {
 import type { DrawingColouring } from '../../domain/drawings/DrawingTypes';
 import { getIntlLocale, t } from '../i18n';
 
-export type ColorByMode = 'none' | 'class' | 'storey' | 'material' | 'property';
+import type { ColorByMode } from '../../domain/display/displayTypes';
+export type { ColorByMode } from '../../domain/display/displayTypes';
 
 export type {
   ColorableElement,

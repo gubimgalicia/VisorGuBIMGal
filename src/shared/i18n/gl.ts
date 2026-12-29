@@ -172,9 +172,13 @@ export const gl: I18nCatalogue = {
     unavailable: 'Persistencia de sesión non dispoñible neste navegador.',
     summary: 'Sesión local: {views} vistas, {topics} incidencias BCF.',
     tooltip:
-      'Garda localmente en IndexedDB as túas vistas gardadas, incidencias BCF, regras de choques e preferencias de paneis. Nada sae do navegador.',
-    clearTitle: 'Borrar a sesión gardada (vistas, BCF, regras de choques e paneis)',
-    clearLabel: 'Limpar sesión'
+      'Garda neste navegador os modelos abertos, o estado do visor, as vistas, as incidencias BCF, as regras de choques e os paneis, para que ao recargar todo siga igual. Nada sae do navegador.',
+    clearTitle:
+      'Pechar os modelos e borrar a sesión gardada (modelos, vistas, BCF, regras de choques e paneis)',
+    clearLabel: 'Limpar sesión',
+    fileMissing: 'Non se atopa o ficheiro gardado deste modelo. Volve abrilo desde o teu equipo.',
+    restoreStopped: 'A páxina pechouse mentres recuperaba os modelos. Preme Reintentar para abrir este.',
+    notKept: 'Non se puido gardar {fileName} neste navegador: ao recargar terás que abrilo outra vez.'
   },
   alignments: {
     heading: 'Aliñacións ({count})',
@@ -623,11 +627,10 @@ export const gl: I18nCatalogue = {
     deleteTitle: 'Borrar {name}'
   },
   terrain: {
-    toggle: 'Terreo 3D (proba)',
+    toggle: 'Terreo 3D',
     loading: 'Cargando terreo…',
     failed: 'Parte do terreo non se puido cargar',
     opacityTitle: 'Opacidade do terreo: báixaa para ver o que está enterrado',
-    noModel: 'Fai falta un modelo visible con xeorreferencia',
     unsupportedCrs: 'O modelo usa {crs}. O terreo só admite España, con EPSG:25829 ou EPSG:25830',
     credit: 'Terreo e ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
   },

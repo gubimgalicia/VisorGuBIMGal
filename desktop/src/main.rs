@@ -11,7 +11,7 @@
 //! - Saving: the page posts the bytes to `https://gubim-file.localhost/__save?name=&filter=&ext=`
 //!   and the host asks where with the native save dialog.
 //! - Messages `{ id, cmd, args }` from the page: `pickIfcFiles`, `registerIfcPath`,
-//!   `takePendingFiles`, `pickFile`, `fetchExternalFile` and the native kernel's `kernel:*`
+//!   `takePendingFiles`, `keepFile`, `pickFile`, `fetchExternalFile` and the native kernel's `kernel:*`
 //!   commands (E8). Replies `{ id, ok, result | error }`; events `{ event: "open-file", file }`.
 //! - Plugins read only files the user chose: `pickFile` grants the picked file (an opaque
 //!   `grantId`, kept in `%LOCALAPPDATA%\VisorGuBIMGal\file-grants.json`); `fetchExternalFile`

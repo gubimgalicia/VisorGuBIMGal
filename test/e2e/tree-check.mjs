@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, connect, sleep, applyMode } from './cdp.mjs';
+import { launch, connect, sleep, applyMode, forgetSession } from './cdp.mjs';
 
 const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
@@ -89,6 +89,7 @@ async function setFile(selector, file) {
 async function openModel(file) {
   // Until the reload starts the old page still answers, and would take the file.
   await ev(`window.__oldPage = true`);
+  await forgetSession(cdp.send, base);
   await cdp.send('Page.navigate', { url: base });
   await waitFor(`!window.__oldPage && !!window.__gubim_dev__ && !!document.querySelector('input[type=file][accept=".ifc"]')`);
   await setFile('input[type=file][accept=".ifc"]', file);

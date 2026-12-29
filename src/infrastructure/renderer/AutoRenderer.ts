@@ -21,7 +21,6 @@ import { t } from '../../shared/i18n';
 export type BackendType = 'webgpu' | 'webgl2';
 
 export class AutoRenderer implements RendererPort {
-  private readonly forceWebGl2: boolean;
   private activeRenderer: (RendererPort & {
     getDebugStats?: () => RendererDebugStats;
     orbitCamera?: (dx: number, dy: number) => void;
@@ -35,11 +34,6 @@ export class AutoRenderer implements RendererPort {
   private antialias = true;
   private preInitQueue: Array<(r: RendererPort) => void> = [];
   private backendListeners: Set<(backend: BackendType | null) => void> = new Set();
-
-  /** `forceWebGl2`: for what only that backend draws yet, the terrain prototype. */
-  constructor(forceWebGl2 = false) {
-    this.forceWebGl2 = forceWebGl2;
-  }
 
   onBackendChange(listener: (backend: BackendType | null) => void): () => void {
     this.backendListeners.add(listener);
@@ -93,7 +87,7 @@ export class AutoRenderer implements RendererPort {
     let canTryWebGpu = false;
     try {
       canTryWebGpu =
-        !this.forceWebGl2 && typeof navigator !== 'undefined' && 'gpu' in navigator && !!navigator.gpu;
+        typeof navigator !== 'undefined' && 'gpu' in navigator && !!navigator.gpu;
     } catch {
       canTryWebGpu = false;
     }
