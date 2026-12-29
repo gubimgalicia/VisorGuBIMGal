@@ -574,6 +574,7 @@ export class WebGl2Renderer implements RendererPort {
   private depthMode: DepthMode = 'frag-depth';
   /** Created with the first tile. */
   private terrain: TerrainLayer | null = null;
+  private terrainOpacity = 1;
 
   private readonly camera = new Camera();
   /** Projection, view, then the section planes relative to the eye. */
@@ -1950,7 +1951,7 @@ export class WebGl2Renderer implements RendererPort {
     if (this.edges) this.drawEdges(gl, drawWidth, drawHeight);
 
     // After the edges, which would outline every hill, and before what is seen through.
-    this.boundProgram = this.terrain?.draw(this.sceneUniformData, eye) ?? this.boundProgram;
+    this.boundProgram = this.terrain?.draw(this.sceneUniformData, eye, this.terrainOpacity) ?? this.boundProgram;
 
     // Pass 2: Transparent geometry
     if (hasTransparent) {
@@ -2034,6 +2035,11 @@ export class WebGl2Renderer implements RendererPort {
   setDrawnTerrain(keys: readonly string[]): void {
     this.terrain?.setDrawn(keys);
     this.requestRender(this.viewMoving);
+  }
+
+  setTerrainOpacity(opacity: number): void {
+    this.terrainOpacity = Math.min(1, Math.max(0, opacity));
+    this.requestRender();
   }
 
   getTerrainView(): TerrainView | null {

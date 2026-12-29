@@ -615,6 +615,7 @@ export const en: I18nCatalogue = {
     toggle: '3D terrain (trial)',
     loading: 'Loading terrain…',
     failed: 'Some of the terrain could not be loaded',
+    opacityTitle: 'Terrain opacity: lower it to see what is buried',
     noModel: 'Needs a visible georeferenced model',
     unsupportedCrs: 'The model uses {crs}. Terrain only covers Spain, with EPSG:25829 or EPSG:25830',
     credit: 'Terrain and PNOA orthophoto: CC BY 4.0 scne.es (IGN)'

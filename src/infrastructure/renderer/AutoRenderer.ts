@@ -358,6 +358,10 @@ export class AutoRenderer implements RendererPort {
     this.activeRenderer?.setDrawnTerrain?.(keys);
   }
 
+  setTerrainOpacity(opacity: number): void {
+    this.activeRenderer?.setTerrainOpacity?.(opacity);
+  }
+
   getTerrainView(): TerrainView | null {
     return this.activeRenderer?.getTerrainView?.() ?? null;
   }

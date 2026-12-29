@@ -33,6 +33,7 @@ in vec3 v_relPos;
 in vec2 v_clipZW;
 #endif
 uniform sampler2D u_image;
+uniform float u_opacity;
 uniform vec4 u_sections[${MAX_SECTION_PLANES}];
 out vec4 fragColor;
 void main() {
@@ -44,7 +45,7 @@ void main() {
 #ifdef FRAG_DEPTH
   gl_FragDepth = v_clipZW.x / v_clipZW.y;
 #endif
-  fragColor = vec4(color, 1.0);
+  fragColor = vec4(color, u_opacity);
 }
 `;
 
@@ -71,7 +72,7 @@ export class TerrainLayer {
     this.gl = gl;
     const program = link(gl, withDepthMode(VS_TERRAIN, mode), withDepthMode(FS_TERRAIN, mode));
     this.program = program;
-    const names = ['u_proj', 'u_view', 'u_offset', 'u_image', 'u_sections'];
+    const names = ['u_proj', 'u_view', 'u_offset', 'u_image', 'u_opacity', 'u_sections'];
     const locations = new Map(names.map((name) => [name, gl.getUniformLocation(program, name)]));
     this.at = (name) => locations.get(name) ?? null;
   }
@@ -133,8 +134,12 @@ export class TerrainLayer {
   /**
    * Draws the chosen tiles. `scene` holds the projection, the view and the sections relative to `eye`,
    * as the renderer's uniform data. Leaves the terrain's program in use.
+   *
+   * See-through ground goes in two passes, depth and then colour, so only its nearest surface is
+   * blended and hills do not show through one another.
+   * shortcut: that depth hides glass and ghosts below the ground, until they get a pass of their own.
    */
-  draw(scene: Float32Array, eye: readonly [number, number, number]): WebGLProgram | null {
+  draw(scene: Float32Array, eye: readonly [number, number, number], opacity: number): WebGLProgram | null {
     if (this.drawn.length === 0) return null;
     const { gl, at } = this;
     gl.useProgram(this.program);
@@ -142,7 +147,29 @@ export class TerrainLayer {
     gl.uniformMatrix4fv(at('u_view'), false, scene, 16, 16);
     gl.uniform4fv(at('u_sections'), scene, 32, MAX_SECTION_PLANES * 4);
     gl.uniform1i(at('u_image'), 1);
+    gl.uniform1f(at('u_opacity'), opacity);
     gl.activeTexture(gl.TEXTURE1);
+    if (opacity < 1) {
+      gl.colorMask(false, false, false, false);
+      this.drawTiles(eye);
+      gl.colorMask(true, true, true, true);
+      gl.depthFunc(gl.EQUAL);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      this.drawTiles(eye);
+      gl.disable(gl.BLEND);
+      gl.depthFunc(gl.GREATER);
+    } else {
+      this.drawTiles(eye);
+    }
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    return this.program;
+  }
+
+  private drawTiles(eye: readonly [number, number, number]): void {
+    const { gl, at } = this;
     for (const tile of this.drawn) {
       const [x, y, z] = tile.origin;
       gl.uniform3f(at('u_offset'), x - eye[0], y - eye[1], z - eye[2]);
@@ -150,10 +177,6 @@ export class TerrainLayer {
       gl.bindVertexArray(tile.vao);
       gl.drawElements(gl.TRIANGLES, tile.indexCount, gl.UNSIGNED_INT, 0);
     }
-    gl.bindVertexArray(null);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE0);
-    return this.program;
   }
 
   remove(key: string): void {

@@ -23,6 +23,8 @@ const REACH_M = 10_000;
 export const TerrainControl: Component<TerrainControlProps> = (props) => {
   const [on3d, setOn3d] = createSignal(false);
   const [progress, setProgress] = createSignal<TerrainStatus | null>(null);
+  const [opacity, setOpacity] = createSignal(100);
+  createEffect(() => props.renderer.setTerrainOpacity?.(opacity() / 100));
   const model = createMemo(() =>
     props.models.find((m) => m.status === 'ready' && m.visible && terrainAreaForModel(m, 0) !== null)
   );
@@ -91,6 +93,18 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
       </button>
       <span role="status" class="terrain-status">{status()}</span>
       <Show when={progress()}>
+        <label class="gis-opacity-control terrain-opacity" title={t('terrain.opacityTitle')}>
+          <span>{t('gis.opacityLabel', { pct: opacity() })}</span>
+          <input
+            type="range"
+            min={10}
+            max={100}
+            step={5}
+            class="gis-opacity-slider"
+            value={opacity()}
+            onInput={(e) => setOpacity(Number(e.currentTarget.value))}
+          />
+        </label>
         <span class="terrain-credit">{t('terrain.credit')}</span>
       </Show>
     </div>

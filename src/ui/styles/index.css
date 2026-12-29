@@ -1216,6 +1216,7 @@ canvas.bim-viewport:focus-visible {
 }
 
 .terrain-status:not(:empty),
+.terrain-opacity,
 .terrain-credit {
   padding: 2px 6px;
   border-radius: 4px;

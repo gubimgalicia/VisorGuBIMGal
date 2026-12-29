@@ -181,6 +181,8 @@ export interface RendererPort {
   removeTerrainTile?(key: string): void;
   /** Which of the tiles added are drawn; none until this is called. */
   setDrawnTerrain?(keys: readonly string[]): void;
+  /** 0 to 1; below 1 what is buried shows through. */
+  setTerrainOpacity?(opacity: number): void;
   getTerrainView?(): TerrainView | null;
   clearTerrain?(): void;
 
