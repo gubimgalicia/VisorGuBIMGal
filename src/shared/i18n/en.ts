@@ -1457,6 +1457,23 @@ export const en: I18nCatalogue = {
       other: 'and {count} more resources'
     },
     statusOverloadTitle: 'See the histogram of the resource',
+    newRowPlaceholder: 'New task: type its name and press Enter',
+    newRowTitle: 'It lasts one day and follows the last task, in the same group',
+    predecessorsHint: 'Type task numbers: 1.2; 1.3SS+2',
+    predecessorUnknown: 'The predecessor “{text}” is not recognised. Examples: 1.2, 1.2+3, 1.3SS−2.',
+    predecessorSelf: '“{text}” is this same task: it cannot be its own predecessor.',
+    predecessorCycle: '“{text}” cannot be a predecessor: it already depends on this task.',
+    actualDatesOrder: '“{name}”: the actual finish cannot be before the actual start.',
+    bulkLink: 'Link in sequence',
+    bulkLinkTitle: 'Each task starts when the one before it ends, in the order of the outline (Ctrl+F2)',
+    bulkLinked: {
+      one: '{count} link added',
+      other: '{count} links added'
+    },
+    bulkLinkSkipped: {
+      one: '{count} was not added because it would close a cycle',
+      other: '{count} were not added because they would close a cycle'
+    },
     menuPlan: 'Plan',
     menuAnalyse: 'Analyse',
     menu3d: '3D',

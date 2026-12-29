@@ -1457,6 +1457,23 @@ export const es = {
       other: 'y {count} recursos más'
     },
     statusOverloadTitle: 'Ver el histograma del recurso',
+    newRowPlaceholder: 'Nueva tarea: escribe el nombre y pulsa Intro',
+    newRowTitle: 'Dura un día y sigue a la última tarea, en su mismo grupo',
+    predecessorsHint: 'Escribe números de tarea: 1.2; 1.3SS+2',
+    predecessorUnknown: 'No se reconoce la predecesora «{text}». Ejemplos: 1.2, 1.2+3, 1.3SS−2.',
+    predecessorSelf: '«{text}» es la propia tarea: no puede ser su predecesora.',
+    predecessorCycle: '«{text}» no puede ser predecesora: ya depende de esta tarea.',
+    actualDatesOrder: '«{name}»: el fin real no puede ser anterior al comienzo real.',
+    bulkLink: 'Vincular en secuencia',
+    bulkLinkTitle: 'Cada tarea empieza al terminar la anterior, en el orden del esquema (Ctrl+F2)',
+    bulkLinked: {
+      one: '{count} vínculo añadido',
+      other: '{count} vínculos añadidos'
+    },
+    bulkLinkSkipped: {
+      one: '{count} no se añadió porque cerraría un ciclo',
+      other: '{count} no se añadieron porque cerrarían un ciclo'
+    },
     menuPlan: 'Plan',
     menuAnalyse: 'Analizar',
     menu3d: '3D',

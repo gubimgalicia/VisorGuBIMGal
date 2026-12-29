@@ -2,7 +2,7 @@ import { createSignal, createUniqueId, For, Match, Show, Switch, type Component 
 import type { NamedCalendar, PlanResource, ProductionMeasure, StationAdvance, StepKind } from '../../../domain/schedule4d/types';
 import { PRODUCTION_MEASURES, STATION_ADVANCES, STEP_COLORS } from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
-import { Copy, Trash2, X } from '../icons';
+import { Copy, Link2, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import type { BulkChange } from './ganttBulk';
 import { advanceLabel } from './GanttTimeline';
@@ -50,6 +50,7 @@ export interface GanttBulkBarProps {
   resources: readonly PlanResource[];
   onMove: (days: number) => void;
   onChange: (change: BulkChange) => void;
+  onLink: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onClear: () => void;
@@ -299,6 +300,17 @@ export const GanttBulkBar: Component<GanttBulkBarProps> = (props) => {
         </button>
       </form>
       <div class={styles.group}>
+        <button
+          type="button"
+          class="btn btn-secondary btn-xs"
+          disabled={props.count < 2}
+          title={t('gantt.bulkLinkTitle')}
+          data-testid="gantt-bulk-link"
+          onClick={() => props.onLink()}
+        >
+          <Link2 size={12} />
+          <span>{t('gantt.bulkLink')}</span>
+        </button>
         <button
           type="button"
           class="btn btn-secondary btn-xs"

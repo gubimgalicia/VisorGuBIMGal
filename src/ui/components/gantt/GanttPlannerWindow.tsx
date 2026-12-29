@@ -32,6 +32,7 @@ import { GanttBulkBar } from './GanttBulkBar';
 import {
   applyDurations,
   changeSteps,
+  linkInSequence,
   pasteSteps,
   removeSteps,
   shiftSteps,
@@ -54,6 +55,8 @@ import { LevelingPanel } from './LevelingPanel';
 import { ResourceHistogram } from './ResourceHistogram';
 import { ResourcesPanel } from './ResourcesPanel';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
+import { stepCodes } from './ganttView';
+import { blankStep } from './tableEdit';
 import { StatusLine } from './StatusLine';
 import { TaskDriversPanel } from './TaskDriversPanel';
 import { TimeLocationChart } from './TimeLocationChart';
@@ -300,6 +303,34 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const current = schedule();
     if (current && selection().size > 0) applyBulk(shiftSteps(current, selection(), days));
   };
+  /** In the order of the outline, whatever the order in which they were picked. */
+  const linkSelection = () => {
+    if (selection().size < 2) return;
+    const order = [...stepCodes(steps()).keys()].filter((id) => selection().has(id));
+    const result = linkInSequence(steps(), order);
+    if (result.added > 0) props.onCommand({ kind: 'batch-update-steps', steps: result.steps });
+    setNotice(
+      [
+        t('gantt.bulkLinked', { count: result.added }),
+        ...(result.skipped > 0 ? [t('gantt.bulkLinkSkipped', { count: result.skipped })] : [])
+      ].join('. ')
+    );
+  };
+  /** Tasks sent to a viewer in another window that are not back yet: the next one goes on from them. */
+  let sent: ScheduleStep[] = [];
+  createEffect(() => {
+    const here = new Set(steps().map((s) => s.id));
+    sent = sent.filter((s) => !here.has(s.id));
+  });
+  const addStep = (name: string) => {
+    const all = [...steps(), ...sent];
+    const lastId = [...stepCodes(steps()).keys()].at(-1);
+    const last = sent.at(-1) ?? steps().find((s) => s.id === lastId);
+    const step = { ...blankStep(all, everyBaselineStep(plan()), last), name, duration_days: 1 };
+    sent.push(step);
+    props.onCommand({ kind: 'upsert-step', step });
+    setRevealed({ stepId: step.id });
+  };
   const deleteSelection = () => {
     if (selection().size === 0) return;
     props.onCommand({ kind: 'batch-update-steps', steps: removeSteps(steps(), selection()) });
@@ -345,6 +376,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       const all = steps().filter((s) => !shown || shown.has(s.id)).map((s) => s.id);
       const primary = primaryId();
       select(new Set(all), primary && all.includes(primary) ? primary : (all[0] ?? null));
+    } else if (event.key === 'F2' && event.ctrlKey && !event.shiftKey && selection().size > 1) {
+      linkSelection();
     } else if (event.key === 'Delete' && !command && selection().size > 0) {
       deleteSelection();
     } else if (event.key === 'Escape' && selection().size > 1) {
@@ -557,6 +590,16 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     )
   );
   const [toast, setToast] = createSignal<GanttHostSnapshot['notice']>(null);
+  let rejectTimer = 0;
+  const reject = (text: string) => {
+    const shown = { id: 0, text, failed: true };
+    setToast(shown);
+    window.clearTimeout(rejectTimer);
+    rejectTimer = window.setTimeout(() => {
+      if (toast() === shown) setToast(null);
+    }, 10_000);
+  };
+  onCleanup(() => window.clearTimeout(rejectTimer));
   createEffect(
     on(
       hostNotice,
@@ -899,6 +942,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                   if (extended) rootRef.focus({ preventScroll: true });
                 }}
                 onMoveSelection={moveSelection}
+                onAddStep={addStep}
+                onReject={reject}
                 selectedGroup={pickedGroup()}
                 onSelectGroup={(path, ids, primary) => {
                   select(ids, primary, path);
@@ -1066,6 +1111,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             applyBulk(changeSteps(current, selection(), change));
             if (change.field === 'production') measureForReview([...selection()]);
           }}
+          onLink={linkSelection}
           onDuplicate={() => addCopies(steps().filter((s) => selection().has(s.id)))}
           onDelete={deleteSelection}
           onClear={() => select(new Set<string>(), null)}

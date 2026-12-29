@@ -1121,6 +1121,102 @@ try {
         paths && compare.join() === 'true,false' && /Crane/.test(histogram) && late.join() === 'A+B,true' && !moved.some((x) => x.startsWith('late')),
       { plain, noBaseline, full, paths, compare, late, moved });
   }
+  // Writing a plan in the table without leaving the keyboard.
+  {
+    const store = (code) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); ${code}; return true; })()`);
+    const tasks = () => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+      return s.getState().schedule.steps.map((x) => [x.id, x.name, x.duration_days, x.links.map((l) => l.pred_id + l.type + l.lag_days).join('+'), x.percent_complete ?? 0, x.actual_start ?? '', x.actual_finish ?? ''].join('/')); })()`);
+    const type = (text) => cdp.send('Input.insertText', { text });
+    const focus = (selector) => ev(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.select(); return true; })()`);
+    const at = () => ev(`(() => { const e = document.activeElement; return [e.closest('[data-step-id]')?.dataset.stepId ?? e.dataset.testid, e.closest('[data-column]')?.dataset.column].join(); })()`);
+    const digits = async (text) => {
+      for (const d of text) {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: d, code: 'Digit' + d, windowsVirtualKeyCode: 48 + Number(d), text: d });
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: d, code: 'Digit' + d, windowsVirtualKeyCode: 48 + Number(d) });
+      }
+    };
+    await store(`s.setSchedule({ version: '1.0', project_name: 'Typed', start_date: '2026-01-05', steps: [{ id: 'T1', name: 'Dig', phase: 'P', kind: 'construct', ifc_guids: [],
+      start_date: '2026-01-05', end_date: '2026-01-05', duration_days: 1, depends_on: [], lag_days: 0, links: [] }] })`);
+    for (const id of ['predecessors', 'actualStart', 'actualFinish']) {
+      await click(q('gantt-columns-btn'));
+      await click(q('gantt-column-' + id));
+      await key('Escape', 27);
+    }
+    await frames();
+
+    await focus(row('T1', 'name') + ' input');
+    await key('Enter', 13);
+    const toNew = await at();
+    for (const name of ['Pour', 'Cure', 'Strip']) {
+      await type(name);
+      await key('Enter', 13);
+    }
+    const stays = await at();
+    const added = await tasks();
+    await shot('new-row');
+    await focus(row('T1', 'duration') + ' input');
+    const path = [];
+    for (const days of ['4', '3', '2']) {
+      await type(days);
+      await key('Enter', 13);
+      path.push(await at());
+    }
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 });
+    path.push(await at());
+    const lasting = (await tasks()).map((x) => x.split('/')[2]).join();
+    check('G36 tasks are typed one after another, and Enter goes down the column',
+      toNew === 'gantt-new-row,name' && stays === 'gantt-new-row,name' && added.join() === 'T1/Dig/1//0//,T2/Pour/1/T1FS0/0//,T3/Cure/1/T2FS0/0//,T4/Strip/1/T3FS0/0//' &&
+        path.join(' ') === 'T2,duration T3,duration T4,duration T3,duration' && lasting === '4,3,2,1', { toNew, stays, added, path, lasting });
+
+    const links = async () => (await tasks()).map((x) => x.split('/')[3]).join();
+    const toast = () => ev(`document.querySelector('${q('gantt-toast')}').textContent`);
+    await focus(row('T4', 'predecessors') + ' input');
+    await type('1.1; 1.2cc+2');
+    await key('Enter', 13);
+    const typed = [await links(), await ev(`document.querySelector(${JSON.stringify(row('T4', 'predecessors') + ' input')}).value`), await at()];
+    await focus(row('T1', 'predecessors') + ' input');
+    await type('1.4');
+    await key('Enter', 13);
+    const refused = [await links(), await toast(), await ev(`document.querySelector(${JSON.stringify(row('T1', 'predecessors') + ' input')}).value`)];
+    await mouse(row('T2', 'float'));
+    await mouse(row('T4', 'float'), { modifiers: 8 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F2', code: 'F2', windowsVirtualKeyCode: 113, modifiers: 2 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F2', code: 'F2', windowsVirtualKeyCode: 113, modifiers: 2 });
+    await frames();
+    const sequence = [await links(), await ev(`document.querySelector('${q('gantt-bulk-notice')}').textContent`)];
+    await click(q('gantt-undo'));
+    await click(q('gantt-bulk-link'));
+    const byButton = await links();
+    check('G37 predecessors are typed in the table, wrong ones are refused with a reason, and a selection is linked in sequence',
+      typed[0] === ',T1FS0,T2FS0,T1FS0+T2SS2' && typed[1] === '1.1; 1.2SS+2' && typed[2] === 'T4,predecessors' && refused[0] === typed[0] && /ya depende/.test(refused[1]) && refused[2] === '' &&
+        sequence[0] === ',T1FS0,T2FS0,T1FS0+T2SS2+T3FS0' && /1 vínculo añadido/.test(sequence[1]) && byButton === sequence[0], { typed, refused, sequence, byButton });
+
+    const field = async (id, column, text) => {
+      await focus(row(id, column) + ' input');
+      await digits(text);
+      await key('Enter', 13);
+      return (await tasks()).find((x) => x.startsWith(id)).split('/').slice(4).join();
+    };
+    // The order of day and month in the field is that of the browser: the same number does for both.
+    const finished = await field('T1', 'actualFinish', '06062026');
+    const reopened = await field('T1', 'actualStart', '07072026');
+    const why = await toast();
+    const started = await field('T2', 'actualStart', '08082026');
+    await shot('table-edit');
+    await focus(row('T2', 'actualStart') + ' input');
+    await key('Delete', 46);
+    const partial = await tasks();
+    await key('Escape', 27);
+    check('G38 actual dates are written in the table, with the progress that goes with them',
+      finished === '100,2026-01-05,2026-06-06' && reopened === finished && /fin real/.test(why) && started === '0,2026-08-08,' && partial[1].endsWith('/0/2026-08-08/') && (await tasks())[1] === partial[1],
+      { finished, reopened, why, started, partial });
+    for (const id of ['predecessors', 'actualStart', 'actualFinish']) {
+      await click(q('gantt-columns-btn'));
+      await click(q('gantt-column-' + id));
+      await key('Escape', 27);
+    }
+  }
   // The task list of the 4D panel, behind the planner: a long plan draws only what is near.
   {
     const store = (code) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); ${code}; return true; })()`);

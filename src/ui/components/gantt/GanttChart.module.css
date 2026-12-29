@@ -476,6 +476,14 @@
   padding: 0 var(--space-1) 0 var(--space-2);
 }
 
+.newRow {
+  color: var(--text-secondary);
+}
+
+.newRow .cellName {
+  padding-left: 26px;
+}
+
 .wbsCode {
   flex-shrink: 0;
   color: var(--text-secondary);

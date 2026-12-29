@@ -9,7 +9,7 @@ import type {
 import { calendarOf, type PlanCalendars } from '../../../domain/schedule4d/calendar';
 import type { DetachedModelSummary, DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
 import { durationFromQuantity, isProductionMeasure, productionAfterResize, type MeasureState } from '../../../domain/schedule4d/quantityDuration';
-import { addDaysIso, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { addDaysIso, stepBindingKey } from '../../../domain/schedule4d/schedule';
 import { withKnownResources } from '../../../domain/schedule4d/resources';
 import { withPercent } from '../../../domain/schedule4d/tracking';
 import {
@@ -32,6 +32,7 @@ import {
 } from '../../../domain/schedule4d/types';
 import { formatNumber, t } from '../../i18n';
 import { AlertTriangle, Link2, Plus, Trash2, Unlink2, X } from '../icons';
+import { blankStep } from './tableEdit';
 import styles from './GanttChart.module.css';
 import {
   addScheduleDays,
@@ -39,7 +40,6 @@ import {
   formatPsetFilter,
   isPlausibleDate,
   mergeInstall,
-  newStepId,
   parsePsetFilter,
   remainingAfterResize,
   withStepLinks
@@ -71,25 +71,6 @@ export interface GanttTaskEditorProps {
   measured: MeasureState | null;
   onMeasure: (requestId: string, stepId: string) => void;
   onCancelMeasure: (requestId: string) => void;
-}
-
-function blankStep(steps: readonly ScheduleStep[], baseline?: ScheduleBaseline): ScheduleStep {
-  const last = steps[steps.length - 1];
-  const start = last?.end_date ?? todayIsoUtc();
-  return {
-    id: newStepId(steps, baseline),
-    name: '',
-    phase: last?.phase ?? '',
-    kind: 'construct',
-    duration_days: 14,
-    start_date: start,
-    end_date: start,
-    depends_on: last ? [last.id] : [],
-    lag_days: 0,
-    links: last ? [{ pred_id: last.id, type: 'FS', lag_days: 0 }] : [],
-    color: STEP_COLORS[steps.length % STEP_COLORS.length],
-    ifc_guids: []
-  };
 }
 
 export const GanttTaskEditor: Component<GanttTaskEditorProps> = (props) => {

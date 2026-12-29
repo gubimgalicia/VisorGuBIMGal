@@ -1457,6 +1457,23 @@ export const gl: I18nCatalogue = {
       other: 'e {count} recursos máis'
     },
     statusOverloadTitle: 'Ver o histograma do recurso',
+    newRowPlaceholder: 'Nova tarefa: escribe o nome e preme Intro',
+    newRowTitle: 'Dura un día e segue á última tarefa, no seu mesmo grupo',
+    predecessorsHint: 'Escribe números de tarefa: 1.2; 1.3SS+2',
+    predecessorUnknown: 'Non se recoñece a predecesora «{text}». Exemplos: 1.2, 1.2+3, 1.3SS−2.',
+    predecessorSelf: '«{text}» é a propia tarefa: non pode ser a súa predecesora.',
+    predecessorCycle: '«{text}» non pode ser predecesora: xa depende desta tarefa.',
+    actualDatesOrder: '«{name}»: a fin real non pode ser anterior ao comezo real.',
+    bulkLink: 'Vincular en secuencia',
+    bulkLinkTitle: 'Cada tarefa comeza ao rematar a anterior, na orde do esquema (Ctrl+F2)',
+    bulkLinked: {
+      one: '{count} vínculo engadido',
+      other: '{count} vínculos engadidos'
+    },
+    bulkLinkSkipped: {
+      one: '{count} non se engadiu porque pecharía un ciclo',
+      other: '{count} non se engadiron porque pecharían un ciclo'
+    },
     menuPlan: 'Plan',
     menuAnalyse: 'Analizar',
     menu3d: '3D',

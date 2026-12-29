@@ -33,8 +33,8 @@ export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> 
   { id: 'calendar', width: 120 },
   { id: 'resources', width: 150 },
   { id: 'predecessors', width: 110 },
-  { id: 'actualStart', width: 92 },
-  { id: 'actualFinish', width: 92 },
+  { id: 'actualStart', width: 116 },
+  { id: 'actualFinish', width: 116 },
   { id: 'baselineFinish', width: 92 },
   { id: 'deadline', width: 92 },
   { id: 'count', width: 48 }

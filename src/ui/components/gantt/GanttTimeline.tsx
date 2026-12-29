@@ -28,7 +28,7 @@ import { finishVariance, lastDayOf, percentOf, progressState, withPercent, type 
 import { wbsParts, WBS_SEPARATOR, renameWbsGroup } from '../../../domain/schedule4d/wbs';
 import { formatDay, formatNumber, getIntlLocale, t } from '../../i18n';
 import { dismissable } from '../dismissable';
-import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Pin, Trash2, X } from '../icons';
+import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Pin, Plus, Trash2, X } from '../icons';
 import styles from './GanttChart.module.css';
 import {
   calendarName,
@@ -43,6 +43,7 @@ import {
 } from './ganttView';
 import { placeInWbs, type WbsPlace, type WbsSource } from '../../../domain/schedule4d/wbsMove';
 import { previewShift } from './ganttBulk';
+import { parsePredecessors, withActualFinish, withActualStart, type PredecessorError } from './tableEdit';
 import { columnLabel, columnTitle } from './GanttViewBar';
 import {
   addLinkCommand,
@@ -73,6 +74,7 @@ import {
   replaceLinkCommand,
   rescheduleStep,
   savedStepDates,
+  withStepLinks,
   ROW_HEIGHT,
   sameScale,
   type BarDragMode,
@@ -180,6 +182,10 @@ export interface GanttTimelineProps {
   /** False while the rows are sorted or filtered, when their order is not that of the plan. */
   canReorder: boolean;
   onPlace: (source: WbsSource, place: WbsPlace) => void;
+  /** A name typed in the row under the last task. */
+  onAddStep: (name: string) => void;
+  /** Why something typed in the table was not accepted. */
+  onReject: (message: string) => void;
   /** Schedule days, after dragging one of several selected bars. */
   onMoveSelection: (days: number) => void;
   /** Drawn under the chart, on the same scale and scroll. */
@@ -236,8 +242,8 @@ interface GanttContext {
   startRowDrag: (event: PointerEvent, row: GanttRow) => void;
   linkDraft: Accessor<LinkDraft | null>;
   togglePhase: (phase: string) => void;
-  /** The same column of the next or previous task. */
-  moveCell: (input: HTMLInputElement, step: 1 | -1) => void;
+  /** The same column of the next or previous task. False when there is none. */
+  moveCell: (input: HTMLInputElement, step: 1 | -1) => boolean;
   startBarDrag: (event: PointerEvent, step: ScheduleStep, mode: BarDragMode) => void;
   startLinkDrag: (event: PointerEvent, step: ScheduleStep, side: LinkSide) => void;
 }
@@ -308,11 +314,22 @@ const restoreOnEscape = (saved: () => string) => (event: KeyboardEvent & { curre
 };
 
 /**
- * Keys of a field of the task table: up and down go to the task above or below. On a number or a
- * date the browser would change the value, and with it the plan.
+ * Keys of a field of the task table: up and down go to the task above or below, and so do Shift+Enter
+ * and Enter, which save as leaving the field does. On a number or a date the browser would use the
+ * arrows to change the value, and with it the plan.
  */
 const cellKeys =
   (ctx: GanttContext, saved: () => string) => (event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
+    if (event.key === 'Enter' && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      const input = event.currentTarget;
+      if (ctx.moveCell(input, event.shiftKey ? -1 : 1)) return;
+      // The first or last task: it is saved, and the keyboard stays in the table.
+      input.blur();
+      input.focus({ preventScroll: true });
+      input.select();
+      return;
+    }
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : null;
     if (step === null) return restoreOnEscape(saved)(event);
     // Alt+Shift moves the task, and Alt opens the calendar of a date.
@@ -320,6 +337,59 @@ const cellKeys =
     event.preventDefault();
     if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) ctx.moveCell(event.currentTarget, step);
   };
+
+function predecessorError({ reason, text }: PredecessorError): string {
+  if (reason === 'self') return t('gantt.predecessorSelf', { text });
+  return reason === 'cycle' ? t('gantt.predecessorCycle', { text }) : t('gantt.predecessorUnknown', { text });
+}
+
+/** A date of the table. A native field, which shows the date as everywhere else until it is edited. */
+const DateCell: Component<{
+  ctx: GanttContext;
+  /** Empty when there is none. */
+  value: string;
+  label: string;
+  testid: string;
+  disabled?: boolean;
+  /** An empty date when the user deletes it. */
+  onCommit: (date: string) => void;
+}> = (p) => {
+  /** A date being typed is complete, and wrong, at every digit: it is saved on leaving the field. */
+  let typing = false;
+  const commit = (input: HTMLInputElement) => {
+    // Half a date reads as empty too.
+    if (input.value === p.value || input.validity.badInput) return;
+    if (input.value === '' || isPlausibleDate(input.value)) p.onCommit(input.value);
+  };
+  return (
+    <span class={styles.dateCell}>
+      <input
+        type="date"
+        class={styles.cellInput}
+        value={p.value}
+        disabled={p.disabled}
+        min="1900-01-01"
+        max="2200-12-31"
+        aria-label={p.label}
+        onChange={(e) => {
+          if (!typing) commit(e.currentTarget);
+        }}
+        onBlur={(e) => {
+          if (typing) commit(e.currentTarget);
+          typing = false;
+          e.currentTarget.value = p.value;
+        }}
+        onKeyDown={(e) => {
+          if (/^(\d|Backspace|Delete)$/.test(e.key)) typing = true;
+          cellKeys(p.ctx, () => p.value)(e);
+        }}
+      />
+      <span class={styles.dateText} aria-hidden="true" data-testid={p.testid}>
+        {p.value && formatDay(p.value)}
+      </span>
+    </span>
+  );
+};
 
 const classes = (...names: Array<string | false | undefined>): string => names.filter(Boolean).join(' ');
 
@@ -503,11 +573,11 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
     if (value && value !== name()) save({ ...row().step, name: value });
     else input.value = name();
   };
-  const commitStart = (input: HTMLInputElement) => {
-    if (!isPlausibleDate(input.value)) return;
+  const commitStart = (date: string) => {
+    if (!date) return;
     const { schedule } = p.ctx.props;
     save(
-      rescheduleStep(row().step, input.value, duration(), calendar(), linkedStart(schedule, row().step.id))
+      rescheduleStep(row().step, date, duration(), calendar(), linkedStart(schedule, row().step.id))
     );
   };
   const percent = createMemo(() => row().step.percent_complete ?? 0);
@@ -517,6 +587,25 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
       save(withPercent(row().step, value, p.ctx.props.schedule.status_date));
     }
     input.value = String(percent());
+  };
+  const commitActual = (next: ScheduleStep | null) => {
+    if (next) save(next);
+    else p.ctx.props.onReject(t('gantt.actualDatesOrder', { name: name() }));
+  };
+  const actualStart = createMemo(() => row().step.actual_start ?? '');
+  const actualFinish = createMemo(() => row().step.actual_finish ?? '');
+  const predecessors = createMemo(() => predecessorsText(row().step, p.ctx.codes()));
+  const predecessorNames = () => {
+    const names = new Map(p.ctx.props.schedule.steps.map((s) => [s.id, s.name]));
+    const list = normalizeStepLinks(row().step).map((l) => names.get(l.pred_id) ?? l.pred_id);
+    return list.length > 0 ? list.join('; ') : t('gantt.predecessorsHint');
+  };
+  const commitPredecessors = (input: HTMLInputElement) => {
+    const { step } = row();
+    const read = parsePredecessors(input.value, step, p.ctx.props.schedule.steps, p.ctx.codes());
+    if ('error' in read) p.ctx.props.onReject(predecessorError(read.error));
+    else if (JSON.stringify(read.links) !== JSON.stringify(normalizeStepLinks(step))) save(withStepLinks(step, read.links));
+    input.value = predecessors();
   };
   const variance = () => finishVariance(row().step, p.ctx.props.schedule.baseline, calendar());
   const varianceTitle = () => {
@@ -546,38 +635,18 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
     </span>
   );
   const day = (value: () => string | undefined) => text(() => value() && formatDay(value()!));
-  /** A date being typed is complete, and wrong, at every digit: it is saved on leaving the field. */
-  let typing = false;
   const cell = (id: GanttColumnId): JSX.Element => {
     switch (id) {
       case 'start':
         return (
-          <span class={styles.dateCell}>
-            <input
-              type="date"
-              class={styles.cellInput}
-              value={start()}
-              disabled={Boolean(row().step.actual_start)}
-              min="1900-01-01"
-              max="2200-12-31"
-              aria-label={`${t('gantt.colStart')}: ${name()}`}
-              onChange={(e) => {
-                if (!typing) commitStart(e.currentTarget);
-              }}
-              onBlur={(e) => {
-                if (typing && e.currentTarget.value !== start()) commitStart(e.currentTarget);
-                typing = false;
-                e.currentTarget.value = start();
-              }}
-              onKeyDown={(e) => {
-                if (/^(\d|Backspace|Delete)$/.test(e.key)) typing = true;
-                cellKeys(p.ctx, () => start())(e);
-              }}
-            />
-            <span class={styles.dateText} aria-hidden="true" data-testid="gantt-start-text">
-              {formatDay(start())}
-            </span>
-          </span>
+          <DateCell
+            ctx={p.ctx}
+            value={start()}
+            disabled={Boolean(row().step.actual_start)}
+            label={`${t('gantt.colStart')}: ${name()}`}
+            testid="gantt-start-text"
+            onCommit={commitStart}
+          />
         );
       case 'duration':
         return (
@@ -651,11 +720,37 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           </>
         );
       case 'predecessors':
-        return text(() => predecessorsText(row().step, p.ctx.codes()));
+        return (
+          <input
+            class={styles.cellInput}
+            value={predecessors()}
+            title={predecessorNames()}
+            aria-label={`${t('gantt.colPredecessors')}: ${name()}`}
+            data-testid="gantt-predecessors"
+            onChange={(e) => commitPredecessors(e.currentTarget)}
+            onKeyDown={(e) => cellKeys(p.ctx, predecessors)(e)}
+          />
+        );
       case 'actualStart':
-        return day(() => row().step.actual_start);
+        return (
+          <DateCell
+            ctx={p.ctx}
+            value={actualStart()}
+            label={`${t('gantt.actualStartLabel')}: ${name()}`}
+            testid="gantt-actual-start-text"
+            onCommit={(date) => commitActual(withActualStart(row().step, date))}
+          />
+        );
       case 'actualFinish':
-        return day(() => row().step.actual_finish);
+        return (
+          <DateCell
+            ctx={p.ctx}
+            value={actualFinish()}
+            label={`${t('gantt.actualFinishLabel')}: ${name()}`}
+            testid="gantt-actual-finish-text"
+            onCommit={(date) => commitActual(withActualFinish(row().step, date))}
+          />
+        );
       case 'deadline':
         return day(() => row().step.deadline);
       case 'baselineFinish':
@@ -1051,7 +1146,7 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   const rowByKey = createMemo(() => new Map(rows().map((row) => [row.key, row])));
   const stepById = createMemo(() => new Map(props.schedule.steps.map((s) => [s.id, s])));
   const bodyHeight = () =>
-    Math.max(rows().length * ROW_HEIGHT, viewport().height - HEADER_HEIGHT);
+    Math.max((rows().length + (props.canReorder ? 1 : 0)) * ROW_HEIGHT, viewport().height - HEADER_HEIGHT);
 
   // Only the rows, ticks and links around the viewport are drawn. The window moves in steps, so
   // scrolling does not rebuild it on every pixel.
@@ -1435,24 +1530,43 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
     const seen = Math.min(box.x + box.width, scrollRef.scrollLeft + width) - Math.max(box.x, scrollRef.scrollLeft);
     if (seen < Math.min(box.width, 24)) scrollRef.scrollLeft = box.x - width * 0.15;
   };
-  const moveCell = (input: HTMLInputElement, step: 1 | -1) => {
+  /** The row for a new task, under the last one. */
+  let newRowRef: HTMLInputElement | undefined;
+  const addStep = (input: HTMLInputElement) => {
+    const name = input.value.trim();
+    input.value = '';
+    if (name) props.onAddStep(name);
+  };
+  // Names typed one after another: the row moves down with each, and stays in view.
+  createEffect(
+    on(() => rows().length, () => {
+      queueMicrotask(() => {
+        if (newRowRef && document.activeElement === newRowRef) newRowRef.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      });
+    })
+  );
+  const moveCell = (input: HTMLInputElement, step: 1 | -1): boolean => {
     const column = input.closest<HTMLElement>('[data-column]')?.dataset.column;
     const id = input.closest<HTMLElement>('[data-step-id]')?.dataset.stepId;
-    if (!column || !id) return;
+    if (!column) return false;
     const list = rows();
-    for (let i = (rowByKey().get(`t:${id}`)?.index ?? list.length) + step; list[i]; i += step) {
+    // Without a task it is the row for a new one, under them all.
+    for (let i = ((id ? rowByKey().get(`t:${id}`)?.index : undefined) ?? list.length) + step; list[i]; i += step) {
       const row = list[i];
       if (row.kind !== 'task') continue;
       const next = rootRef.querySelector<HTMLInputElement>(
         `[role="row"][data-step-id="${CSS.escape(row.step.id)}"] [data-column="${column}"] input`
       );
-      if (!next) return;
+      if (!next) return false;
       if (next.disabled) continue;
       next.focus({ preventScroll: true });
       next.select();
       scrollToStep(row.step.id);
-      return;
+      return true;
     }
+    if (step < 0 || column !== 'name' || !newRowRef) return false;
+    newRowRef.focus();
+    return true;
   };
   createEffect(on(() => props.selectedStepId, scrollToStep));
   createEffect(
@@ -1650,6 +1764,35 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
                     </Show>
                   )}
                 </For>
+                <Show when={props.canReorder}>
+                  <div class={classes(styles.tableRow, styles.newRow)} role="row" style={{ top: `${rows().length * ROW_HEIGHT}px` }}>
+                    <div class={styles.cellName} role="cell" data-column="name">
+                      <Plus size={12} />
+                      <input
+                        ref={newRowRef}
+                        class={styles.cellInput}
+                        placeholder={t('gantt.newRowPlaceholder')}
+                        aria-label={t('gantt.newRowPlaceholder')}
+                        title={t('gantt.newRowTitle')}
+                        data-testid="gantt-new-row"
+                        onBlur={(e) => addStep(e.currentTarget)}
+                        onKeyDown={(e) => {
+                          if (e.isComposing) return;
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addStep(e.currentTarget);
+                          } else if (e.key === 'Escape' && e.currentTarget.value) {
+                            e.stopPropagation();
+                            e.currentTarget.value = '';
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            moveCell(e.currentTarget, -1);
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </Show>
                 <Show when={rowDrop()}>
                   {(drop) => (
                     <div

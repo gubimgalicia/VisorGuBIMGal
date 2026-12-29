@@ -30,6 +30,49 @@ export interface BulkResult {
   changed: boolean;
 }
 
+/**
+ * Links each task to the one before it, in the order given. A link between the two that already
+ * exists stays as it is; `skipped` counts those that would close a cycle.
+ */
+export function linkInSequence(
+  steps: readonly ScheduleStep[],
+  order: readonly string[]
+): { steps: ScheduleStep[]; added: number; skipped: number } {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const successors = new Map<string, string[]>();
+  const connect = (from: string, to: string) => {
+    const list = successors.get(from);
+    if (list) list.push(to);
+    else successors.set(from, [to]);
+  };
+  for (const step of steps) for (const l of normalizeStepLinks(step)) connect(l.pred_id, step.id);
+  const leadsTo = (from: string, to: string): boolean => {
+    const seen = new Set([from]);
+    for (const id of seen) {
+      if (id === to) return true;
+      for (const next of successors.get(id) ?? []) seen.add(next);
+    }
+    return false;
+  };
+  let added = 0;
+  let skipped = 0;
+  order.slice(1).forEach((id, i) => {
+    const previous = order[i];
+    const step = byId.get(id);
+    if (!step || !byId.has(previous)) return;
+    const links = normalizeStepLinks(step);
+    if (links.some((l) => l.pred_id === previous)) return;
+    if (leadsTo(id, previous)) {
+      skipped++;
+      return;
+    }
+    byId.set(id, withStepLinks(step, [...links, { pred_id: previous, type: 'FS', lag_days: 0 }]));
+    connect(previous, id);
+    added++;
+  });
+  return { steps: steps.map((s) => byId.get(s.id)!), added, skipped };
+}
+
 /** Predecessors before their successors. Tasks in or after a cycle are left out. */
 function linkOrder(steps: readonly ScheduleStep[]): string[] {
   const pending = new Map(steps.map((s) => [s.id, 0]));
