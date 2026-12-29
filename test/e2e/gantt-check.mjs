@@ -661,6 +661,8 @@ try {
   const aligned = () => ev(`(() => { const x = (el) => el.getBoundingClientRect();
     const over = x(document.querySelector('${q('gantt-histogram-overload-bar')} rect')), b = x(document.querySelector('${q('gantt-bar')}[data-step-id="B"]')), a = x(document.querySelector('${q('gantt-bar')}[data-step-id="A"]'));
     return [Math.round(over.left - b.left), Math.round(over.right - a.right)]; })()`);
+  // Closing the panel may have cut the scroll short; the page hears of it with the next frame.
+  await frames();
   const atFirst = await aligned();
   await ev(`(() => { const s = document.querySelector('${q('gantt-timeline')}').firstElementChild; s.scrollLeft += 60; return true; })()`);
   await frames();
