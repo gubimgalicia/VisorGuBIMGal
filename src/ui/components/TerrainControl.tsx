@@ -4,6 +4,7 @@ import type { ModelRecord } from '../../domain/models/ModelRecord';
 import { terrainAreaForModel, terrainRootsFor } from '../../domain/gis/terrain';
 import { TerrainStreamer, type TerrainStatus } from '../../domain/gis/terrainStreamer';
 import { IGN_MAX_ZOOM, ignTileLoader } from '../../infrastructure/gis/ignTerrain';
+import { MIN_TERRAIN_OPACITY } from '../stores/workspaceStore';
 import { t } from '../i18n';
 
 interface TerrainControlProps {
@@ -94,7 +95,7 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
             <span>{t('gis.opacityLabel', { pct: props.opacity })}</span>
             <input
               type="range"
-              min={10}
+              min={MIN_TERRAIN_OPACITY}
               max={100}
               step={5}
               class="gis-opacity-slider"

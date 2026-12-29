@@ -1,6 +1,7 @@
 import { queuedRecord, type PersistedModel, type PersistedScene } from '../../domain/session/persistedScene';
 import type { CameraPose } from '../../domain/kernel/RendererPort';
 import type { ElementRef, ModelId } from '../../domain/models/ModelRecord';
+import { holdScene, restoringMark } from '../../infrastructure/storage/sceneGuard';
 import type { SessionPersistence } from '../../infrastructure/storage/sessionDb';
 import type { ModelFileSource } from '../viewer/modelRetry';
 import type { MeasureController } from '../viewer/MeasureController';
@@ -36,47 +37,7 @@ export interface SceneSessionDeps {
   onNotKept(fileName: string): void;
 }
 
-const LOCK_NAME = 'visor-gubim-scene';
-/** Set while models are being restored: still there at the next start, the tab died doing it. */
-const RESTORING_KEY = 'visor-gubim-restoring';
 const SAVE_DELAY_MS = 300;
-
-/**
- * One tab at a time keeps the scene: two would overwrite each other's models. A reload waits for
- * the page it replaces to let go; another tab goes on without.
- */
-function holdScene(): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.locks) return Promise.resolve(true);
-  const [entry] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
-  const signal = AbortSignal.timeout(entry?.type === 'reload' ? 3000 : 300);
-  return new Promise((resolve) => {
-    navigator.locks
-      .request(LOCK_NAME, { signal }, () => {
-        resolve(true);
-        // Held until the page goes.
-        return new Promise(() => {});
-      })
-      .catch(() => resolve(false));
-  });
-}
-
-const restoringMark = {
-  isSet: (): boolean => {
-    try {
-      return localStorage.getItem(RESTORING_KEY) !== null;
-    } catch {
-      return false;
-    }
-  },
-  set: (on: boolean): void => {
-    try {
-      if (on) localStorage.setItem(RESTORING_KEY, '1');
-      else localStorage.removeItem(RESTORING_KEY);
-    } catch {
-      // Without storage a restore that kills the tab is tried again: nothing to do about it.
-    }
-  }
-};
 
 /**
  * Keeps the open models and the state of the viewer in this browser, and puts them back when the
@@ -96,7 +57,6 @@ export function createSceneSession(deps: SceneSessionDeps) {
   let again = false;
   let lastSaved: unknown[] = [];
   let lastFiles: string | null = null;
-  let askedToPersist = false;
 
   /** Everything the scene is made of. Stores replace what changes, so identity tells. */
   const parts = (): unknown[] => {
@@ -160,11 +120,6 @@ export function createSceneSession(deps: SceneSessionDeps) {
     if (kept.get(id)?.source === source || refused.has(source)) return;
     try {
       if (source instanceof File) {
-        if (!askedToPersist) {
-          askedToPersist = true;
-          // Otherwise the browser may drop it all when the disk fills up.
-          void navigator.storage?.persist?.().catch(() => false);
-        }
         await persistence.saveFile(id, source);
         kept.set(id, { source });
         return;

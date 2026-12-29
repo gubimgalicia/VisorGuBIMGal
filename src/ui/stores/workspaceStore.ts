@@ -45,6 +45,14 @@ function clampDrawerWidth(width: number): number {
   return Math.max(MIN_DRAWER_WIDTH, Math.min(MAX_DRAWER_WIDTH, Math.round(width)));
 }
 
+/** Per cent. Below it the ground could not be told from no ground at all. */
+export const MIN_TERRAIN_OPACITY = 10;
+
+function clampTerrainOpacity(opacity: number): number {
+  if (!Number.isFinite(opacity)) return 100;
+  return Math.max(MIN_TERRAIN_OPACITY, Math.min(100, Math.round(opacity)));
+}
+
 function clampGisHeight(height: number): number {
   if (!Number.isFinite(height)) return DEFAULT_GIS_HEIGHT;
   return Math.max(MIN_GIS_HEIGHT, Math.min(MAX_GIS_HEIGHT, Math.round(height)));
@@ -199,8 +207,7 @@ export function createWorkspaceStore() {
     },
 
     setTerrainOpacity(terrainOpacity: number): void {
-      if (!Number.isFinite(terrainOpacity)) return;
-      store.setState({ terrainOpacity: Math.max(10, Math.min(100, Math.round(terrainOpacity))) });
+      store.setState({ terrainOpacity: clampTerrainOpacity(terrainOpacity) });
     },
 
     setLocale(locale: LocaleId): void {
@@ -249,9 +256,11 @@ export function createWorkspaceStore() {
         ...(prefs.showMinimap !== undefined ? { showMinimap: prefs.showMinimap } : {}),
         ...(prefs.activeDockTool !== undefined ? { activeDockTool: prefs.activeDockTool } : {}),
         ...(prefs.terrain !== undefined ? { terrain: prefs.terrain } : {}),
+        ...(prefs.terrainOpacity !== undefined
+          ? { terrainOpacity: clampTerrainOpacity(prefs.terrainOpacity) }
+          : {}),
         ...(wasReady ? { statusText: t('app.statusReady') } : {})
       });
-      if (prefs.terrainOpacity !== undefined) this.setTerrainOpacity(prefs.terrainOpacity);
     },
 
     resetLayoutPrefs(): void {

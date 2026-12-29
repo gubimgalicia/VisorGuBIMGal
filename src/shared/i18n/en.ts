@@ -170,7 +170,7 @@ export const en: I18nCatalogue = {
   },
   session: {
     unavailable: 'Session persistence unavailable in this browser.',
-    summary: 'Local session: {views} views, {topics} BCF issues.',
+    summary: 'Local session: {models} models, {views} views, {topics} BCF issues.',
     tooltip:
       'Keeps the open models, the state of the viewer, saved views, BCF issues, clash rules and panels in this browser, so a reload leaves everything as it was. Nothing leaves the browser.',
     clearTitle:

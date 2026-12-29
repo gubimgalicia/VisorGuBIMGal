@@ -4,10 +4,10 @@ import type {
   ModelId,
   PropertySetItem
 } from '../../domain/models/ModelRecord';
+import type { ColorByMode } from '../../domain/display/displayTypes';
 import type { DrawingColouring } from '../../domain/drawings/DrawingTypes';
 import { getIntlLocale, t } from '../i18n';
 
-import type { ColorByMode } from '../../domain/display/displayTypes';
 export type { ColorByMode } from '../../domain/display/displayTypes';
 
 export type {

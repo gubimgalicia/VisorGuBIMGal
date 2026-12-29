@@ -10,20 +10,17 @@ import {
 import type { BcfProject, BcfTopic, BcfViewpoint } from '../../domain/bcf/bcfTypes';
 import type { ClashPresetId } from '../../domain/clash/ClashTypes';
 import type { SavedView } from '../../domain/views/savedViewTypes';
-import type { LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import { sanitizeScene, type PersistedScene } from '../../domain/session/persistedScene';
+import type { DockToolId, LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
 import type { LocaleId } from '../../shared/i18n';
-import type { DockToolId } from '../../domain/session/workspaceTabs';
-import {
-  sanitizeScene,
-  type PersistedScene
-} from '../../domain/session/persistedScene';
 
 /**
  * Local-only browser session persistence backed by IndexedDB (P1).
  * Persists saved 3D views, BCF issues/viewpoints (including binary snapshots),
- * clash detection rules (including K1 penetration threshold), and UI layout
- * preferences, and the open models with the state of the viewer (docs/18). Nothing leaves the browser; corrupt or outdated envelopes
- * degrade safely to `null` (R8).
+ * clash detection rules (including K1 penetration threshold), UI layout
+ * preferences, and the open models with the state of the viewer (docs/18).
+ * Nothing leaves the browser; corrupt or outdated envelopes degrade safely
+ * to `null` (R8).
  */
 
 export const SESSION_DB_NAME = 'visor-gubim-session';
@@ -104,6 +101,7 @@ export interface LoadedSession {
 
 export interface SessionSummary {
   available: boolean;
+  modelsCount: number;
   viewsCount: number;
   bcfTopicsCount: number;
   selectionSetsCount: number;
@@ -533,6 +531,8 @@ export function createIndexedDbBackend(dbName = SESSION_DB_NAME): SessionBackend
 }
 
 export function createSessionPersistence(backend: SessionBackend) {
+  let askedToPersist = false;
+
   return {
     get available(): boolean {
       return backend.available;
@@ -639,6 +639,11 @@ export function createSessionPersistence(backend: SessionBackend) {
 
     /** The browser copies the bytes to its disk without reading them into the page's memory. */
     async saveFile(modelId: string, file: File): Promise<void> {
+      if (!askedToPersist) {
+        askedToPersist = true;
+        // Otherwise the browser may drop it all when the disk fills up.
+        void navigator.storage?.persist?.().catch(() => false);
+      }
       await backend.put(`file:${modelId}`, file);
     },
 
@@ -653,6 +658,7 @@ export function createSessionPersistence(backend: SessionBackend) {
       if (!backend.available) {
         return {
           available: false,
+          modelsCount: 0,
           viewsCount: 0,
           bcfTopicsCount: 0,
           selectionSetsCount: 0,
@@ -660,9 +666,10 @@ export function createSessionPersistence(backend: SessionBackend) {
           hasUiPrefs: false
         };
       }
-      const loaded = await this.loadAll();
+      const [loaded, scene] = await Promise.all([this.loadAll(), this.loadScene()]);
       return {
         available: true,
+        modelsCount: scene?.models.length ?? 0,
         viewsCount: loaded.views?.savedViews.length ?? 0,
         bcfTopicsCount: loaded.bcf?.project.topics.length ?? 0,
         selectionSetsCount: loaded.selectionSets?.sets.length ?? 0,

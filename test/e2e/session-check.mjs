@@ -144,6 +144,22 @@ try {
   await ready(1);
   check('S4 a second tab does not take the session', second.up && second.cards === 0, second);
 
+  // The card's button works while the model is still on its way back.
+  const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `new MutationObserver((_, watch) => {
+      const remove = document.querySelectorAll('.model-card[data-status="queued"] .model-card-header button')[2];
+      if (remove) { watch.disconnect(); window.__removedQueued = true; remove.click(); }
+    }).observe(document, { childList: true, subtree: true });`
+  });
+  await reload();
+  await waitFor(`window.__removedQueued === true`);
+  await sleep(2000);
+  const gone = await run(`return [modelsStore.getState().models.length, renderer.getDebugStats().modelCount];`);
+  check('S6 a model closed while it comes back stays closed', gone[0] === 0 && gone[1] === 0, gone);
+  await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  await openModel(BUILDING, 1);
+  await sleep(800);
+
   await ev(`[...document.querySelectorAll('header button')].find((b) => /Acerca/.test(b.textContent))?.click(); true`);
   await waitFor(`!!document.querySelector('[data-testid="session-clear-btn"]')`, 5000);
   await ev(`document.querySelector('[data-testid="session-clear-btn"]').click(); true`);

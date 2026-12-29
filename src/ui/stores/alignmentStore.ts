@@ -2,13 +2,10 @@ import { createStore } from './createStore';
 import type { IfcAlignmentData } from '../../domain/kernel/KernelPort';
 import type { CoordinateReference, ModelId } from '../../domain/models/ModelRecord';
 import { convertIfcAlignments } from '../../domain/alignment/ifcAlignment';
-import {
-  parseLandXml,
-  type AlignmentWarning
-} from '../../domain/alignment/landXml';
+import { parseLandXml, type AlignmentWarning } from '../../domain/alignment/landXml';
+import type { LoadedAlignmentEntry } from '../../domain/alignment/loadedAlignment';
 
 export type { AlignmentSource, LoadedAlignmentEntry } from '../../domain/alignment/loadedAlignment';
-import type { LoadedAlignmentEntry } from '../../domain/alignment/loadedAlignment';
 
 export interface AlignmentStoreState {
   entries: LoadedAlignmentEntry[];

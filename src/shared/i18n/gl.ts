@@ -170,7 +170,7 @@ export const gl: I18nCatalogue = {
   },
   session: {
     unavailable: 'Persistencia de sesión non dispoñible neste navegador.',
-    summary: 'Sesión local: {views} vistas, {topics} incidencias BCF.',
+    summary: 'Sesión local: {models} modelos, {views} vistas, {topics} incidencias BCF.',
     tooltip:
       'Garda neste navegador os modelos abertos, o estado do visor, as vistas, as incidencias BCF, as regras de choques e os paneis, para que ao recargar todo siga igual. Nada sae do navegador.',
     clearTitle:

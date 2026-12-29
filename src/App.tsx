@@ -1388,8 +1388,9 @@ export default function App() {
     modelsStore.setSource(modelId, fileInput);
     const previous = modelsStore.getState().models.find((m) => m.id === modelId);
     const settings = previous?.georeference?.settings ?? { enabled: true };
-    // Queued: a saved session's, on its way back.
-    const visible = previous?.status === 'ready' || previous?.status === 'queued' ? previous.visible : true;
+    /** The user closed the model while it loaded: it must not come back when the load ends. */
+    const closedMeanwhile = () =>
+      previous !== undefined && !modelsStore.getState().models.some((m) => m.id === modelId);
     let opened = false;
     workspaceStore.setIsWorking(true);
     workspaceStore.setStatusText(t('app.statusLoadingFile', { fileName: fileInput.name }));
@@ -1453,9 +1454,14 @@ export default function App() {
       modelsStore.setBatchMeta(modelId, batchMetaMap);
       modelsStore.setElementBoxes(modelId, elementBoxes);
       renderer.finishModel(modelId, modelBounds);
-      if (!visible) renderer.setModelVisibility(modelId, false);
-
       const tree = await kernel.getSpatialTree(modelId);
+      if (closedMeanwhile()) {
+        handleRemoveModel(modelId);
+        return null;
+      }
+      const listed = modelsStore.getState().models.find((m) => m.id === modelId);
+      const visible = !listed || listed.status === 'error' || listed.visible;
+      if (!visible) renderer.setModelVisibility(modelId, false);
       if (tree) {
         modelsStore.setSpatialTree(modelId, tree);
       }
@@ -1501,6 +1507,10 @@ export default function App() {
         } catch {
           // ignore close error
         }
+      }
+      if (closedMeanwhile()) {
+        modelsStore.removeModel(modelId);
+        return null;
       }
       const message = err instanceof Error ? err.message : t('common.error');
       console.error('Error loading IFC:', err);

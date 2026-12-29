@@ -30,4 +30,4 @@ No se guardan los resultados que se recalculan (choques, comparación, QTO, IDS)
 
 ## Código y pruebas
 
-`src/ui/stores/sceneSession.ts` guarda y restaura, `src/domain/session/persistedScene.ts` valida lo leído y `src/infrastructure/storage/sessionDb.ts` accede a la base. Pruebas: `test/t207-scene-session-test.mjs` y `test/e2e/session-check.mjs`.
+`src/ui/stores/sceneSession.ts` guarda y restaura, `src/domain/session/persistedScene.ts` valida lo leído, `src/infrastructure/storage/sceneGuard.ts` lleva el turno entre pestañas y la marca de restauración, y `src/infrastructure/storage/sessionDb.ts` accede a la base. Pruebas: `test/t207-scene-session-test.mjs` y `test/e2e/session-check.mjs`.

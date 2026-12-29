@@ -170,7 +170,7 @@ export const es = {
   },
   session: {
     unavailable: 'Persistencia de sesión no disponible en este navegador.',
-    summary: 'Sesión local: {views} vistas, {topics} incidencias BCF.',
+    summary: 'Sesión local: {models} modelos, {views} vistas, {topics} incidencias BCF.',
     tooltip:
       'Guarda en este navegador los modelos abiertos, el estado del visor, las vistas, las incidencias BCF, las reglas de choques y los paneles, para que al recargar todo siga igual. Nada sale del navegador.',
     clearTitle:
