@@ -140,7 +140,8 @@ await test('P6: imports RT_Labor/RT_Equip, counts only dropped materials/unknown
     p1.schedule.resources?.map((r) => [r.name, r.kind]),
     [['Crew', 'crew'], ['Crane', 'machine']]
   );
-  assert.deepEqual(dropped(parseXer(xer, '2')), [3, 1]);
+  // The role belongs only to the first project.
+  assert.deepEqual(dropped(parseXer(xer, '2')), [2, 1]);
 });
 
 await test('P6: without resource and cost tables only the budget of the WBS counts', () => {

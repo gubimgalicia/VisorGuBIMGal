@@ -291,6 +291,8 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     note(warnings.unsupportedConstraints, (v) => t('schedule4d.importConstraints', v));
     note(warnings.shiftedTasks, (v) => t('schedule4d.importShifted', v));
     note(warnings.droppedResources, (v) => t('schedule4d.importResources', v));
+    note(warnings.droppedAssignments, (v) => t('schedule4d.importAssignments', v));
+    note(warnings.calendarExceptions, (v) => t('schedule4d.importExceptions', v));
     note(warnings.droppedCosts, (v) => t('schedule4d.importCosts', v));
     setStatusMsg(notices.length > 0 ? notices.join(' ') : null);
     const current = projectId ?? projects.find((p) => p.name === schedule.project_name)?.id ?? projects[0]?.id ?? '';
@@ -342,6 +344,12 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         }
         if (imported.warnings.droppedResources > 0) {
           notices.push(t('schedule4d.importResources', { count: imported.warnings.droppedResources }));
+        }
+        if (imported.warnings.droppedAssignments > 0) {
+          notices.push(t('schedule4d.importAssignments', { count: imported.warnings.droppedAssignments }));
+        }
+        if (imported.warnings.calendarExceptions > 0) {
+          notices.push(t('schedule4d.importExceptions', { count: imported.warnings.calendarExceptions }));
         }
         if (imported.warnings.droppedCosts > 0) {
           notices.push(t('schedule4d.importCosts', { count: imported.warnings.droppedCosts }));

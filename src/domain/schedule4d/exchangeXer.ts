@@ -1,5 +1,6 @@
 import { t } from '../../shared/i18n';
 import { calendarOf, DEFAULT_WORKDAYS, snapToWorkingDay } from './calendar';
+import { countLeftOut, finishMoved } from './importChecks';
 import { addDaysIso, diffDaysIso, remainingDays, resolveScheduleDates, todayIsoUtc } from './schedule';
 import {
   isValidIsoDate,
@@ -24,9 +25,14 @@ export interface XerImportWarnings {
   skippedActivities: number;
   /** Task calendars referenced in `TASK.clndr_id` that were missing from `CALENDAR` and fell back to the project one. */
   otherCalendars: number;
+  /** Activities that start or finish on another date than in the file. */
   shiftedTasks: number;
   /** Resources not imported (materials, unknown/unconfirmed `rsrc_type`), and role-only assignments. */
   droppedResources: number;
+  /** Resource assignments left out although their resource is in the plan. */
+  droppedAssignments: number;
+  /** Exceptions of the calendars left out: days worked outside the working week, and repeats not supported. */
+  calendarExceptions: number;
   /** Activities, and WBS levels with a budget, of the imported project. Only the cost is left out. */
   droppedCosts: number;
 }
@@ -225,9 +231,22 @@ interface ParsedXerCalendar {
   name: string;
   baseId: string;
   isDefault: boolean;
-  hoursPerDay: number;
+  /** Undefined when the file does not state it: that of the base calendar. */
+  hoursPerDay?: number;
   workdays?: number[];
   holidays: string[];
+  /** Dates worked by exception. They undo a holiday of the base calendar. */
+  worked: string[];
+}
+
+interface ResolvedXerCalendar {
+  hoursPerDay: number;
+  workdays: number[];
+  holidays: string[];
+  /** Dates worked by exception, with the calendar that states them. */
+  worked: Map<string, string>;
+  /** Undefined when every day is worked. */
+  calendar?: WorkCalendar;
 }
 
 function parseCalendarRow(row: XerRow): ParsedXerCalendar {
@@ -236,12 +255,13 @@ function parseCalendarRow(row: XerRow): ParsedXerCalendar {
   const baseId = (row.base_clndr_id ?? '').trim();
   const isDefault = (row.default_flag ?? '').trim().toUpperCase() === 'Y';
   const rawHours = finiteNumber(row.day_hr_cnt);
-  const hoursPerDay = rawHours !== null && rawHours > 0 ? rawHours : DEFAULT_HOURS_PER_DAY;
+  const hoursPerDay = rawHours !== null && rawHours > 0 ? rawHours : undefined;
   // P6 writes line breaks inside the field as DEL characters.
   const data = (row.clndr_data ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ');
 
   let workdays: number[] | undefined;
   const holidays = new Set<string>();
+  const worked = new Set<string>();
 
   if (data.includes('(')) {
     const tree = parseCalendarSExpr(data);
@@ -264,10 +284,9 @@ function parseCalendarRow(row: XerRow): ParsedXerCalendar {
         const dateToken = child.children.find((c) => /(?:^|\|)d\|/.test(c.head)) ?? child;
         const m = /(?:^|\|)d\|([^|\s)]+)/.exec(dateToken.head);
         if (!m) continue;
-        // Only non-working exceptions (no work shifts attached) map to `holidays`.
-        if (nodeHasShift(child)) continue;
+        // An exception with work shifts is a day worked.
         const iso = p6SerialToIso(m[1]);
-        if (iso) holidays.add(iso);
+        if (iso) (nodeHasShift(child) ? worked : holidays).add(iso);
       }
     }
   }
@@ -279,7 +298,8 @@ function parseCalendarRow(row: XerRow): ParsedXerCalendar {
     isDefault,
     hoursPerDay,
     workdays,
-    holidays: [...holidays].sort()
+    holidays: [...holidays].sort(),
+    worked: [...worked]
   };
 }
 
@@ -287,23 +307,32 @@ function resolveXerCalendar(
   id: string,
   byId: ReadonlyMap<string, ParsedXerCalendar>,
   seen = new Set<string>()
-): { hoursPerDay: number; calendar?: WorkCalendar } | null {
+): ResolvedXerCalendar | null {
   const cal = byId.get(id);
   if (!cal || seen.has(id)) return null;
   seen.add(id);
 
   const parent = cal.baseId ? resolveXerCalendar(cal.baseId, byId, seen) : null;
-  const workdays = cal.workdays ?? parent?.calendar?.workdays ?? [...DEFAULT_WORKDAYS];
-  const holidaySet = new Set<string>([...(parent?.calendar?.holidays ?? []), ...cal.holidays]);
+  const workdays = cal.workdays ?? parent?.workdays ?? [...DEFAULT_WORKDAYS];
+  const holidaySet = new Set<string>(parent?.holidays);
+  const worked = new Map<string, string>(parent?.worked);
+  for (const day of cal.worked) {
+    holidaySet.delete(day);
+    worked.set(day, `${id}:${day}`);
+  }
+  for (const day of cal.holidays) {
+    holidaySet.add(day);
+    worked.delete(day);
+  }
   const holidays = [...holidaySet].sort();
-  const hoursPerDay = cal.hoursPerDay > 0 ? cal.hoursPerDay : (parent?.hoursPerDay ?? DEFAULT_HOURS_PER_DAY);
+  const own = { hoursPerDay: cal.hoursPerDay ?? parent?.hoursPerDay ?? DEFAULT_HOURS_PER_DAY, workdays, holidays, worked };
 
   // A 7-day calendar with no holidays needs no working-day mode.
   if (workdays.length === 7 && holidays.length === 0) {
-    return { hoursPerDay, calendar: undefined };
+    return own;
   }
   return {
-    hoursPerDay,
+    ...own,
     calendar: {
       mode: 'workdays',
       workdays,
@@ -413,9 +442,22 @@ interface ImportedXerResources {
 
 /**
  * Parses P6 `RSRC` and `RSRCRATE` tables into `PlanResource[]`, counting materials, unknown types,
- * dangling `TASKRSRC` resource IDs, and role-only assignments in `droppedResources`.
+ * dangling `TASKRSRC` resource IDs, and role-only assignments in `droppedResources`. The tables are
+ * those of the whole file: what only other projects use is neither imported nor counted.
  */
-function parseXerResources(tables: Map<string, XerRow[]>): ImportedXerResources {
+function parseXerResources(
+  tables: Map<string, XerRow[]>,
+  projectTaskIds: ReadonlySet<string>,
+  /** First date of the project: a rate from later on does not apply yet. */
+  projectStart: string
+): ImportedXerResources {
+  const assignmentRows = tables.get('TASKRSRC') ?? [];
+  const usedHere = new Set<string>();
+  const usedElsewhere = new Set<string>();
+  for (const row of assignmentRows) {
+    const here = projectTaskIds.has((row.task_id ?? '').trim());
+    (here ? usedHere : usedElsewhere).add((row.rsrc_id ?? '').trim());
+  }
   const ratesByRsrcId = new Map<string, Array<{ from_date: string; maxPerHr: number }>>();
   for (const row of tables.get('RSRCRATE') ?? []) {
     const rsrcId = (row.rsrc_id ?? '').trim();
@@ -438,6 +480,7 @@ function parseXerResources(tables: Map<string, XerRow[]>): ImportedXerResources 
     const rsrcId = (row.rsrc_id ?? '').trim();
     if (!rsrcId || knownRsrcIds.has(rsrcId)) continue;
     knownRsrcIds.add(rsrcId);
+    if (usedElsewhere.has(rsrcId) && !usedHere.has(rsrcId)) continue;
 
     const kind = mapP6ResourceKind(row.rsrc_type);
     if (!kind) {
@@ -462,9 +505,11 @@ function parseXerResources(tables: Map<string, XerRow[]>): ImportedXerResources 
     let baseUnits = defPerHr !== null && defPerHr >= 0 ? roundUnits(defPerHr) : 1;
     const availability: Array<{ from_date: string; units: number }> = [];
     if (rates.length > 0) {
-      baseUnits = roundUnits(rates[0].maxPerHr);
+      // Until the first rate applies, the default units; without them only the rate is known.
+      const fromStart = rates[0].from_date <= projectStart || defPerHr === null;
+      if (fromStart) baseUnits = roundUnits(rates[0].maxPerHr);
       let prev = baseUnits;
-      for (let i = 1; i < rates.length; i++) {
+      for (let i = fromStart ? 1 : 0; i < rates.length; i++) {
         const u = roundUnits(rates[i].maxPerHr);
         if (Math.abs(u - prev) > 1e-6) {
           availability.push({ from_date: rates[i].from_date, units: u });
@@ -483,7 +528,8 @@ function parseXerResources(tables: Map<string, XerRow[]>): ImportedXerResources 
     });
   }
 
-  for (const row of tables.get('TASKRSRC') ?? []) {
+  for (const row of assignmentRows) {
+    if (!projectTaskIds.has((row.task_id ?? '').trim())) continue;
     const rsrcId = (row.rsrc_id ?? '').trim();
     const roleId = (row.role_id ?? '').trim();
     if (rsrcId) {
@@ -523,6 +569,8 @@ export function parseXer(text: string, projectId?: string): XerImport {
     otherCalendars: 0,
     shiftedTasks: 0,
     droppedResources: 0,
+    droppedAssignments: 0,
+    calendarExceptions: 0,
     droppedCosts: 0
   };
 
@@ -623,6 +671,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
   const namedCalendars: NamedCalendar[] = [];
   const calIdByXerId = new Map<string, string>();
   const missingCalendarIds = new Set<string>();
+  const usedCalendars = resolvedProjectCal ? [resolvedProjectCal] : [];
   for (const cId of taskCalendarCounts.keys()) {
     if (projectCalendarId && cId === projectCalendarId) continue;
     const resolved = resolveXerCalendar(cId, calendarsById);
@@ -630,6 +679,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
       missingCalendarIds.add(cId);
       continue;
     }
+    usedCalendars.push(resolved);
     const rawCal = calendarsById.get(cId)!;
     const id = `C${cId}`;
     const name = rawCal.name || id;
@@ -639,9 +689,6 @@ export function parseXer(text: string, projectId?: string): XerImport {
     );
   }
   warnings.otherCalendars = missingCalendarIds.size;
-
-  const importedResources = parseXerResources(tables);
-  warnings.droppedResources = importedResources.droppedResources;
 
   // P6 Data Date (`last_recalc_date`) is the start of remaining work; our `status_date` is inclusive
   // (last day of recorded progress), so it is the calendar day before.
@@ -653,6 +700,15 @@ export function parseXer(text: string, projectId?: string): XerImport {
     parseP6Date(selectedProjectRow?.plan_start_date) ||
     dataDate ||
     todayIsoUtc();
+  const projectStart = projectTasks
+    .map((row) => parseP6Date(row.act_start_date) || parseP6Date(row.early_start_date) || parseP6Date(row.target_start_date))
+    .reduce((first, date) => (date && date < first ? date : first), baseDate);
+  const importedResources = parseXerResources(
+    tables,
+    new Set(projectTasks.map((row) => (row.task_id ?? '').trim())),
+    projectStart
+  );
+  warnings.droppedResources = importedResources.droppedResources;
 
   const buildPhase = (wbsId: string): string => {
     const parts: string[] = [];
@@ -677,6 +733,10 @@ export function parseXer(text: string, projectId?: string): XerImport {
     hoursPerDay: number;
     fileStartRaw: string;
     fileStartDate: string;
+    fileEndRaw: string;
+    fileEndLastDay: string;
+    /** Duration in the file, before rounding it to whole days. */
+    fileDays: number;
     isFinishMilestone: boolean;
   }
 
@@ -834,7 +894,11 @@ export function parseXer(text: string, projectId?: string): XerImport {
     };
 
     if (taskId) taskIdToStepId.set(taskId, stepId);
-    entries.push({ taskId, step, hoursPerDay, fileStartRaw, fileStartDate, isFinishMilestone });
+    entries.push({
+      taskId, step, hoursPerDay, fileStartRaw, fileStartDate, fileEndRaw, fileEndLastDay,
+      fileDays: (targetHours ?? remainHours ?? NaN) / hoursPerDay,
+      isFinishMilestone
+    });
   }
 
   // Resolve predecessor relationships for the selected project.
@@ -872,7 +936,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
 
   // Resolve resource assignments (`TASKRSRC`) for imported activities of the selected project.
   // `target_qty_per_hr` is already in crews/machines (1 = one full crew on the task's calendar);
-  // when absent, total `target_qty` hours are divided by the task's duration × hours/day.
+  // when absent or 0, total `target_qty` hours are divided by the task's duration × hours/day.
   const assignmentsByStepId = new Map<string, Map<string, number>>();
   for (const row of tables.get('TASKRSRC') ?? []) {
     const taskId = (row.task_id ?? '').trim();
@@ -883,17 +947,18 @@ export function parseXer(text: string, projectId?: string): XerImport {
     if (!stepId || !resId) continue;
 
     const entry = entryByStepId.get(stepId)!;
-    const perHr = finiteNumber(row.target_qty_per_hr) ?? finiteNumber(row.remain_qty_per_hr);
-    const totalQty = finiteNumber(row.target_qty) ?? finiteNumber(row.remain_qty);
+    const rates = [finiteNumber(row.target_qty_per_hr), finiteNumber(row.remain_qty_per_hr)];
+    const totals = [finiteNumber(row.target_qty), finiteNumber(row.remain_qty)];
+    const perHr = rates.find((n) => n !== null && n > 0);
+    const totalQty = totals.find((n) => n !== null && n > 0);
     let units = 0;
-    if (perHr !== null) {
-      units = perHr > 0 ? roundUnits(perHr) : 0;
-    } else if (totalQty !== null) {
-      units =
-        totalQty > 0 && entry.step.duration_days > 0
-          ? roundUnits(totalQty / (entry.step.duration_days * entry.hoursPerDay))
-          : 0;
-    } else {
+    if (perHr) {
+      units = roundUnits(perHr);
+    } else if (totalQty) {
+      if (entry.step.duration_days > 0) units = roundUnits(totalQty / (entry.step.duration_days * entry.hoursPerDay));
+      // Work without days to do it in.
+      if (units <= 0) warnings.droppedAssignments++;
+    } else if ([...rates, ...totals].every((n) => n === null)) {
       const defPerHr = importedResources.defPerHrByRsrcId.get(rsrcId) ?? 1;
       units = defPerHr > 0 ? roundUnits(defPerHr) : 0;
     }
@@ -932,7 +997,17 @@ export function parseXer(text: string, projectId?: string): XerImport {
 
   resolved.steps.forEach((step, idx) => {
     const entry = entries[idx];
-    if (!entry.fileStartDate || step.start_date === entry.fileStartDate) return;
+    if (!entry.fileStartDate) return;
+    if (step.start_date === entry.fileStartDate) {
+      const file = {
+        lastDay: entry.fileEndLastDay,
+        startTime: parseP6DateTime(entry.fileStartRaw)?.time ?? '',
+        finishTime: parseP6DateTime(entry.fileEndRaw)?.time ?? '',
+        days: entry.fileDays
+      };
+      if (finishMoved(step, file)) warnings.shiftedTasks++;
+      return;
+    }
     // A finish milestone stamped at the end of a workday sits on the next working day in CPM.
     const nextDay = snapToWorkingDay(addDaysIso(entry.fileStartDate, 1), calendarOf(resolved, step), 'forward');
     const time = parseP6DateTime(entry.fileStartRaw)?.time ?? '';
@@ -940,6 +1015,10 @@ export function parseXer(text: string, projectId?: string): XerImport {
     if (endOfDay && step.start_date >= entry.fileStartDate && step.start_date <= nextDay) return;
     warnings.shiftedTasks++;
   });
+  warnings.calendarExceptions = countLeftOut(
+    usedCalendars.map((c) => ({ ...c, skipped: [] })),
+    resolved.steps
+  );
 
   return { schedule: resolved, warnings, projects };
 }

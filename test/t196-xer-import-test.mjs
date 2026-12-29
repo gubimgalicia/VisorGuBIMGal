@@ -232,6 +232,8 @@ await test('nothing is dropped silently: skipped activities, external links, uns
     otherCalendars: 0,         // calendar 20 is imported (G10)
     shiftedTasks: 1,           // A2 moved from Jan 5 to Jan 8 after A1
     droppedResources: 0,
+    droppedAssignments: 0,
+    calendarExceptions: 0,
     droppedCosts: 0
   });
 

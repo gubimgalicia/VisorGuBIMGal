@@ -9,6 +9,7 @@ import {
   diffScheduleDays,
   snapToWorkingDay
 } from './calendar';
+import { countLeftOut, finishMoved, repeatedDates, type LeftOutException } from './importChecks';
 import { demandOf } from './resources';
 import {
   addDaysIso,
@@ -943,11 +944,21 @@ const MSP_MAX_EXCEPTION_DAYS = 366;
 
 type XmlNode = ReturnType<typeof parseXml>;
 
+interface MspParsedCalendar {
+  name: string;
+  /** Undefined when every day is worked. */
+  calendar?: WorkCalendar;
+  workdays: number[];
+  /** Dates worked by exception, with the exception that states them. */
+  worked: Map<string, string>;
+  skipped: LeftOutException[];
+}
+
 function parseSingleMsProjectCalendar(
   uid: string,
   byUid: ReadonlyMap<string, XmlNode>,
   seen = new Set<string>()
-): { name: string; calendar?: WorkCalendar } | null {
+): MspParsedCalendar | null {
   const calendar = byUid.get(uid);
   if (!calendar || seen.has(uid)) return null;
   seen.add(uid);
@@ -957,17 +968,46 @@ function parseSingleMsProjectCalendar(
     baseUid && baseUid !== '-1' && baseUid !== uid ? parseSingleMsProjectCalendar(baseUid, byUid, seen) : null;
 
   const holidays = new Set<string>(parent?.calendar?.holidays ?? []);
-  const addPeriod = (node: XmlNode, addHoliday: boolean) => {
+  const worked = new Map<string, string>(parent?.worked);
+  const skipped = [...(parent?.skipped ?? [])];
+  let exceptions = 0;
+  const addException = (node: XmlNode) => {
+    const key = `${uid}:${exceptions++}`;
     const period = child(node, 'TimePeriod');
     const from = normalizeDateString(childText(period, 'FromDate'), '');
     const to = normalizeDateString(childText(period, 'ToDate'), from);
-    if (!from) return;
-    const days = diffDaysIso(from, to);
-    if (days < 0 || days >= MSP_MAX_EXCEPTION_DAYS) return;
-    for (let i = 0; i <= days; i++) {
-      const d = addDaysIso(from, i);
-      if (addHoliday) holidays.add(d);
-      else holidays.delete(d);
+    if (!from || to < from) return;
+    const number = (tag: string, fallback: number) => numberOr(childText(node, tag), fallback);
+    const type = number('Type', 1);
+    const every = number('Period', 1);
+    let dates: string[] | null;
+    if (type === 1 && every <= 1) {
+      const days = diffDaysIso(from, to) + 1;
+      dates = days > MSP_MAX_EXCEPTION_DAYS ? null : Array.from({ length: days }, (_, i) => addDaysIso(from, i));
+    } else {
+      dates = repeatedDates({
+        type,
+        from,
+        to,
+        period: every,
+        occurrences: childText(node, 'EnteredByOccurrences') === '1' ? number('Occurrences', Infinity) : undefined,
+        daysOfWeek: number('DaysOfWeek', 0),
+        month: number('Month', -1),
+        monthDay: number('MonthDay', 0),
+        monthItem: number('MonthItem', -1),
+        monthPosition: number('MonthPosition', -1)
+      });
+    }
+    if (!dates) skipped.push({ key, from, to });
+    const works = childText(node, 'DayWorking') === '1';
+    for (const d of dates ?? []) {
+      if (works) {
+        holidays.delete(d);
+        worked.set(d, key);
+      } else {
+        holidays.add(d);
+        worked.delete(d);
+      }
     }
   };
 
@@ -984,24 +1024,24 @@ function parseSingleMsProjectCalendar(
       if (works) workdays.add(type - 1);
       else workdays.delete(type - 1);
     } else if (type === 0) {
-      addPeriod(day, !works);
+      addException(day);
     }
   }
-  for (const exception of children(child(calendar, 'Exceptions'), 'Exception')) {
-    // Only plain dates (type 1, daily): the period of a weekly or yearly one spans every repeat.
-    if (numberOr(childText(exception, 'Type'), 1) !== 1) continue;
-    if (numberOr(childText(exception, 'Period'), 1) > 1) continue;
-    addPeriod(exception, childText(exception, 'DayWorking') !== '1');
-  }
+  for (const exception of children(child(calendar, 'Exceptions'), 'Exception')) addException(exception);
 
-  const name = (childText(calendar, 'Name') ?? '').trim();
-  if (workdays.size === 0) return { name, calendar: undefined };
-  if (workdays.size === 7 && holidays.size === 0) return { name, calendar: undefined };
+  const parsed = {
+    name: (childText(calendar, 'Name') ?? '').trim(),
+    workdays: [...workdays].sort((a, b) => a - b),
+    worked,
+    skipped
+  };
+  if (workdays.size === 0) return parsed;
+  if (workdays.size === 7 && holidays.size === 0) return parsed;
   return {
-    name,
+    ...parsed,
     calendar: {
       mode: 'workdays',
-      workdays: [...workdays].sort((a, b) => a - b),
+      workdays: parsed.workdays,
       ...(holidays.size > 0 ? { holidays: [...holidays].sort() } : {})
     }
   };
@@ -1011,7 +1051,7 @@ function parseSingleMsProjectCalendar(
 function parseMsProjectCalendars(root: XmlNode): {
   projectUid: string;
   projectCalendar?: WorkCalendar;
-  byUid: Map<string, { name: string; calendar?: WorkCalendar }>;
+  byUid: Map<string, MspParsedCalendar>;
 } {
   const calNodes = children(child(root, 'Calendars'), 'Calendar');
   const nodeByUid = new Map<string, XmlNode>();
@@ -1026,7 +1066,7 @@ function parseMsProjectCalendars(root: XmlNode): {
     calNodes[0];
   const projectUid = projectNode ? (childText(projectNode, 'UID') ?? '').trim() : '';
 
-  const byUid = new Map<string, { name: string; calendar?: WorkCalendar }>();
+  const byUid = new Map<string, MspParsedCalendar>();
   for (const uid of nodeByUid.keys()) {
     const parsed = parseSingleMsProjectCalendar(uid, nodeByUid);
     if (parsed) byUid.set(uid, parsed);
@@ -1039,7 +1079,8 @@ function parseMsProjectCalendars(root: XmlNode): {
   };
 }
 
-function parseMsProjectDurationDays(raw: string | undefined, hoursPerDay: number): number | null {
+/** Days of an MS Project duration, not rounded. */
+function mspDurationDays(raw: string | undefined, hoursPerDay: number): number | null {
   if (!raw) return null;
   const m = /P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?)?/i.exec(raw.trim());
   if (!m) return null;
@@ -1048,7 +1089,12 @@ function parseMsProjectDurationDays(raw: string | undefined, hoursPerDay: number
   const mins = m[3] ? Number(m[3]) : 0;
   if (!m[1] && !m[2] && !m[3]) return null;
   const totalDays = days + (hours + mins / 60) / hoursPerDay;
-  if (!Number.isFinite(totalDays) || totalDays < 0) return null;
+  return Number.isFinite(totalDays) && totalDays >= 0 ? totalDays : null;
+}
+
+function parseMsProjectDurationDays(raw: string | undefined, hoursPerDay: number): number | null {
+  const totalDays = mspDurationDays(raw, hoursPerDay);
+  if (totalDays === null) return null;
   // `PT0H0M0S` is a milestone: keep it at zero days instead of turning it into a task.
   return totalDays === 0 ? 0 : Math.max(1, Math.round(totalDays));
 }
@@ -1070,11 +1116,15 @@ export interface MsProjectImportWarnings {
   unsupportedConstraints: number;
   /** Tasks made inactive in MS Project, which does not schedule them. Left out. */
   inactiveTasks: number;
-  /** Resources of the file. The plan has none, so they are left out with their assignments. */
+  /** Materials, costs and unknown types, left out with their assignments. */
   droppedResources: number;
+  /** Resource assignments left out although their resource is in the plan. */
+  droppedAssignments: number;
+  /** Exceptions of the calendars left out: days worked outside the working week, and repeats not supported. */
+  calendarExceptions: number;
   /** Tasks with a cost of their own. The cost is left out, not the task. */
   droppedCosts: number;
-  /** Names of the tasks that start on another date than in the file. */
+  /** Names of the tasks that start or finish on another date than in the file. */
   movedTasks: string[];
 }
 
@@ -1308,6 +1358,9 @@ interface MspTaskEntry {
   /** UIDs of the summary tasks around it, outermost first. */
   summaryUids: string[];
   fileStart: string | undefined;
+  fileFinish: string | undefined;
+  /** Duration in the file, before rounding it to whole days. */
+  fileDays: number;
 }
 
 function readMspConstraint(code: number, rawDate: string | undefined, isMilestone: boolean): StepConstraint | undefined {
@@ -1407,6 +1460,38 @@ function resolveMspLinks(
   return linksByStepId;
 }
 
+/** Dates that MS Project writes for a period without a start or without an end. */
+const MSP_FIRST_DATE = '1984-01-01';
+const MSP_LAST_DATE = '2049-12-31';
+
+/**
+ * Units of a resource over time. The periods of the file win over the note of our own export, since
+ * they may have been edited in MS Project. After the end of a period nothing says that the resource
+ * is still there, so it has no units until another one starts.
+ */
+function parseMspAvailability(rNode: XmlNode, maxUnits: number): Pick<PlanResource, 'units' | 'availability'> {
+  const periods: Array<{ from: string; to: string; units: number }> = [];
+  for (const pNode of children(child(rNode, 'AvailabilityPeriods'), 'AvailabilityPeriod')) {
+    const units = numberOr(childText(pNode, 'AvailableUnits'), NaN);
+    if (!Number.isFinite(units) || units < 0) continue;
+    const from = normalizeDateString(childText(pNode, 'AvailableFrom'), '');
+    const to = normalizeDateString(childText(pNode, 'AvailableTo'), '');
+    periods.push({ from: from <= MSP_FIRST_DATE ? '' : from, to: to >= MSP_LAST_DATE ? '' : to, units: Math.round(units * 1e6) / 1e6 });
+  }
+  periods.sort((a, b) => a.from.localeCompare(b.from));
+  let units = maxUnits;
+  const availability: NonNullable<PlanResource['availability']> = [];
+  periods.forEach((p, i) => {
+    if (p.from) availability.push({ from_date: p.from, units: p.units });
+    else units = p.units;
+    const next = periods[i + 1];
+    if (!p.to || p.to < p.from) return;
+    const dayAfter = addDaysIso(p.to, 1);
+    if (!next || next.from > dayAfter) availability.push({ from_date: dayAfter, units: 0 });
+  });
+  return { units, ...(availability.length > 0 ? { availability } : {}) };
+}
+
 /** UID of the resource that stands for "unassigned" in every MS Project file. */
 const MSP_UNASSIGNED_RESOURCE = '0';
 
@@ -1457,29 +1542,12 @@ function parseMsProjectResources(
     const rawMaxUnits = numberOr(childText(rNode, 'MaxUnits'), 1);
     const units = rawMaxUnits >= 0 ? Math.round(rawMaxUnits * 1e6) / 1e6 : 1;
 
-    let availability: Array<{ from_date: string; units: number }> | undefined = tag?.availability;
-    if (!availability) {
-      const periods: Array<{ from_date: string; units: number }> = [];
-      for (const pNode of children(child(rNode, 'AvailabilityPeriods'), 'AvailabilityPeriod')) {
-        const from = normalizeDateString(childText(pNode, 'AvailableFrom'), '');
-        const pUnits = numberOr(childText(pNode, 'AvailableUnits'), NaN);
-        if (from && Number.isFinite(pUnits) && pUnits >= 0) {
-          periods.push({ from_date: from, units: Math.round(pUnits * 1e6) / 1e6 });
-        }
-      }
-      if (periods.length > 0) {
-        periods.sort((a, b) => a.from_date.localeCompare(b.from_date));
-        availability = periods;
-      }
-    }
-
     idByUid.set(uid, id);
     resources.push({
       id,
       name,
       kind: tag?.kind ?? 'crew',
-      units,
-      ...(availability?.length ? { availability } : {})
+      ...parseMspAvailability(rNode, units)
     });
   }
 
@@ -1489,8 +1557,11 @@ function parseMsProjectResources(
 /** Reads `<Assignments>` keyed by Task UID, summing duplicate assignments of the same resource. */
 function parseMsProjectAssignments(
   root: XmlNode,
-  resourceIdByUid: ReadonlyMap<string, string>
-): Map<string, StepAssignment[]> {
+  resourceIdByUid: ReadonlyMap<string, string>,
+  /** Summary tasks do not become tasks of the plan: their assignments are only counted. */
+  summaryUids: ReadonlySet<string>
+): { byTaskUid: Map<string, StepAssignment[]>; dropped: number } {
+  let dropped = 0;
   const byTaskUid = new Map<string, Map<string, number>>();
   for (const aNode of children(child(root, 'Assignments'), 'Assignment')) {
     const taskUid = (childText(aNode, 'TaskUID') ?? '').trim();
@@ -1500,6 +1571,10 @@ function parseMsProjectAssignments(
     if (!resId) continue;
     const rawUnits = numberOr(childText(aNode, 'Units'), 1);
     if (!Number.isFinite(rawUnits) || rawUnits <= 0) continue;
+    if (summaryUids.has(taskUid)) {
+      dropped++;
+      continue;
+    }
     let map = byTaskUid.get(taskUid);
     if (!map) byTaskUid.set(taskUid, (map = new Map()));
     map.set(resId, Math.round(((map.get(resId) ?? 0) + rawUnits) * 1e6) / 1e6);
@@ -1511,7 +1586,7 @@ function parseMsProjectAssignments(
       [...map.entries()].map(([resource_id, units]) => ({ resource_id, units }))
     );
   }
-  return out;
+  return { byTaskUid: out, dropped };
 }
 
 function countMspCosts(root: ReturnType<typeof parseXml>): number {
@@ -1571,6 +1646,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     unsupportedConstraints: 0,
     inactiveTasks: 0,
     droppedResources: 0,
+    droppedAssignments: 0,
+    calendarExceptions: 0,
     droppedCosts: countMspCosts(root),
     movedTasks: []
   };
@@ -1597,7 +1674,13 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
 
   const parsedResources = parseMsProjectResources(root, resTagByUid);
   warnings.droppedResources = parsedResources.droppedResources;
-  const assignmentsByTaskUid = parseMsProjectAssignments(root, parsedResources.idByUid);
+  const summaryUids = new Set(
+    taskNodes
+      .filter((n) => childText(n, 'Summary') === '1' || childText(n, 'UID') === '0' || childText(n, 'OutlineLevel') === '0')
+      .map((n) => (childText(n, 'UID') ?? '').trim())
+  );
+  const { byTaskUid: assignmentsByTaskUid, dropped } = parseMsProjectAssignments(root, parsedResources.idByUid, summaryUids);
+  warnings.droppedAssignments = dropped;
 
   let allElapsed = true;
   const parsedCalendars = parseMsProjectCalendars(root);
@@ -1697,6 +1780,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       : (ownCalendar ?? calendarTag);
 
     const parsedDur = parseMsProjectDurationDays(childText(tNode, 'Duration'), hoursPerDay);
+    const fileDays = mspDurationDays(childText(tNode, 'Duration'), hoursPerDay) ?? NaN;
     // The day after the last one of work. A task that ends when it starts is a milestone.
     const lastDay = finishRaw === childText(tNode, 'Start') ? '' : mspLastDay(finishRaw, false);
     const fileEnd = lastDay >= startDate ? addDaysIso(lastDay, 1) : startDate;
@@ -1791,6 +1875,8 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       predUids,
       summaryUids: summaries.map((s) => s.uid),
       fileStart: childText(tNode, 'Start'),
+      fileFinish: finishRaw,
+      fileDays,
       taskCalUid
     });
   }
@@ -1861,12 +1947,24 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   schedule.steps.forEach((step, i) => {
     const raw = rawEntries[i].fileStart;
     const date = normalizeDateString(raw, '');
-    if (!date || step.start_date === date) return;
+    if (!date) return;
+    if (step.start_date === date) {
+      const { fileFinish, fileDays } = rawEntries[i];
+      const time = (text: string | undefined) => text?.trim().slice(11, 16) ?? '';
+      const file = { lastDay: mspLastDay(fileFinish, false), startTime: time(raw), finishTime: time(fileFinish), days: fileDays };
+      if (finishMoved(step, file)) warnings.movedTasks.push(step.name);
+      return;
+    }
     // A milestone at the end of a day is the start of the next working day here.
     const nextDay = snapToWorkingDay(addDaysIso(date, 1), calendarOf(schedule, step), 'forward');
     const endOfDay = (raw?.trim().slice(11, 16) ?? '') >= '17:00';
     if (endOfDay && step.start_date >= date && step.start_date <= nextDay) return;
     warnings.movedTasks.push(step.name);
   });
+  const usedCalendars = new Set(rawEntries.map((e) => e.taskCalUid || (useTag || allElapsed ? '' : parsedCalendars.projectUid)));
+  warnings.calendarExceptions = countLeftOut(
+    [...usedCalendars].flatMap((uid) => parsedCalendars.byUid.get(uid) ?? []),
+    schedule.steps
+  );
   return { schedule, warnings };
 }

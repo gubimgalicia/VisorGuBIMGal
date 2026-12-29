@@ -201,7 +201,7 @@ await test('MS Project XML import honors edits made in Project to a previously l
   // Case 1: User removes the SNET constraint in MS Project and pulls C back to its link start (2026-01-09).
   const pulledEarlierXml = exportedXml
     .replace('<Start>2026-01-15T08:00:00</Start>', '<Start>2026-01-09T08:00:00</Start>')
-    .replace('<Finish>2026-01-17T17:00:00</Finish>', '<Finish>2026-01-11T17:00:00</Finish>')
+    .replaceAll('<Finish>2026-01-17T17:00:00</Finish>', '<Finish>2026-01-11T17:00:00</Finish>')
     .replace(
       /<ConstraintType>4<\/ConstraintType>\s*<ConstraintDate>2026-01-15T08:00:00<\/ConstraintDate>/,
       '<ConstraintType>0</ConstraintType>'
@@ -216,7 +216,7 @@ await test('MS Project XML import honors edits made in Project to a previously l
   // Case 2: User edits the SNET constraint in MS Project to an earlier date (2026-01-12).
   const editedSnetXml = exportedXml
     .replace('<Start>2026-01-15T08:00:00</Start>', '<Start>2026-01-12T08:00:00</Start>')
-    .replace('<Finish>2026-01-17T17:00:00</Finish>', '<Finish>2026-01-14T17:00:00</Finish>')
+    .replaceAll('<Finish>2026-01-17T17:00:00</Finish>', '<Finish>2026-01-14T17:00:00</Finish>')
     .replace('<ConstraintDate>2026-01-15T08:00:00</ConstraintDate>', '<ConstraintDate>2026-01-12T08:00:00</ConstraintDate>');
   const resEdited = parseMsProjectXmlDetailed(editedSnetXml);
   const cEdited = resEdited.schedule.steps.find((s) => s.id === 'C');
@@ -411,6 +411,8 @@ await test('P6 XER import: task calendars, RSRC, RSRCRATE availability, TASKRSRC
     otherCalendars: 1,     // missing calendar 999
     shiftedTasks: 0,
     droppedResources: 3,   // RT_Mat (103), unknown RT_CustomType (104), role 55
+    droppedAssignments: 0,
+    calendarExceptions: 0,
     droppedCosts: 0
   });
 
