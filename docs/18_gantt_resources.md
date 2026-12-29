@@ -208,7 +208,7 @@ Gemini empieza cuando Nick le diga que C10 está hecha. Si ya tiene su rama, tra
 | C10 | Hecho | `31bbd58` | Mismas fechas que antes en 4.000 planes aleatorios, también con todos los calendarios de tarea iguales al del proyecto. Test: `t211`. Un dato no válido de un JSON (calendario, recurso o asignación) se descarta sin aviso. La holgura con hitos y demoras se corrigió después (§7). Sin probar a mano |
 | C11 | Hecho | `c742745` | Test: `t212`, y G14 a G16 en `gantt-check.mjs`. Las fases y el fin de obra cuentan días del calendario del proyecto. Una tarea borrada de la línea base también. Impreso, el sombreado propio no lleva leyenda. Sin probar a mano, ni en la ventana aparte |
 | C12 | Hecho | `4e3515b` | Test: `t213`, y G17 y G18 en `gantt-check.mjs`. La comparación de versiones no dice si cambian los recursos de una tarea. CSV, XML y XER no los llevan hasta G10. Sin probar a mano, ni en la ventana aparte |
-| C13 | Pendiente | | |
+| C13 | Hecho | `0c1f24d` | Botones «Histograma» y «Nivelar», avisos de importación corregidos, `t211` a `t216` en `pnpm test`, y G19 a G21 en `gantt-check.mjs`. Límites: con «Nivelar» abierto, cada cambio del plan vuelve a nivelar (hasta 1 s con 2.000 tareas); el histograma no se imprime ni sigue una barra mientras se arrastra; en una ventana baja deja sitio a pocas tareas. Sin probar a mano, ni en la ventana aparte, ni con archivos reales de Project o P6 |
 
 ### Gemini
 
@@ -236,6 +236,10 @@ Formato: `fecha — autor — archivo o firma — problema — propuesta`.
 - **2026-12-28 — Claude — C12, «Con exceso»** — G8 aún no estaba hecha y el filtro la necesita. — `overloadedSteps(resolved)` en `resources.ts`: qué recursos le faltan a cada tarea. En C13 se compara con `resourceLoads` y se deja solo un cálculo. Las reglas son las de G8: días laborables de la tarea, sin hitos ni ciclos, y con margen para los decimales.
 - **2026-12-29 — Gemini — G9, `LevelingProposal` y `LevelingMove`** — Revisión de Claude: (a) con `withinFloat: false`, las tareas movidas pueden incumplir `deadline`, `SNLT` o `FNLT` sin que el panel lo avise; (b) las tareas empujadas solo por sus vínculos no salían en `moves`, así que el recuento de tareas movidas era bajo. — Añadir `missedLimits: MissedLimit[]` a `LevelingProposal` (con `stepId`, `kind: 'deadline' | 'SNLT' | 'FNLT'`, `limit_date`, `actual_date`, `lateDays`) y mostrarlas en `LevelingPanel`; incluir en `moves` también las tareas empujadas por vínculos con `resourceIds: []` (`applyLeveling` solo pone `step.leveling` en las de `resourceIds.length > 0`).
 - **2026-12-29 — Gemini — G10, P6 unidades** — Revisión de Claude: multiplicar `qty_per_hr` por `taskHours / resHours` convertía 1 cuadrilla en calendario de 10 h en 1,25 sobre 1 (falso exceso). — Usar `qty_per_hr` directamente como unidades diarias (y en el respaldo con `target_qty`, dividir por `duration_days × hoursPerDay` del calendario de la tarea).
+
+- **2026-12-29 — Claude — C13, `overloadedSteps`** — Había dos cálculos de los excesos. — Ahora `overloadedSteps(loads)` está en `resourceLoad.ts` y sale de `resourceLoads`: el filtro y el histograma no pueden contradecirse.
+- **2026-12-29 — Claude — C13, `LevelingProposal`** — Una tarea retrasada puede caer en días en los que ya faltaban recursos. En 965 planes aleatorios, sin retrasar el fin, la falta total subió en 20 de los 495 con cambios. — Nuevo campo `worse: WorseShortage[]` (unidades que faltan × días, antes y después), con aviso en el panel. No se evita: solo se avisa.
+- **2026-12-29 — Claude — C13, `LevelingPanel` y `ResourceHistogram`** — «Aplicar» seguía activo con la propuesta ya aplicada, y el histograma no empezaba donde el gráfico. — Nuevas propiedades `applied` (con `isLevelingApplied` en `leveling.ts`) e `inset` (ancho de la tabla).
 
 ## 8. Decisiones de Nick
 
