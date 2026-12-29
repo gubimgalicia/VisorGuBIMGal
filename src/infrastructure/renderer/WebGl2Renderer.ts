@@ -48,6 +48,7 @@ import { Camera, resolveOrbitPivot, type SurfacePickSample } from './Camera';
 import { attachCanvasInput, PICKER_CURSOR } from './canvasInput';
 import { canvasPoint, canvasRay } from './canvasView';
 import { boxMayShow, markBatchesInView, rectWindow } from './frustum';
+import type { TerrainView } from '../../domain/gis/terrainStreamer';
 import { TerrainLayer } from './TerrainLayer';
 import { chooseDepthMode, withDepthMode, type DepthMode } from './glDepth';
 import { waitForSync } from './glSync';
@@ -2018,11 +2019,30 @@ export class WebGl2Renderer implements RendererPort {
     this.handlers.onFrame?.();
   }
 
-  addTerrainTile(tile: TerrainTile): void {
+  addTerrainTile(key: string, tile: TerrainTile): void {
     if (!this.gl) return;
     this.terrain ??= new TerrainLayer(this.gl, this.depthMode, createProgram);
-    this.terrain.add(tile);
-    this.requestRender();
+    this.terrain.add(key, tile);
+    // Nothing on screen changes yet, so a still view keeps its antialiasing.
+    this.scheduleFrame();
+  }
+
+  removeTerrainTile(key: string): void {
+    this.terrain?.remove(key);
+  }
+
+  setDrawnTerrain(keys: readonly string[]): void {
+    this.terrain?.setDrawn(keys);
+    this.requestRender(this.viewMoving);
+  }
+
+  getTerrainView(): TerrainView | null {
+    if (!this.gl || !this.canvas) return null;
+    const eye = this.camera.getEye();
+    const frustum = this.camera.frustum();
+    // CSS pixels: a dense screen does not need four times the tiles.
+    const { scale, perspective } = this.camera.lodPixelScale(this.canvas.height / this.pixelRatio);
+    return { eye, pixelScale: scale, perspective, mayShow: (min, max) => boxMayShow(frustum, min, max, eye) };
   }
 
   clearTerrain(): void {

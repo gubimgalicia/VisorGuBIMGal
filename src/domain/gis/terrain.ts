@@ -4,6 +4,7 @@ import {
   invertAffine2D
 } from '../alignment/landXml';
 import { latLngToMap, mapToLatLng } from '../coordinates/Coordinates';
+import type { Vec3 } from '../measure/geometry';
 import type { ModelRecord } from '../models/ModelRecord';
 
 /** Geographic extent in degrees. */
@@ -38,13 +39,18 @@ export interface TerrainMesh {
   /** Per vertex, `(0, 0)` at the image's north-west corner. */
   uvs: Float32Array;
   indices: Uint32Array;
+  /** Absolute box, skirts included. */
+  min: Vec3;
+  max: Vec3;
 }
 
 type GeoreferencedModel = Pick<ModelRecord, 'bounds' | 'coordinateReference'>;
 
-/** Finest level used: tiles about 610 m tall. */
-export const TERRAIN_MAX_ZOOM = 15;
-export const TERRAIN_MAX_TILES = 30;
+/** Level of the coarsest tiles, about 20 km tall. */
+export const TERRAIN_ROOT_ZOOM = 10;
+export const TERRAIN_MAX_ROOTS = 30;
+/** How far the skirts drop, in metres per degree of tile height: 12 m on a 610 m tile. */
+const SKIRT_M_PER_DEGREE = 2140;
 const QUANT_MAX = 32767;
 const HEADER_BYTES = 88;
 
@@ -85,9 +91,9 @@ export function terrainAreaForModel(model: GeoreferencedModel, marginM: number):
   };
 }
 
-/** The tiles covering `area`, at the finest level that needs no more than `TERRAIN_MAX_TILES`. */
-export function terrainTilesFor(area: GeoBox): TerrainTileId[] {
-  for (let z = TERRAIN_MAX_ZOOM; z >= 0; z--) {
+/** The coarsest tiles covering `area`; for a huge model, coarser still to stay few. */
+export function terrainRootsFor(area: GeoBox): TerrainTileId[] {
+  for (let z = TERRAIN_ROOT_ZOOM; z >= 0; z--) {
     const span = 180 / 2 ** z;
     const x0 = Math.floor((area.west + 180) / span);
     const x1 = Math.floor((area.east + 180) / span);
@@ -95,7 +101,7 @@ export function terrainTilesFor(area: GeoBox): TerrainTileId[] {
     const y1 = Math.floor((area.north + 90) / span);
     const columns = x1 - x0 + 1;
     const count = columns * (y1 - y0 + 1);
-    if (count > TERRAIN_MAX_TILES) continue;
+    if (count > TERRAIN_MAX_ROOTS) continue;
     return Array.from({ length: count }, (_, i) => ({
       z,
       x: x0 + (i % columns),
@@ -148,6 +154,82 @@ export function decodeQuantizedMesh(data: ArrayBuffer): QuantizedMesh {
   return { u, v, height, indices };
 }
 
+type Vertex = readonly [u: number, v: number, height: number];
+
+/** The part of a polygon on one side of `limit` along u (axis 0) or v (axis 1). */
+function clipPolygon(polygon: readonly Vertex[], axis: 0 | 1, limit: number, keepAbove: boolean): Vertex[] {
+  const inside = (p: Vertex): boolean => (keepAbove ? p[axis] >= limit : p[axis] <= limit);
+  return polygon.flatMap((p, i) => {
+    const next = polygon[(i + 1) % polygon.length];
+    const kept = inside(p) ? [p] : [];
+    if (inside(p) === inside(next)) return kept;
+    const t = (limit - p[axis]) / (next[axis] - p[axis]);
+    const other = 1 - axis;
+    const across = p[other] + t * (next[other] - p[other]);
+    const height = p[2] + t * (next[2] - p[2]);
+    // Exactly on the limit, so neighbours meet and the edge is recognised.
+    const cut: Vertex = axis === 0 ? [limit, across, height] : [across, limit, height];
+    return [...kept, cut];
+  });
+}
+
+/** The part of `from`'s mesh under `tile`, a descendant of it: imagery goes finer than terrain. */
+export function cutQuantizedMesh(mesh: QuantizedMesh, from: TerrainTileId, tile: TerrainTileId): QuantizedMesh {
+  const parts = 2 ** (tile.z - from.z);
+  if (parts === 1) return mesh;
+  const u0 = tile.x / parts - from.x;
+  const v0 = tile.y / parts - from.y;
+  const size = 1 / parts;
+  const out: Vertex[] = [];
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    let polygon: Vertex[] = [0, 1, 2].map((k) => {
+      const at = mesh.indices[i + k];
+      return [mesh.u[at], mesh.v[at], mesh.height[at]] as const;
+    });
+    polygon = clipPolygon(polygon, 0, u0, true);
+    polygon = clipPolygon(polygon, 0, u0 + size, false);
+    polygon = clipPolygon(polygon, 1, v0, true);
+    polygon = clipPolygon(polygon, 1, v0 + size, false);
+    for (let k = 2; k < polygon.length; k++) out.push(polygon[0], polygon[k - 1], polygon[k]);
+  }
+  return {
+    u: Float64Array.from(out, (p) => (p[0] - u0) * parts),
+    v: Float64Array.from(out, (p) => (p[1] - v0) * parts),
+    height: Float64Array.from(out, (p) => p[2]),
+    indices: Uint32Array.from(out, (_, i) => i)
+  };
+}
+
+/** Adds a wall down from the tile's four edges, which hides the gaps beside a coarser tile. */
+export function withSkirts(mesh: QuantizedMesh, depthM: number): QuantizedMesh {
+  const { u, v, height, indices } = mesh;
+  const top: number[] = [];
+  const walls: number[] = [];
+  const onSameSide = (a: number, b: number): boolean =>
+    (u[a] === u[b] && (u[a] === 0 || u[a] === 1)) || (v[a] === v[b] && (v[a] === 0 || v[a] === 1));
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = indices[i + k];
+      const b = indices[i + ((k + 1) % 3)];
+      if (!onSameSide(a, b)) continue;
+      const low = u.length + top.length;
+      top.push(a, b);
+      walls.push(a, b, low, low, b, low + 1);
+    }
+  }
+  return {
+    u: Float64Array.from([...u, ...top.map((i) => u[i])]),
+    v: Float64Array.from([...v, ...top.map((i) => v[i])]),
+    height: Float64Array.from([...height, ...top.map((i) => height[i] - depthM)]),
+    indices: Uint32Array.from([...indices, ...walls])
+  };
+}
+
+/** Skirt depth for a level: a few times how far its mesh strays from the ground. */
+export function skirtDepth(z: number): number {
+  return (180 / 2 ** z) * SKIRT_M_PER_DEGREE;
+}
+
 /**
  * Moves a tile into the model's coordinates: degrees to the model's CRS, then the inverse of
  * `localToMap`. Heights are taken as metres in the CRS's vertical reference. Null when the model
@@ -177,7 +259,13 @@ export function terrainMeshForModel(
     absolute.set([x, y, (mesh.height[i] - m[2] * x - m[6] * y - m[14]) / m[10]], i * 3);
     uvs.set([mesh.u[i], 1 - mesh.v[i]], i * 2);
   }
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  absolute.forEach((value, i) => {
+    min[i % 3] = Math.min(min[i % 3], value);
+    max[i % 3] = Math.max(max[i % 3], value);
+  });
   const origin = [absolute[0], absolute[1], absolute[2]] as const;
   const positions = Float32Array.from(absolute, (value, i) => value - origin[i % 3]);
-  return { origin, positions, uvs, indices: mesh.indices };
+  return { origin, positions, uvs, indices: mesh.indices, min, max };
 }

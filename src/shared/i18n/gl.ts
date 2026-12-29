@@ -612,9 +612,10 @@ export const gl: I18nCatalogue = {
   },
   terrain: {
     toggle: 'Terreo 3D (proba)',
-    loading: 'Cargando terreo: {done} de {total}',
-    failed: 'Fallaron {failed} de {total} teselas',
+    loading: 'Cargando terreo…',
+    failed: 'Parte do terreo non se puido cargar',
     noModel: 'Fai falta un modelo visible con xeorreferencia',
+    unsupportedCrs: 'O modelo usa {crs}. O terreo só admite España, con EPSG:25829 ou EPSG:25830',
     credit: 'Terreo e ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
   },
   gis: {

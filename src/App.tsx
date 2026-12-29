@@ -2608,7 +2608,7 @@ export default function App() {
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
             <Show when={terrainPrototype}>
-              <TerrainControl models={models()} renderer={renderer} />
+              <TerrainControl models={models()} renderer={renderer} subscribeFrame={minimapFrames.subscribe} />
             </Show>
             <AlignmentOverlay
               entries={alignmentState().entries}

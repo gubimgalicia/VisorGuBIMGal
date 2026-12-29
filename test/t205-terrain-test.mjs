@@ -7,18 +7,22 @@ import { registerTsResolve } from '../scripts/lib/ts-resolve.mjs';
 registerTsResolve();
 const { latLngToMap } = await import('../src/domain/coordinates/Coordinates.ts');
 const {
-  TERRAIN_MAX_TILES,
-  TERRAIN_MAX_ZOOM,
+  TERRAIN_MAX_ROOTS,
+  TERRAIN_ROOT_ZOOM,
+  cutQuantizedMesh,
   decodeQuantizedMesh,
   terrainAreaForModel,
   terrainMeshForModel,
   terrainTileBox,
-  terrainTilesFor
+  terrainRootsFor,
+  withSkirts
 } = await import('../src/domain/gis/terrain.ts');
 
+const { TerrainStreamer, terrainTileKey } = await import('../src/domain/gis/terrainStreamer.ts');
+
 let passed = 0;
-function test(name, fn) {
-  fn();
+async function test(name, fn) {
+  await fn();
   passed++;
   console.log(`PASS ${name}`);
 }
@@ -69,7 +73,7 @@ function model(angle, e = 537200, n = 4747300, z = 250, size = 40) {
   };
 }
 
-test('decodes vertices, heights and indices', () => {
+await test('decodes vertices, heights and indices', () => {
   const mesh = decodeQuantizedMesh(encode(SQUARE));
   assert.deepEqual([...mesh.u], [0, 1, 0, 1]);
   assert.deepEqual([...mesh.v], [0, 0, 1, 1]);
@@ -77,7 +81,7 @@ test('decodes vertices, heights and indices', () => {
   assert.deepEqual([...mesh.indices], SQUARE.indices);
 });
 
-test('rejects cut or corrupt tiles', () => {
+await test('rejects cut or corrupt tiles', () => {
   const good = encode(SQUARE);
   assert.throws(() => decodeQuantizedMesh(good.slice(0, 50)), RangeError);
   assert.throws(() => decodeQuantizedMesh(good.slice(0, 100)), RangeError);
@@ -87,12 +91,12 @@ test('rejects cut or corrupt tiles', () => {
   assert.throws(() => decodeQuantizedMesh(bad), RangeError);
 });
 
-test('tiles cover the area, coarser for a long model', () => {
-  for (const [size, finest] of [[40, true], [20000, false]]) {
-    const area = terrainAreaForModel(model(0.4, 537200, 4747300, 250, size), 750);
-    const tiles = terrainTilesFor(area);
-    assert.ok(tiles.length > 0 && tiles.length <= TERRAIN_MAX_TILES);
-    assert.equal(tiles[0].z === TERRAIN_MAX_ZOOM, finest);
+await test('roots cover the area, coarser for a huge model', () => {
+  for (const [size, finest] of [[40, true], [300000, false]]) {
+    const area = terrainAreaForModel(model(0.4, 537200, 4747300, 250, size), 10000);
+    const tiles = terrainRootsFor(area);
+    assert.ok(tiles.length > 0 && tiles.length <= TERRAIN_MAX_ROOTS);
+    assert.equal(tiles[0].z === TERRAIN_ROOT_ZOOM, finest);
     const boxes = tiles.map(terrainTileBox);
     assert.ok(Math.min(...boxes.map((b) => b.west)) <= area.west);
     assert.ok(Math.max(...boxes.map((b) => b.east)) >= area.east);
@@ -101,9 +105,9 @@ test('tiles cover the area, coarser for a long model', () => {
   }
 });
 
-test('terrain lands on its map position through a turned model', () => {
+await test('terrain lands on its map position through a turned model', () => {
   const placed = model(0.7);
-  const tile = terrainTilesFor(terrainAreaForModel(placed, 0))[0];
+  const tile = terrainRootsFor(terrainAreaForModel(placed, 0))[0];
   const box = terrainTileBox(tile);
   const mesh = terrainMeshForModel(tile, decodeQuantizedMesh(encode(SQUARE)), placed);
   const m = placed.coordinateReference.localToMap;
@@ -118,10 +122,145 @@ test('terrain lands on its map position through a turned model', () => {
   assert.deepEqual([...mesh.uvs], [0, 1, 1, 1, 0, 0, 1, 0]);
 });
 
-test('a model without georeference gets no terrain', () => {
+await test('a model without georeference gets no terrain', () => {
   const { bounds } = model(0);
   assert.equal(terrainAreaForModel({ bounds }, 750), null);
   assert.equal(terrainMeshForModel({ z: 15, x: 0, y: 0 }, decodeQuantizedMesh(encode(SQUARE)), { bounds }), null);
+});
+
+/** Area and mean height of a mesh over the unit square. */
+function measure({ u, v, height, indices }) {
+  let area = 0;
+  let volume = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = indices.subarray(i, i + 3);
+    const part = Math.abs((u[b] - u[a]) * (v[c] - v[a]) - (u[c] - u[a]) * (v[b] - v[a])) / 2;
+    area += part;
+    volume += (part * (height[a] + height[b] + height[c])) / 3;
+  }
+  return { area, volume };
+}
+
+await test('cut pieces fill their tile and together keep the ground', () => {
+  const from = { z: 16, x: 100, y: 200 };
+  const mesh = decodeQuantizedMesh(encode({ ...SQUARE, u: [0, Q, 0, Q], v: [0, 0, Q, Q], indices: [0, 1, 2, 2, 1, 3] }));
+  const whole = measure(mesh);
+  let volume = 0;
+  for (let i = 0; i < 64; i++) {
+    const piece = cutQuantizedMesh(mesh, from, { z: 19, x: 800 + (i % 8), y: 1600 + Math.floor(i / 8) });
+    const { area, volume: part } = measure(piece);
+    assert.ok(Math.abs(area - 1) < 1e-9);
+    assert.ok([...piece.u, ...piece.v].every((t) => t >= 0 && t <= 1));
+    volume += part / 64;
+  }
+  assert.ok(Math.abs(volume - whole.volume) < 1e-6);
+  assert.equal(cutQuantizedMesh(mesh, from, from), mesh);
+});
+
+await test('skirts hang from the four edges only', () => {
+  const mesh = decodeQuantizedMesh(encode(SQUARE));
+  const skirted = withSkirts(mesh, 12);
+  assert.equal(skirted.indices.length, mesh.indices.length + 4 * 6);
+  assert.deepEqual([...skirted.height.slice(0, 4)], [...mesh.height]);
+  assert.equal(Math.min(...skirted.height), 200 - 12);
+});
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A flat world of 1000 m around the origin per root, with the ground at height 0. */
+function streamerWorld({ fail = () => false } = {}) {
+  const world = { loaded: new Set(), removed: 0, drawn: [], status: null, time: 0, asked: [], peak: 0, active: 0 };
+  const root = { z: 10, x: 0, y: 0 };
+  const boxOf = ({ z, x, y }) => {
+    const size = 20000 / 2 ** (z - 10);
+    return { min: [x * size - 10000, y * size - 10000, 0], max: [(x + 1) * size - 10000, (y + 1) * size - 10000, 0] };
+  };
+  world.streamer = new TerrainStreamer({
+    roots: [root],
+    maxZoom: 19,
+    load: async (id) => {
+      world.asked.push(terrainTileKey(id));
+      world.peak = Math.max(world.peak, ++world.active);
+      await tick();
+      world.active--;
+      if (fail(id)) throw new Error('down');
+      return boxOf(id);
+    },
+    add: (key) => world.loaded.add(key),
+    remove: (key) => {
+      world.removed++;
+      world.loaded.delete(key);
+      assert.ok(!world.drawn.includes(key), 'a drawn tile was removed');
+    },
+    draw: (keys) => (world.drawn = keys),
+    onStatus: (status) => (world.status = status),
+    now: () => world.time
+  });
+  /** The drawn tiles must cover the root exactly once, every time. */
+  world.covered = () => world.drawn.reduce((sum, key) => sum + 4 ** (10 - Number(key.split('/')[0])), 0);
+  world.settle = async (view) => {
+    for (let i = 0; i < 400; i++) {
+      world.streamer.update(view);
+      if (world.drawn.length > 0) {
+        assert.equal(world.covered(), 1);
+        assert.ok(world.drawn.every((key) => world.loaded.has(key)));
+      }
+      await tick();
+      if (!world.status.loading && i > 2) break;
+    }
+    world.streamer.update(view);
+  };
+  return world;
+}
+const view = (x, y, z, mayShow = () => true) => ({ eye: [x, y, z], pixelScale: 900, perspective: true, mayShow });
+const zooms = (world) => world.drawn.map((key) => Number(key.split('/')[0]));
+
+await test('detail follows the camera, without holes', async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const world = streamerWorld();
+    await world.settle(view(0, 0, 50));
+    assert.equal(Math.max(...zooms(world)), 19);
+    assert.ok(Math.min(...zooms(world)) <= 13, 'far ground stays coarse');
+    assert.ok(world.peak <= 8);
+    await world.settle(view(0, 0, 40000));
+    assert.ok(Math.max(...zooms(world)) <= 11, 'coarse again from afar');
+
+    // Out of view: covered, but not refined.
+    const away = streamerWorld();
+    await away.settle(view(0, 0, 50, () => false));
+    assert.deepEqual(away.drawn, ['10/0/0']);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+await test('tiles left behind are freed', async () => {
+  const world = streamerWorld();
+  for (let i = -4; i <= 4; i++) await world.settle({ ...view(i * 2000, i * 2000, 50), pixelScale: 300 });
+  assert.ok(world.removed > 0);
+  assert.ok(world.loaded.size <= 300, `${world.loaded.size} tiles kept`);
+});
+
+await test('a failed tile keeps its parent on screen and is asked for again later', async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    let down = true;
+    const world = streamerWorld({ fail: ({ z }) => down && z === 11 });
+    await world.settle(view(0, 0, 50));
+    assert.deepEqual(world.drawn, ['10/0/0']);
+    assert.deepEqual(world.status, { loading: false, failed: 4 });
+    assert.equal(world.asked.length, 5);
+    down = false;
+    world.time = 31_000;
+    await world.settle(view(0, 0, 50));
+    assert.equal(world.status.failed, 0);
+    assert.ok(world.drawn.length > 4);
+  } finally {
+    console.warn = warn;
+  }
 });
 
 console.log(`${passed} passed`);

@@ -1,6 +1,7 @@
 import type { ElementRef, ModelBounds, ModelId } from '../../domain/models/ModelRecord';
 import { findBatchError, type GeometryBatch } from '../../domain/kernel/GeometryBatch';
 import type { Ray, Vec3 } from '../../domain/measure/geometry';
+import type { TerrainView } from '../../domain/gis/terrainStreamer';
 import type {
   CameraPose,
   CameraProjection,
@@ -20,6 +21,7 @@ import { t } from '../../shared/i18n';
 export type BackendType = 'webgpu' | 'webgl2';
 
 export class AutoRenderer implements RendererPort {
+  private readonly forceWebGl2: boolean;
   private activeRenderer: (RendererPort & {
     getDebugStats?: () => RendererDebugStats;
     orbitCamera?: (dx: number, dy: number) => void;
@@ -35,7 +37,9 @@ export class AutoRenderer implements RendererPort {
   private backendListeners: Set<(backend: BackendType | null) => void> = new Set();
 
   /** `forceWebGl2`: for what only that backend draws yet, the terrain prototype. */
-  constructor(private readonly forceWebGl2 = false) {}
+  constructor(forceWebGl2 = false) {
+    this.forceWebGl2 = forceWebGl2;
+  }
 
   onBackendChange(listener: (backend: BackendType | null) => void): () => void {
     this.backendListeners.add(listener);
@@ -342,8 +346,20 @@ export class AutoRenderer implements RendererPort {
       : Promise.resolve(null);
   }
 
-  addTerrainTile(tile: TerrainTile): void {
-    this.activeRenderer?.addTerrainTile?.(tile);
+  addTerrainTile(key: string, tile: TerrainTile): void {
+    this.activeRenderer?.addTerrainTile?.(key, tile);
+  }
+
+  removeTerrainTile(key: string): void {
+    this.activeRenderer?.removeTerrainTile?.(key);
+  }
+
+  setDrawnTerrain(keys: readonly string[]): void {
+    this.activeRenderer?.setDrawnTerrain?.(keys);
+  }
+
+  getTerrainView(): TerrainView | null {
+    return this.activeRenderer?.getTerrainView?.() ?? null;
   }
 
   clearTerrain(): void {

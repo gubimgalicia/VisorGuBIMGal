@@ -48,8 +48,6 @@ void main() {
 }
 `;
 
-const UNTEXTURED = new Uint8Array([120, 125, 115, 255]);
-
 interface GlTile {
   origin: readonly [number, number, number];
   vao: WebGLVertexArrayObject;
@@ -66,7 +64,8 @@ export class TerrainLayer {
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly at: (name: string) => WebGLUniformLocation | null;
-  private tiles: GlTile[] = [];
+  private readonly tiles = new Map<string, GlTile>();
+  private drawn: GlTile[] = [];
 
   constructor(gl: WebGL2RenderingContext, mode: DepthMode, link: LinkProgram) {
     this.gl = gl;
@@ -78,11 +77,12 @@ export class TerrainLayer {
   }
 
   get gpuBytes(): number {
-    return this.tiles.reduce((sum, tile) => sum + tile.bytes, 0);
+    return [...this.tiles.values()].reduce((sum, tile) => sum + tile.bytes, 0);
   }
 
-  add(tile: TerrainTile): void {
+  add(key: string, tile: TerrainTile): void {
     const { gl } = this;
+    this.remove(key);
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const upload = (target: number, data: Float32Array | Uint32Array): WebGLBuffer => {
@@ -103,8 +103,7 @@ export class TerrainLayer {
     const texture = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    if (tile.image) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, tile.image);
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, UNTEXTURED);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, tile.image);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -114,8 +113,8 @@ export class TerrainLayer {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
 
-    const texels = tile.image ? tile.image.width * tile.image.height : 1;
-    this.tiles.push({
+    const texels = tile.image.width * tile.image.height;
+    this.tiles.set(key, {
       origin: tile.origin,
       vao,
       buffers,
@@ -127,12 +126,16 @@ export class TerrainLayer {
     });
   }
 
+  setDrawn(keys: readonly string[]): void {
+    this.drawn = keys.flatMap((key) => this.tiles.get(key) ?? []);
+  }
+
   /**
-   * Draws every tile. `scene` holds the projection, the view and the sections relative to `eye`,
+   * Draws the chosen tiles. `scene` holds the projection, the view and the sections relative to `eye`,
    * as the renderer's uniform data. Leaves the terrain's program in use.
    */
   draw(scene: Float32Array, eye: readonly [number, number, number]): WebGLProgram | null {
-    if (this.tiles.length === 0) return null;
+    if (this.drawn.length === 0) return null;
     const { gl, at } = this;
     gl.useProgram(this.program);
     gl.uniformMatrix4fv(at('u_proj'), false, scene, 0, 16);
@@ -140,7 +143,7 @@ export class TerrainLayer {
     gl.uniform4fv(at('u_sections'), scene, 32, MAX_SECTION_PLANES * 4);
     gl.uniform1i(at('u_image'), 1);
     gl.activeTexture(gl.TEXTURE1);
-    for (const tile of this.tiles) {
+    for (const tile of this.drawn) {
       const [x, y, z] = tile.origin;
       gl.uniform3f(at('u_offset'), x - eye[0], y - eye[1], z - eye[2]);
       gl.bindTexture(gl.TEXTURE_2D, tile.texture);
@@ -153,13 +156,18 @@ export class TerrainLayer {
     return this.program;
   }
 
+  remove(key: string): void {
+    const tile = this.tiles.get(key);
+    if (!tile) return;
+    this.gl.deleteVertexArray(tile.vao);
+    for (const buffer of tile.buffers) this.gl.deleteBuffer(buffer);
+    this.gl.deleteTexture(tile.texture);
+    this.tiles.delete(key);
+    this.drawn = this.drawn.filter((other) => other !== tile);
+  }
+
   clear(): void {
-    for (const tile of this.tiles) {
-      this.gl.deleteVertexArray(tile.vao);
-      for (const buffer of tile.buffers) this.gl.deleteBuffer(buffer);
-      this.gl.deleteTexture(tile.texture);
-    }
-    this.tiles = [];
+    for (const key of [...this.tiles.keys()]) this.remove(key);
   }
 
   dispose(): void {

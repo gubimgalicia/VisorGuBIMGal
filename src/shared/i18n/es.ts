@@ -612,9 +612,10 @@ export const es = {
   },
   terrain: {
     toggle: 'Terreno 3D (prueba)',
-    loading: 'Cargando terreno: {done} de {total}',
-    failed: 'Han fallado {failed} de {total} teselas',
+    loading: 'Cargando terreno…',
+    failed: 'Parte del terreno no se ha podido cargar',
     noModel: 'Hace falta un modelo visible con georreferencia',
+    unsupportedCrs: 'El modelo usa {crs}. El terreno solo admite España, con EPSG:25829 o EPSG:25830',
     credit: 'Terreno y ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
   },
   gis: {

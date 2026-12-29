@@ -1,15 +1,20 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type Component } from 'solid-js';
 import { Map as MapIcon } from './icons';
-import type { RendererPort } from '../../domain/kernel/RendererPort';
+import type { RendererPort, TerrainTile } from '../../domain/kernel/RendererPort';
 import type { ModelRecord } from '../../domain/models/ModelRecord';
-import { terrainAreaForModel } from '../../domain/gis/terrain';
-import { loadIgnTerrain, type TerrainLoadProgress } from '../../infrastructure/gis/ignTerrain';
+import { terrainAreaForModel, terrainRootsFor } from '../../domain/gis/terrain';
+import { TerrainStreamer, type TerrainStatus } from '../../domain/gis/terrainStreamer';
+import { IGN_MAX_ZOOM, ignTileLoader } from '../../infrastructure/gis/ignTerrain';
 import { t } from '../i18n';
 
 interface TerrainControlProps {
   models: readonly ModelRecord[];
   renderer: RendererPort;
+  subscribeFrame: (cb: () => void) => () => void;
 }
+
+/** The ground reaches at least this far from the model. */
+const REACH_M = 10_000;
 
 /**
  * Prototype: IGN terrain and orthophoto under the first visible georeferenced model.
@@ -17,33 +22,59 @@ interface TerrainControlProps {
  */
 export const TerrainControl: Component<TerrainControlProps> = (props) => {
   const [on3d, setOn3d] = createSignal(false);
-  const [progress, setProgress] = createSignal<TerrainLoadProgress | null>(null);
+  const [progress, setProgress] = createSignal<TerrainStatus | null>(null);
   const model = createMemo(() =>
     props.models.find((m) => m.status === 'ready' && m.visible && terrainAreaForModel(m, 0) !== null)
   );
+  /** The CRS of a visible georeferenced model that cannot be placed, when none can. */
+  const unsupportedCrs = () =>
+    model()
+      ? undefined
+      : props.models.find((m) => m.status === 'ready' && m.visible && m.coordinateReference?.localToMap)
+          ?.coordinateReference?.crsId;
   const modelId = createMemo(() => model()?.id);
 
   createEffect(
     on([on3d, modelId], ([enabled]) => {
       const target = model();
       if (!enabled || !target) return;
+      const area = terrainAreaForModel(target, REACH_M);
+      if (!area) return;
       const { renderer } = props;
-      const abort = new AbortController();
+      const streamer = new TerrainStreamer<TerrainTile>({
+        roots: terrainRootsFor(area),
+        maxZoom: IGN_MAX_ZOOM,
+        load: ignTileLoader(target),
+        add: (key, tile) => {
+          renderer.addTerrainTile?.(key, tile);
+          tile.image.close();
+        },
+        remove: (key) => renderer.removeTerrainTile?.(key),
+        draw: (keys) => renderer.setDrawnTerrain?.(keys),
+        onStatus: setProgress
+      });
+      const update = (): void => {
+        const view = renderer.getTerrainView?.();
+        if (view) streamer.update(view);
+      };
+      const stopFrames = props.subscribeFrame(update);
       onCleanup(() => {
-        abort.abort();
+        stopFrames();
+        streamer.dispose();
         setProgress(null);
         renderer.clearTerrain?.();
       });
-      void loadIgnTerrain(target, abort.signal, (tile) => renderer.addTerrainTile?.(tile), setProgress);
+      update();
     })
   );
 
   const status = () => {
     const p = progress();
+    const crs = unsupportedCrs();
+    if (crs) return t('terrain.unsupportedCrs', { crs });
     if (!model()) return t('terrain.noModel');
-    if (!p) return '';
-    if (p.done < p.total) return t('terrain.loading', { done: p.done, total: p.total });
-    return p.failed > 0 ? t('terrain.failed', { failed: p.failed, total: p.total }) : '';
+    if (p?.loading) return t('terrain.loading');
+    return p && p.failed > 0 ? t('terrain.failed') : '';
   };
 
   return (

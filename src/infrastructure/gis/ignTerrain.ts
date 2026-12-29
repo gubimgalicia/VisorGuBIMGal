@@ -1,26 +1,22 @@
 import type { TerrainTile } from '../../domain/kernel/RendererPort';
 import {
+  cutQuantizedMesh,
   decodeQuantizedMesh,
-  terrainAreaForModel,
+  skirtDepth,
   terrainMeshForModel,
-  terrainTileBox,
-  terrainTilesFor,
+  withSkirts,
+  type QuantizedMesh,
   type TerrainTileId
 } from '../../domain/gis/terrain';
 import type { ModelRecord } from '../../domain/models/ModelRecord';
 
 const TERRAIN_URL = 'https://qm-mdt.idee.es/1.0.0/terrain';
-const ORTHO_URL = 'https://www.ign.es/wms-inspire/pnoa-ma';
-const ORTHO_PX = 1024;
-const MARGIN_M = 750;
-const PARALLEL_TILES = 6;
-
-export interface TerrainLoadProgress {
-  done: number;
-  total: number;
-  /** Tiles without terrain or without their orthophoto. */
-  failed: number;
-}
+const ORTHO_URL = 'https://www.ign.es/wmts/pnoa-ma';
+/** The IGN's terrain ends here; finer tiles take their part of one of these. */
+const MESH_MAX_ZOOM = 16;
+/** 15 cm per pixel. */
+export const IGN_MAX_ZOOM = 19;
+const MAX_CACHED_MESHES = 300;
 
 async function fetchOk(url: string, signal: AbortSignal, accept?: string): Promise<Response> {
   const response = await fetch(url, { signal, headers: accept ? { Accept: accept } : undefined });
@@ -28,68 +24,54 @@ async function fetchOk(url: string, signal: AbortSignal, accept?: string): Promi
   return response;
 }
 
-async function fetchMesh({ z, x, y }: TerrainTileId, signal: AbortSignal): Promise<ArrayBuffer> {
+async function fetchMesh({ z, x, y }: TerrainTileId, signal: AbortSignal): Promise<QuantizedMesh> {
   const accept = 'application/vnd.quantized-mesh,application/octet-stream;q=0.9';
-  return (await fetchOk(`${TERRAIN_URL}/${z}/${x}/${y}.terrain?v=1.1.0`, signal, accept)).arrayBuffer();
+  const response = await fetchOk(`${TERRAIN_URL}/${z}/${x}/${y}.terrain?v=1.1.0`, signal, accept);
+  return decodeQuantizedMesh(await response.arrayBuffer());
 }
 
-/** The PNOA orthophoto cut to exactly the tile's extent, so it needs no reprojection. */
-async function fetchOrtho(tile: TerrainTileId, signal: AbortSignal): Promise<ImageBitmap> {
-  const box = terrainTileBox(tile);
+/** The PNOA tile of the same extent: both pyramids are EPSG:4326, this one counted from the north. */
+async function fetchOrtho({ z, x, y }: TerrainTileId, signal: AbortSignal): Promise<ImageBitmap> {
   const query = new URLSearchParams({
-    SERVICE: 'WMS',
-    VERSION: '1.3.0',
-    REQUEST: 'GetMap',
-    LAYERS: 'OI.OrthoimageCoverage',
-    STYLES: '',
-    CRS: 'EPSG:4326',
-    // WMS 1.3.0 gives EPSG:4326 as latitude, longitude.
-    BBOX: [box.south, box.west, box.north, box.east].join(','),
-    WIDTH: String(ORTHO_PX),
-    HEIGHT: String(ORTHO_PX),
+    SERVICE: 'WMTS',
+    VERSION: '1.0.0',
+    REQUEST: 'GetTile',
+    LAYER: 'OI.OrthoimageCoverage',
+    STYLE: 'default',
+    TILEMATRIXSET: 'EPSG:4326',
+    TILEMATRIX: `EPSG:4326:${z}`,
+    TILEROW: String(2 ** z - 1 - y),
+    TILECOL: String(x),
     FORMAT: 'image/jpeg'
   });
   return createImageBitmap(await (await fetchOk(`${ORTHO_URL}?${query}`, signal)).blob());
 }
 
-/**
- * Loads the IGN's terrain and orthophoto around a georeferenced model, giving each tile as it
- * arrives. A tile without its photo is still given, untextured. Stops quietly once aborted.
- */
-export async function loadIgnTerrain(
-  model: ModelRecord,
-  signal: AbortSignal,
-  onTile: (tile: TerrainTile) => void,
-  onProgress: (progress: TerrainLoadProgress) => void
-): Promise<void> {
-  const area = terrainAreaForModel(model, MARGIN_M);
-  const pending = area ? terrainTilesFor(area) : [];
-  const total = pending.length;
-  let done = 0;
-  let failed = 0;
+/** Loads the IGN's terrain with its orthophoto, tile by tile, in the coordinates of `model`. */
+export function ignTileLoader(
+  model: ModelRecord
+): (id: TerrainTileId, signal: AbortSignal) => Promise<TerrainTile> {
+  const meshes = new Map<string, Promise<QuantizedMesh>>();
 
-  const loadOne = async (id: TerrainTileId): Promise<void> => {
-    const [data, ortho] = await Promise.allSettled([fetchMesh(id, signal), fetchOrtho(id, signal)]);
-    const image = ortho.status === 'fulfilled' ? ortho.value : null;
-    try {
-      if (signal.aborted) return;
-      if (data.status === 'rejected') throw data.reason;
-      const mesh = terrainMeshForModel(id, decodeQuantizedMesh(data.value), model);
-      if (!mesh) throw new Error('Model without a usable georeference');
-      onTile({ ...mesh, image });
-      if (ortho.status === 'rejected') throw ortho.reason;
-    } catch (err) {
-      failed++;
-      console.warn('Terrain tile failed:', err);
-    } finally {
-      image?.close();
-    }
-    onProgress({ done: ++done, total, failed });
+  const sharedMesh = (id: TerrainTileId, signal: AbortSignal): Promise<QuantizedMesh> => {
+    const key = `${id.z}/${id.x}/${id.y}`;
+    const known = meshes.get(key);
+    if (known) return known;
+    const mesh = fetchMesh(id, signal);
+    mesh.catch(() => meshes.delete(key));
+    meshes.set(key, mesh);
+    const oldest = meshes.keys().next().value;
+    if (meshes.size > MAX_CACHED_MESHES && oldest !== undefined) meshes.delete(oldest);
+    return mesh;
   };
 
-  onProgress({ done, total, failed });
-  const worker = async (): Promise<void> => {
-    for (let id = pending.shift(); id && !signal.aborted; id = pending.shift()) await loadOne(id);
+  return async (id, signal) => {
+    const up = 2 ** Math.max(0, id.z - MESH_MAX_ZOOM);
+    const source = { z: Math.min(id.z, MESH_MAX_ZOOM), x: Math.floor(id.x / up), y: Math.floor(id.y / up) };
+    const [mesh, image] = await Promise.all([sharedMesh(source, signal), fetchOrtho(id, signal)]);
+    const cut = withSkirts(cutQuantizedMesh(mesh, source, id), skirtDepth(id.z));
+    const placed = terrainMeshForModel(id, cut, model);
+    if (!placed) throw new Error('Model without a usable georeference');
+    return { ...placed, image };
   };
-  await Promise.all(Array.from({ length: PARALLEL_TILES }, worker));
 }
