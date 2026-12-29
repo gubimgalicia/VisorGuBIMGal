@@ -18,6 +18,7 @@ import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
 import { SessionStorageControl } from './SessionStorageControl';
 import { AppVersionTag, UpdateControl, UpdateHeaderBadge } from './UpdateControl';
+import { UpdatePrompt } from './UpdatePrompt';
 import { dismissable } from './dismissable';
 import { getLocale, isLocaleId, setLocale, t, type LocaleId } from '../i18n';
 
@@ -217,6 +218,7 @@ export const Header: Component<HeaderProps> = (props) => {
 
         {/* Desktop update badge (E6) */}
         <UpdateHeaderBadge onOpenAbout={() => setShowAbout(true)} />
+        <UpdatePrompt />
 
         {/* Acerca de Button */}
         <button
