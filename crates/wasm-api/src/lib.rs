@@ -221,6 +221,13 @@ impl Model {
         self.inner.slab_chunk_for_elements(&express_ids, xf)
     }
 
+    /// Places the model among others, before its stream: a column-major 4x4 from its own
+    /// coordinates to the scene's, metres. `false` when the matrix is no placement.
+    #[wasm_bindgen(js_name = setPlacement)]
+    pub fn set_placement(&mut self, placement: Vec<f64>) -> bool {
+        <[f64; 16]>::try_from(placement).is_ok_and(|placement| self.inner.set_placement(&placement))
+    }
+
     #[wasm_bindgen(js_name = startStream)]
     pub fn start_stream(&mut self) {
         self.inner.start_stream();
@@ -390,6 +397,14 @@ impl ClashBatchSlicer {
     #[wasm_bindgen(js_name = setExportTime)]
     pub fn set_export_time(&mut self, ms: f64) {
         self.inner.set_export_time_ms(ms);
+    }
+
+    /// Where `Model.setPlacement` put a model, so its edits return to its own coordinates.
+    #[wasm_bindgen(js_name = setPlacement)]
+    pub fn set_placement(&mut self, model_id: String, placement: Vec<f64>) {
+        if let Ok(placement) = <[f64; 16]>::try_from(placement) {
+            self.inner.set_placement(model_id, &placement);
+        }
     }
 
     #[wasm_bindgen(js_name = setIncludeSvg)]

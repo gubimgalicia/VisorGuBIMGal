@@ -123,7 +123,18 @@ export const es = {
     locateOnGisTitle: 'Centrar en el mapa GIS',
     viewOnMap: '{crsId} (Ver en mapa)',
     kernelStoppedFallback: 'El kernel del modelo se ha detenido.',
-    retryModelTitle: 'Reintentar carga del modelo en un nuevo Worker'
+    retryModelTitle: 'Reintentar carga del modelo en un nuevo Worker',
+    geoPlace: 'Colocar por su georreferencia',
+    geoPlaceTitle: 'Desactívalo si la georreferencia del archivo es errónea: el modelo se queda en sus propias coordenadas.',
+    geoAsksCrs: 'Las coordenadas parecen UTM, pero el archivo no dice de qué sistema. Elígelo para situar el modelo.',
+    geoCrsLabel: 'Sistema de coordenadas del modelo',
+    geoCrsPick: 'Elegir sistema de coordenadas…',
+    geoCrsOption: '{id} (ETRS89, huso {zone})',
+    geoSiteElevation: 'El archivo no da altura en su georreferencia, pero su IfcSite indica {height} m. Usar esa altura',
+    geoCrsMismatch: 'Usa otro sistema de coordenadas ({crs}): no se ha colocado respecto a los demás.',
+    geoUnknownCrs: 'sin identificar',
+    geoScaleMismatch: 'La escala de su georreferencia no concuerda con la de los demás: no se ha colocado.',
+    geoNone: 'Sin georreferencia: puede no coincidir con los demás modelos.'
   },
   diagnostics: {
     severityError: {
@@ -1520,6 +1531,7 @@ export const es = {
     localFileChanged: 'El archivo local cambió mientras se leía.',
     crsMismatchOmitted: 'El CRS del modelo difiere del común y se omite del plano.',
     modelNotOpenPlain: 'El modelo no está abierto.',
+    invalidPlacement: 'El kernel no ha aceptado la colocación del modelo.',
     outOfMemory: 'El modelo no cabe en la memoria disponible.',
     cacheCorrupt: 'La caché de geometría de este modelo estaba dañada y se ha borrado: vuelve a abrirlo.',
     drawingMissing: 'El plano no existe.',

@@ -170,6 +170,7 @@ pub fn section_grid_sheet(
             s_max: drawing.depth.unwrap_or(0.0),
             annotations: Vec::new(),
             exported_at_ms: None,
+            placements: Vec::new(),
         },
         drawing: moved,
         blocks_a: Vec::new(),

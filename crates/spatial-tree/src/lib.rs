@@ -44,6 +44,8 @@ pub struct CoordinateReference {
     pub geodetic_datum: Option<String>,
     /// Degrees counter-clockwise from project +Y, when the file declares it.
     pub true_north: Option<f64>,
+    /// `IfcSite.RefElevation` in metres. Informative only, like `true_north`.
+    pub site_elevation: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -666,6 +668,12 @@ impl<'a> ModelData<'a> {
         ])
     }
 
+    fn site_elevation(&self) -> Option<f64> {
+        let site = self.file.ids_by_type("IFCSITE").next()?;
+        let (entity, def) = self.lookup(site)?;
+        Some(number(attribute(&entity, &def, "RefElevation"))? * self.units.length)
+    }
+
     /// Degrees counter-clockwise from project +Y. Informative only: it never enters `local_to_map`.
     fn true_north(&self) -> Option<f64> {
         let declared = self.file.ids_by_type("IFCGEOMETRICREPRESENTATIONCONTEXT").find_map(|id| {
@@ -682,6 +690,7 @@ impl<'a> ModelData<'a> {
         let lat_lng = self.site_lat_lng();
         let mut reference_data = CoordinateReference {
             true_north: self.true_north(),
+            site_elevation: self.site_elevation(),
             crs_id: None,
             source: if lat_lng.is_some() { "ifc-site" } else { "unknown" },
             local_to_map: None,

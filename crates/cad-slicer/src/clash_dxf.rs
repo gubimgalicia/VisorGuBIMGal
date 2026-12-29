@@ -3,7 +3,7 @@
 
 use crate::text::dxf_bytes;
 use crate::{Drawing, DrawingMesh, Frame, Loop, Segment, draw_slab_unoccluded};
-use glam::{DVec2, DVec3};
+use glam::{DAffine3, DVec2, DVec3};
 use std::collections::BTreeSet;
 
 const MAX_VALUE: usize = 255;
@@ -24,6 +24,9 @@ pub struct ClashDxfMeta {
     /// When the section was exported (ms since the Unix epoch, `GUBIM_META t=`). On re-import,
     /// edits made from other sections after this time are ones the drawing did not show.
     pub exported_at_ms: Option<f64>,
+    /// Where each model with elements here was placed for this drawing: session id, and the
+    /// transform from its own coordinates to the drawing's. Empty when none was moved.
+    pub placements: Vec<(String, DAffine3)>,
 }
 
 /// One highlighted Element A exported as a named `BLOCK` + `INSERT` (`GUBIM_A_<id>_<guid>`)
@@ -251,6 +254,7 @@ pub fn build_clash_section_sheet(
             s_max,
             annotations,
             exported_at_ms: None,
+            placements: Vec::new(),
         },
         drawing,
         blocks_a,
@@ -373,6 +377,13 @@ pub fn to_clash_dxf(sheet: &ClashSectionSheet) -> Vec<u8> {
     };
     for line in &meta_lines {
         meta_text(&mut out, line);
+    }
+    for (model, placement) in &sheet.meta.placements {
+        // In full precision: they turn the coordinates of a place far from the origin.
+        for (col, v) in placement.to_cols_array_2d().iter().enumerate() {
+            let model = meta_token(model);
+            meta_text(&mut out, &format!("GUBIM_PLACE model={model} col={col} v={},{},{}", v[0], v[1], v[2]));
+        }
     }
     for (block, edit_layer) in sheet.blocks_a.iter().zip(&edit_layers) {
         // Each record names its block (unique in the file) and its edit layer, so the reader
@@ -850,8 +861,11 @@ fn meta_token(raw: &str) -> String {
 }
 
 /// `GUBIM_META v=2 ...` records, each at most [`META_LINE_BUDGET`] characters. The reader merges
-/// the `key=value` tokens of every `GUBIM_META` record in the file.
+/// the `key=value` tokens of every `GUBIM_META` record in the file. With placed models they are
+/// `GUBIM_META3` instead: a reader that does not know `GUBIM_PLACE` then refuses the file rather
+/// than writing back coordinates that are not the model's.
 fn format_meta_lines(meta: &ClashDxfMeta) -> Vec<String> {
+    let head = if meta.placements.is_empty() { "GUBIM_META" } else { "GUBIM_META3" };
     let f = &meta.frame;
     let mut tokens = vec![
         "v=2".to_string(),
@@ -879,13 +893,19 @@ fn format_meta_lines(meta: &ClashDxfMeta) -> Vec<String> {
         ("nx", meta.norm_offset.x),
         ("ny", meta.norm_offset.y),
     ] {
-        tokens.push(format!("{key}={value:.6}"));
+        // An axis turns coordinates millions of metres long: six decimals would be metres off.
+        let axis = key.starts_with(['r', 'u', 'l']);
+        if axis && (value * 1e6).round() != value * 1e6 {
+            tokens.push(format!("{key}={value}"));
+        } else {
+            tokens.push(format!("{key}={value:.6}"));
+        }
     }
     let mut lines = Vec::new();
-    let mut line = String::from("GUBIM_META");
+    let mut line = String::from(head);
     for token in tokens {
-        if line.len() + 1 + token.len() > META_LINE_BUDGET && line != "GUBIM_META" {
-            lines.push(std::mem::replace(&mut line, String::from("GUBIM_META")));
+        if line.len() + 1 + token.len() > META_LINE_BUDGET && line != head {
+            lines.push(std::mem::replace(&mut line, String::from(head)));
         }
         line.push(' ');
         line.push_str(&token);

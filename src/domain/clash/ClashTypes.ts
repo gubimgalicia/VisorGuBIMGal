@@ -127,7 +127,8 @@ export interface ClashAlignmentDxfBatch {
  * `not-found`, `not-a-product`, `unsupported-placement`, `no-representation-context`,
  * `invalid-points`, `invalid-radius`, `duplicate-edit`, `already-applied`, `metadata-incomplete`,
  * `invalid-number`, `unsupported-transform`, `duplicate-insert`, `duplicate-polyline`,
- * `ambiguous-element`, `out-of-range`, `other-model`, `edit-conflict` (another section edited the
+ * `ambiguous-element`, `out-of-range`, `invalid-placement` (the DXF does not say
+ * where the element's model was placed), `other-model`, `edit-conflict` (another section edited the
  * element after this DXF was exported; see {@link ClashDxfConflictPolicy}).
  */
 export interface ClashDxfEditStatus {

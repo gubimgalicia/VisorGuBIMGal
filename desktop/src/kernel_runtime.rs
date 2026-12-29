@@ -86,6 +86,10 @@ enum ModelSource {
 }
 
 enum ModelCmd {
+    Place {
+        placement: [f64; 16],
+        reply: mpsc::Sender<Result<(), KernelErr>>,
+    },
     StartStream {
         reply: mpsc::Sender<Result<(), KernelErr>>,
     },
@@ -168,12 +172,45 @@ struct ModelThreadState {
     writing: Option<WriterState>,
     cached_tree: Option<Option<String>>,
     sequence: u32,
+    placement: Option<[f64; 16]>,
+    summary: String,
+    /// Where its first stream would be cached.
+    slot: Option<CacheSlot>,
 }
 
 struct WriterState {
     writer: DiskCacheWriter,
-    streamed: bool,
     complete: bool,
+}
+
+struct CacheSlot {
+    cache: DiskCache,
+    quick_key: [u8; 32],
+    file_hash: [u8; 32],
+}
+
+impl CacheSlot {
+    /// The slot of the same file placed by a matrix: its geometry differs, so its cache does too.
+    fn placed(self, placement: &[f64; 16]) -> Self {
+        let salted = |hash: [u8; 32]| {
+            let mut bytes = hash.to_vec();
+            bytes.extend(placement.iter().flat_map(|value| value.to_le_bytes()));
+            sha256_bytes(&bytes)
+        };
+        Self {
+            quick_key: salted(self.quick_key),
+            file_hash: salted(self.file_hash),
+            cache: self.cache,
+        }
+    }
+}
+
+fn set_placement(model: &mut LoadedModel, placement: &[f64; 16]) -> Result<(), KernelErr> {
+    if model.set_placement(placement) {
+        Ok(())
+    } else {
+        Err(KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"placeModel"])))
+    }
 }
 
 impl ModelThreadState {
@@ -198,7 +235,15 @@ impl ModelThreadState {
             if let Some(mut reader) = hit {
                 match (reader.summary(), reader.tree()) {
                     (Ok(summary), Ok(tree)) => {
+                        let slot = full_hash_memo.flatten().map(|file_hash| CacheSlot {
+                            cache: cache.clone(),
+                            quick_key: *qk,
+                            file_hash,
+                        });
                         let state = Self {
+                            placement: None,
+                            summary: summary.clone(),
+                            slot,
                             source: Some(source),
                             model: None,
                             replay: Some(reader),
@@ -225,15 +270,20 @@ impl ModelThreadState {
 
         let model = LoadedModel::open(bytes).map_err(KernelErr::from_open)?;
         let summary = model.summary_json();
-        let writing = cache
-            .and_then(|c| c.maybe_start_writer(&qk, || full_hash_bytes, &summary))
-            .map(|writer| WriterState { writer, streamed: false, complete: false });
+        let slot = cache.zip(full_hash_bytes).map(|(cache, file_hash)| CacheSlot {
+            cache: cache.clone(),
+            quick_key: qk,
+            file_hash,
+        });
 
         let state = Self {
+            placement: None,
+            summary: summary.clone(),
+            slot,
             source: None,
             model: Some(model),
             replay: None,
-            writing,
+            writing: None,
             cached_tree: None,
             sequence: 0,
         };
@@ -252,28 +302,63 @@ impl ModelThreadState {
                 })?,
                 ModelSource::Bytes(b) => b,
             };
-            let loaded = LoadedModel::open(bytes).map_err(KernelErr::from_open)?;
+            let mut loaded = LoadedModel::open(bytes).map_err(KernelErr::from_open)?;
+            if let Some(placement) = &self.placement {
+                set_placement(&mut loaded, placement)?;
+            }
             self.model = Some(loaded);
         }
         Ok(self.model.as_mut().expect("model loaded"))
     }
 
+    /// Places the opened model, before its first stream. An unplaced cache being replayed is
+    /// closed and kept: it still serves the same file on its own.
+    fn place(&mut self, placement: [f64; 16]) -> Result<(), KernelErr> {
+        if let Some(model) = self.model.as_mut() {
+            set_placement(model, &placement)?;
+        }
+        self.placement = Some(placement);
+        self.cached_tree = None;
+        self.replay = None;
+        self.slot = self.slot.take().map(|slot| slot.placed(&placement));
+        let hit = self
+            .slot
+            .as_ref()
+            .and_then(|slot| slot.cache.try_open_reader(&slot.quick_key, || Some(slot.file_hash)));
+        if let Some(mut reader) = hit {
+            match reader.tree() {
+                Ok(tree) => {
+                    self.cached_tree = Some(tree);
+                    self.replay = Some(reader);
+                }
+                Err(_) => reader.purge(),
+            }
+        }
+        Ok(())
+    }
+
     fn handle(&mut self, cmd: ModelCmd) {
         match cmd {
+            ModelCmd::Place { placement, reply } => {
+                let _ = reply.send(self.place(placement));
+            }
             ModelCmd::StartStream { reply } => {
                 self.sequence = 0;
+                let slot = self.slot.take();
                 if let Some(reader) = self.replay.as_mut() {
                     reader.rewind();
                     let _ = reply.send(Ok(()));
                     return;
                 }
+                // Only the first stream of an open is cached: a second would write its batches again.
                 if let Some(w) = self.writing.take() {
-                    if w.streamed {
-                        w.writer.abort();
-                    } else {
-                        self.writing = Some(WriterState { streamed: true, ..w });
-                    }
+                    w.writer.abort();
                 }
+                self.writing = slot
+                    .and_then(|s| {
+                        s.cache.maybe_start_writer(&s.quick_key, || Some(s.file_hash), &self.summary)
+                    })
+                    .map(|writer| WriterState { writer, complete: false });
                 let res = self.ensure_loaded().map(|m| m.start_stream());
                 let _ = reply.send(res);
             }
@@ -872,6 +957,11 @@ impl KernelRuntime {
 
     pub fn open_model_ids(&self) -> Vec<String> {
         self.models.lock().unwrap().keys().cloned().collect()
+    }
+
+    pub fn place_model(&self, model_id: &str, placement: [f64; 16]) -> Result<(), KernelErr> {
+        self.handle_of(model_id)?
+            .call(|reply| ModelCmd::Place { placement, reply })
     }
 
     pub fn start_stream(&self, model_id: &str) -> Result<(), KernelErr> {
@@ -1741,8 +1831,16 @@ impl KernelRuntime {
         }))
     }
 
-    pub fn clash_batch_new(&self, export_time_ms: f64, include_svg: bool) -> String {
+    pub fn clash_batch_new(
+        &self,
+        export_time_ms: f64,
+        include_svg: bool,
+        placements: &HashMap<String, [f64; 16]>,
+    ) -> String {
         let mut store = ClashBatchStore::new();
+        for (model_id, placement) in placements {
+            store.set_placement(model_id.clone(), placement);
+        }
         store.set_export_time_ms(export_time_ms);
         store.set_include_svg(include_svg);
         let id = format!(
@@ -1997,6 +2095,51 @@ mod tests {
         rt.close_model("m3");
 
         rt.clear_cache();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn placed_and_unplaced_streams_never_share_a_cache() {
+        let dir = std::env::temp_dir().join(format!("gubim-rt-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = KernelRuntime::new(Some(dir.clone()));
+        let min_x = |id: &str, dx: Option<f64>| {
+            rt.open_from_path(id, sample_path("SimpleWall.ifc")).unwrap();
+            if let Some(dx) = dx {
+                let mut placement = glam::DMat4::IDENTITY.to_cols_array();
+                placement[12] = dx;
+                rt.place_model(id, placement).unwrap();
+            }
+            rt.start_stream(id).unwrap();
+            let bounds = loop {
+                if let StreamStepOut::Complete { json } =
+                    rt.next_batch(id, MAX_TRIANGLES_PER_BATCH).unwrap()
+                {
+                    let v: Value = serde_json::from_str(&json).unwrap();
+                    break v["bounds"]["min"]["x"].as_f64().unwrap();
+                }
+            };
+            rt.spatial_tree(id).unwrap();
+            // After a replay this opens the file, which must be placed too.
+            let wall = rt.find_elements(id, "class".into(), "wall".into(), None).unwrap()[0];
+            let boxed = rt.handle_of(id).unwrap();
+            let own = boxed
+                .call(|reply| ModelCmd::ElementBounds { express_ids: vec![wall], reply })
+                .unwrap();
+            rt.close_model(id);
+            // The first value is the element's id.
+            (bounds, own[1])
+        };
+        let plain = min_x("a0", None);
+        for round in 0..3 {
+            let placed = min_x(&format!("p{round}"), Some(100.0));
+            assert!((placed.0 - plain.0 - 100.0).abs() < 1e-3, "{placed:?} {plain:?}");
+            assert!((placed.1 - plain.1 - 100.0).abs() < 1e-3, "{placed:?} {plain:?}");
+            assert_eq!(min_x(&format!("u{round}"), None), plain);
+        }
+        assert_eq!(rt.cache_usage().0, 2, "one placed, one unplaced");
+        rt.open_from_path("bad", sample_path("SimpleWall.ifc")).unwrap();
+        assert!(rt.place_model("bad", [0.0; 16]).is_err() || rt.start_stream("bad").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -123,7 +123,18 @@ export const gl: I18nCatalogue = {
     locateOnGisTitle: 'Centrar no mapa GIS',
     viewOnMap: '{crsId} (Ver no mapa)',
     kernelStoppedFallback: 'O núcleo do modelo detívose.',
-    retryModelTitle: 'Reintentar a carga do modelo nun novo Worker'
+    retryModelTitle: 'Reintentar a carga do modelo nun novo Worker',
+    geoPlace: 'Colocar pola súa xeorreferencia',
+    geoPlaceTitle: 'Desactívao se a xeorreferencia do ficheiro é errónea: o modelo queda nas súas propias coordenadas.',
+    geoAsksCrs: 'As coordenadas semellan UTM, pero o ficheiro non di de que sistema. Elíxeo para situar o modelo.',
+    geoCrsLabel: 'Sistema de coordenadas do modelo',
+    geoCrsPick: 'Elixir sistema de coordenadas…',
+    geoCrsOption: '{id} (ETRS89, fuso {zone})',
+    geoSiteElevation: 'O ficheiro non dá altura na súa xeorreferencia, pero o seu IfcSite indica {height} m. Usar esa altura',
+    geoCrsMismatch: 'Usa outro sistema de coordenadas ({crs}): non se colocou respecto dos demais.',
+    geoUnknownCrs: 'sen identificar',
+    geoScaleMismatch: 'A escala da súa xeorreferencia non concorda coa dos demais: non se colocou.',
+    geoNone: 'Sen xeorreferencia: pode non coincidir cos demais modelos.'
   },
   diagnostics: {
     severityError: {
@@ -1520,6 +1531,7 @@ export const gl: I18nCatalogue = {
     localFileChanged: 'O ficheiro local cambiou mentres se lía.',
     crsMismatchOmitted: 'O CRS do modelo difire do común e omítese do plano.',
     modelNotOpenPlain: 'O modelo non está aberto.',
+    invalidPlacement: 'O núcleo non aceptou a colocación do modelo.',
     outOfMemory: 'O modelo non cabe na memoria dispoñible.',
     cacheCorrupt: 'A caché de xeometría deste modelo estaba danada e borrouse: volve abrilo.',
     drawingMissing: 'O plano non existe.',

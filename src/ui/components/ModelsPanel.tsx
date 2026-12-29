@@ -1,10 +1,11 @@
 import { For, Show, type Component } from 'solid-js';
 import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, LocateFixed, RotateCcw, Navigation } from './icons';
-import type { ElementRef, ModelRecord, ModelId } from '../../domain/models/ModelRecord';
+import type { ElementRef, GeoreferenceSettings, ModelRecord, ModelId } from '../../domain/models/ModelRecord';
 import { formatStationPk } from '../../domain/alignment/landXml';
 import type { LoadedAlignmentEntry } from '../stores/alignmentStore';
 import { canRetryModel } from '../viewer/modelRetry';
 import { ModelDiagnostics } from './ModelDiagnostics';
+import { ModelGeoreferenceControls } from './ModelGeoreferenceControls';
 import { formatBytes, formatFixed, formatLength, t } from '../i18n';
 
 interface ModelsPanelProps {
@@ -16,6 +17,8 @@ interface ModelsPanelProps {
   onLocateOnGis: (model: ModelRecord) => void;
   onSelectElement: (ref: ElementRef) => void;
   onRetryModel?: (id: ModelId) => void;
+  onGeoreferenceChange: (id: ModelId, settings: GeoreferenceSettings) => void;
+  isWorking: boolean;
   retryableModelIds?: ReadonlySet<ModelId>;
   alignments?: LoadedAlignmentEntry[];
   activeAlignmentId?: string | null;
@@ -116,6 +119,13 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
                     <span>{t('models.viewOnMap', { crsId: model.coordinateReference!.crsId! })}</span>
                   </div>
                 </Show>
+
+                <ModelGeoreferenceControls
+                  model={model}
+                  hasOthers={props.models.some((m) => m.id !== model.id && m.coordinateReference?.localToMap)}
+                  disabled={props.isWorking}
+                  onChange={(settings) => props.onGeoreferenceChange(model.id, settings)}
+                />
 
                 <Show when={model.errorMessage || model.status === 'error'}>
                   <div

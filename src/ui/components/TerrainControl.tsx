@@ -17,8 +17,8 @@ interface TerrainControlProps {
 const REACH_M = 10_000;
 
 /**
- * Prototype: IGN terrain and orthophoto under the first visible georeferenced model.
- * shortcut: one model's coordinates place the ground, until each model is placed by its own.
+ * Prototype: IGN terrain and orthophoto under the first visible georeferenced model, and under
+ * every other placed by the same reference.
  */
 export const TerrainControl: Component<TerrainControlProps> = (props) => {
   const [on3d, setOn3d] = createSignal(false);
@@ -34,10 +34,15 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
       ? undefined
       : props.models.find((m) => m.status === 'ready' && m.visible && m.coordinateReference?.localToMap)
           ?.coordinateReference?.crsId;
-  const modelId = createMemo(() => model()?.id);
+  /** Changes when another model carries the ground, or the same one is placed elsewhere. */
+  const ground = createMemo(() => {
+    const target = model();
+    const reference = target?.coordinateReference;
+    return target && [target.id, reference?.crsId, ...(reference?.localToMap ?? [])].join();
+  });
 
   createEffect(
-    on([on3d, modelId], ([enabled]) => {
+    on([on3d, ground], ([enabled]) => {
       const target = model();
       if (!enabled || !target) return;
       const area = terrainAreaForModel(target, REACH_M);

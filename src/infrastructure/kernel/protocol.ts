@@ -6,6 +6,7 @@ import type { ElementQuery, GeometryEvent, KernelErrorCode } from '../../domain/
 export type WorkerRequest =
   | { op: 'set-locale'; locale: string }
   | { op: 'open'; modelId: ModelId; bytes: ArrayBuffer }
+  | { op: 'place'; placement: number[] }
   | { op: 'start-stream' }
   | { op: 'next-batch' }
   | { op: 'details'; expressId: number }
@@ -95,6 +96,8 @@ export type WorkerRequest =
       /** When false (multi-section ZIP export), skip rendering SVG strings on each section. */
       includeSvg?: boolean;
     }
+  /** Where a model was placed, so its edits return to its own coordinates. */
+  | { op: 'clash-batch-place'; modelId: ModelId; placement: number[] }
   | { op: 'clash-batch-add'; modelIndex: number; chunk: ArrayBuffer }
   | {
       op: 'clash-batch-finish';

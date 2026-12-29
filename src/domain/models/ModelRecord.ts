@@ -15,11 +15,39 @@ export interface CoordinateReference {
   mapUnit?: string;
   geodeticDatum?: string;
   trueNorth?: number;             // Degrees counter-clockwise from project +Y. Display only, never part of localToMap
+  siteElevation?: number;         // IfcSite.RefElevation in metres. Used only when the user asks for it
 }
 
 export interface ModelBounds {
   min: { x: number; y: number; z: number };
   max: { x: number; y: number; z: number };
+}
+
+/** What the user decided about a model's georeference. Kept when the model is loaded again. */
+export interface GeoreferenceSettings {
+  /** Off: the model stays at its own coordinates, as if it shared the scene's origin. */
+  enabled: boolean;
+  /** The CRS picked for a model whose file declares none. */
+  crsId?: string;
+  /** Raises the model to `IfcSite.RefElevation`, when its map conversion has no height. */
+  useSiteElevation?: boolean;
+}
+
+export type PlacementStatus =
+  | 'reference'                   // Its own coordinates are the scene's
+  | 'placed'
+  | 'off'
+  | 'none'                        // No georeference
+  | 'crs-mismatch'
+  | 'scale-mismatch';
+
+export interface ModelGeoreference {
+  settings: GeoreferenceSettings;
+  status: PlacementStatus;
+  /** The file has map coordinates but no CRS: the user picks one. */
+  asksCrs: boolean;
+  /** Metres. Present when the file seems to leave its height only in `IfcSite`. */
+  siteElevation?: number;
 }
 
 export interface ModelRecord {
@@ -33,7 +61,9 @@ export interface ModelRecord {
   units: 'm' | 'mm' | 'unknown';
   elementCount: number;
   meshCount: number;
+  /** In the scene's coordinates: a placed model has the reference model's `localToMap`. */
   coordinateReference?: CoordinateReference;
+  georeference?: ModelGeoreference;
   errorMessage?: string;
   bounds?: ModelBounds;
   /** From opening the model and from its geometry stream, in that order. */

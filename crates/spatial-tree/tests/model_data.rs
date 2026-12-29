@@ -57,6 +57,7 @@ fn simple_wall_summary() {
     let site = &summary.coordinate_reference;
     assert_eq!(site.source, "ifc-site");
     assert_eq!(site.confidence, "unknown");
+    assert_eq!(site.site_elevation, Some(0.0));
     let [lat, lng] = site.lat_lng.unwrap();
     assert!((lat - (42.0 + 21.0 / 60.0 + 31.181945 / 3600.0)).abs() < 1e-9);
     assert!((lng - -(71.0 + 3.0 / 60.0 + 24.263305 / 3600.0)).abs() < 1e-9);

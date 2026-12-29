@@ -177,6 +177,7 @@ const lostModel = (modelId: ModelId): KernelDiagnostic => ({
 export class WasmKernelAdapter implements KernelPort {
   private workers = new Map<ModelId, ModelWorker>();
   private references = new Map<ModelId, CoordinateReference>();
+  private placements = new Map<ModelId, readonly number[]>();
   private sheets = new Map<DrawingId, ModelWorker>();
   private grids = new Map<DrawingGridId, ModelWorker>();
   private nextGrid = 0;
@@ -194,6 +195,7 @@ export class WasmKernelAdapter implements KernelPort {
     worker.terminate();
     this.workers.delete(modelId);
     this.references.delete(modelId);
+    this.placements.delete(modelId);
     for (const listener of this.crashListeners) {
       try {
         listener(modelId, error);
@@ -242,6 +244,18 @@ export class WasmKernelAdapter implements KernelPort {
       await this.closeModel(modelId);
       throw error;
     }
+  }
+
+  async placeModel(
+    modelId: ModelId,
+    placement: readonly number[] | null,
+    reference: CoordinateReference
+  ): Promise<void> {
+    if (placement) {
+      await this.workerOf(modelId).call({ op: 'place', placement: [...placement] });
+      this.placements.set(modelId, placement);
+    }
+    this.references.set(modelId, reference);
   }
 
   async *streamGeometry(modelId: ModelId): AsyncIterable<GeometryEvent> {
@@ -521,6 +535,7 @@ export class WasmKernelAdapter implements KernelPort {
     this.workers.get(modelId)?.terminate();
     this.workers.delete(modelId);
     this.references.delete(modelId);
+    this.placements.delete(modelId);
   }
 
   /** The browser's geometry cache (origin private file system), shared by every model Worker. */
@@ -1147,6 +1162,10 @@ export class WasmKernelAdapter implements KernelPort {
         exportTimeMs: Date.now(),
         includeSvg: request.sections.length <= 1 || request.includeMasterGrid === false
       });
+      for (const modelId of activeModelIds) {
+        const placement = this.placements.get(modelId);
+        if (placement) await slicerWorker.call({ op: 'clash-batch-place', modelId, placement: [...placement] });
+      }
       const outputs: ClashAlignmentDxfSectionOutput[] = [];
       const total = request.sections.length;
       const cullEps = 0.05;
