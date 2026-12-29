@@ -1201,6 +1201,27 @@ canvas.bim-viewport:focus-visible {
   height: 100%;
 }
 
+/* Terrain prototype, bottom left of the 3D view, above the dock */
+.terrain-control {
+  position: absolute;
+  left: 12px;
+  bottom: 64px;
+  z-index: 11;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.terrain-status:not(:empty),
+.terrain-credit {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+}
+
 /* Floor-plan minimap in the bottom right corner of the 3D view; it only shows, never takes a click */
 .minimap-widget {
   position: absolute;

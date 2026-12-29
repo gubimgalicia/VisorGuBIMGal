@@ -610,6 +610,13 @@ export const en: I18nCatalogue = {
     applyTitle: 'Restore {name}',
     deleteTitle: 'Delete {name}'
   },
+  terrain: {
+    toggle: '3D terrain (trial)',
+    loading: 'Loading terrain: {done} of {total}',
+    failed: '{failed} of {total} tiles failed',
+    noModel: 'Needs a visible georeferenced model',
+    credit: 'Terrain and PNOA orthophoto: CC BY 4.0 scne.es (IGN)'
+  },
   gis: {
     headerTitle: '2D GIS Context (Leaflet / PNOA / OSM)',
     coordsLabel: 'Lat: {lat}, Lng: {lng}',

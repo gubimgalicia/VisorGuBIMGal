@@ -12,6 +12,7 @@ import type { StepStations } from './domain/schedule4d/timeLocation';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
 import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
+import { TerrainControl } from './ui/components/TerrainControl';
 import { GisMapPanel } from './ui/components/GisMapPanel';
 import { SearchPanel } from './ui/components/SearchPanel';
 import { ComparePanel } from './ui/components/ComparePanel';
@@ -149,7 +150,7 @@ import type {
 } from './domain/models/ModelRecord';
 import type { KernelDiagnostic, SpatialTree } from './domain/kernel/KernelPort';
 import type { ViewPreset } from './domain/kernel/RendererPort';
-import { filePort, kernel, renderer } from './infrastructure/composition';
+import { filePort, kernel, renderer, terrainPrototype } from './infrastructure/composition';
 import { leafletService } from './infrastructure/gis/LeafletService';
 import {
   Layers,
@@ -2606,6 +2607,9 @@ export default function App() {
             onRequestOpenLandXml={() => openers?.landXml()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
+            <Show when={terrainPrototype}>
+              <TerrainControl models={models()} renderer={renderer} />
+            </Show>
             <AlignmentOverlay
               entries={alignmentState().entries}
               activeId={alignmentState().activeId}

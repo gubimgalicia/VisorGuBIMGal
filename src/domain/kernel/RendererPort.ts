@@ -1,5 +1,6 @@
 import type { ElementRef, ModelBounds, ModelId } from '../models/ModelRecord';
 import type { GeometryBatch } from './GeometryBatch';
+import type { TerrainMesh } from '../gis/terrain';
 import type { Ray, Vec3 } from '../measure/geometry';
 
 export type ViewPreset = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'side' | 'right' | 'left';
@@ -60,6 +61,11 @@ export interface OrthoCaptureOptions {
   azimuthRad: number;
   width: number;
   height: number;
+}
+
+/** Ground in absolute model coordinates; `image` is null when its orthophoto is missing. */
+export interface TerrainTile extends TerrainMesh {
+  image: ImageBitmap | null;
 }
 
 /** Canvas positions are CSS pixels from the canvas's top left. */
@@ -168,6 +174,10 @@ export interface RendererPort {
    * without disturbing the visible 3D viewport camera (G1 GIS zenithal overlay).
    */
   captureOrthoTopDown?(options: OrthoCaptureOptions): Promise<string | null>;
+
+  /** Prototype, WebGL2 only: ground under the models, cut by the sections and never picked. */
+  addTerrainTile?(tile: TerrainTile): void;
+  clearTerrain?(): void;
 
   /** Releases GPU resources and removes every listener it added. */
   destroy(): void;

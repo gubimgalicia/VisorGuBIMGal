@@ -10,6 +10,7 @@ import type {
   RendererEventHandlers,
   RendererPort,
   SectionPlane,
+  TerrainTile,
   ViewPreset
 } from '../../domain/kernel/RendererPort';
 import { WebGpuRenderer, type RendererDebugStats } from './WebGpuRenderer';
@@ -32,6 +33,9 @@ export class AutoRenderer implements RendererPort {
   private antialias = true;
   private preInitQueue: Array<(r: RendererPort) => void> = [];
   private backendListeners: Set<(backend: BackendType | null) => void> = new Set();
+
+  /** `forceWebGl2`: for what only that backend draws yet, the terrain prototype. */
+  constructor(private readonly forceWebGl2 = false) {}
 
   onBackendChange(listener: (backend: BackendType | null) => void): () => void {
     this.backendListeners.add(listener);
@@ -85,7 +89,7 @@ export class AutoRenderer implements RendererPort {
     let canTryWebGpu = false;
     try {
       canTryWebGpu =
-        typeof navigator !== 'undefined' && 'gpu' in navigator && !!navigator.gpu;
+        !this.forceWebGl2 && typeof navigator !== 'undefined' && 'gpu' in navigator && !!navigator.gpu;
     } catch {
       canTryWebGpu = false;
     }
@@ -336,6 +340,14 @@ export class AutoRenderer implements RendererPort {
     return this.activeRenderer?.captureOrthoTopDown
       ? this.activeRenderer.captureOrthoTopDown(options)
       : Promise.resolve(null);
+  }
+
+  addTerrainTile(tile: TerrainTile): void {
+    this.activeRenderer?.addTerrainTile?.(tile);
+  }
+
+  clearTerrain(): void {
+    this.activeRenderer?.clearTerrain?.();
   }
 
   destroy(): void {

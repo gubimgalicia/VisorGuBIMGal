@@ -610,6 +610,13 @@ export const es = {
     applyTitle: 'Restaurar {name}',
     deleteTitle: 'Borrar {name}'
   },
+  terrain: {
+    toggle: 'Terreno 3D (prueba)',
+    loading: 'Cargando terreno: {done} de {total}',
+    failed: 'Han fallado {failed} de {total} teselas',
+    noModel: 'Hace falta un modelo visible con georreferencia',
+    credit: 'Terreno y ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
+  },
   gis: {
     headerTitle: 'Contexto GIS 2D (Leaflet / PNOA / OSM)',
     coordsLabel: 'Lat: {lat}, Lng: {lng}',

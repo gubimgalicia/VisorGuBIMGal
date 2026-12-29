@@ -610,6 +610,13 @@ export const gl: I18nCatalogue = {
     applyTitle: 'Restaurar {name}',
     deleteTitle: 'Borrar {name}'
   },
+  terrain: {
+    toggle: 'Terreo 3D (proba)',
+    loading: 'Cargando terreo: {done} de {total}',
+    failed: 'Fallaron {failed} de {total} teselas',
+    noModel: 'Fai falta un modelo visible con xeorreferencia',
+    credit: 'Terreo e ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
+  },
   gis: {
     headerTitle: 'Contexto GIS 2D (Leaflet / PNOA / OSM)',
     coordsLabel: 'Lat: {lat}, Lng: {lng}',
