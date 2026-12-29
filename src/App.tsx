@@ -10,7 +10,8 @@ import { ganttToSvgPages } from './domain/schedule4d/ganttPrint';
 import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStations';
 import type { StepStations } from './domain/schedule4d/timeLocation';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
-import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
+import { GanttDock } from './ui/components/gantt/GanttDock';
+import { loadPlace, savePlace, type GanttPlace } from './ui/components/gantt/ganttPlace';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
 import { SearchPanel } from './ui/components/SearchPanel';
@@ -194,8 +195,9 @@ export default function App() {
   const selectionSetsState = useStore(selectionSetsStore);
   const pluginState = useStore(pluginRegistry);
 
-  const [ganttModalOpen, setGanttModalOpen] = createSignal(false);
-  const [ganttPopupBlocked, setGanttPopupBlocked] = createSignal(false);
+  const [ganttDocked, setGanttDocked] = createSignal(false);
+  const [ganttPlace, setGanttPlace] = createSignal(loadPlace());
+  const changeGanttPlace = (patch: Partial<GanttPlace>) => savePlace(setGanttPlace((last) => ({ ...last, ...patch })));
   const ganttChannelId = `s4d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   let ganttPopupRef: Window | null = null;
 
@@ -489,6 +491,7 @@ export default function App() {
     return {
       schedule: s4d.schedule,
       activeDate: s4d.activeDate,
+      playback: s4d.playback,
       enabled: s4d.enabled,
       visualPreset: s4d.visualPreset,
       ghostPending: s4d.ghostPending,
@@ -749,35 +752,48 @@ export default function App() {
       case 'close-import-report':
         schedule4dStore.setImportReport(null);
         break;
+      case 'set-playing':
+        schedule4dStore.setPlaying('planner', msg.playing);
+        break;
       case 'ready':
       case 'ping':
       case 'planner-closing':
+      case 'dock-planner':
         break;
     }
   };
 
   const ganttBridge = createGanttBridgeTransport(ganttChannelId, 'host');
 
-  const handleOpenDetachedGantt = (): void => {
+  const dockGantt = (): void => {
+    changeGanttPlace({ where: 'docked' });
+    setGanttDocked(true);
+  };
+
+  const detachGantt = (): void => {
     if (ganttPopupRef && !ganttPopupRef.closed) {
       ganttPopupRef.focus();
-      schedule4dStore.setDetachedOpen(true);
-      setGanttModalOpen(false);
-      return;
-    }
-    const popupUrl = buildDetachedGanttUrl(window.location.href, ganttChannelId);
-    const popup = window.open(popupUrl, 'gubim-gantt-4d', 'width=1360,height=780,resizable=yes');
-    if (popup) {
-      ganttPopupRef = popup;
-      setGanttPopupBlocked(false);
-      setGanttModalOpen(false);
-      schedule4dStore.setDetachedOpen(true);
-      ganttBridge.send({ kind: 'snapshot', payload: ganttHostSnapshot() });
     } else {
-      // Browser blocked popups: open full interactive Gantt workspace in an embedded modal fallback.
-      setGanttPopupBlocked(true);
-      setGanttModalOpen(true);
+      const popupUrl = buildDetachedGanttUrl(window.location.href, ganttChannelId);
+      const popup = window.open(popupUrl, 'gubim-gantt-4d', 'width=1360,height=780,resizable=yes');
+      if (!popup) {
+        // Not a choice of the user: the next time the window is tried again.
+        setGanttDocked(true);
+        tellPlanner(t('gantt.popupBlockedNotice'), true);
+        return;
+      }
+      ganttPopupRef = popup;
     }
+    setGanttDocked(false);
+    changeGanttPlace({ where: 'window' });
+    schedule4dStore.setDetachedOpen(true);
+    ganttBridge.send({ kind: 'snapshot', payload: ganttHostSnapshot() });
+  };
+
+  /** Where it was the last time. */
+  const handleOpenGantt = (): void => {
+    if (detachedGanttOpen() || ganttPlace().where === 'window') detachGantt();
+    else dockGantt();
   };
 
   // Push live snapshots to the detached 2nd-monitor Gantt window whenever relevant state changes.
@@ -978,9 +994,14 @@ export default function App() {
       }
       if (msg.kind === 'planner-closing') {
         schedule4dStore.setDetachedOpen(false);
+        schedule4dStore.setPlaying('planner', false);
         setStationsWanted(false);
         cancelMeasure4d();
         ganttPopupRef = null;
+        return;
+      }
+      if (msg.kind === 'dock-planner') {
+        dockGantt();
         return;
       }
       dispatchGanttCommand(msg);
@@ -2485,7 +2506,11 @@ export default function App() {
         registerOpeners={(next) => (openers = next)}
       />
 
-      <div class={`workspace ${shellStyles.workspace}`} data-testid="workspace">
+      <div
+        class={`workspace ${shellStyles.workspace}`}
+        data-testid="workspace"
+        inert={ganttDocked() && ganttPlace().maximised}
+      >
         {/* 44px Left Icon Rail */}
         <nav
           class={shellStyles.leftRail}
@@ -2933,7 +2958,7 @@ export default function App() {
                 onIsolate={handleIsolate}
                 modelSummary={ganttModelSummary()}
                 selectedElement={ganttSelectedSummary()}
-                onOpenDetachedGantt={handleOpenDetachedGantt}
+                onOpenGantt={handleOpenGantt}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
                 measured={measured4d()}
@@ -3003,35 +3028,15 @@ export default function App() {
         </aside>
       </div>
 
-      {/* Embedded Gantt Planner Fallback (shown when browser blocks popup windows) */}
-      <Show when={ganttModalOpen()}>
-        <div
-          class="gantt-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('gantt.windowTitle')}
-          data-testid="gantt-modal-fallback"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              setGanttModalOpen(false);
-            }
-          }}
-        >
-          <div class="gantt-modal-sheet">
-            <Show when={ganttPopupBlocked()}>
-              <div class="gantt-modal-notice">{t('gantt.popupBlockedNotice')}</div>
-            </Show>
-            <div class="gantt-modal-body">
-              <GanttWorkspace
-                snapshot={ganttHostSnapshot()}
-                onCommand={dispatchGanttCommand}
-                onDetach={handleOpenDetachedGantt}
-                onClose={() => setGanttModalOpen(false)}
-              />
-            </div>
-          </div>
-        </div>
+      <Show when={ganttDocked()}>
+        <GanttDock
+          snapshot={ganttHostSnapshot()}
+          onCommand={dispatchGanttCommand}
+          place={ganttPlace()}
+          onPlace={changeGanttPlace}
+          onDetach={detachGantt}
+          onClose={() => setGanttDocked(false)}
+        />
       </Show>
     </div>
   );

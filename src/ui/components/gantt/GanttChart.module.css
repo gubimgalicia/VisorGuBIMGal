@@ -30,6 +30,35 @@
   font-family: var(--font-sans);
   font-size: var(--text-sm);
   outline: none;
+  container: gantt / size;
+}
+
+/* Docked in a short window: the tasks need the room. */
+@container gantt (max-height: 420px) {
+  .main .legend {
+    display: none;
+  }
+
+  /* The form over the tools, from top to bottom. */
+  .main .editor {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: var(--z-popover);
+  }
+}
+
+/* One row of tools in a window of 1280 px. */
+@container gantt (max-width: 1340px) {
+  .toolbar .toolRow {
+    column-gap: 6px;
+  }
+}
+
+.windowControls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
 }
 
 .titleBar {
@@ -188,6 +217,8 @@
 .popover {
   top: calc(100% + 4px);
   right: 0;
+  max-height: calc(100cqh - 90px); /* under the two rows of tools */
+  overflow-y: auto;
 }
 
 .popover[hidden] {
@@ -553,9 +584,22 @@
   flex-shrink: 0;
   align-items: center;
   gap: 0 var(--space-2);
+  min-height: 31px; /* the same with and without the button of the 3D selection */
   padding: 2px var(--space-1);
   background: var(--surface-panel);
   border-top: 1px solid var(--border-strong);
+}
+
+.modelSelection {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  margin-left: auto;
+}
+
+.modelSelection :global(.btn) {
+  padding: 1px 8px;
 }
 
 .statusItem {

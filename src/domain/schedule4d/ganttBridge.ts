@@ -49,6 +49,8 @@ export type GanttPrintRequest = Omit<GanttPrintOptions, 'locale' | 'title'>;
 export interface GanttHostSnapshot {
   schedule: ConstructionSchedule | null;
   activeDate: string;
+  /** Who plays the simulation: the planner or the 4D panel, never both. */
+  playback: 'planner' | 'panel' | null;
   enabled: boolean;
   visualPreset: Visual4dPreset;
   ghostPending: boolean;
@@ -105,6 +107,9 @@ export type GanttPlannerToHostMsg =
   | { kind: 'ready' }
   | { kind: 'ping'; ts: number }
   | { kind: 'planner-closing' }
+  /** The planner goes on under the 3D model; its window closes next. */
+  | { kind: 'dock-planner' }
+  | { kind: 'set-playing'; playing: boolean }
   | { kind: 'set-active-date'; date: string }
   | { kind: 'set-enabled'; enabled: boolean }
   | { kind: 'set-visual-preset'; preset: Visual4dPreset }

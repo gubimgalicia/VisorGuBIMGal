@@ -47,6 +47,8 @@ export interface Schedule4dState {
   showCriticalPath: boolean;
   selectedStepId: string | null;
   detachedOpen: boolean;
+  /** Who plays the simulation. Not saved. */
+  playback: 'planner' | 'panel' | null;
   canUndo: boolean;
   canRedo: boolean;
   /** Transient resolved element matches for the active schedule (not persisted to IndexedDB). */
@@ -111,6 +113,7 @@ function initialSchedule4dState(): Schedule4dState {
     showCriticalPath: true,
     selectedStepId: null,
     detachedOpen: false,
+    playback: null,
     canUndo: false,
     canRedo: false,
     stepMatches: {},
@@ -634,6 +637,12 @@ export function createSchedule4dStore() {
     setDetachedOpen(detachedOpen: boolean): void {
       if (store.getState().detachedOpen === detachedOpen) return;
       store.setState({ detachedOpen });
+    },
+
+    /** The last one to start plays; stopping does nothing to the other. */
+    setPlaying(who: 'planner' | 'panel', playing: boolean): void {
+      const { playback } = store.getState();
+      if (playing ? playback !== who : playback === who) store.setState({ playback: playing ? who : null });
     },
 
     setStepMatches(stepMatches: StepMatchesMap): void {

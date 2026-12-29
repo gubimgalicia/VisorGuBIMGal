@@ -1,0 +1,20 @@
+.dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  background: var(--surface-base);
+}
+
+/* Over the viewer, which keeps its size: the 3D view is not drawn again on the way back. */
+.maximised {
+  position: fixed;
+  inset: var(--topbar-height) 0 0;
+  z-index: var(--z-topbar);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+}

@@ -26,7 +26,7 @@ import {
   type WbsSource
 } from '../../../domain/schedule4d/wbsMove';
 import { getIntlLocale, setLocale, t } from '../../i18n';
-import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, Plus, Sparkles, X, XCircle } from '../icons';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, Maximize2, Minimize2, PanelBottom, Plus, Sparkles, X, XCircle } from '../icons';
 import styles from './GanttChart.module.css';
 import { GanttBulkBar } from './GanttBulkBar';
 import {
@@ -100,8 +100,11 @@ export interface GanttWorkspaceProps {
   snapshot: GanttHostSnapshot;
   /** Every edit leaves as a bridge command: apply it to the store, or send it to the 3D window. */
   onCommand: (msg: GanttPlannerToHostMsg) => void;
-  /** Shown as buttons when given (embedded planner). */
+  /** Shown as buttons when given: to its own window, under the 3D model, over it, and closed. */
   onDetach?: () => void;
+  onDock?: () => void;
+  maximised?: boolean;
+  onMaximise?: (maximised: boolean) => void;
   onClose?: () => void;
   /** The planner fills its own window: undo and redo keys work wherever the focus is. */
   standalone?: boolean;
@@ -632,6 +635,16 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setPlaying(true);
   };
 
+  // Only the last one to start plays: the planner or the 4D panel.
+  createEffect(on(playing, (on) => props.onCommand({ kind: 'set-playing', playing: on }), { defer: true }));
+  onCleanup(() => {
+    if (playing()) props.onCommand({ kind: 'set-playing', playing: false });
+  });
+  const playback = createMemo(() => props.snapshot.playback);
+  createEffect(() => {
+    if (playback() === 'panel') setPlaying(false);
+  });
+
   createEffect(() => {
     if (!playing()) return;
     const timer = window.setInterval(() => {
@@ -697,33 +710,60 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         handleHistoryKey(event);
         handleSelectionKey(event);
         handleOutlineKey(event);
-        // The viewer's one-letter CAD shortcuts must not fire from the planner. Escape goes on, so
-        // the dialog around an embedded planner can close.
+        // The viewer's one-letter CAD shortcuts must not fire from the planner.
         if (event.key !== 'Escape') event.stopPropagation();
       }}
       onCopy={handleCopy}
       onPaste={handlePaste}
     >
-      <Show when={props.onDetach || props.onClose}>
-        <div class={styles.titleBar}>
-          <span>{t('gantt.windowTitle')}</span>
-          <div class={styles.group}>
+      <GanttToolbar
+        snapshot={props.snapshot}
+        windowControls={
+          <div class={styles.windowControls}>
             <Show when={props.onDetach}>
               <button
                 type="button"
-                class="btn btn-secondary btn-xs"
-                title={t('gantt.detachTitle')}
+                class={styles.iconBtn}
+                disabled={editing() !== null}
+                title={editing() ? t('gantt.placeWithForm') : t('gantt.detachTitle')}
+                aria-label={t('gantt.detachTitle')}
                 data-testid="gantt-detach"
                 onClick={() => props.onDetach?.()}
               >
-                <ExternalLink size={12} />
-                <span>{t('gantt.detachBtn')}</span>
+                <ExternalLink size={14} />
+              </button>
+            </Show>
+            <Show when={props.onDock}>
+              <button
+                type="button"
+                class="btn btn-secondary btn-xs"
+                disabled={editing() !== null}
+                title={editing() ? t('gantt.placeWithForm') : t('gantt.dockTitle')}
+                data-testid="gantt-dock-btn"
+                onClick={() => props.onDock?.()}
+              >
+                <PanelBottom size={12} />
+                <span>{t('gantt.dockBtn')}</span>
+              </button>
+            </Show>
+            <Show when={props.onMaximise}>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
+                aria-label={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
+                data-testid="gantt-maximise"
+                onClick={() => props.onMaximise?.(!props.maximised)}
+              >
+                <Show when={props.maximised} fallback={<Maximize2 size={14} />}>
+                  <Minimize2 size={14} />
+                </Show>
               </button>
             </Show>
             <Show when={props.onClose}>
               <button
                 type="button"
-                class="btn btn-ghost btn-icon"
+                class={styles.iconBtn}
                 title={t('gantt.closeModalBtn')}
                 aria-label={t('gantt.closeModalBtn')}
                 data-testid="gantt-close"
@@ -733,11 +773,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               </button>
             </Show>
           </div>
-        </div>
-      </Show>
-
-      <GanttToolbar
-        snapshot={props.snapshot}
+        }
         zoom={zoom()}
         onZoom={setZoom}
         playing={playing()}
@@ -920,7 +956,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 selectedStepId={props.snapshot.selectedStepId}
                 showCriticalPath={props.snapshot.showCriticalPath}
                 useTaskColors={props.snapshot.useTaskColors}
-                playing={playing()}
+                playing={playing() || playback() === 'panel'}
                 stepMatchCounts={props.snapshot.stepMatchCounts}
                 overloaded={overloaded()}
                 issueCounts={props.snapshot.issueCountsByStepId}
@@ -1131,6 +1167,9 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               showInTable(ids);
               openTracking();
             }}
+            element={props.snapshot.selectedElement}
+            selectedStepId={props.snapshot.selectedStepId}
+            onLink={(stepId) => props.onCommand({ kind: 'link-selected-3d', stepId })}
           />
         )}
       </Show>
@@ -1220,7 +1259,15 @@ export const GanttPlannerWindow: Component<GanttPlannerWindowProps> = (props) =>
         {(current) => (
           // Without the viewer there is nothing to apply an edit to.
           <div class={styles.windowBody} inert={!connected()}>
-            <GanttWorkspace snapshot={current()} onCommand={(msg) => transport.send(msg)} standalone />
+            <GanttWorkspace
+              snapshot={current()}
+              onCommand={(msg) => transport.send(msg)}
+              onDock={() => {
+                transport.send({ kind: 'dock-planner' });
+                window.close();
+              }}
+              standalone
+            />
           </div>
         )}
       </Show>

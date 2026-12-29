@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, For, Show, type Component } from 'solid-js';
+import { createSignal, createUniqueId, For, Show, type Component, type JSX } from 'solid-js';
 import type { GanttHostSnapshot, GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { addDaysIso, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import {
@@ -86,6 +86,8 @@ function presetLabel(preset: Visual4dPreset): string {
 export type SidePanel = 'calendars' | 'resources' | 'leveling' | 'quality' | 'compare' | 'drivers' | 'paths';
 
 export interface GanttToolbarProps {
+  /** Where the planner is shown, at the end of the row. */
+  windowControls: JSX.Element;
   snapshot: GanttHostSnapshot;
   zoom: GanttZoom;
   onZoom: (zoom: GanttZoom) => void;
@@ -303,10 +305,6 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
     props.onActiveDate(addDaysIso(snap().activeDate, direction * (event.shiftKey ? 7 : 1)));
   const selectedStep = () => snap().schedule?.steps.find((s) => s.id === snap().selectedStepId);
   const element = () => snap().selectedElement;
-  const elementName = () => {
-    const el = element();
-    return el ? el.name || el.type || `#${el.expressId}` : '';
-  };
   const onSelectedStep = (make: (stepId: string) => GanttPlannerToHostMsg) => {
     const step = selectedStep();
     if (step) props.onCommand(make(step.id));
@@ -690,30 +688,8 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
             )}
           </For>
         </div>
+        {props.windowControls}
       </div>
-
-      <Show when={element()}>
-        <div class={styles.toolRow}>
-          <div class={styles.group}>
-            <span class={styles.selectionBadge} data-testid="gantt-3d-selection">
-              {t('gantt.selectedElementBadge', { name: elementName() })}
-            </span>
-            <button
-              type="button"
-              class="btn btn-secondary btn-xs"
-              disabled={!selectedStep()}
-              title={needsTask() ?? t('gantt.linkSelectedTitle')}
-              data-testid="gantt-link-selected"
-              onClick={linkSelected}
-            >
-              <Link2 size={12} />
-              <span>
-                {selectedStep() ? t('gantt.linkToTask', { name: selectedStep()!.name }) : t('gantt.linkSelectedBtn')}
-              </span>
-            </button>
-          </div>
-        </div>
-      </Show>
     </div>
   );
 };

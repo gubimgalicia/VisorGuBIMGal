@@ -5,7 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  ExternalLink,
+  ChartGantt,
   FileCode,
   FileSpreadsheet,
   FileUp,
@@ -72,7 +72,7 @@ interface Schedule4dPanelProps {
   onIsolate: (target: DisplayTarget) => void;
   modelSummary?: DetachedModelSummary;
   selectedElement?: DetachedSelectionSummary | null;
-  onOpenDetachedGantt?: () => void;
+  onOpenGantt?: () => void;
   onFocusStep3d?: (stepId: string, isolate: boolean) => void;
   onLinkSelectedToStep?: (stepId: string) => void;
   measured: MeasureState | null;
@@ -208,6 +208,14 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       }
     )
   );
+
+  // Only the last one to start plays: this panel or the Gantt planner.
+  createEffect(on(playing, (on) => schedule4dStore.setPlaying('panel', on), { defer: true }));
+  onCleanup(() => schedule4dStore.setPlaying('panel', false));
+  const playback = createMemo(() => s4dState().playback);
+  createEffect(() => {
+    if (playback() === 'planner') setPlaying(false);
+  });
 
   // Playback timer
   createEffect(() => {
@@ -345,17 +353,17 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
         onChange={(e) => void handleImportFile(e)}
       />
 
-      {/* Detachable 2-Monitor Gantt Planner Launcher */}
-      <Show when={props.onOpenDetachedGantt}>
+      {/* Gantt planner, docked under the model or in its own window */}
+      <Show when={props.onOpenGantt}>
         <div class="s4d-detach-box">
           <button
             type="button"
             class={`btn btn-xs s4d-detach-btn ${s4dState().detachedOpen ? 'btn-secondary' : 'btn-primary'}`}
             data-testid="s4d-detach-gantt-btn"
-            onClick={() => props.onOpenDetachedGantt?.()}
-            title={t('gantt.detachTitle')}
+            onClick={() => props.onOpenGantt?.()}
+            title={t('gantt.openTitle')}
           >
-            <ExternalLink size={12} />
+            <ChartGantt size={12} />
             <span>
               {s4dState().detachedOpen ? t('gantt.focusDetachedBtn') : t('gantt.detachBtn')}
             </span>

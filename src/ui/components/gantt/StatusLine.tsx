@@ -3,7 +3,8 @@ import type { ResourceLoad } from '../../../domain/schedule4d/resourceLoad';
 import { activeBaseline, lateStarts, trackingSummary } from '../../../domain/schedule4d/tracking';
 import type { ConstructionSchedule } from '../../../domain/schedule4d/types';
 import { formatDay, t } from '../../i18n';
-import { AlertTriangle } from '../icons';
+import type { DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
+import { AlertTriangle, Link2 } from '../icons';
 import styles from './GanttChart.module.css';
 
 const StatusItem: Component<{
@@ -28,6 +29,32 @@ const StatusItem: Component<{
   </button>
 );
 
+/** The element selected in the 3D view, to link it to the selected task. */
+const ModelSelection: Component<{
+  element: DetachedSelectionSummary;
+  taskName: string | undefined;
+  onLink: () => void;
+}> = (props) => (
+  <div class={styles.modelSelection}>
+    <span class={styles.selectionBadge} data-testid="gantt-3d-selection">
+      {t('gantt.selectedElementBadge', {
+        name: props.element.name || props.element.type || `#${props.element.expressId}`
+      })}
+    </span>
+    <button
+      type="button"
+      class="btn btn-secondary btn-xs"
+      disabled={props.taskName === undefined}
+      title={props.taskName === undefined ? t('gantt.selectTaskFirst') : t('gantt.linkSelectedTitle')}
+      data-testid="gantt-link-selected"
+      onClick={() => props.onLink()}
+    >
+      <Link2 size={12} />
+      <span>{props.taskName === undefined ? t('gantt.linkSelectedBtn') : t('gantt.linkToTask', { name: props.taskName })}</span>
+    </button>
+  </div>
+);
+
 /** How the plan stands, always in view. Each item leads to where its cause can be seen or changed. */
 export const StatusLine: Component<{
   schedule: ConstructionSchedule;
@@ -37,6 +64,9 @@ export const StatusLine: Component<{
   onTracking: () => void;
   onOverload: (resourceId: string) => void;
   onLate: (stepIds: string[]) => void;
+  element: DetachedSelectionSummary | null | undefined;
+  selectedStepId: string | null;
+  onLink: (stepId: string) => void;
 }> = (props) => {
   const summary = createMemo(() => trackingSummary(props.schedule));
   const late = createMemo(() => lateStarts(props.schedule));
@@ -54,6 +84,7 @@ export const StatusLine: Component<{
     if (days > 0) return t('gantt.statusLate', { count: days });
     return days < 0 ? t('gantt.statusEarly', { count: -days }) : t('gantt.statusOnTime');
   };
+  const selectedStep = createMemo(() => props.schedule.steps.find((step) => step.id === props.selectedStepId));
   const progressText = (actual: number, planned: number | undefined) => {
     const date = props.schedule.status_date;
     const label = date ? t('gantt.statusProgressAt', { date: formatDay(date), percent: actual }) : t('gantt.statusProgress', { percent: actual });
@@ -113,6 +144,18 @@ export const StatusLine: Component<{
             >
               {overloadText()}
             </StatusItem>
+          </Show>
+          <Show when={props.element}>
+            {(element) => (
+              <ModelSelection
+                element={element()}
+                taskName={selectedStep()?.name}
+                onLink={() => {
+                  const step = selectedStep();
+                  if (step) props.onLink(step.id);
+                }}
+              />
+            )}
           </Show>
         </div>
       )}

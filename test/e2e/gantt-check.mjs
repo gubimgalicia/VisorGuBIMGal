@@ -213,6 +213,8 @@ try {
   await ev(`window.open = () => null; true`);
   await click(q('s4d-detach-gantt-btn'));
   await waitFor(`document.querySelectorAll('${q('gantt-row')}').length === 3`, 10000);
+  // Docked under the model, as the first time in any computer; the checks need the whole table.
+  await click(q('gantt-maximise'));
 
   await mouse(row('A100'));
   await mouse(row('A200'), { modifiers: 2 });
@@ -1216,6 +1218,85 @@ try {
       await click(q('gantt-column-' + id));
       await key('Escape', 27);
     }
+  }
+  // The planner under the 3D model, with both in use.
+  {
+    const box = (selector) => ev(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })()`);
+    const inside = () => ev(`document.activeElement.closest('${q('gantt-dock')}') !== null`);
+    const canvas = 'canvas.bim-viewport';
+    const behind = await ev(`document.querySelector('${q('workspace')}').inert`);
+    await click(q('gantt-maximise'));
+    await frames(6);
+    const dock = await box(q('gantt-dock'));
+    const view = await box(canvas);
+    const window_ = await ev(`[innerWidth, innerHeight]`);
+    await mouse(q('gantt-dock-resize'), { dy: -60 });
+    const taller = await box(q('gantt-dock'));
+    await ev(`document.querySelector('${q('gantt-dock-resize')}').focus()`);
+    await key('ArrowDown', 40);
+    const byKey = await box(q('gantt-dock'));
+    await mouse(q('gantt-dock-resize'), { dy: -900 });
+    const limit = await box(canvas);
+    await mouse(q('gantt-dock-resize'), { dy: limit[3] });
+    await shot('docked');
+
+    // A task is selected in the planner, then the 3D view is clicked: Delete must not reach the task.
+    const count = `document.querySelectorAll('${q('gantt-row')}').length`;
+    await mouse(row('T2'));
+    const before = [await inside(), await ev(count)];
+    const places = `[...document.querySelectorAll('${q('gantt-columns-btn')}, ${q('gantt-status-line')}')].map((e) => Math.round(e.getBoundingClientRect().top)).join()`;
+    const topBefore = await ev(places);
+    const [cx, cy, cw, ch] = await box(canvas);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.send('Input.dispatchMouseEvent', { type, x: cx + cw / 2, y: cy + ch / 2, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+    }
+    await frames();
+    await key('Delete', 46);
+    const after = [await inside(), await ev(count)];
+    // The element clicked is offered to the task, without moving the table.
+    await waitFor(`!!document.querySelector('${q('gantt-link-selected')}')`, 5000);
+    const offered = await ev(`document.querySelector('${q('gantt-link-selected')}').textContent`);
+    const topWith = await ev(places);
+    await shot('docked-selection');
+    await click(q('gantt-link-selected'));
+    const linked = await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); return s.getState().schedule.steps.find((x) => x.id === 'T2').ifc_guids.length; })()`);
+    await click('.tab-s4d');
+    const top = await ev(`document.elementFromPoint(${cx + cw / 2}, ${cy + ch / 2}).className`);
+
+    // Closed and opened again: the same place and height.
+    const last = await box(q('gantt-dock'));
+    await click(q('gantt-close'));
+    const closed = await ev(`!document.querySelector('${q('gantt-dock')}')`);
+    await click(q('s4d-detach-gantt-btn'));
+    const again = await box(q('gantt-dock'));
+    check('G39 the planner is docked under the 3D view, which stays in use, and keeps its height',
+      behind === true && dock[0] === 0 && dock[2] === window_[0] && dock[1] + dock[3] === window_[1] && view[1] + view[3] <= dock[1] && view[3] > 100 &&
+        taller[3] === dock[3] + 60 && byKey[3] === taller[3] - 24 && limit[3] >= 200 && before[0] && !after[0] && after[1] === before[1] && /Pour/.test(offered) && linked === 1 && topWith === topBefore && /bim-viewport/.test(top) &&
+        closed && again.join() === last.join() && again[3] >= 220,
+      { behind, dock, view, window_, taller, byKey, limit, before, after, offered, linked, topBefore, topWith, top, closed, last, again });
+
+    // The browser blocks the other window: the planner stays, and says so.
+    await click(q('gantt-detach'));
+    const blocked = [await ev(`document.querySelector('${q('gantt-toast')}').textContent`), await ev(`!!document.querySelector('${q('gantt-dock')}')`),
+      await ev(`JSON.parse(localStorage.getItem('gubim-gantt-place')).where`)];
+    // Play in the planner, then in the 4D panel: one of them stops.
+    const running = () => ev(`['gantt-play', 's4d-play-btn'].filter((id) => /paus/i.test(document.querySelector('[data-testid="' + id + '"]').getAttribute('aria-label')))`);
+    await click(q('gantt-play'));
+    await click(q('s4d-subtab-timeline'));
+    await waitFor(`!!document.querySelector('${q('s4d-play-btn')}')`);
+    await sleep(700);
+    const one = await running();
+    await click(q('s4d-play-btn'));
+    await sleep(1500);
+    const both = await running();
+    await click(q('gantt-play'));
+    await sleep(700);
+    const back = await running();
+    await click(q('gantt-play'));
+    const none = await running();
+    check('G40 a blocked window leaves the planner where it was, and the last play button pressed is the one that runs',
+      /bloqueó/.test(blocked[0]) && blocked[1] && blocked[2] === 'docked' && one.join() === 'gantt-play' && both.join() === 's4d-play-btn' && back.join() === 'gantt-play' && none.length === 0, { blocked, one, both, back, none });
+    await click(q('gantt-maximise'));
   }
   // The task list of the 4D panel, behind the planner: a long plan draws only what is near.
   {
