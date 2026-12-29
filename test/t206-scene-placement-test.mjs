@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { registerTsResolve } from '../scripts/lib/ts-resolve.mjs';
 
 registerTsResolve();
-const { describeGeoreference, effectiveOwnReference, placeInScene, sameCrs, withPinAtModel } = await import(
+const { describeGeoreference, effectiveOwnReference, placeInScene, sameCrs } = await import(
   '../src/domain/coordinates/scenePlacement.ts'
 );
+const { withPinAtModel } = await import('../src/domain/coordinates/Coordinates.ts');
 const { relativeModelTransform } = await import('../src/infrastructure/kernel/drawingRequest.ts');
 const { createModelsStore } = await import('../src/ui/stores/modelsStore.ts');
 const { convertIfcAlignments } = await import('../src/domain/alignment/ifcAlignment.ts');

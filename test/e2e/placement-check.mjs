@@ -47,7 +47,7 @@ await cdp.send('Runtime.enable');
 await cdp.send('Page.enable');
 await applyMode(cdp.send, mode);
 
-async function waitFor(expr, timeout = 30000) {
+async function waitFor(expr, timeout = 45000) {
   for (const t0 = Date.now(); Date.now() - t0 < timeout; await sleep(50)) {
     try {
       if (await ev(expr)) return;

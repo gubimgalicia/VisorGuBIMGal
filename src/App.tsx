@@ -153,7 +153,8 @@ import type { KernelDiagnostic, SpatialTree } from './domain/kernel/KernelPort';
 import type { ViewPreset } from './domain/kernel/RendererPort';
 import { filePort, kernel, renderer, terrainPrototype } from './infrastructure/composition';
 import { leafletService } from './infrastructure/gis/LeafletService';
-import { describeGeoreference, withPinAtModel } from './domain/coordinates/scenePlacement';
+import { withPinAtModel } from './domain/coordinates/Coordinates';
+import { describeGeoreference } from './domain/coordinates/scenePlacement';
 import {
   Layers,
   FolderTree,

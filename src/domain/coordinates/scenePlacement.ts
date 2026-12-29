@@ -5,7 +5,6 @@ import type {
   ModelGeoreference,
   PlacementStatus
 } from '../models/ModelRecord';
-import { mapToLatLng } from './Coordinates';
 
 /**
  * Places each model in the scene by its own georeference: docs/17. The scene's coordinates are
@@ -148,7 +147,7 @@ export function placeInScene(
 export const definesScene = (status: PlacementStatus): boolean => status === 'reference' || status === 'placed';
 
 /** The centre of the model's box on the map, and the height of its underside. */
-function onMap(reference: CoordinateReference, bounds: ModelBounds): { e: number; n: number; bottom: number } {
+export function onMap(reference: CoordinateReference, bounds: ModelBounds): { e: number; n: number; bottom: number } {
   const m = reference.localToMap ?? IDENTITY;
   const x = (bounds.min.x + bounds.max.x) / 2;
   const y = (bounds.min.y + bounds.max.y) / 2;
@@ -182,21 +181,4 @@ export function describeGeoreference(
   const ownBottom = bottom - (settings.useSiteElevation ? elevation : 0);
   const missing = Math.abs(ownBottom - elevation) > Math.abs(ownBottom);
   return { settings, status, asksCrs, ...(missing ? { siteElevation: elevation } : {}) };
-}
-
-/**
- * The map pin at the model's origin, or at the nearest point of its box: with UTM coordinates in
- * the geometry the origin is thousands of kilometres away.
- */
-export function withPinAtModel(
-  { reference, placement }: ScenePlacement,
-  bounds: ModelBounds | undefined
-): CoordinateReference {
-  if (!reference.crsId || !reference.localToMap || !bounds) return reference;
-  const x = Math.min(Math.max(placement?.[12] ?? 0, bounds.min.x), bounds.max.x);
-  const y = Math.min(Math.max(placement?.[13] ?? 0, bounds.min.y), bounds.max.y);
-  const at = { x, y, z: bounds.min.z };
-  const { e, n } = onMap(reference, { min: at, max: at });
-  const latLng = mapToLatLng(reference.crsId, e, n);
-  return latLng ? { ...reference, latLng } : reference;
 }
