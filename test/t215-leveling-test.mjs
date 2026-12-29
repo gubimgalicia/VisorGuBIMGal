@@ -244,6 +244,99 @@ test('respects per-task calendars, availability increases, and selective resourc
   assert.deepEqual(propNone.unresolved, []);
 });
 
+test('does not worsen a shortage when one resource of a task lacks capacity forever', () => {
+  // Crew drops from 1 to 0 on Jan 9 forever; Crane is busy on Jan 5-6 by task A.
+  // Task B (dur 6, starts Jan 5) needs 1 crew + 1 crane: at Jan 5-10 it has 2 days of crew shortage (Jan 9-10).
+  // Moving B to Jan 7 to free the crane would push B into 4 days of crew shortage (or 6 if moved to Jan 9).
+  const resources = [
+    { id: 'CREW', name: 'Crew', kind: 'crew', units: 1, availability: [{ from_date: '2026-01-09', units: 0 }] },
+    { id: 'CRANE', name: 'Crane', kind: 'machine', units: 1 }
+  ];
+  const p = plan(
+    [
+      step('A', 2, {
+        start_date: '2026-01-05',
+        calendar_id: 'ALL',
+        constraint: { type: 'MSO', date: '2026-01-05' },
+        assignments: [{ resource_id: 'CRANE', units: 1 }]
+      }),
+      step('B', 6, {
+        start_date: '2026-01-05',
+        calendar_id: 'ALL',
+        assignments: [
+          { resource_id: 'CREW', units: 1 },
+          { resource_id: 'CRANE', units: 1 }
+        ]
+      })
+    ],
+    resources
+  );
+  const beforeCrewOver = L.resourceLoads(S.resolveScheduleDates(p)).find((l) => l.resourceId === 'CREW').overloadedDays;
+  const prop = Lev.levelSchedule(p, { withinFloat: false });
+  const afterCrewOver = L.resourceLoads(S.resolveScheduleDates(Lev.applyLeveling(p, prop))).find(
+    (l) => l.resourceId === 'CREW'
+  ).overloadedDays;
+  assert.equal(beforeCrewOver, 2);
+  assert.equal(afterCrewOver, 2, 'levelling must not worsen the crew shortage');
+  assert.deepEqual(prop.moves, []);
+});
+
+test('lists tasks pushed by links in moves (without putting step.leveling on them) and reports missed limits', () => {
+  const resources = [{ id: 'R1', name: 'Crew', kind: 'crew', units: 1 }];
+  // A (fixed MSO, dur 3) and B (dur 3, float 0) compete on R1; C follows B (FS) with deadline & SNLT, no resources.
+  const p = plan(
+    [
+      step('A', 3, {
+        start_date: '2026-01-05',
+        calendar_id: 'ALL',
+        constraint: { type: 'MSO', date: '2026-01-05' },
+        assignments: [{ resource_id: 'R1', units: 1 }]
+      }),
+      step('B', 3, {
+        start_date: '2026-01-05',
+        calendar_id: 'ALL',
+        assignments: [{ resource_id: 'R1', units: 1 }],
+        constraint: { type: 'FNLT', date: '2026-01-08' }
+      }),
+      step('C', 2, {
+        start_date: '2026-01-08',
+        calendar_id: 'ALL',
+        links: [link('B', 'FS', 0)],
+        constraint: { type: 'SNLT', date: '2026-01-09' },
+        deadline: '2026-01-10'
+      })
+    ],
+    resources
+  );
+
+  // withinFloat: true -> no moves, no missedLimits
+  const propWithin = Lev.levelSchedule(p, { withinFloat: true });
+  assert.deepEqual(propWithin.missedLimits, []);
+
+  // withinFloat: false -> B moves from Jan 5 to Jan 8 (resource R1), C cascades from Jan 8 to Jan 11 (by links).
+  const propFree = Lev.levelSchedule(p, { withinFloat: false });
+  assert.deepEqual(
+    propFree.moves.map((m) => [m.stepId, m.from_date, m.to_date, m.resourceIds]),
+    [
+      ['B', '2026-01-05', '2026-01-08', ['R1']],
+      ['C', '2026-01-08', '2026-01-11', []]
+    ]
+  );
+  // applyLeveling puts step.leveling on B only; C moves via its FS link.
+  const applied = Lev.applyLeveling(p, propFree);
+  assert.ok(applied.steps.find((s) => s.id === 'B').leveling);
+  assert.equal(applied.steps.find((s) => s.id === 'C').leveling, undefined);
+  const resolved = S.resolveScheduleDates(applied);
+  assert.equal(resolved.schedule.steps.find((s) => s.id === 'C').start_date, '2026-01-11');
+
+  // Missed limits: B misses FNLT (Jan 8 -> Jan 10, +2d), C misses SNLT (Jan 9 -> Jan 11, +2d) and deadline (Jan 10 -> Jan 12, +2d).
+  assert.deepEqual(propFree.missedLimits, [
+    { stepId: 'B', kind: 'FNLT', limit_date: '2026-01-08', actual_date: '2026-01-10', lateDays: 2 },
+    { stepId: 'C', kind: 'SNLT', limit_date: '2026-01-09', actual_date: '2026-01-11', lateDays: 2 },
+    { stepId: 'C', kind: 'deadline', limit_date: '2026-01-10', actual_date: '2026-01-12', lateDays: 2 }
+  ]);
+});
+
 test('mandatory randomized property test across 250 random plans (withinFloat true & false)', () => {
   let seed = 2026;
   const rand = (n) => {
@@ -298,6 +391,9 @@ test('mandatory randomized property test across 250 random plans (withinFloat tr
           date: S.addDaysIso('2026-01-05', rand(30))
         };
       }
+      if (rand(6) === 0) {
+        st.deadline = S.addDaysIso('2026-01-05', 5 + rand(30));
+      }
       if (rand(10) === 0) {
         st.actual_start = S.addDaysIso('2026-01-05', rand(15));
         if (rand(2) === 0) st.actual_finish = S.addDaysIso(st.actual_start, rand(4));
@@ -332,13 +428,22 @@ test('mandatory randomized property test across 250 random plans (withinFloat tr
       assert.equal(afterResolved.maxDate, proposal.finishAfter, label);
 
       const afterById = new Map(afterResolved.schedule.steps.map((s) => [s.id, s]));
+      const moveById = new Map(proposal.moves.map((m) => [m.stepId, m]));
       for (const m of proposal.moves) {
         const sAfter = afterById.get(m.stepId);
         assert.ok(sAfter, `${label} missing moved step ${m.stepId}`);
         assert.equal(sAfter.start_date, m.to_date, `${label} promised start mismatch on ${m.stepId}`);
         assert.ok(m.to_date > m.from_date, `${label} move did not delay ${m.stepId}`);
-        assert.ok(m.delayDays > 0, `${label} delayDays <= 0 on ${m.stepId}`);
-        assert.ok(m.resourceIds.length > 0, `${label} empty resourceIds on ${m.stepId}`);
+        assert.ok(m.delayDays >= 0, `${label} delayDays < 0 on ${m.stepId}`);
+      }
+      // Every task whose start moved (directly or via links) must appear in proposal.moves.
+      for (const baseStep of baseResolved.schedule.steps) {
+        const sAfter = afterById.get(baseStep.id);
+        if (sAfter.start_date > baseStep.start_date) {
+          assert.ok(moveById.has(baseStep.id), `${label} moved step ${baseStep.id} missing from proposal.moves`);
+        } else {
+          assert.ok(!moveById.has(baseStep.id), `${label} unmoved step ${baseStep.id} present in proposal.moves`);
+        }
       }
 
       // 2. resourceLoads has no overloads beyond proposal.unresolved (exact span match).
@@ -356,10 +461,23 @@ test('mandatory randomized property test across 250 random plans (withinFloat tr
         `${label} unresolved mismatch`
       );
 
-      // 3. withinFloat keeps the project finish unchanged.
+      // 3. withinFloat keeps the project finish unchanged and causes no missed limits.
       if (withinFloat) {
         assert.equal(proposal.finishAfter, proposal.finishBefore, `${label} finish changed`);
         assert.equal(afterResolved.maxDate, baseResolved.maxDate, `${label} resolved maxDate changed`);
+        assert.deepEqual(proposal.missedLimits, [], `${label} withinFloat caused missed limits`);
+      } else {
+        // Every moved task whose SNLT/FNLT/deadline is missed must appear in missedLimits.
+        for (const sAfter of afterResolved.schedule.steps) {
+          const baseStep = baseResolved.schedule.steps.find((x) => x.id === sAfter.id);
+          if (sAfter.start_date <= baseStep.start_date && sAfter.end_date <= baseStep.end_date) continue;
+          if (sAfter.deadline) {
+            const limitExcl = S.addDaysIso(sAfter.deadline, 1);
+            const missed = sAfter.duration_days === 0 ? sAfter.start_date > limitExcl : sAfter.end_date > limitExcl;
+            const reported = proposal.missedLimits.some((ml) => ml.stepId === sAfter.id && ml.kind === 'deadline');
+            assert.equal(reported, missed, `${label} deadline reporting mismatch on ${sAfter.id}`);
+          }
+        }
       }
 
       // 4. No task moves earlier than its unlevelled start date.

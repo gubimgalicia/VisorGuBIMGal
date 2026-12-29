@@ -1885,7 +1885,13 @@ export const es = {
       unresolvedLoad: 'Demanda {demand} / disponible {available}',
       reasonExceedsCapacity: 'Supera la capacidad',
       reasonFixedTasks: 'Tareas fijas',
-      reasonNoFloat: 'Sin holgura'
+      reasonNoFloat: 'Sin holgura',
+      pushedByLinks: 'Por vínculos',
+      missedLimitsCount: { one: '{count} límite incumplido', other: '{count} límites incumplidos' },
+      missedLimitsHeading: 'Límites incumplidos ({count})',
+      limitDeadline: 'Fecha límite',
+      limitSnlt: 'Inicio no posterior a',
+      limitFnlt: 'Fin no posterior a'
     }
   }
 } as const;

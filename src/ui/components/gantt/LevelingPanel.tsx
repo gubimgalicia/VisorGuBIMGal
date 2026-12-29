@@ -2,6 +2,7 @@ import { createMemo, For, Show, type Component } from 'solid-js';
 import type {
   LevelingOptions,
   LevelingProposal,
+  MissedLimitKind,
   UnresolvedOverload,
   UnresolvedReason
 } from '../../../domain/schedule4d/leveling';
@@ -46,6 +47,17 @@ function reasonLabel(reason: UnresolvedReason): string {
       return t('planning.leveling.reasonFixedTasks');
     case 'no-float':
       return t('planning.leveling.reasonNoFloat');
+  }
+}
+
+function limitKindLabel(kind: MissedLimitKind): string {
+  switch (kind) {
+    case 'deadline':
+      return t('planning.leveling.limitDeadline');
+    case 'SNLT':
+      return t('planning.leveling.limitSnlt');
+    case 'FNLT':
+      return t('planning.leveling.limitFnlt');
   }
 }
 
@@ -182,6 +194,17 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
             </span>
           </div>
 
+          <Show when={props.proposal.missedLimits.length > 0}>
+            <span class={`${styles.statusBadge} ${styles.statusDanger}`} data-testid="gantt-leveling-missed-badge">
+              <AlertTriangle size={13} aria-hidden="true" />
+              <span>
+                {t('planning.leveling.missedLimitsCount', {
+                  count: props.proposal.missedLimits.length
+                })}
+              </span>
+            </span>
+          </Show>
+
           <div class={styles.actionsRow}>
             <button
               type="button"
@@ -248,9 +271,9 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                       </div>
                       <div class={styles.moveMeta}>
                         <span>{t('planning.leveling.dateShift', { from: move.from_date, to: move.to_date })}</span>
-                        <Show when={resList().length > 0}>
-                          <span class={styles.resNames}>{resList()}</span>
-                        </Show>
+                        <span class={styles.resNames}>
+                          {resList().length > 0 ? resList() : t('planning.leveling.pushedByLinks')}
+                        </span>
                       </div>
                     </button>
                   </div>
@@ -259,6 +282,50 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
             </LazyRows>
           </Show>
         </section>
+
+        <Show when={props.proposal.missedLimits.length > 0}>
+          <section class={styles.section} data-testid="gantt-leveling-missed-section">
+            <h3 class={styles.sectionTitle}>
+              <AlertTriangle size={13} class={styles.dangerIcon} aria-hidden="true" />
+              <span>
+                {t('planning.leveling.missedLimitsHeading', {
+                  count: props.proposal.missedLimits.length
+                })}
+              </span>
+            </h3>
+            <LazyRows items={props.proposal.missedLimits} rowPx={54}>
+              {(item) => {
+                const label = () => nameOfStep(item.stepId);
+                return (
+                  <div role="listitem" class={styles.listItem}>
+                    <button
+                      type="button"
+                      class={styles.missedBtn}
+                      onClick={() => props.onSelectStep(item.stepId)}
+                      title={t('planning.leveling.selectTaskTitle', { name: label() })}
+                    >
+                      <div class={styles.moveTop}>
+                        <span class={styles.stepName}>{label()}</span>
+                        <span class={styles.reasonBadge}>
+                          {t('planning.leveling.delayDays', { days: item.lateDays })}
+                        </span>
+                      </div>
+                      <div class={styles.moveMeta}>
+                        <span>{limitKindLabel(item.kind)}</span>
+                        <span>
+                          {t('planning.leveling.dateShift', {
+                            from: item.limit_date,
+                            to: item.actual_date
+                          })}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                );
+              }}
+            </LazyRows>
+          </section>
+        </Show>
 
         <Show when={props.proposal.unresolved.length > 0}>
           <section class={styles.section}>

@@ -1885,7 +1885,13 @@ export const en: I18nCatalogue = {
       unresolvedLoad: 'Demand {demand} / available {available}',
       reasonExceedsCapacity: 'Exceeds capacity',
       reasonFixedTasks: 'Fixed tasks',
-      reasonNoFloat: 'No float'
+      reasonNoFloat: 'No float',
+      pushedByLinks: 'By links',
+      missedLimitsCount: { one: '{count} missed limit', other: '{count} missed limits' },
+      missedLimitsHeading: 'Missed limits ({count})',
+      limitDeadline: 'Deadline',
+      limitSnlt: 'Start no later than',
+      limitFnlt: 'Finish no later than'
     }
   }
 };

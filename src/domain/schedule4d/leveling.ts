@@ -1,4 +1,4 @@
-import { calendarOf, compileWorkCalendar, diffScheduleDays } from './calendar';
+import { calendarOf, compileWorkCalendar, diffScheduleDays, snapToWorkingDay } from './calendar';
 import {
   isOverloaded,
   LOAD_EPS,
@@ -9,6 +9,7 @@ import {
 } from './resourceLoad';
 import { demandOf } from './resources';
 import {
+  addDaysIso,
   formatIsoDateUtc,
   parseIsoDateUtc,
   placeStep,
@@ -42,6 +43,7 @@ export interface LevelingMove {
   from_date: string;
   to_date: string;
   delayDays: number;
+  /** Resources that directly delayed this task; empty when pushed only by predecessor links. */
   resourceIds: string[];
 }
 
@@ -53,11 +55,26 @@ export interface UnresolvedOverload {
   reason: UnresolvedReason;
 }
 
+export type MissedLimitKind = 'deadline' | 'SNLT' | 'FNLT';
+
+export interface MissedLimit {
+  stepId: string;
+  kind: MissedLimitKind;
+  /** Inclusive limit date from the task's deadline or SNLT/FNLT constraint. */
+  limit_date: string;
+  /** Proposed date after levelling (`start_date` for SNLT; inclusive finish day for deadline/FNLT). */
+  actual_date: string;
+  /** Schedule days (in the task's own calendar) past the limit. */
+  lateDays: number;
+}
+
 export interface LevelingProposal {
   moves: LevelingMove[];
   finishBefore: string;
   finishAfter: string;
   unresolved: UnresolvedOverload[];
+  /** Deadlines, SNLT, and FNLT limits missed by tasks moved during levelling. */
+  missedLimits: MissedLimit[];
 }
 
 interface FastCalendar {
@@ -193,13 +210,16 @@ export function clearLeveling(plan: ConstructionSchedule): ConstructionSchedule 
 
 /**
  * Applies a levelling proposal to the plan, replacing any previous levelling delays.
- * Preserves each task's original pre-levelling start date so `clearLeveling` restores it cleanly.
+ * Only tasks directly held back by resources (`resourceIds.length > 0`) receive `step.leveling`;
+ * tasks pushed solely by predecessor links follow automatically through `resolveScheduleDates`.
  */
 export function applyLeveling(
   plan: ConstructionSchedule,
   proposal: LevelingProposal
 ): ConstructionSchedule {
-  const moveById = new Map(proposal.moves.map((m) => [m.stepId, m]));
+  const moveById = new Map(
+    proposal.moves.filter((m) => m.resourceIds.length > 0).map((m) => [m.stepId, m])
+  );
   return {
     ...plan,
     steps: plan.steps.map((raw) => {
@@ -244,7 +264,8 @@ export function levelSchedule(
       moves: [],
       finishBefore,
       finishAfter: finishBefore,
-      unresolved: []
+      unresolved: [],
+      missedLimits: []
     };
   }
 
@@ -468,6 +489,7 @@ export function levelSchedule(
     const demand = stepDemand[idx];
 
     let placed = earliest;
+    let blockingResIds: string[] = [];
 
     if (step.duration_days > 0 && demand.length > 0) {
       const cal = stepFastCal[idx];
@@ -476,46 +498,34 @@ export function levelSchedule(
         ? dayNumber(cpmById[step.id]?.lateStart ?? earliest.start_date)
         : null;
 
-      // Filter out resources whose capacity can never satisfy this task alone from earliestDay onward,
-      // so an impossible resource does not block resolving other resources on the same task.
-      let activeDemand = demand.filter(({ resource_id, units }) =>
+      // Only move the task if ALL of its target resources can be satisfied simultaneously;
+      // ignoring an impossible resource could push the task onto a worse shortage on that resource.
+      const allSatisfiable = demand.every(({ resource_id, units }) =>
         hasAnyCapacityFrom(ledgers.get(resource_id)!, earliestDay, units)
       );
 
-      let chosenDay: number | null = null;
-      let blocking = new Set<string>();
-
-      while (activeDemand.length > 0) {
-        const res = findSlot(earliestDay, step.duration_days, cal, activeDemand, maxStartDay);
-        blocking = res.blocking;
-        if (res.startDay !== null) {
-          chosenDay = res.startDay;
-          break;
-        }
-        if (res.permanentFail.size > 0) {
-          // Drop resources whose capacity permanently fell below this task's demand and retry remaining ones.
-          activeDemand = activeDemand.filter((d) => !res.permanentFail.has(d.resource_id));
-          continue;
-        }
-        break;
-      }
-
-      if (chosenDay !== null && chosenDay > earliestDay) {
-        const targetIso = isoFromDay(chosenDay);
-        placed = placeStep(basePlan, step, datesOf, targetIso);
-        if (placed.start_date > earliest.start_date) {
-          const orderedResIds = [...blocking].sort(
-            (a, b) => (ledgers.get(a)?.orderIndex ?? 0) - (ledgers.get(b)?.orderIndex ?? 0)
-          );
-          moves.push({
-            stepId: step.id,
-            from_date: step.start_date,
-            to_date: placed.start_date,
-            delayDays: diffScheduleDays(step.start_date, placed.start_date, stepCalendar[idx]),
-            resourceIds: orderedResIds
-          });
+      if (allSatisfiable) {
+        const res = findSlot(earliestDay, step.duration_days, cal, demand, maxStartDay);
+        if (res.startDay !== null && res.startDay > earliestDay) {
+          const targetIso = isoFromDay(res.startDay);
+          placed = placeStep(basePlan, step, datesOf, targetIso);
+          if (placed.start_date > earliest.start_date) {
+            blockingResIds = [...res.blocking].sort(
+              (a, b) => (ledgers.get(a)?.orderIndex ?? 0) - (ledgers.get(b)?.orderIndex ?? 0)
+            );
+          }
         }
       }
+    }
+
+    if (placed.start_date > step.start_date) {
+      moves.push({
+        stepId: step.id,
+        from_date: step.start_date,
+        to_date: placed.start_date,
+        delayDays: diffScheduleDays(step.start_date, placed.start_date, stepCalendar[idx]),
+        resourceIds: blockingResIds
+      });
     }
 
     placedDates.set(step.id, placed);
@@ -595,10 +605,68 @@ export function levelSchedule(
     }
   }
 
+  // Detect deadlines, SNLT, and FNLT constraints missed by tasks shifted during levelling.
+  const missedLimits: MissedLimit[] = [];
+  for (let i = 0; i < finalSteps.length; i++) {
+    const step = finalSteps[i];
+    const baseStep = steps[i];
+    if (cyclicSet.has(step.id)) continue;
+    if (step.start_date <= baseStep.start_date && step.end_date <= baseStep.end_date) continue;
+
+    const cal = stepCalendar[i];
+    const isMilestone = step.duration_days === 0;
+    const checkFinishLimit = (kind: 'deadline' | 'FNLT', limitDate: string) => {
+      const limitExclusive = addDaysIso(limitDate, 1);
+      if (isMilestone) {
+        // Matches `latestStartLimits` in schedule.ts: a milestone right after the last day is on time.
+        if (step.start_date > limitExclusive) {
+          missedLimits.push({
+            stepId: step.id,
+            kind,
+            limit_date: limitDate,
+            actual_date: step.start_date,
+            lateDays: Math.max(1, diffScheduleDays(limitExclusive, step.start_date, cal))
+          });
+        }
+      } else if (step.end_date > limitExclusive) {
+        missedLimits.push({
+          stepId: step.id,
+          kind,
+          limit_date: limitDate,
+          actual_date: addDaysIso(step.end_date, -1),
+          lateDays: Math.max(1, diffScheduleDays(limitExclusive, step.end_date, cal))
+        });
+      }
+    };
+
+    if (!step.actual_start && step.constraint?.type === 'SNLT') {
+      const limitDate = step.constraint.date;
+      const latestAllowed = isMilestone
+        ? limitDate
+        : snapToWorkingDay(limitDate, cal, 'backward');
+      if (step.start_date > latestAllowed) {
+        missedLimits.push({
+          stepId: step.id,
+          kind: 'SNLT',
+          limit_date: limitDate,
+          actual_date: step.start_date,
+          lateDays: Math.max(1, diffScheduleDays(latestAllowed, step.start_date, cal))
+        });
+      }
+    }
+    if (step.constraint?.type === 'FNLT') {
+      checkFinishLimit('FNLT', step.constraint.date);
+    }
+    if (step.deadline) {
+      checkFinishLimit('deadline', step.deadline);
+    }
+  }
+
   return {
     moves,
     finishBefore,
     finishAfter,
-    unresolved
+    unresolved,
+    missedLimits
   };
 }

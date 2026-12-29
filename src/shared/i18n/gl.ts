@@ -1885,7 +1885,13 @@ export const gl: I18nCatalogue = {
       unresolvedLoad: 'Demanda {demand} / dispoñible {available}',
       reasonExceedsCapacity: 'Supera a capacidade',
       reasonFixedTasks: 'Tarefas fixas',
-      reasonNoFloat: 'Sen folgura'
+      reasonNoFloat: 'Sen folgura',
+      pushedByLinks: 'Por vínculos',
+      missedLimitsCount: { one: '{count} límite incumprido', other: '{count} límites incumpridos' },
+      missedLimitsHeading: 'Límites incumpridos ({count})',
+      limitDeadline: 'Data límite',
+      limitSnlt: 'Inicio non posterior a',
+      limitFnlt: 'Fin non posterior a'
     }
   }
 };

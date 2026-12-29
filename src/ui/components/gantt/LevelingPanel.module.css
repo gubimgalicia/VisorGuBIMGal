@@ -151,6 +151,11 @@
   border-color: var(--status-warn);
 }
 
+.statusDanger {
+  color: var(--status-danger);
+  border-color: var(--status-danger);
+}
+
 .countsRow {
   display: flex;
   justify-content: space-between;
@@ -291,6 +296,27 @@
 .moveBtn:hover {
   background: var(--surface-hover);
   border-color: var(--border-strong);
+}
+
+.missedBtn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--status-danger);
+  border-radius: var(--radius-sm);
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.missedBtn:hover {
+  background: var(--surface-hover);
 }
 
 .moveTop {
