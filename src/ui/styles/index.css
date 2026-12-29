@@ -2757,17 +2757,8 @@ canvas.bim-viewport:focus-visible {
 }
 
 .s4d-gantt-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   max-height: max(360px, 60vh);
   overflow-y: auto;
-}
-
-.s4d-phase-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .s4d-phase-header {
@@ -2779,9 +2770,15 @@ canvas.bim-viewport:focus-visible {
   text-transform: uppercase;
   color: var(--text-muted);
   padding: 2px 4px;
+  margin-bottom: 4px;
+}
+
+.s4d-step-card + .s4d-phase-header {
+  margin-top: 8px;
 }
 
 .s4d-step-card {
+  margin-bottom: 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;

@@ -45,7 +45,7 @@ import {
   diffDaysIso,
   evaluateStepState,
   generateScheduleFromModel,
-  resolveScheduleDates,
+  resolveSharedPlan,
   resolveScheduleElementMatches,
   stepBindingKey,
   type GuidIndexCache,
@@ -65,6 +65,7 @@ import {
 import { t } from '../i18n';
 import { ConstructabilitySection } from './ConstructabilitySection';
 import { isPlausibleDate } from './gantt/ganttLayout';
+import { LazyRows } from './LazyRows';
 import { GanttTaskEditor } from './gantt/GanttTaskEditor';
 
 interface Schedule4dPanelProps {
@@ -115,6 +116,9 @@ async function saveOutputWithFallback(
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const PHASE_KEY = 'phase:';
+const STEP_KEY = 'step:';
+
 export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
   let fileInputRef: HTMLInputElement | undefined;
   const s4dState = useStore(schedule4dStore);
@@ -139,8 +143,17 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
 
   const resolved = createMemo(() => {
     const sched = activeSchedule();
-    return sched ? resolveScheduleDates(sched) : null;
+    return sched ? resolveSharedPlan(sched) : null;
   });
+
+  const stepById = createMemo(() => new Map((resolved()?.schedule.steps ?? []).map((s) => [s.id, s])));
+  const phaseStart = createMemo(() => new Map((resolved()?.phaseGroups ?? []).map((g) => [g.phase, g.start_date])));
+  /** Rows of the list: each phase and its tasks. */
+  const listKeys = createMemo(
+    () => (resolved()?.phaseGroups ?? []).flatMap((g) => [PHASE_KEY + g.phase, ...g.step_ids.map((id) => STEP_KEY + id)]),
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((key, i) => key === b[i]) }
+  );
 
   const currentDayIndex = createMemo(() => {
     const r = resolved();
@@ -946,138 +959,135 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               </button>
             </div>
 
-            {/* Phase-grouped Mini-Gantt list */}
-            <div class="s4d-gantt-list">
-              <For each={res().phaseGroups}>
-                {(group) => {
-                  const groupSteps = () => {
-                    const ids = new Set(group.step_ids);
-                    return res().schedule.steps.filter((s) => ids.has(s.id));
-                  };
+            {/* Mini-Gantt list by phase. The rows are plain keys, so an edit draws again only what it changes. */}
+            <div class="s4d-gantt-list" data-lazy-scroll>
+              <LazyRows items={listKeys()} rowPx={54}>
+                {(key) => {
+                  if (key.startsWith(PHASE_KEY)) {
+                    const phase = key.slice(PHASE_KEY.length);
+                    return (
+                      <div role="listitem" class="s4d-phase-header">
+                        <span>{phase}</span>
+                        <span class="tabular-nums">{phaseStart().get(phase)}</span>
+                      </div>
+                    );
+                  }
+                  const id = key.slice(STEP_KEY.length);
+                  // A deleted task keeps its last data until its row goes.
+                  const step = createMemo<ScheduleStep>((last) => stepById().get(id) ?? last, stepById().get(id)!);
                   const cursorPct = () =>
                     Math.max(0, Math.min(100, (currentDayIndex() / Math.max(1, res().totalDays)) * 100));
+                  const state = () => evaluateStepState(step(), s4dState().activeDate);
+                  const isCritical = () =>
+                    s4dState().showCriticalPath &&
+                    Boolean(res().cpmByStepId?.[step().id]?.isCritical);
+                  const leftPct = () =>
+                    (diffDaysIso(res().minDate, step().start_date) / Math.max(1, res().totalDays)) * 100;
+                  // From the dates: a duration may count working days only.
+                  const widthPct = () => {
+                    const days = diffDaysIso(step().start_date, step().end_date);
+                    return Math.min(
+                      100 - leftPct(),
+                      Math.max(1.5, (days / Math.max(1, res().totalDays)) * 100)
+                    );
+                  };
                   return (
-                    <div class="s4d-phase-group">
-                      <div class="s4d-phase-header">
-                        <span>{group.phase}</span>
-                        <span class="tabular-nums">{group.start_date}</span>
+                    <div
+                      role="listitem"
+                      class={`s4d-step-card state-${state()} ${isCritical() ? 'is-critical' : ''} ${s4dState().selectedStepId === step().id ? 'is-selected' : ''}`}
+                      data-s4d-step={step().id}
+                      onClick={() => handleJumpToStep(step())}
+                      title={t('schedule4d.jumpStepTitle', { name: step().name })}
+                    >
+                      <div class="s4d-step-top">
+                        <span class={`s4d-state-dot state-${state()}`} />
+                        <button
+                          type="button"
+                          class="s4d-step-name"
+                          aria-pressed={s4dState().selectedStepId === step().id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleJumpToStep(step());
+                          }}
+                        >
+                          {step().name}
+                        </button>
+                        <span class="s4d-step-meta tabular-nums">
+                          {t('schedule4d.stepElemCount', { count: stepMatchCount(step().id) })}
+                        </span>
+                        <Show when={props.selectedElement && props.onLinkSelectedToStep}>
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              props.onLinkSelectedToStep?.(step().id);
+                            }}
+                            title={t('gantt.linkSelectedTitle')}
+                            aria-label={t('gantt.linkSelectedTitle')}
+                          >
+                            <Link2 size={11} />
+                          </button>
+                        </Show>
+                        <Show when={props.onFocusStep3d && stepMatchCount(step().id) > 0}>
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              props.onFocusStep3d?.(step().id, false);
+                            }}
+                            title={t('gantt.focusStepTitle')}
+                            aria-label={t('gantt.focusStepTitle')}
+                          >
+                            <Focus size={11} />
+                          </button>
+                        </Show>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditorTarget({ stepId: step().id });
+                          }}
+                          title={t('gantt.editStepTitle')}
+                          aria-label={t('gantt.editStepTitle')}
+                        >
+                          <Pencil size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            schedule4dStore.removeStep(step().id);
+                          }}
+                          title={t('schedule4d.deleteStepTitle')}
+                          aria-label={`${t('schedule4d.deleteStepTitle')}: ${step().name}`}
+                        >
+                          <Trash2 size={11} />
+                        </button>
                       </div>
-                      <For each={groupSteps()}>
-                        {(step) => {
-                          const state = () => evaluateStepState(step, s4dState().activeDate);
-                          const isCritical = () =>
-                            s4dState().showCriticalPath &&
-                            Boolean(res().cpmByStepId?.[step.id]?.isCritical);
-                          const leftPct = () =>
-                            (diffDaysIso(res().minDate, step.start_date) / Math.max(1, res().totalDays)) * 100;
-                          // From the dates: a duration may count working days only.
-                          const widthPct = () => {
-                            const days = diffDaysIso(step.start_date, step.end_date);
-                            return Math.min(
-                              100 - leftPct(),
-                              Math.max(1.5, (days / Math.max(1, res().totalDays)) * 100)
-                            );
-                          };
-                          return (
-                            <div
-                              class={`s4d-step-card state-${state()} ${isCritical() ? 'is-critical' : ''} ${s4dState().selectedStepId === step.id ? 'is-selected' : ''}`}
-                              data-s4d-step={step.id}
-                              onClick={() => handleJumpToStep(step)}
-                              title={t('schedule4d.jumpStepTitle', { name: step.name })}
-                            >
-                              <div class="s4d-step-top">
-                                <span class={`s4d-state-dot state-${state()}`} />
-                                <button
-                                  type="button"
-                                  class="s4d-step-name"
-                                  aria-pressed={s4dState().selectedStepId === step.id}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleJumpToStep(step);
-                                  }}
-                                >
-                                  {step.name}
-                                </button>
-                                <span class="s4d-step-meta tabular-nums">
-                                  {t('schedule4d.stepElemCount', { count: stepMatchCount(step.id) })}
-                                </span>
-                                <Show when={props.selectedElement && props.onLinkSelectedToStep}>
-                                  <button
-                                    type="button"
-                                    class="btn btn-ghost btn-icon"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      props.onLinkSelectedToStep?.(step.id);
-                                    }}
-                                    title={t('gantt.linkSelectedTitle')}
-                                    aria-label={t('gantt.linkSelectedTitle')}
-                                  >
-                                    <Link2 size={11} />
-                                  </button>
-                                </Show>
-                                <Show when={props.onFocusStep3d && stepMatchCount(step.id) > 0}>
-                                  <button
-                                    type="button"
-                                    class="btn btn-ghost btn-icon"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      props.onFocusStep3d?.(step.id, false);
-                                    }}
-                                    title={t('gantt.focusStepTitle')}
-                                    aria-label={t('gantt.focusStepTitle')}
-                                  >
-                                    <Focus size={11} />
-                                  </button>
-                                </Show>
-                                <button
-                                  type="button"
-                                  class="btn btn-ghost btn-icon"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setEditorTarget({ stepId: step.id });
-                                  }}
-                                  title={t('gantt.editStepTitle')}
-                                  aria-label={t('gantt.editStepTitle')}
-                                >
-                                  <Pencil size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn btn-ghost btn-icon"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    schedule4dStore.removeStep(step.id);
-                                  }}
-                                  title={t('schedule4d.deleteStepTitle')}
-                                  aria-label={`${t('schedule4d.deleteStepTitle')}: ${step.name}`}
-                                >
-                                  <Trash2 size={11} />
-                                </button>
-                              </div>
-                              <div class="s4d-gantt-track">
-                                <div
-                                  class={`s4d-gantt-bar state-${state()}`}
-                                  style={{
-                                    left: `${leftPct().toFixed(2)}%`,
-                                    width: `${widthPct().toFixed(2)}%`,
-                                    ...(s4dState().useTaskColors && step.color
-                                      ? { background: step.color }
-                                      : {})
-                                  }}
-                                />
-                                <div
-                                  class="s4d-gantt-cursor"
-                                  style={{ left: `${cursorPct().toFixed(2)}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        }}
-                      </For>
+                      <div class="s4d-gantt-track">
+                        <div
+                          class={`s4d-gantt-bar state-${state()}`}
+                          style={{
+                            left: `${leftPct().toFixed(2)}%`,
+                            width: `${widthPct().toFixed(2)}%`,
+                            ...(s4dState().useTaskColors && step().color
+                              ? { background: step().color }
+                              : {})
+                          }}
+                        />
+                        <div
+                          class="s4d-gantt-cursor"
+                          style={{ left: `${cursorPct().toFixed(2)}%` }}
+                        />
+                      </div>
                     </div>
                   );
                 }}
-              </For>
+              </LazyRows>
             </div>
             </Show>
           </>

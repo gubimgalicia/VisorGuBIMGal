@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from 'solid-js';
 import {
   createGanttBridgeTransport,
+  keepUnchanged,
   type AutoScheduleStrategyKind,
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
@@ -9,7 +10,7 @@ import { applyLeveling, clearLeveling, isLevelingApplied, levelSchedule } from '
 import { overloadedSteps, resourceLoads } from '../../../domain/schedule4d/resourceLoad';
 import { criticalPaths } from '../../../domain/schedule4d/criticalPaths';
 import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
-import { addDaysIso, resolveScheduleDates, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { addDaysIso, resolveSharedPlan, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import { explainStart } from '../../../domain/schedule4d/scheduleDrivers';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
 import { everyBaselineStep } from '../../../domain/schedule4d/tracking';
@@ -165,7 +166,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   const plan = (): Partial<ConstructionSchedule> => props.snapshot.schedule ?? {};
   const resolved = createMemo(() => {
     const current = schedule();
-    return current ? resolveScheduleDates(current) : null;
+    return current ? resolveSharedPlan(current) : null;
   });
   const steps = (): ScheduleStep[] => schedule()?.steps ?? [];
 
@@ -966,7 +967,7 @@ export const GanttPlannerWindow: Component<GanttPlannerWindowProps> = (props) =>
       return;
     }
     unanswered = 0;
-    if (msg.kind === 'snapshot') setSnapshot(msg.payload);
+    if (msg.kind === 'snapshot') setSnapshot((previous) => keepUnchanged(previous, msg.payload));
     // Back after an interruption: what is on screen may be out of date.
     else if (!connected()) transport.send({ kind: 'ready' });
     setConnected(true);

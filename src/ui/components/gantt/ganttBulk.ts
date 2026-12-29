@@ -5,7 +5,7 @@
 import { addScheduleDays as shiftDays, calendarOf, type PlanCalendars } from '../../../domain/schedule4d/calendar';
 import { keepsDuration, type DurationReview } from '../../../domain/schedule4d/quantityDuration';
 import { usesResource, withKnownResources } from '../../../domain/schedule4d/resources';
-import { resolveScheduleDates } from '../../../domain/schedule4d/schedule';
+import { placeStep, resolveScheduleDates } from '../../../domain/schedule4d/schedule';
 import { lastDayOf, withPercent } from '../../../domain/schedule4d/tracking';
 import {
   isValidScheduleStep,
@@ -68,13 +68,12 @@ export function shiftSteps(input: ConstructionSchedule, ids: Ids, days: number):
       .map((s) => [s.id, shiftDays(s.start_date, days, calendarOf(schedule, s))])
   );
   /**
-   * The step where its predecessors, as they are now, let it be. Solving only these few tasks keeps
-   * a long chain fast: the whole plan would have to be solved once for each of its links.
+   * The step where its predecessors, as they are now, let it be. Placing it alone keeps a long chain
+   * fast: the whole plan would have to be solved once for each of its links.
    */
   const settle = (step: ScheduleStep, preds: readonly ScheduleStep[]): ScheduleStep => {
-    const fixed = preds.map((p) => ({ ...p, links: [], depends_on: [], lag_days: 0, constraint: undefined, leveling: undefined }));
-    const local = resolveScheduleDates({ ...schedule, baseline: undefined, steps: [...fixed, step] });
-    return local.schedule.steps.find((s) => s.id === step.id)!;
+    const dates = new Map(preds.map((p) => [p.id, p]));
+    return { ...step, ...placeStep(schedule, step, (id) => dates.get(id)) };
   };
 
   const order = linkOrder(schedule.steps);

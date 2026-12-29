@@ -825,6 +825,32 @@ try {
       bulkBefore === 'calendar,SELECT' && bulkAfter === 'duration,INPUT' && bulkBack === bulkBefore && short === 2 && noResources === '3,false',
       { bulkBefore, bulkAfter, bulkBack, short, noResources });
   }
+  // The task list of the 4D panel, behind the planner: a long plan draws only what is near.
+  {
+    const store = (code) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); ${code}; return true; })()`);
+    await click(q('s4d-subtab-timeline'));
+    await store(`s.setSchedule({ version: '1.0', project_name: 'Long', start_date: '2026-01-05', steps: Array.from({ length: 600 }, (_, i) => ({ id: 'L' + i, name: 'Task ' + i, phase: 'P' + Math.floor(i / 20),
+      kind: 'construct', ifc_guids: [], start_date: '2026-01-05', end_date: '2026-01-06', duration_days: 1, depends_on: [], lag_days: 0, links: [] })) })`);
+    await frames();
+    const list = () => ev(`(() => { const all = [...document.querySelectorAll('[data-s4d-step]')]; const first = all.find((e) => e.dataset.s4dStep === 'L0');
+      return { drawn: all.length, kept: !!first && first === window.__row, name: first?.querySelector('.s4d-step-name').textContent, width: first?.querySelector('.s4d-gantt-bar').style.width, last: all.some((e) => e.dataset.s4dStep === 'L599') }; })()`);
+    await ev(`window.__row = document.querySelector('[data-s4d-step="L0"]'); true`);
+    const start = await list();
+    await store(`s.upsertStep({ ...s.getState().schedule.steps.find((x) => x.id === 'L0'), name: 'Renamed', duration_days: 4 }); s.upsertStep({ ...s.getState().schedule.steps.find((x) => x.id === 'L1'), duration_days: 8 })`);
+    await frames();
+    const edited = await list();
+    await ev(`(() => { const l = document.querySelector('.s4d-gantt-list'); l.scrollTop = l.scrollHeight; return true; })()`);
+    await waitFor(`!!document.querySelector('[data-s4d-step="L599"]')`, 5000);
+    await store(`s.removeStep('L599')`);
+    await frames();
+    const removed = await list();
+    await store(`s.setSchedule(null)`);
+    await frames();
+    const empty = await list();
+    check('G26 the task list of the panel follows the plan and draws again only what changes',
+      start.drawn > 0 && start.drawn < 200 && edited.kept && edited.name === 'Renamed' && edited.width === '50%' && start.width === '100%' && !removed.last && empty.drawn === 0,
+      { start, edited, removed, empty });
+  }
 } catch (err) {
   await shot('error').catch(() => {});
   check('HARNESS', false, String(err));

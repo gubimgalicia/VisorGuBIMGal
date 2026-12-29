@@ -626,6 +626,15 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   };
 }
 
+const resolvedPlans = new WeakMap<ConstructionSchedule, ResolvedScheduleResult>();
+
+/** The plan of the store, calculated once for all the views that show it. Nobody may change either in place. */
+export function resolveSharedPlan(schedule: ConstructionSchedule): ResolvedScheduleResult {
+  let resolved = resolvedPlans.get(schedule);
+  if (!resolved) resolvedPlans.set(schedule, (resolved = resolveScheduleDates(schedule)));
+  return resolved;
+}
+
 /** Evaluates a step's lifecycle state at `currentDate` (ISO YYYY-MM-DD). */
 export function evaluateStepState(step: Pick<ScheduleStep, 'kind' | 'start_date' | 'end_date'>, currentDate: string): StepState {
   const cur = parseIsoDateUtc(currentDate);

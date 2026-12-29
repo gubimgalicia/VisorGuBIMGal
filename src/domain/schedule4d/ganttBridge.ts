@@ -73,6 +73,22 @@ export interface GanttHostSnapshot {
   locale: GanttBridgeLocale;
 }
 
+const sameValue = (a: unknown, b: unknown): boolean =>
+  Object.is(a, b) || (typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
+
+/**
+ * `next` with the objects of `previous` where they hold the same. Every message brings new ones, so
+ * without this a change of date would calculate and draw the whole plan again.
+ */
+export function keepUnchanged(previous: GanttHostSnapshot | null, next: GanttHostSnapshot): GanttHostSnapshot {
+  if (!previous) return next;
+  const kept = Object.entries(next).map(([key, value]) => {
+    const old = previous[key as keyof GanttHostSnapshot];
+    return [key, sameValue(old, value) ? old : value];
+  });
+  return Object.fromEntries(kept) as GanttHostSnapshot;
+}
+
 /** Messages sent from the main 3D viewer (host) to the detached Gantt planner window. */
 export type GanttHostToPlannerMsg =
   | { kind: 'snapshot'; payload: GanttHostSnapshot }
