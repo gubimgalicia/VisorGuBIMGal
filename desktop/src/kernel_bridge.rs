@@ -176,6 +176,20 @@ pub fn handle_kernel_command(
             }
             post_json(logic::reply_ok(id, json!(true)));
         }
+        "kernel:placeModel" => {
+            let placement = args
+                .get("placement")
+                .cloned()
+                .and_then(|value| serde_json::from_value::<[f64; 16]>(value).ok());
+            let (Ok(model_id), Some(placement)) = (req_str(&args, "modelId"), placement) else {
+                post_err(&post_json, id, &KernelErr::internal(trf(Msg::InvalidParamsIn, &[&"placeModel"])));
+                return true;
+            };
+            std::thread::spawn(move || match rt.place_model(&model_id, placement) {
+                Ok(()) => post_json(logic::reply_ok(id, json!(true))),
+                Err(err) => post_err(&post_json, id, &err),
+            });
+        }
         "kernel:startStream" => {
             let model_id = match req_str(&args, "modelId") {
                 Ok(v) => v,
@@ -551,7 +565,19 @@ pub fn handle_kernel_command(
         "kernel:clashBatchNew" => {
             let export_time_ms = args.get("exportTimeMs").and_then(Value::as_f64).unwrap_or(0.0);
             let include_svg = args.get("includeSvg").and_then(Value::as_bool).unwrap_or(true);
-            let batch_id = rt.clash_batch_new(export_time_ms, include_svg);
+            let placements = match args.get("placements").cloned().map(serde_json::from_value) {
+                None => HashMap::new(),
+                Some(Ok(placements)) => placements,
+                Some(Err(e)) => {
+                    post_err(
+                        &post_json,
+                        id,
+                        &KernelErr::internal(trf(Msg::InvalidArgsIn, &[&"clashBatchNew", &e])),
+                    );
+                    return true;
+                }
+            };
+            let batch_id = rt.clash_batch_new(export_time_ms, include_svg, &placements);
             post_json(logic::reply_ok(id, json!(batch_id)));
         }
         "kernel:clashBatchSliceSection" => {

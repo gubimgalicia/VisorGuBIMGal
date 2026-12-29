@@ -1201,6 +1201,28 @@ canvas.bim-viewport:focus-visible {
   height: 100%;
 }
 
+/* Terrain prototype, bottom left of the 3D view, above the dock */
+.terrain-control {
+  position: absolute;
+  left: 12px;
+  bottom: 64px;
+  z-index: 11;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.terrain-status:not(:empty),
+.terrain-opacity,
+.terrain-credit {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+}
+
 /* Floor-plan minimap in the bottom right corner of the 3D view; it only shows, never takes a click */
 .minimap-widget {
   position: absolute;
@@ -1331,6 +1353,45 @@ canvas.bim-viewport:focus-visible {
   padding: 2px 6px;
   border-radius: 4px;
   font-family: var(--font-mono);
+}
+
+/* Where a model's georeference puts it, in its card */
+.model-georeference {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.model-georeference:empty {
+  display: none;
+}
+
+.model-georeference label {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.model-georeference input {
+  margin: 1px 0 0;
+}
+
+.model-georeference select {
+  padding: 3px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background-color: var(--bg-tertiary);
+  color: var(--text-main);
+  font-size: 11px;
+}
+
+.model-georeference-warning {
+  margin: 0;
+  color: var(--status-warn);
 }
 
 /* Load diagnostics in a model card */

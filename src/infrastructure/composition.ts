@@ -13,7 +13,9 @@ import { WebUpdatePort } from './updater/WebUpdatePort';
 const desktop = isDesktopHost();
 
 export const kernel: KernelPort = desktop ? new NativeKernelAdapter() : new WasmKernelAdapter();
-export const renderer = new AutoRenderer();
+/** Prototype: `?terreno3d` in the address shows the terrain control and uses WebGL2. */
+export const terrainPrototype = new URLSearchParams(window.location.search).has('terreno3d');
+export const renderer = new AutoRenderer(terrainPrototype);
 export const filePort: FilePort = desktop ? new DesktopFilePort() : new WebFilePort();
 export const updatePort: UpdatePort = desktop ? new DesktopUpdatePort() : new WebUpdatePort();
 

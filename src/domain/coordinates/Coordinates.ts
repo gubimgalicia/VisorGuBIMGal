@@ -1,4 +1,6 @@
 import proj4 from 'proj4';
+import type { CoordinateReference, ModelBounds } from '../models/ModelRecord';
+import { onMap, type ScenePlacement } from './scenePlacement';
 
 // ETRS89 / UTM zone 29N (Galicia & Western Spain)
 proj4.defs(
@@ -77,4 +79,21 @@ export function detectCrsFromText(name?: string, desc?: string): string | undefi
     return 'EPSG:3857';
   }
   return undefined;
+}
+
+/**
+ * The map pin at the model's origin, or at the nearest point of its box: with UTM coordinates in
+ * the geometry the origin is thousands of kilometres away.
+ */
+export function withPinAtModel(
+  { reference, placement }: ScenePlacement,
+  bounds: ModelBounds | undefined
+): CoordinateReference {
+  if (!reference.crsId || !reference.localToMap || !bounds) return reference;
+  const x = Math.min(Math.max(placement?.[12] ?? 0, bounds.min.x), bounds.max.x);
+  const y = Math.min(Math.max(placement?.[13] ?? 0, bounds.min.y), bounds.max.y);
+  const at = { x, y, z: bounds.min.z };
+  const { e, n } = onMap(reference, { min: at, max: at });
+  const latLng = mapToLatLng(reference.crsId, e, n);
+  return latLng ? { ...reference, latLng } : reference;
 }

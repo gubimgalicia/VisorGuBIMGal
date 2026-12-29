@@ -11,7 +11,7 @@
 //! frame axes survived, and rebends that need the missing values are rejected with a reason.
 
 use crate::Frame;
-use glam::{DVec2, DVec3};
+use glam::{DAffine3, DVec2, DVec3};
 use std::collections::BTreeMap;
 
 /// Minimum 2D displacement (metres = 0.01 mm) considered an intentional CAD edit.
@@ -34,6 +34,9 @@ pub struct ParsedClashMeta {
     pub complete: bool,
     /// Export time (ms since the Unix epoch), when the exporter wrote it.
     pub exported_at_ms: Option<f64>,
+    /// The file tells where each model was placed (`GUBIM_META3`), so every edit is already in
+    /// its own model's coordinates.
+    pub placed: bool,
 }
 
 /// One element of the exported section as found in the edited DXF, ready for surgical STEP IFC
@@ -51,7 +54,10 @@ pub enum DxfRoundTripEdit {
         /// Exported `INSERT` position (normalized sheet metres).
         orig_pos: DVec2,
         delta_2d: DVec2,
+        /// In the element's own model, as are the drawing's axes `right` and `up`.
         delta_3d: DVec3,
+        right: DVec3,
+        up: DVec3,
     },
     /// Level 2 (`POLYLINE`/`LWPOLYLINE` on `EDIT_A_<expressId>`): lifted 3D vertices in metres.
     Rebend {
@@ -166,7 +172,11 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
     let pairs = read_group_pairs(&text);
 
     let mut meta_tokens: BTreeMap<String, String> = BTreeMap::new();
+    let mut placed = false;
+    let mut place_cols: BTreeMap<String, [Option<DVec3>; 4]> = BTreeMap::new();
+    let is_meta = |line: &str| line.starts_with("GUBIM_META ") || line.starts_with("GUBIM_META3 ");
     let mut take_meta = |line: &str| {
+        placed |= line.starts_with("GUBIM_META3 ");
         let mut tokens: Vec<&str> = line.split_whitespace().skip(1).collect();
         if line.len() >= R12_VALUE_LIMIT {
             // Written by a clipping writer: the last token may be cut short.
@@ -180,7 +190,7 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
     };
 
     for &(code, val) in &pairs {
-        if code == 999 && val.starts_with("GUBIM_META ") {
+        if code == 999 && is_meta(val) {
             take_meta(val);
         }
     }
@@ -235,8 +245,12 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
                     }
                 }
                 if layer.eq_ignore_ascii_case("GUBIM_META") || content.starts_with("GUBIM_") {
-                    if content.starts_with("GUBIM_META ") {
+                    if is_meta(content) {
                         take_meta(content);
+                    } else if content.starts_with("GUBIM_PLACE ") {
+                        if let Some((model, col, v)) = parse_place_kv(content) {
+                            place_cols.entry(model).or_default()[col] = Some(v);
+                        }
                     } else if content.starts_with("GUBIM_ORIG ")
                         && let Some(rec) = parse_orig_kv(content)
                     {
@@ -368,8 +382,23 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
         }
     }
 
-    let meta = build_meta(&meta_tokens)
+    let mut meta = build_meta(&meta_tokens)
         .ok_or_else(|| "DXF does not contain GUBIM_META metadata".to_string())?;
+    meta.placed = placed;
+    // From the drawing to an element's own model. Never guessed: `None` refuses the edit.
+    let to_own: BTreeMap<String, DAffine3> = place_cols
+        .into_iter()
+        .filter_map(|(model, [x, y, z, w])| {
+            let place = DAffine3::from_cols(x?, y?, z?, w?);
+            (place.matrix3.determinant() > 1e-12).then(|| (model, place.inverse()))
+        })
+        .collect();
+    let own_of = |rec: &OrigRecord| -> Option<DAffine3> {
+        if !placed {
+            return Some(DAffine3::IDENTITY);
+        }
+        to_own.get(rec.owner.as_ref()?).copied()
+    };
     let orig_polylines: BTreeMap<PolyKey, Vec<DVec2>> = poly_parts
         .into_iter()
         .map(|(key, parts)| (key, parts.into_values().flatten().collect()))
@@ -422,6 +451,14 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
             }
         };
         let delta_2d = new_pos - rec.pos;
+        let Some(own) = own_of(rec) else {
+            if delta_2d.length() > MIN_MOVE_EPS_M {
+                rejected.push(reject("invalid-placement"));
+            }
+            continue;
+        };
+        let right = own.transform_vector3(meta.frame.right);
+        let up = own.transform_vector3(meta.frame.up);
         let edit = DxfRoundTripEdit::Move {
             express_id: rec.id,
             global_id: guid_of(rec, written_block),
@@ -429,7 +466,9 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
             block_name: written_block.clone(),
             orig_pos: rec.pos,
             delta_2d,
-            delta_3d: meta.frame.right * delta_2d.x + meta.frame.up * delta_2d.y,
+            delta_3d: right * delta_2d.x + up * delta_2d.y,
+            right,
+            up,
         };
         if delta_2d.length() > MIN_MOVE_EPS_M {
             insert_delta.insert(key.clone(), delta_2d);
@@ -537,6 +576,12 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
             }
             continue;
         };
+        let Some(own) = own_of(rec) else {
+            if !is_unchanged_or_same_move {
+                rejected.push(reject("invalid-placement"));
+            }
+            continue;
+        };
         let s_mid = 0.5 * (meta.s_min.unwrap_or(0.0) + meta.s_max.unwrap_or(0.0));
         let s_mid_shift = s_mid - meta.frame.origin.dot(meta.frame.look);
         // When the drafter moved only the INSERT and left EDIT_A untouched at its exported
@@ -545,6 +590,7 @@ pub fn parse_clash_dxf_edits(dxf_bytes: &[u8]) -> Result<DxfRoundTripDiff, Strin
         let points_3d: Vec<DVec3> = pts_2d
             .into_iter()
             .map(|p| meta.frame.unproject(p + lift_delta + norm) + meta.frame.look * s_mid_shift)
+            .map(|p| own.transform_point3(p))
             .collect();
         let edit = DxfRoundTripEdit::Rebend {
             express_id: rec.id,
@@ -600,7 +646,20 @@ fn build_meta(kv: &BTreeMap<String, String>) -> Option<ParsedClashMeta> {
         norm_offset,
         complete,
         exported_at_ms: f("t"),
+        placed: false,
     })
+}
+
+/// One column of a model's placement: `GUBIM_PLACE model=<id> col=<0..3> v=<x>,<y>,<z>`.
+fn parse_place_kv(line: &str) -> Option<(String, usize, DVec3)> {
+    if line.len() >= R12_VALUE_LIMIT {
+        return None;
+    }
+    let kv: BTreeMap<&str, &str> = line.split_whitespace().skip(1).filter_map(|t| t.split_once('=')).collect();
+    let col = kv.get("col")?.parse::<usize>().ok().filter(|col| *col < 4)?;
+    let v: Vec<f64> = kv.get("v")?.split(',').map(num).collect::<Option<_>>()?;
+    let [x, y, z] = v[..] else { return None };
+    Some(((*kv.get("model")?).to_string(), col, DVec3::new(x, y, z)))
 }
 
 fn read_group_pairs(text: &str) -> Vec<(i32, &str)> {

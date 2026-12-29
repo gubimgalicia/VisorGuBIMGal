@@ -36,6 +36,7 @@ import {
   type CameraProjection,
   type ElementDisplay,
   type OrthoCaptureOptions,
+  type TerrainTile,
   type PointerMode,
   type RendererEventHandlers,
   type RendererPort,
@@ -47,6 +48,8 @@ import { Camera, resolveOrbitPivot, type SurfacePickSample } from './Camera';
 import { attachCanvasInput, PICKER_CURSOR } from './canvasInput';
 import { canvasPoint, canvasRay } from './canvasView';
 import { boxMayShow, markBatchesInView, rectWindow } from './frustum';
+import type { TerrainView } from '../../domain/gis/terrainStreamer';
+import { TerrainLayer } from './TerrainLayer';
 import { chooseDepthMode, withDepthMode, type DepthMode } from './glDepth';
 import { waitForSync } from './glSync';
 import { groupIndices } from './indexGroups';
@@ -569,6 +572,9 @@ export class WebGl2Renderer implements RendererPort {
   private framebufferSize: [number, number] = [0, 0];
   /** Kept for checks through the dev hook. */
   private depthMode: DepthMode = 'frag-depth';
+  /** Created with the first tile. */
+  private terrain: TerrainLayer | null = null;
+  private terrainOpacity = 1;
 
   private readonly camera = new Camera();
   /** Projection, view, then the section planes relative to the eye. */
@@ -1944,6 +1950,9 @@ export class WebGl2Renderer implements RendererPort {
 
     if (this.edges) this.drawEdges(gl, drawWidth, drawHeight);
 
+    // After the edges, which would outline every hill, and before what is seen through.
+    this.boundProgram = this.terrain?.draw(this.sceneUniformData, eye, this.terrainOpacity) ?? this.boundProgram;
+
     // Pass 2: Transparent geometry
     if (hasTransparent) {
       gl.enable(gl.BLEND);
@@ -2009,6 +2018,42 @@ export class WebGl2Renderer implements RendererPort {
     this.renderCount++;
     this.lastFrameCpuMs = performance.now() - t0;
     this.handlers.onFrame?.();
+  }
+
+  addTerrainTile(key: string, tile: TerrainTile): void {
+    if (!this.gl) return;
+    this.terrain ??= new TerrainLayer(this.gl, this.depthMode, createProgram);
+    this.terrain.add(key, tile);
+    // Nothing on screen changes yet, so a still view keeps its antialiasing.
+    this.scheduleFrame();
+  }
+
+  removeTerrainTile(key: string): void {
+    this.terrain?.remove(key);
+  }
+
+  setDrawnTerrain(keys: readonly string[]): void {
+    this.terrain?.setDrawn(keys);
+    this.requestRender(this.viewMoving);
+  }
+
+  setTerrainOpacity(opacity: number): void {
+    this.terrainOpacity = Math.min(1, Math.max(0, opacity));
+    this.requestRender();
+  }
+
+  getTerrainView(): TerrainView | null {
+    if (!this.gl || !this.canvas) return null;
+    const eye = this.camera.getEye();
+    const frustum = this.camera.frustum();
+    // CSS pixels: a dense screen does not need four times the tiles.
+    const { scale, perspective } = this.camera.lodPixelScale(this.canvas.height / this.pixelRatio);
+    return { eye, pixelScale: scale, perspective, mayShow: (min, max) => boxMayShow(frustum, min, max, eye) };
+  }
+
+  clearTerrain(): void {
+    this.terrain?.clear();
+    this.requestRender();
   }
 
   /** One at a time, in order: each waits for the last to read back. */
@@ -2563,7 +2608,7 @@ export class WebGl2Renderer implements RendererPort {
     let batchCount = 0;
     let recordCount = 0;
     let liveGpuBuffers = 0;
-    let allocatedGpuBytes = 0;
+    let allocatedGpuBytes = this.terrain?.gpuBytes ?? 0;
 
     for (const model of this.models.values()) {
       batchCount += model.batches.length;
@@ -2612,6 +2657,9 @@ export class WebGl2Renderer implements RendererPort {
       this.deviceLostBanner.remove();
       this.deviceLostBanner = null;
     }
+
+    this.terrain?.dispose();
+    this.terrain = null;
 
     if (this.gl) {
       for (const model of this.models.values()) {

@@ -12,6 +12,7 @@ import type { StepStations } from './domain/schedule4d/timeLocation';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
 import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
+import { TerrainControl } from './ui/components/TerrainControl';
 import { GisMapPanel } from './ui/components/GisMapPanel';
 import { SearchPanel } from './ui/components/SearchPanel';
 import { ComparePanel } from './ui/components/ComparePanel';
@@ -143,14 +144,17 @@ import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { startSessionSync } from './ui/stores/sessionSync';
 import type {
   ElementRef,
+  GeoreferenceSettings,
   ModelBounds,
   ModelId,
   ModelRecord
 } from './domain/models/ModelRecord';
 import type { KernelDiagnostic, SpatialTree } from './domain/kernel/KernelPort';
 import type { ViewPreset } from './domain/kernel/RendererPort';
-import { filePort, kernel, renderer } from './infrastructure/composition';
+import { filePort, kernel, renderer, terrainPrototype } from './infrastructure/composition';
 import { leafletService } from './infrastructure/gis/LeafletService';
+import { withPinAtModel } from './domain/coordinates/Coordinates';
+import { describeGeoreference } from './domain/coordinates/scenePlacement';
 import {
   Layers,
   FolderTree,
@@ -1372,6 +1376,9 @@ export default function App() {
     const modelId: ModelId =
       existingModelId ?? `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     modelsStore.setSource(modelId, fileInput);
+    const previous = modelsStore.getState().models.find((m) => m.id === modelId);
+    const settings = previous?.georeference?.settings ?? { enabled: true };
+    const visible = previous?.status === 'ready' ? previous.visible : true;
     let opened = false;
     workspaceStore.setIsWorking(true);
     workspaceStore.setStatusText(t('app.statusLoadingFile', { fileName: fileInput.name }));
@@ -1394,6 +1401,8 @@ export default function App() {
           ? await kernel.openModelFromPath(modelId, fileInput.nativeToken, onOpenProgress)
           : await kernel.openModel(modelId, await fileInput.arrayBuffer(), onOpenProgress);
       opened = true;
+      const placed = modelsStore.placeModel(modelId, summary.coordinateReference, settings);
+      await kernel.placeModel(modelId, placed.placement, placed.reference);
 
       workspaceStore.setStatusText(
         t('app.statusProcessingGeometry', {
@@ -1433,6 +1442,7 @@ export default function App() {
       modelsStore.setBatchMeta(modelId, batchMetaMap);
       modelsStore.setElementBoxes(modelId, elementBoxes);
       renderer.finishModel(modelId, modelBounds);
+      if (!visible) renderer.setModelVisibility(modelId, false);
 
       const tree = await kernel.getSpatialTree(modelId);
       if (tree) {
@@ -1446,11 +1456,12 @@ export default function App() {
         fileSize: fileInput.size,
         schema: summary.schemaIdentifier || summary.schema,
         status: 'ready',
-        visible: true,
+        visible,
         units,
         elementCount: summary.elementCount,
         meshCount,
-        coordinateReference: summary.coordinateReference,
+        coordinateReference: withPinAtModel(placed, modelBounds),
+        georeference: describeGeoreference(summary.coordinateReference, settings, placed, modelBounds),
         bounds: modelBounds,
         diagnostics: [...summary.diagnostics, ...streamDiagnostics],
         errorMessage: undefined
@@ -1462,7 +1473,7 @@ export default function App() {
           modelId,
           fileInput.name,
           summary.alignments,
-          summary.coordinateReference
+          placed.ownReference
         );
       } else if (existingModelId) {
         alignmentStore.forgetModel(modelId);
@@ -1533,6 +1544,30 @@ export default function App() {
     const source = modelsStore.getSource(modelId);
     if (!source) return;
     void loadIfcFile(source, modelId);
+  };
+
+  /** Loads the model again where its new settings put it, and the others too if it was their reference. */
+  const handleGeoreferenceChange = async (id: ModelId, settings: GeoreferenceSettings) => {
+    const before = models().find((m) => m.id === id)?.georeference;
+    if (!before || workspaceStore.getState().isWorking) return;
+    const wasReference = before.status === 'reference';
+    const others = wasReference
+      ? models()
+          .filter((m) => m.id !== id && m.status === 'ready' && m.georeference && m.georeference.status !== 'none')
+          .map((m) => m.id)
+      : [];
+    if (wasReference) modelsStore.forgetScene();
+    modelsStore.setGeoreferenceSettings(id, settings);
+    // Taken where the models were before.
+    measure.clear();
+    // Switched off, a model takes the scene of the others, so they go first.
+    for (const modelId of settings.enabled ? [id, ...others] : [...others, id]) {
+      measure.forgetModel(modelId);
+      const source = modelsStore.getSource(modelId);
+      if (source) await loadIfcFile(source, modelId);
+    }
+    const bounds = models().find((m) => m.id === id)?.bounds;
+    if (bounds) renderer.fitToBounds(bounds, true);
   };
 
   // Load public model from ?model= or ?ifc= URL parameter once renderer is ready
@@ -2507,11 +2542,14 @@ export default function App() {
             <Show when={workspaceState().leftTab === 'models'}>
               <ModelsPanel
                 models={models()}
+                onCenterModel={(model) => model.bounds && renderer.fitToBounds(model.bounds, true)}
                 onToggleVisibility={handleToggleVisibility}
                 onRemoveModel={handleRemoveModel}
                 onLocateOnGis={handleLocateOnGis}
                 onSelectElement={(ref) => void handleSelectElement(ref)}
                 onRetryModel={handleRetryModel}
+                onGeoreferenceChange={(id, settings) => void handleGeoreferenceChange(id, settings)}
+                isWorking={workspaceState().isWorking}
                 alignments={alignmentState().entries}
                 activeAlignmentId={alignmentState().activeId}
                 onSelectAlignment={alignmentStore.setActiveId}
@@ -2606,6 +2644,9 @@ export default function App() {
             onRequestOpenLandXml={() => openers?.landXml()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
+            <Show when={terrainPrototype}>
+              <TerrainControl models={models()} renderer={renderer} subscribeFrame={minimapFrames.subscribe} />
+            </Show>
             <AlignmentOverlay
               entries={alignmentState().entries}
               activeId={alignmentState().activeId}

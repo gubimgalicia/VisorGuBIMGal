@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, Show, type Component } from 'solid-js';
 import { AlertTriangle, BookmarkPlus, Download, Eye, FileUp, Play, RefreshCw, X } from './icons';
 import {
   bindAlignmentToModel,
@@ -424,6 +424,18 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
     setShowIgnored(false);
     props.onClearClashView();
   };
+
+  /** What the user changed of where models are placed: results found before no longer hold. */
+  const placementChanges = createMemo(() =>
+    JSON.stringify(
+      props.models.flatMap(({ id, georeference: geo }) =>
+        geo && (!geo.settings.enabled || geo.settings.crsId || geo.settings.useSiteElevation)
+          ? [[id, geo.settings]]
+          : []
+      )
+    )
+  );
+  createEffect(on(placementChanges, () => report() && handleClear(), { defer: true }));
 
   const handleSelectEntry = (entry: ClashDisplayEntry) => {
     setActiveId(entry.id);

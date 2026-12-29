@@ -1,5 +1,7 @@
 import type { ElementRef, ModelBounds, ModelId } from '../models/ModelRecord';
 import type { GeometryBatch } from './GeometryBatch';
+import type { TerrainMesh } from '../gis/terrain';
+import type { TerrainView } from '../gis/terrainStreamer';
 import type { Ray, Vec3 } from '../measure/geometry';
 
 export type ViewPreset = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'side' | 'right' | 'left';
@@ -60,6 +62,11 @@ export interface OrthoCaptureOptions {
   azimuthRad: number;
   width: number;
   height: number;
+}
+
+/** Ground in absolute model coordinates, with its orthophoto. */
+export interface TerrainTile extends TerrainMesh {
+  image: ImageBitmap;
 }
 
 /** Canvas positions are CSS pixels from the canvas's top left. */
@@ -168,6 +175,16 @@ export interface RendererPort {
    * without disturbing the visible 3D viewport camera (G1 GIS zenithal overlay).
    */
   captureOrthoTopDown?(options: OrthoCaptureOptions): Promise<string | null>;
+
+  /** Prototype, WebGL2 only: ground under the models, cut by the sections and never picked. */
+  addTerrainTile?(key: string, tile: TerrainTile): void;
+  removeTerrainTile?(key: string): void;
+  /** Which of the tiles added are drawn; none until this is called. */
+  setDrawnTerrain?(keys: readonly string[]): void;
+  /** 0 to 1; below 1 what is buried shows through. */
+  setTerrainOpacity?(opacity: number): void;
+  getTerrainView?(): TerrainView | null;
+  clearTerrain?(): void;
 
   /** Releases GPU resources and removes every listener it added. */
   destroy(): void;

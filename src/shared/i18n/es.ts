@@ -116,13 +116,25 @@ export const es = {
     emptyHint: 'Arrastra un archivo IFC o pulsa "Abrir IFC" en la barra superior.',
     federatedHeading: 'Modelos federados ({count})',
     hideModelTitle: 'Ocultar modelo',
+    centerModelTitle: 'Centrar la vista 3D en el modelo',
     showModelTitle: 'Mostrar modelo',
     removeModelTitle: 'Retirar modelo de la federación',
     schemaFallback: 'IFC',
     locateOnGisTitle: 'Centrar en el mapa GIS',
     viewOnMap: '{crsId} (Ver en mapa)',
     kernelStoppedFallback: 'El kernel del modelo se ha detenido.',
-    retryModelTitle: 'Reintentar carga del modelo en un nuevo Worker'
+    retryModelTitle: 'Reintentar carga del modelo en un nuevo Worker',
+    geoPlace: 'Colocar por su georreferencia',
+    geoPlaceTitle: 'Desactívalo si la georreferencia del archivo es errónea: el modelo se queda en sus propias coordenadas.',
+    geoAsksCrs: 'Las coordenadas parecen UTM, pero el archivo no dice de qué sistema. Elígelo para situar el modelo.',
+    geoCrsLabel: 'Sistema de coordenadas del modelo',
+    geoCrsPick: 'Elegir sistema de coordenadas…',
+    geoCrsOption: '{id} (ETRS89, huso {zone})',
+    geoSiteElevation: 'El archivo no da altura en su georreferencia, pero su IfcSite indica {height} m. Usar esa altura',
+    geoCrsMismatch: 'Usa otro sistema de coordenadas ({crs}): no se ha colocado respecto a los demás.',
+    geoUnknownCrs: 'sin identificar',
+    geoScaleMismatch: 'La escala de su georreferencia no concuerda con la de los demás: no se ha colocado.',
+    geoNone: 'Sin georreferencia: puede no coincidir con los demás modelos.'
   },
   diagnostics: {
     severityError: {
@@ -609,6 +621,15 @@ export const es = {
     saveTitle: 'Guardar la vista actual (cámara, visibilidad, corte y selección)',
     applyTitle: 'Restaurar {name}',
     deleteTitle: 'Borrar {name}'
+  },
+  terrain: {
+    toggle: 'Terreno 3D (prueba)',
+    loading: 'Cargando terreno…',
+    failed: 'Parte del terreno no se ha podido cargar',
+    opacityTitle: 'Opacidad del terreno: bájala para ver lo que está enterrado',
+    noModel: 'Hace falta un modelo visible con georreferencia',
+    unsupportedCrs: 'El modelo usa {crs}. El terreno solo admite España, con EPSG:25829 o EPSG:25830',
+    credit: 'Terreno y ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
   },
   gis: {
     headerTitle: 'Contexto GIS 2D (Leaflet / PNOA / OSM)',
@@ -1510,6 +1531,7 @@ export const es = {
     localFileChanged: 'El archivo local cambió mientras se leía.',
     crsMismatchOmitted: 'El CRS del modelo difiere del común y se omite del plano.',
     modelNotOpenPlain: 'El modelo no está abierto.',
+    invalidPlacement: 'El kernel no ha aceptado la colocación del modelo.',
     outOfMemory: 'El modelo no cabe en la memoria disponible.',
     cacheCorrupt: 'La caché de geometría de este modelo estaba dañada y se ha borrado: vuelve a abrirlo.',
     drawingMissing: 'El plano no existe.',

@@ -116,13 +116,25 @@ export const en: I18nCatalogue = {
     emptyHint: 'Drop an IFC file here or click "Open IFC" in the top bar.',
     federatedHeading: 'Federated models ({count})',
     hideModelTitle: 'Hide model',
+    centerModelTitle: 'Center the 3D view on the model',
     showModelTitle: 'Show model',
     removeModelTitle: 'Remove model from federation',
     schemaFallback: 'IFC',
     locateOnGisTitle: 'Center on GIS map',
     viewOnMap: '{crsId} (View on map)',
     kernelStoppedFallback: 'The model kernel has stopped.',
-    retryModelTitle: 'Retry loading the model in a new Worker'
+    retryModelTitle: 'Retry loading the model in a new Worker',
+    geoPlace: 'Place by its georeference',
+    geoPlaceTitle: "Turn this off if the file's georeference is wrong: the model stays at its own coordinates.",
+    geoAsksCrs: 'The coordinates look like UTM, but the file does not say which system. Pick it to place the model.',
+    geoCrsLabel: 'Coordinate system of the model',
+    geoCrsPick: 'Pick a coordinate system…',
+    geoCrsOption: '{id} (ETRS89, zone {zone})',
+    geoSiteElevation: 'The georeference in the file has no height, but its IfcSite says {height} m. Use that height',
+    geoCrsMismatch: 'It uses another coordinate system ({crs}): it was not placed among the others.',
+    geoUnknownCrs: 'not identified',
+    geoScaleMismatch: 'The scale of its georeference does not agree with the others: it was not placed.',
+    geoNone: 'No georeference: it may not line up with the other models.'
   },
   diagnostics: {
     severityError: {
@@ -609,6 +621,15 @@ export const en: I18nCatalogue = {
     saveTitle: 'Save current view (camera, visibility, section, and selection)',
     applyTitle: 'Restore {name}',
     deleteTitle: 'Delete {name}'
+  },
+  terrain: {
+    toggle: '3D terrain (trial)',
+    loading: 'Loading terrain…',
+    failed: 'Some of the terrain could not be loaded',
+    opacityTitle: 'Terrain opacity: lower it to see what is buried',
+    noModel: 'Needs a visible georeferenced model',
+    unsupportedCrs: 'The model uses {crs}. Terrain only covers Spain, with EPSG:25829 or EPSG:25830',
+    credit: 'Terrain and PNOA orthophoto: CC BY 4.0 scne.es (IGN)'
   },
   gis: {
     headerTitle: '2D GIS Context (Leaflet / PNOA / OSM)',
@@ -1510,6 +1531,7 @@ export const en: I18nCatalogue = {
     localFileChanged: 'The local file changed while it was being read.',
     crsMismatchOmitted: "The model's CRS differs from the common one, so it is left out of the drawing.",
     modelNotOpenPlain: 'The model is not open.',
+    invalidPlacement: "The kernel did not accept the model's placement.",
     outOfMemory: 'The model does not fit in the available memory.',
     cacheCorrupt: "This model's geometry cache was damaged and has been deleted: open it again.",
     drawingMissing: 'The drawing does not exist.',

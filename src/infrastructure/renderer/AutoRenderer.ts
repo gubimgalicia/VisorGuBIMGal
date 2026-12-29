@@ -1,6 +1,7 @@
 import type { ElementRef, ModelBounds, ModelId } from '../../domain/models/ModelRecord';
 import { findBatchError, type GeometryBatch } from '../../domain/kernel/GeometryBatch';
 import type { Ray, Vec3 } from '../../domain/measure/geometry';
+import type { TerrainView } from '../../domain/gis/terrainStreamer';
 import type {
   CameraPose,
   CameraProjection,
@@ -10,6 +11,7 @@ import type {
   RendererEventHandlers,
   RendererPort,
   SectionPlane,
+  TerrainTile,
   ViewPreset
 } from '../../domain/kernel/RendererPort';
 import { WebGpuRenderer, type RendererDebugStats } from './WebGpuRenderer';
@@ -19,6 +21,7 @@ import { t } from '../../shared/i18n';
 export type BackendType = 'webgpu' | 'webgl2';
 
 export class AutoRenderer implements RendererPort {
+  private readonly forceWebGl2: boolean;
   private activeRenderer: (RendererPort & {
     getDebugStats?: () => RendererDebugStats;
     orbitCamera?: (dx: number, dy: number) => void;
@@ -32,6 +35,11 @@ export class AutoRenderer implements RendererPort {
   private antialias = true;
   private preInitQueue: Array<(r: RendererPort) => void> = [];
   private backendListeners: Set<(backend: BackendType | null) => void> = new Set();
+
+  /** `forceWebGl2`: for what only that backend draws yet, the terrain prototype. */
+  constructor(forceWebGl2 = false) {
+    this.forceWebGl2 = forceWebGl2;
+  }
 
   onBackendChange(listener: (backend: BackendType | null) => void): () => void {
     this.backendListeners.add(listener);
@@ -85,7 +93,7 @@ export class AutoRenderer implements RendererPort {
     let canTryWebGpu = false;
     try {
       canTryWebGpu =
-        typeof navigator !== 'undefined' && 'gpu' in navigator && !!navigator.gpu;
+        !this.forceWebGl2 && typeof navigator !== 'undefined' && 'gpu' in navigator && !!navigator.gpu;
     } catch {
       canTryWebGpu = false;
     }
@@ -336,6 +344,30 @@ export class AutoRenderer implements RendererPort {
     return this.activeRenderer?.captureOrthoTopDown
       ? this.activeRenderer.captureOrthoTopDown(options)
       : Promise.resolve(null);
+  }
+
+  addTerrainTile(key: string, tile: TerrainTile): void {
+    this.activeRenderer?.addTerrainTile?.(key, tile);
+  }
+
+  removeTerrainTile(key: string): void {
+    this.activeRenderer?.removeTerrainTile?.(key);
+  }
+
+  setDrawnTerrain(keys: readonly string[]): void {
+    this.activeRenderer?.setDrawnTerrain?.(keys);
+  }
+
+  setTerrainOpacity(opacity: number): void {
+    this.activeRenderer?.setTerrainOpacity?.(opacity);
+  }
+
+  getTerrainView(): TerrainView | null {
+    return this.activeRenderer?.getTerrainView?.() ?? null;
+  }
+
+  clearTerrain(): void {
+    this.activeRenderer?.clearTerrain?.();
   }
 
   destroy(): void {

@@ -319,6 +319,17 @@ export interface KernelPort {
   ): Promise<ModelSummary>;
 
   /**
+   * Places the model in the scene, before `streamGeometry`: everything the kernel gives from then
+   * on is in scene coordinates. `placement` is a column-major 4x4 from the model's own metres to
+   * the scene's, or null to leave it as it is. `reference` is the scene's, for drawings.
+   */
+  placeModel(
+    modelId: ModelId,
+    placement: readonly number[] | null,
+    reference: CoordinateReference
+  ): Promise<void>;
+
+  /**
    * A stream that runs to its end emits exactly one 'complete' event. closeModel ends it early
    * with no error and no 'complete', which is how the two cases differ.
    */

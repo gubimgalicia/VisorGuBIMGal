@@ -7,7 +7,7 @@ use crate::encode::{complete_json, diagnostics_json, snapshots_json};
 use crate::json::to_json;
 use crate::shape::element_shape;
 pub use crate::shape::ElementShape;
-use glam::{DMat4, DVec3};
+use glam::{DMat4, DVec3, DVec4};
 use ifc_geometry::ModelEvaluator;
 use spatial_tree::{ElementQuery, ModelData, SearchField};
 use step_parser::{ParseError, StepIndex, index};
@@ -203,6 +203,8 @@ pub struct LoadedModel {
     stream: Option<ActiveStream>,
     drawing: Option<DrawingStream>,
     query: Option<Query>,
+    /// Own coordinates to the scene's, when the model stands elsewhere among others.
+    site: Option<DMat4>,
     data: ModelData<'static>,
     file: &'static StepIndex<'static>,
     _allocation: Allocation,
@@ -215,7 +217,27 @@ impl LoadedModel {
             let identifiers = file.schema_identifiers().iter().map(ToString::to_string).collect();
             return Err(OpenError::UnsupportedSchema(identifiers));
         };
-        Ok(Self { stream: None, drawing: None, query: None, data, file, _allocation: allocation })
+        Ok(Self { stream: None, drawing: None, query: None, site: None, data, file, _allocation: allocation })
+    }
+
+    /// Places the model among others: `placement` is a column-major 4x4 from its own coordinates
+    /// to the scene's, metres. Everything drawn, measured or cut from then on is placed; the
+    /// summary and what `apply_clash_dxf` writes stay in the file's own coordinates. `false`, and
+    /// nothing changes, for a matrix that is not affine, mirrors or cannot be inverted.
+    pub fn set_placement(&mut self, placement: &[f64; 16]) -> bool {
+        let site = DMat4::from_cols_array(placement);
+        if !site.is_finite() || site.row(3) != DVec4::W || site.determinant() <= 1e-12 {
+            return false;
+        }
+        self.site = (site != DMat4::IDENTITY).then_some(site);
+        self.stream = None;
+        self.drawing = None;
+        self.query = None;
+        true
+    }
+
+    fn evaluator(&self) -> Option<ModelEvaluator<'static>> {
+        ModelEvaluator::new(self.file).ok().map(|evaluator| evaluator.with_site(self.site))
     }
 
     pub fn summary_json(&self) -> String {
@@ -247,6 +269,7 @@ impl LoadedModel {
             self.length_unit_scale(),
             dxf_bytes,
             scope,
+            self.site.is_some(),
         )
     }
 
@@ -261,7 +284,7 @@ impl LoadedModel {
     /// The evaluator for one-off questions, made on first use.
     fn query_evaluator(&mut self) -> Option<&mut Query> {
         if self.query.is_none() {
-            self.query = ModelEvaluator::new(self.file).ok().map(Query::new);
+            self.query = self.evaluator().map(Query::new);
         }
         self.query.as_mut()
     }
@@ -372,7 +395,7 @@ impl LoadedModel {
         max_transverse_slab_m: f64,
     ) -> Option<[f64; 7]> {
         if self.query.is_none() {
-            self.query = ModelEvaluator::new(self.file).ok().map(Query::new);
+            self.query = self.evaluator().map(Query::new);
         }
         let query = self.query.as_mut()?;
         query.drawn.binary_search(&express_id).ok()?;
@@ -520,7 +543,7 @@ impl LoadedModel {
         let mut out = Vec::new();
         let data = &self.data;
         if self.query.is_none() {
-            self.query = ModelEvaluator::new(self.file).ok().map(Query::new);
+            self.query = self.evaluator().map(Query::new);
         }
         let Some(query) = self.query.as_mut() else {
             return out;
@@ -575,7 +598,7 @@ impl LoadedModel {
 
     /// Starts from the first element. Evaluator caches last only as long as the stream.
     pub fn start_stream(&mut self) {
-        self.stream = ModelEvaluator::new(self.file).ok().map(|evaluator| {
+        self.stream = self.evaluator().map(|evaluator| {
             let stream = GeometryStream::new(evaluator.element_ids()).with_instances(evaluator.instance_uses());
             ActiveStream { evaluator, stream }
         });
@@ -596,8 +619,8 @@ impl LoadedModel {
 
     /// Its own evaluator, so a drawing can interleave with a geometry stream.
     pub fn start_drawing(&mut self, request: DrawingRequest) {
-        self.drawing = ModelEvaluator::new(self.file)
-            .ok()
+        self.drawing = self
+            .evaluator()
             .map(|evaluator| DrawingStream::new(evaluator, request));
     }
 

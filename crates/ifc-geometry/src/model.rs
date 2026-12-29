@@ -151,6 +151,7 @@ pub struct EvalTemplate<'a> {
     schema: &'static Schema,
     shared: Arc<SharedTables>,
     units: ProjectUnits,
+    site: Option<DMat4>,
 }
 
 impl<'a> EvalTemplate<'a> {
@@ -167,6 +168,7 @@ impl<'a> EvalTemplate<'a> {
             schema: self.schema,
             shared: Arc::clone(&self.shared),
             units: self.units,
+            site: self.site,
             placements: HashMap::new(),
             curves: HashMap::new(),
             instances: HashMap::new(),
@@ -187,6 +189,8 @@ pub struct ModelEvaluator<'a> {
     schema: &'static Schema,
     shared: Arc<SharedTables>,
     units: ProjectUnits,
+    /// Where the whole model stands among others, over every product's own placement.
+    site: Option<DMat4>,
     placements: HashMap<u32, DMat4>,
     curves: HashMap<u32, Rc<Stationed>>,
     /// Each repeated shape's mesh, and whether it is closed and winds outward, once asked.
@@ -802,6 +806,7 @@ impl<'a> ModelEvaluator<'a> {
             schema: tables,
             shared,
             units: project_units(file, tables),
+            site: None,
             placements: HashMap::new(),
             curves: HashMap::new(),
             instances: HashMap::new(),
@@ -827,6 +832,7 @@ impl<'a> ModelEvaluator<'a> {
             schema: self.schema,
             shared: Arc::clone(&self.shared),
             units: self.units,
+            site: self.site,
         }
     }
 
@@ -834,6 +840,17 @@ impl<'a> ModelEvaluator<'a> {
     /// with fresh per-thread caches, for parallel multi-core element evaluation (E8 Phase 2).
     pub fn fork(&self) -> Self {
         self.template().build()
+    }
+
+    /// Moves everything the evaluator draws by `site`, metres. `placement_world` stays in the
+    /// file's own coordinates: what is written back to the file starts from it.
+    pub fn with_site(mut self, site: Option<DMat4>) -> Self {
+        self.site = site;
+        self
+    }
+
+    fn on_site(&self, world: DMat4) -> DMat4 {
+        self.site.map_or(world, |site| site * world)
     }
 
     /// Changes the most triangles of repeated shapes kept for instancing (tests use small ones).
@@ -1092,17 +1109,18 @@ impl<'a> ModelEvaluator<'a> {
         Some(geometry)
     }
 
-    /// Where a product's own origin lies in model coordinates, metres: its `ObjectPlacement`
-    /// resolved as its geometry's is. `None` without a placement or with one not finite.
+    /// Where a product's own origin lies, metres: its `ObjectPlacement` resolved as its geometry's
+    /// is, `with_site` included. `None` without a placement or with one not finite.
     pub fn placement_origin(&mut self, id: u32) -> Option<DVec3> {
         let (entity, def) = self.lookup(id)?;
         let placement = attribute(&entity, &def, "ObjectPlacement").and_then(reference)?;
-        let origin = self.placement(placement, 0).transform_point3(DVec3::ZERO);
+        let world = self.placement(placement, 0);
+        let origin = self.on_site(world).transform_point3(DVec3::ZERO);
         origin.is_finite().then_some(origin)
     }
 
     /// World transform of an `IfcObjectPlacement` (local, linear or grid), in metres, resolved
-    /// exactly as product geometry is. `None` for anything else or a non-finite result.
+    /// exactly as product geometry is, but without `with_site`. `None` for anything else or a non-finite result.
     pub fn placement_world(&mut self, placement_id: u32) -> Option<DMat4> {
         let (_, def) = self.lookup(placement_id)?;
         if !def.is_a("IfcObjectPlacement") {
@@ -1117,6 +1135,7 @@ impl<'a> ModelEvaluator<'a> {
             Some(id) => self.placement(id, 0),
             None => DMat4::IDENTITY,
         };
+        let placement = self.on_site(placement);
         let chosen = self.chosen_representation(entity, def);
 
         let mut meshes = Vec::new();

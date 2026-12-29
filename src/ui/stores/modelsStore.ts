@@ -1,5 +1,16 @@
 import { createStore } from './createStore';
-import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
+import type {
+  CoordinateReference,
+  GeoreferenceSettings,
+  ModelId,
+  ModelRecord
+} from '../../domain/models/ModelRecord';
+import {
+  definesScene,
+  effectiveOwnReference,
+  placeInScene,
+  type ScenePlacement
+} from '../../domain/coordinates/scenePlacement';
 import type { SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ElementBoxes } from '../../domain/kernel/elementBoxes';
 import type { ElementBatchMeta } from '../../infrastructure/export/gltfExport';
@@ -32,6 +43,8 @@ export function createModelsStore() {
   const sources = new Map<ModelId, ModelFileSource>();
   const batchMetaByModel = new Map<ModelId, Map<number, ElementBatchMeta>>();
   const boxesByModel = new Map<ModelId, ElementBoxes>();
+  /** The models drawn in the scene's coordinates. All hold the same `localToMap`: the scene's. */
+  const sceneReferences = new Map<ModelId, CoordinateReference>();
 
   return {
     ...store,
@@ -61,6 +74,32 @@ export function createModelsStore() {
       return boxesByModel.get(modelId);
     },
 
+    /**
+     * Decides where a just opened model goes. Runs at once, so two loads side by side cannot both
+     * become the reference. Removing the reference model leaves the others where they are.
+     */
+    placeModel(modelId: ModelId, file: CoordinateReference, settings: GeoreferenceSettings): ScenePlacement {
+      sceneReferences.delete(modelId);
+      const [scene] = sceneReferences.values();
+      const placed = placeInScene(scene, effectiveOwnReference(file, settings), settings.enabled);
+      if (definesScene(placed.status)) sceneReferences.set(modelId, placed.reference);
+      return placed;
+    },
+
+    /** The next model placed becomes the reference. The caller loads the others again. */
+    forgetScene(): void {
+      sceneReferences.clear();
+    },
+
+    setGeoreferenceSettings(modelId: ModelId, settings: GeoreferenceSettings): void {
+      store.setState((prev) => ({
+        ...prev,
+        models: prev.models.map((m) =>
+          m.id === modelId && m.georeference ? { ...m, georeference: { ...m.georeference, settings } } : m
+        )
+      }));
+    },
+
     upsertModel(record: ModelRecord): void {
       store.setState((prev) => ({
         ...prev,
@@ -69,6 +108,7 @@ export function createModelsStore() {
     },
 
     recordLoadFailure(modelId: ModelId, source: { name: string; size: number }, message: string): void {
+      sceneReferences.delete(modelId);
       store.setState((prev) => {
         const existing = prev.models.find((m) => m.id === modelId);
         const failed = createFailedModelRecord(modelId, source, message, existing);
@@ -125,6 +165,7 @@ export function createModelsStore() {
       sources.delete(modelId);
       batchMetaByModel.delete(modelId);
       boxesByModel.delete(modelId);
+      sceneReferences.delete(modelId);
       store.setState((prev) => {
         const nextTrees = { ...prev.spatialTrees };
         delete nextTrees[modelId];
@@ -139,6 +180,7 @@ export function createModelsStore() {
       sources.clear();
       batchMetaByModel.clear();
       boxesByModel.clear();
+      sceneReferences.clear();
       store.reset();
     }
   };

@@ -44,7 +44,10 @@ Hilo principal                         Web: Web Workers (wasm-api)  /  Escritori
 |---|---|---|---|
 | **Modelo** | metros | `f64` | Coordenadas IFC tras aplicar unidades y ubicaciones. **Z arriba.** |
 | **Local de lote** | metros | `f32` | `modelo − batch.origin`. Lo único que llega a los vértices. |
+| **Escena** | metros | `f64` | Las de modelo del primer IFC con `localToMap`. Con varios modelos, todo lo que sale del kernel va en ellas: `placeModel` y [`docs/17`](./17_colocacion_georreferencia.md). |
 | **Mapa** | metros | `f64` | `localToMap × modelo`. |
+
+Con un solo modelo, escena y modelo son lo mismo. Donde este documento dice «coordenadas absolutas de modelo», con varios modelos son las de escena.
 
 ### Origen por lote (RSK-01)
 
@@ -89,7 +92,7 @@ H = b·(λ·z + OrthogonalHeight)
 - `IfcMapConversionScaled` sigue el orden `R·F·S`: los factores multiplican los ejes sin rotar (`λ·FactorX·x`, `λ·FactorY·y`, `λ·FactorZ·z`). Cualquier otro `IfcCoordinateOperation` emite un diagnóstico; nunca se usa la identidad en silencio.
 - Prueba numérica de referencia en `crates/spatial-tree/tests/model_data.rs`. Fuente: `buildingSMART/IFC4.x-development`, `IfcMapConversion.md`, `IfcMapConversionScaled.md` e `IfcProjectedCRS.md`.
 - `trueNorth` es informativo: nunca entra en `localToMap` ni se suma a él. IFC lo define así cuando hay conversión, y en caso de conflicto prevalece `IfcMapConversion`. Sin conversión no hay `localToMap`, y `trueNorth` tampoco crea uno. Es el ángulo en grados, antihorario, desde +Y del proyecto hasta `IfcGeometricRepresentationContext.TrueNorth`, y queda indefinido si el archivo no lo declara.
-- `latLng` son grados decimales. Si `confidence` es `'verified'` y `proj4` conoce el CRS, el adaptador los deriva en `openModel` de `localToMap` aplicado al origen del modelo, porque `IfcSite` suele ser aproximado. Si no, salen de `IfcSite.RefLatitude/RefLongitude`. El kernel no incluye proyecciones geodésicas ni supone Galicia o UTM 29N: entrega `localToMap` y el CRS.
+- `latLng` son grados decimales. Si `confidence` es `'verified'` y `proj4` conoce el CRS, el adaptador los deriva en `openModel` de `localToMap` aplicado al origen del modelo, porque `IfcSite` suele ser aproximado. Si no, salen de `IfcSite.RefLatitude/RefLongitude`. El kernel no incluye proyecciones geodésicas ni supone Galicia o UTM 29N: entrega `localToMap` y el CRS. La app lo ajusta tras cargar la geometría: usa el origen del modelo o, si cae fuera, el punto de su caja más cercano.
 - `crsId` es un resultado de búsqueda, no un atributo IFC. `confidence: 'verified'` exige coincidencia exacta del CRS.
 
 ---
@@ -288,7 +291,8 @@ Para medir, `RendererPort` da lo mínimo y no sabe nada de medidas:
 
 - `generateDrawing` se ejecuta dentro del kernel y devuelve `GeneratedDrawing`, con su marco y diagnósticos. La UI ya no maneja mallas.
 - **Marco:** un plano pertenece a un marco, no a un modelo. `project` toma las coordenadas absolutas de modelo como compartidas por todos los modelos, igual que la vista 3D. `map` pasa cada modelo por su `localToMap`; los modelos sin él se omiten con `map-frame-no-georeference`. Las posiciones de corte se expresan en metros del marco.
-- **CRS común de `map`:** es el del primer modelo de la lista con `localToMap`. Otro modelo lo comparte si coincide `verticalDatum` y además coincide `crsId`, o ninguno tiene `crsId` y ambos tienen el mismo `crsName`. Dos modelos sin `crsId` ni `crsName` no se consideran iguales. El que difiera se omite con `map-frame-crs-mismatch`. `GeneratedDrawing.crsId` es ese CRS si está verificado, y queda indefinido si no.
+- **Modelos colocados:** `placeModel(modelId, placement, reference)` se llama entre `openModel` y `streamGeometry`. `placement` es `null` si no hay que mover el modelo, y `reference` es la georreferencia de la escena, la que usa el marco `map`.
+- **CRS común de `map`:** es el del primer modelo de la lista con `localToMap`. Otro modelo lo comparte si no declaran `verticalDatum` distintos (que falte en uno no lo impide) y además coincide `crsId`, o ninguno tiene `crsId` y ambos tienen el mismo `crsName`. Dos modelos sin `crsId` ni `crsName` no se consideran iguales. El que difiera se omite con `map-frame-crs-mismatch`. `GeneratedDrawing.crsId` es ese CRS si está verificado, y queda indefinido si no.
 - **Generar y exportar:** `DrawingOptions` decide qué se calcula. `exportDrawing` solo serializa y puede omitir capas ya calculadas, nunca añadirlas.
   - `includeProjection` activa juntas las líneas visibles y ocultas, que salen de la misma pasada.
   - `includeHiddenLines` exige `includeProjection`. Sin él, las ocultas se descartan antes de guardar el plano.
