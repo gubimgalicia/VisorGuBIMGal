@@ -407,7 +407,6 @@ function mapP6ResourceKind(rawType: string | undefined): ResourceKind | null {
 interface ImportedXerResources {
   resources: PlanResource[];
   idByRsrcId: Map<string, string>;
-  hoursByRsrcId: Map<string, number>;
   defPerHrByRsrcId: Map<string, number>;
   droppedResources: number;
 }
@@ -416,11 +415,7 @@ interface ImportedXerResources {
  * Parses P6 `RSRC` and `RSRCRATE` tables into `PlanResource[]`, counting materials, unknown types,
  * dangling `TASKRSRC` resource IDs, and role-only assignments in `droppedResources`.
  */
-function parseXerResources(
-  tables: Map<string, XerRow[]>,
-  calendarsById: ReadonlyMap<string, ParsedXerCalendar>,
-  projectHoursPerDay: number
-): ImportedXerResources {
+function parseXerResources(tables: Map<string, XerRow[]>): ImportedXerResources {
   const ratesByRsrcId = new Map<string, Array<{ from_date: string; maxPerHr: number }>>();
   for (const row of tables.get('RSRCRATE') ?? []) {
     const rsrcId = (row.rsrc_id ?? '').trim();
@@ -434,7 +429,6 @@ function parseXerResources(
 
   const resources: PlanResource[] = [];
   const idByRsrcId = new Map<string, string>();
-  const hoursByRsrcId = new Map<string, number>();
   const defPerHrByRsrcId = new Map<string, number>();
   const knownRsrcIds = new Set<string>();
   const droppedIds = new Set<string>();
@@ -450,11 +444,6 @@ function parseXerResources(
       droppedIds.add(rsrcId);
       continue;
     }
-
-    const calId = (row.clndr_id ?? '').trim();
-    const resolvedCal = calId ? resolveXerCalendar(calId, calendarsById) : null;
-    const resHours = resolvedCal?.hoursPerDay ?? projectHoursPerDay;
-    hoursByRsrcId.set(rsrcId, resHours);
 
     const shortName = (row.rsrc_short_name ?? '').trim();
     let id = shortName || `R${rsrcId}`;
@@ -504,7 +493,7 @@ function parseXerResources(
     }
   }
 
-  return { resources, idByRsrcId, hoursByRsrcId, defPerHrByRsrcId, droppedResources: droppedIds.size };
+  return { resources, idByRsrcId, defPerHrByRsrcId, droppedResources: droppedIds.size };
 }
 
 function countXerCosts(
@@ -651,7 +640,7 @@ export function parseXer(text: string, projectId?: string): XerImport {
   }
   warnings.otherCalendars = missingCalendarIds.size;
 
-  const importedResources = parseXerResources(tables, calendarsById, projectHoursPerDay);
+  const importedResources = parseXerResources(tables);
   warnings.droppedResources = importedResources.droppedResources;
 
   // P6 Data Date (`last_recalc_date`) is the start of remaining work; our `status_date` is inclusive
@@ -882,7 +871,8 @@ export function parseXer(text: string, projectId?: string): XerImport {
   }
 
   // Resolve resource assignments (`TASKRSRC`) for imported activities of the selected project.
-  // Daily units derive from units/hour and calendar hours/day (normalizing task vs. resource day length).
+  // `target_qty_per_hr` is already in crews/machines (1 = one full crew on the task's calendar);
+  // when absent, total `target_qty` hours are divided by the task's duration × hours/day.
   const assignmentsByStepId = new Map<string, Map<string, number>>();
   for (const row of tables.get('TASKRSRC') ?? []) {
     const taskId = (row.task_id ?? '').trim();
@@ -893,20 +883,19 @@ export function parseXer(text: string, projectId?: string): XerImport {
     if (!stepId || !resId) continue;
 
     const entry = entryByStepId.get(stepId)!;
-    const resHours = importedResources.hoursByRsrcId.get(rsrcId) ?? projectHoursPerDay;
     const perHr = finiteNumber(row.target_qty_per_hr) ?? finiteNumber(row.remain_qty_per_hr);
     const totalQty = finiteNumber(row.target_qty) ?? finiteNumber(row.remain_qty);
     let units = 0;
     if (perHr !== null) {
-      units = perHr > 0 ? roundUnits((perHr * entry.hoursPerDay) / resHours) : 0;
+      units = perHr > 0 ? roundUnits(perHr) : 0;
     } else if (totalQty !== null) {
       units =
         totalQty > 0 && entry.step.duration_days > 0
-          ? roundUnits(totalQty / (entry.step.duration_days * resHours))
+          ? roundUnits(totalQty / (entry.step.duration_days * entry.hoursPerDay))
           : 0;
     } else {
       const defPerHr = importedResources.defPerHrByRsrcId.get(rsrcId) ?? 1;
-      units = defPerHr > 0 ? roundUnits((defPerHr * entry.hoursPerDay) / resHours) : 0;
+      units = defPerHr > 0 ? roundUnits(defPerHr) : 0;
     }
     if (units <= 0) continue;
 

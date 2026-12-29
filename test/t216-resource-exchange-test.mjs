@@ -180,6 +180,52 @@ await test('MS Project XML round-trip preserves task calendars, resources, avail
   );
 });
 
+await test('MS Project XML import honors edits made in Project to a previously levelled task', () => {
+  const basePlan = resolveScheduleDates({
+    version: '1.0',
+    project_name: 'Edited in MSP',
+    start_date: '2026-01-05',
+    calendar: { mode: 'calendar' },
+    steps: [
+      step('A', 4, { start_date: '2026-01-05' }),
+      step('C', 3, {
+        start_date: '2026-01-09',
+        links: [{ pred_id: 'A', type: 'FS', lag_days: 0 }],
+        leveling: { start_date: '2026-01-15', original_date: '2026-01-09' }
+      })
+    ]
+  }).schedule;
+
+  const exportedXml = exportMsProjectXml(basePlan);
+
+  // Case 1: User removes the SNET constraint in MS Project and pulls C back to its link start (2026-01-09).
+  const pulledEarlierXml = exportedXml
+    .replace('<Start>2026-01-15T08:00:00</Start>', '<Start>2026-01-09T08:00:00</Start>')
+    .replace('<Finish>2026-01-17T17:00:00</Finish>', '<Finish>2026-01-11T17:00:00</Finish>')
+    .replace(
+      /<ConstraintType>4<\/ConstraintType>\s*<ConstraintDate>2026-01-15T08:00:00<\/ConstraintDate>/,
+      '<ConstraintType>0</ConstraintType>'
+    );
+  const resEarlier = parseMsProjectXmlDetailed(pulledEarlierXml);
+  const cEarlier = resEarlier.schedule.steps.find((s) => s.id === 'C');
+  assert.equal(cEarlier.start_date, '2026-01-09');
+  assert.equal(cEarlier.leveling, undefined);
+  assert.equal(cEarlier.constraint, undefined);
+  assert.deepEqual(resEarlier.warnings.movedTasks, []);
+
+  // Case 2: User edits the SNET constraint in MS Project to an earlier date (2026-01-12).
+  const editedSnetXml = exportedXml
+    .replace('<Start>2026-01-15T08:00:00</Start>', '<Start>2026-01-12T08:00:00</Start>')
+    .replace('<Finish>2026-01-17T17:00:00</Finish>', '<Finish>2026-01-14T17:00:00</Finish>')
+    .replace('<ConstraintDate>2026-01-15T08:00:00</ConstraintDate>', '<ConstraintDate>2026-01-12T08:00:00</ConstraintDate>');
+  const resEdited = parseMsProjectXmlDetailed(editedSnetXml);
+  const cEdited = resEdited.schedule.steps.find((s) => s.id === 'C');
+  assert.equal(cEdited.start_date, '2026-01-12');
+  assert.equal(cEdited.leveling, undefined);
+  assert.deepEqual(cEdited.constraint, { type: 'SNET', date: '2026-01-12' });
+  assert.deepEqual(resEdited.warnings.movedTasks, []);
+});
+
 await test('MS Project external XML import: BaseCalendarUID inheritance, task CalendarUID, Work/Material/Cost resources and Assignments', () => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Project xmlns="http://schemas.microsoft.com/project">
@@ -343,8 +389,10 @@ await test('P6 XER import: task calendars, RSRC, RSRCRATE availability, TASKRSRC
       ['1', '1', '101', '', '1,5', '36'],
       // A1 uses GRU via target_qty fallback only (24h over 3d on 8h/d resource -> 1 unit)
       ['2', '1', '102', '', '', '24'],
-      // A2 (10h/d) uses ENC (8h/d) at 1/hr -> 1 * (10 / 8) = 1.25 units
+      // A2 (10h/d) uses 1 full crew ENC (1/hr) -> 1 unit (NOT 1.25; avoids false overload on 10h calendars)
       ['3', '2', '101', '', '1', '60'],
+      // A2 uses 1 full machine GRU via target_qty fallback only (60h over 6d on 10h/d task -> 1 unit)
+      ['8', '2', '102', '', '', '60'],
       // Material & unknown resource assignments ignored (resources already counted in droppedResources)
       ['4', '2', '103', '', '5', '300'],
       ['5', '2', '104', '', '1', '60'],
@@ -383,14 +431,54 @@ await test('P6 XER import: task calendars, RSRC, RSRCRATE availability, TASKRSRC
     { resource_id: 'ENC', units: 1.5 },
     { resource_id: 'GRU', units: 1 }
   ]);
-  assert.deepEqual(byId.get('A2').assignments, [{ resource_id: 'ENC', units: 1.25 }]);
+  assert.deepEqual(byId.get('A2').assignments, [
+    { resource_id: 'ENC', units: 1 },
+    { resource_id: 'GRU', units: 1 }
+  ]);
   assert.equal(byId.get('A3').assignments, undefined);
 
-  // Feeds cleanly into resourceLoads (A1 1.5 + A2 1.25 = 2.75 > 2 on Mon-Wed Jan 5..7).
+  // Feeds cleanly into resourceLoads (A1 1.5 + A2 1 = 2.5 > 2 on Mon-Wed Jan 5..7; A2 alone on Thu-Sat is 1/2, no false overload).
   const loads = resourceLoads(resolveScheduleDates(res.schedule));
   const encLoad = loads.find((l) => l.resourceId === 'ENC');
-  assert.equal(encLoad.peak, 2.75);
+  assert.equal(encLoad.peak, 2.5);
   assert.equal(encLoad.overloadedDays, 3);
+  const gruLoad = loads.find((l) => l.resourceId === 'GRU');
+  // GRU has capacity 1: A1 (Mon-Wed) + A2 (Mon-Sat) -> 2/1 on Mon-Wed (3 days), 1/1 on Thu-Sat (no false overload!).
+  assert.equal(gruLoad.peak, 2);
+  assert.equal(gruLoad.overloadedDays, 3);
+});
+
+await test('P6 XER import: one full crew on a 10h task against a 1-crew resource produces no false overload', () => {
+  const MON_FRI_8H =
+    '(0||CalendarData()(0||DaysOfWeek()(0||1())' +
+    [2, 3, 4, 5, 6].map((d) => `(0||${d}()(0||0(s|08:00|f|16:00)()))`).join('') +
+    '(0||7())))';
+  const MON_FRI_10H =
+    '(0||CalendarData()(0||DaysOfWeek()(0||1())' +
+    [2, 3, 4, 5, 6].map((d) => `(0||${d}()(0||0(s|07:00|f|17:00)()))`).join('') +
+    '(0||7())))';
+
+  const xer = makeXer([
+    ['CALENDAR', ['clndr_id', 'default_flag', 'clndr_name', 'day_hr_cnt', 'clndr_data'], [
+      ['10', 'Y', '8h', '8', MON_FRI_8H],
+      ['20', 'N', '10h', '10', MON_FRI_10H]
+    ]],
+    ['PROJECT', ['proj_id', 'proj_short_name', 'plan_start_date', 'clndr_id'], [['1', 'P', '2026-01-05 08:00', '10']]],
+    ['RSRC', ['rsrc_id', 'rsrc_short_name', 'rsrc_name', 'rsrc_type', 'clndr_id', 'def_qty_per_hr'], [
+      ['1', 'C1', 'Crew 1', 'RT_Labor', '10', '1']
+    ]],
+    ['TASK', ['task_id', 'proj_id', 'clndr_id', 'task_code', 'task_name', 'task_type', 'target_drtn_hr_cnt', 'early_start_date'], [
+      ['1', '1', '20', 'T1', 'Long shift', 'TT_Task', '50', '2026-01-05 07:00']
+    ]],
+    ['TASKRSRC', ['taskrsrc_id', 'task_id', 'rsrc_id', 'target_qty_per_hr', 'target_qty'], [
+      ['1', '1', '1', '1', '50']
+    ]]
+  ]);
+  const res = parseXer(xer);
+  assert.deepEqual(res.schedule.steps[0].assignments, [{ resource_id: 'C1', units: 1 }]);
+  const [load] = resourceLoads(resolveScheduleDates(res.schedule));
+  assert.equal(load.peak, 1);
+  assert.equal(load.overloadedDays, 0);
 });
 
 await test('CSV export/import remains unchanged (carries no resources or task calendars)', () => {

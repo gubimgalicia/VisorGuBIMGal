@@ -590,7 +590,11 @@ function encodeMsProjectNotes(step: ScheduleStep, extra: Record<string, unknown>
   if (step.storey) meta.storey = step.storey;
   if (step.station_advance) meta.station_advance = step.station_advance;
   if (step.install && Object.keys(step.install).length > 0) meta.install = step.install;
-  if (step.leveling) meta.leveling = step.leveling;
+  if (step.leveling) {
+    meta.leveling = step.leveling;
+    // Record the exported start date so re-import can tell if MS Project moved the task since.
+    meta.leveling_at = step.start_date;
+  }
   if (isPinnedByLeveling(step)) meta.pinned_leveling = true;
   else if (isPinnedByStartOnly(step)) meta.pinned_start = true;
   const metaTag = Object.keys(meta).length > 0 ? `[gubim4d:${JSON.stringify(meta)}]` : '';
@@ -1708,9 +1712,23 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     if (constraintCode !== 0 && !constraint) warnings.unsupportedConstraints++;
     // A manually scheduled task stays on its dates whatever its links say.
     if (childText(tNode, 'Manual') === '1' && predUids.length > 0) constraint = { type: 'MSO', date: startDate };
+    // Keep exported levelling only when MS Project still starts the task on that same date;
+    // if the user moved it earlier or later in Project, honor Project's date and constraint.
+    const rawLeveling = isValidStepLeveling(meta.leveling) ? meta.leveling : undefined;
+    const expectedLevelingStart =
+      typeof meta.leveling_at === 'string' && isValidIsoDate(meta.leveling_at)
+        ? meta.leveling_at
+        : rawLeveling
+          ? taskCalForDur?.mode === 'workdays' && durationDays > 0
+            ? snapToWorkingDay(rawLeveling.start_date, taskCalForDur, 'forward')
+            : rawLeveling.start_date
+          : undefined;
+    const levelingKept = Boolean(rawLeveling && expectedLevelingStart === startDate);
+    const leveling = levelingKept ? rawLeveling : undefined;
+
     // The start that this program's own export pinned (free start or safe levelling SNET) comes back cleanly.
     if (
-      (meta.pinned_start === true || meta.pinned_leveling === true) &&
+      (meta.pinned_start === true || (meta.pinned_leveling === true && levelingKept)) &&
       constraint?.type === 'SNET' &&
       constraint.date === startDate
     ) {
@@ -1760,6 +1778,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
         constraint,
         deadline: mspLastDay(childText(tNode, 'Deadline'), durationDays === 0),
         notes,
+        leveling,
         assignments: xmlAssignments.length > 0 ? xmlAssignments : undefined
       },
       rawEntries.length,
