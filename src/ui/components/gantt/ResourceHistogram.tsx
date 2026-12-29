@@ -19,6 +19,8 @@ export interface ResourceHistogramProps {
   resources: PlanResource[];
   scale: GanttScale;
   scrollLeft: number;
+  /** Width of the task table: the chart starts after it, under the days of the Gantt. */
+  inset: number;
   selectedResourceId: string | null;
   onSelectResource: (id: string) => void;
   onSelectSteps: (stepIds: string[]) => void;
@@ -266,7 +268,7 @@ export const ResourceHistogram: Component<ResourceHistogramProps> = (props) => {
           </div>
         }
       >
-        <div class={styles.chartViewport}>
+        <div class={styles.chartViewport} style={{ 'margin-left': `${props.inset}px` }}>
           <div class={styles.yAxisOverlay} aria-hidden="true">
             <For each={yTicks()}>
               {(tick) => (

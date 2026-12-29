@@ -180,6 +180,14 @@ export interface GanttTimelineProps {
   onPlace: (source: WbsSource, place: WbsPlace) => void;
   /** Schedule days, after dragging one of several selected bars. */
   onMoveSelection: (days: number) => void;
+  /** Drawn under the chart, on the same scale and scroll. */
+  footer?: (view: TimelineView) => JSX.Element;
+}
+
+export interface TimelineView {
+  scale: Accessor<GanttScale>;
+  scrollLeft: Accessor<number>;
+  tableWidth: Accessor<number>;
 }
 
 type PickKeys = Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>;
@@ -1410,289 +1418,292 @@ export const GanttTimeline: Component<GanttTimelineProps> = (props) => {
   };
 
   return (
-    <div class={styles.chart} ref={rootRef} data-testid="gantt-timeline">
-      <div
-        class={styles.scroller}
-        ref={scrollRef}
-        onScroll={(e) => {
-          setScroll({ left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop });
-          setLinkEditor(null);
-        }}
-      >
-        <div class={styles.canvas} style={{ width: `${tableWidth() + scale().width}px` }}>
-          <div class={styles.header} style={{ height: `${HEADER_HEIGHT}px` }}>
-            <div class={styles.tableHeader} style={{ width: `${tableWidth()}px` }}>
-              <SortHeader class={styles.cellName} sortKey="name" title={t('gantt.colTask')} sort={props.sort} onSort={props.onSort}>
-                {t('gantt.colTask')}
-              </SortHeader>
-              <For each={props.columns}>
-                {(id) => (
-                  <SortHeader
-                    class={classes(styles.cell, NUMERIC_COLUMNS.has(id) && styles.cellNumber)}
-                    width={columnWidth(id)}
-                    sortKey={id === 'predecessors' ? undefined : id}
-                    title={columnTitle(id)}
-                    sort={props.sort}
-                    onSort={props.onSort}
-                  >
-                    {columnLabel(id)}
-                  </SortHeader>
-                )}
-              </For>
-            </div>
-            <div
-              class={styles.timeHeader}
-              style={{ width: `${scale().width}px` }}
-              data-testid="gantt-time-header"
-              onPointerDown={startScrub}
-            >
-              <For each={ticks().major}>
-                {(tick) => (
-                  <div class={styles.majorTick} style={{ left: `${tick.x}px`, width: `${tick.width}px` }}>
-                    <span class={styles.majorLabel} style={{ left: `${tableWidth() + 6}px` }}>
-                      {tick.label}
-                    </span>
-                  </div>
-                )}
-              </For>
-              <For each={ticks().minor}>
-                {(tick) => (
-                  <div class={styles.minorTick} style={{ left: `${tick.x}px`, width: `${tick.width}px` }}>
-                    {tick.label}
-                  </div>
-                )}
-              </For>
-              <Show when={isInRange(today)}>
-                <span class={styles.todayFlag} style={{ left: `${dateCenterPx(scale(), today)}px` }}>
-                  {t('gantt.todayLabel')}
-                </span>
-              </Show>
+    <div class={styles.chartColumn}>
+      <div class={styles.chart} ref={rootRef} data-testid="gantt-timeline">
+        <div
+          class={styles.scroller}
+          ref={scrollRef}
+          onScroll={(e) => {
+            setScroll({ left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop });
+            setLinkEditor(null);
+          }}
+        >
+          <div class={styles.canvas} style={{ width: `${tableWidth() + scale().width}px` }}>
+            <div class={styles.header} style={{ height: `${HEADER_HEIGHT}px` }}>
+              <div class={styles.tableHeader} style={{ width: `${tableWidth()}px` }}>
+                <SortHeader class={styles.cellName} sortKey="name" title={t('gantt.colTask')} sort={props.sort} onSort={props.onSort}>
+                  {t('gantt.colTask')}
+                </SortHeader>
+                <For each={props.columns}>
+                  {(id) => (
+                    <SortHeader
+                      class={classes(styles.cell, NUMERIC_COLUMNS.has(id) && styles.cellNumber)}
+                      width={columnWidth(id)}
+                      sortKey={id === 'predecessors' ? undefined : id}
+                      title={columnTitle(id)}
+                      sort={props.sort}
+                      onSort={props.onSort}
+                    >
+                      {columnLabel(id)}
+                    </SortHeader>
+                  )}
+                </For>
+              </div>
               <div
-                class={styles.playheadHandle}
-                style={{ left: `${dateCenterPx(scale(), shownDate())}px` }}
-                role="slider"
-                tabIndex={0}
-                aria-label={t('gantt.datePickerLabel')}
-                aria-valuemin={0}
-                aria-valuemax={dayNumber(props.maxDate) - dayNumber(props.minDate)}
-                aria-valuenow={dayNumber(shownDate()) - dayNumber(props.minDate)}
-                aria-valuetext={shownDate()}
-                title={`${t('gantt.datePickerLabel')}: ${shownDate()}`}
-                data-testid="gantt-playhead"
-                onKeyDown={onPlayheadKey}
-              />
-            </div>
-          </div>
-
-          <Show when={rows().length === 0}>
-            <div class={styles.noMatches} data-testid="gantt-no-matches">
-              <span>{t('gantt.filterNoMatches')}</span>
-              <button type="button" class="btn btn-secondary btn-xs" onClick={() => props.onClearFilter()}>
-                {t('gantt.filterClear')}
-              </button>
-            </div>
-          </Show>
-          <div class={styles.body} style={{ height: `${bodyHeight()}px` }}>
-            <div
-              class={styles.table}
-              style={{ width: `${tableWidth()}px` }}
-              role="table"
-              aria-label={t('gantt.colTask')}
-              aria-rowcount={rows().length}
-            >
-              <For each={visibleKeys()}>
-                {(key) => (
-                  <Show
-                    when={rowByKey().get(key)?.kind !== 'phase'}
-                    fallback={<PhaseTableRow ctx={ctx} rowKey={key} />}
-                  >
-                    <TaskTableRow ctx={ctx} rowKey={key} />
-                  </Show>
-                )}
-              </For>
-              <Show when={rowDrop()}>
-                {(drop) => (
-                  <div
-                    class={styles.rowDrop}
-                    data-testid="gantt-row-drop"
-                    style={{ top: `${drop().line * ROW_HEIGHT - 1}px`, left: `${(drop().level - 1) * INDENT_PX + 8}px` }}
-                  />
-                )}
-              </Show>
-            </div>
-
-            <div class={styles.timeline} ref={chartRef} style={{ width: `${scale().width}px` }}>
-              <For each={shading()}>
-                {(range) => (
-                  <div
-                    class={range.kind === 'holiday' ? styles.holiday : styles.weekend}
-                    style={{ left: `${range.x}px`, width: `${range.width}px` }}
-                  />
-                )}
-              </For>
-              <For each={rowShading()}>
-                {(row) => (
-                  <div class={styles.rowShading} data-testid="gantt-row-shading" style={{ top: `${row.index * ROW_HEIGHT}px` }}>
-                    <For each={row.ranges}>
-                      {(range) => (
-                        <div
-                          class={range.kind === 'holiday' ? styles.holiday : styles.weekend}
-                          style={{ left: `${range.x}px`, width: `${range.width}px` }}
-                        />
-                      )}
-                    </For>
-                  </div>
-                )}
-              </For>
-              <For each={ticks().minor}>
-                {(tick) => <div class={styles.gridLine} style={{ left: `${tick.x}px` }} />}
-              </For>
-              <For each={visibleTasks().filter((key) => props.selection.has(key.slice(2)))}>
-                {(key) => (
-                  <div class={styles.selectedBand} style={{ top: `${(rowByKey().get(key)?.index ?? 0) * ROW_HEIGHT}px` }} />
-                )}
-              </For>
-
-              <svg
-                class={styles.links}
-                style={{ left: `${windowX().from}px`, height: `${bodyHeight()}px` }}
-                width={windowX().to - windowX().from}
-                height={bodyHeight()}
-                viewBox={`${windowX().from} 0 ${windowX().to - windowX().from} ${bodyHeight()}`}
+                class={styles.timeHeader}
+                style={{ width: `${scale().width}px` }}
+                data-testid="gantt-time-header"
+                onPointerDown={startScrub}
               >
-                <For each={visibleLinks()}>
-                  {(link) => (
-                    <LinkPath
-                      link={link}
-                      critical={isCriticalLink(link)}
-                      faded={Boolean(props.highlight && !(props.highlight.has(link.predId) && props.highlight.has(link.targetId)))}
-                      label={`${linkName(link)} · ${linkTypeLabel(link.type)}`}
-                      onOpen={(event) => openLinkEditor(link, event)}
+                <For each={ticks().major}>
+                  {(tick) => (
+                    <div class={styles.majorTick} style={{ left: `${tick.x}px`, width: `${tick.width}px` }}>
+                      <span class={styles.majorLabel} style={{ left: `${tableWidth() + 6}px` }}>
+                        {tick.label}
+                      </span>
+                    </div>
+                  )}
+                </For>
+                <For each={ticks().minor}>
+                  {(tick) => (
+                    <div class={styles.minorTick} style={{ left: `${tick.x}px`, width: `${tick.width}px` }}>
+                      {tick.label}
+                    </div>
+                  )}
+                </For>
+                <Show when={isInRange(today)}>
+                  <span class={styles.todayFlag} style={{ left: `${dateCenterPx(scale(), today)}px` }}>
+                    {t('gantt.todayLabel')}
+                  </span>
+                </Show>
+                <div
+                  class={styles.playheadHandle}
+                  style={{ left: `${dateCenterPx(scale(), shownDate())}px` }}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label={t('gantt.datePickerLabel')}
+                  aria-valuemin={0}
+                  aria-valuemax={dayNumber(props.maxDate) - dayNumber(props.minDate)}
+                  aria-valuenow={dayNumber(shownDate()) - dayNumber(props.minDate)}
+                  aria-valuetext={shownDate()}
+                  title={`${t('gantt.datePickerLabel')}: ${shownDate()}`}
+                  data-testid="gantt-playhead"
+                  onKeyDown={onPlayheadKey}
+                />
+              </div>
+            </div>
+
+            <Show when={rows().length === 0}>
+              <div class={styles.noMatches} data-testid="gantt-no-matches">
+                <span>{t('gantt.filterNoMatches')}</span>
+                <button type="button" class="btn btn-secondary btn-xs" onClick={() => props.onClearFilter()}>
+                  {t('gantt.filterClear')}
+                </button>
+              </div>
+            </Show>
+            <div class={styles.body} style={{ height: `${bodyHeight()}px` }}>
+              <div
+                class={styles.table}
+                style={{ width: `${tableWidth()}px` }}
+                role="table"
+                aria-label={t('gantt.colTask')}
+                aria-rowcount={rows().length}
+              >
+                <For each={visibleKeys()}>
+                  {(key) => (
+                    <Show
+                      when={rowByKey().get(key)?.kind !== 'phase'}
+                      fallback={<PhaseTableRow ctx={ctx} rowKey={key} />}
+                    >
+                      <TaskTableRow ctx={ctx} rowKey={key} />
+                    </Show>
+                  )}
+                </For>
+                <Show when={rowDrop()}>
+                  {(drop) => (
+                    <div
+                      class={styles.rowDrop}
+                      data-testid="gantt-row-drop"
+                      style={{ top: `${drop().line * ROW_HEIGHT - 1}px`, left: `${(drop().level - 1) * INDENT_PX + 8}px` }}
+                    />
+                  )}
+                </Show>
+              </div>
+
+              <div class={styles.timeline} ref={chartRef} style={{ width: `${scale().width}px` }}>
+                <For each={shading()}>
+                  {(range) => (
+                    <div
+                      class={range.kind === 'holiday' ? styles.holiday : styles.weekend}
+                      style={{ left: `${range.x}px`, width: `${range.width}px` }}
                     />
                   )}
                 </For>
-              </svg>
+                <For each={rowShading()}>
+                  {(row) => (
+                    <div class={styles.rowShading} data-testid="gantt-row-shading" style={{ top: `${row.index * ROW_HEIGHT}px` }}>
+                      <For each={row.ranges}>
+                        {(range) => (
+                          <div
+                            class={range.kind === 'holiday' ? styles.holiday : styles.weekend}
+                            style={{ left: `${range.x}px`, width: `${range.width}px` }}
+                          />
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+                <For each={ticks().minor}>
+                  {(tick) => <div class={styles.gridLine} style={{ left: `${tick.x}px` }} />}
+                </For>
+                <For each={visibleTasks().filter((key) => props.selection.has(key.slice(2)))}>
+                  {(key) => (
+                    <div class={styles.selectedBand} style={{ top: `${(rowByKey().get(key)?.index ?? 0) * ROW_HEIGHT}px` }} />
+                  )}
+                </For>
 
-              <For each={visiblePhases()}>{(key) => <PhaseBar ctx={ctx} rowKey={key} />}</For>
-              <Show when={props.schedule.baseline}>
-                <For each={visibleTasks()}>{(key) => <BaselineBar ctx={ctx} rowKey={key} />}</For>
-              </Show>
-              <For each={visibleTasks()}>{(key) => <TaskBar ctx={ctx} rowKey={key} />}</For>
+                <svg
+                  class={styles.links}
+                  style={{ left: `${windowX().from}px`, height: `${bodyHeight()}px` }}
+                  width={windowX().to - windowX().from}
+                  height={bodyHeight()}
+                  viewBox={`${windowX().from} 0 ${windowX().to - windowX().from} ${bodyHeight()}`}
+                >
+                  <For each={visibleLinks()}>
+                    {(link) => (
+                      <LinkPath
+                        link={link}
+                        critical={isCriticalLink(link)}
+                        faded={Boolean(props.highlight && !(props.highlight.has(link.predId) && props.highlight.has(link.targetId)))}
+                        label={`${linkName(link)} · ${linkTypeLabel(link.type)}`}
+                        onOpen={(event) => openLinkEditor(link, event)}
+                      />
+                    )}
+                  </For>
+                </svg>
 
-              <Show when={statusLine()}>
-                {(day) => (
-                  <div
-                    class={styles.statusLine}
-                    data-testid="gantt-status-line"
-                    style={{ left: `${dateToPx(scale(), day())}px` }}
-                  />
-                )}
-              </Show>
-              <Show when={isInRange(today)}>
-                <div class={styles.todayLine} style={{ left: `${dateCenterPx(scale(), today)}px` }} />
-              </Show>
-              <div
-                class={styles.playhead}
-                style={{ left: `${dateCenterPx(scale(), shownDate())}px` }}
-                onPointerDown={startScrub}
-              />
+                <For each={visiblePhases()}>{(key) => <PhaseBar ctx={ctx} rowKey={key} />}</For>
+                <Show when={props.schedule.baseline}>
+                  <For each={visibleTasks()}>{(key) => <BaselineBar ctx={ctx} rowKey={key} />}</For>
+                </Show>
+                <For each={visibleTasks()}>{(key) => <TaskBar ctx={ctx} rowKey={key} />}</For>
 
-              <Show when={linkDraft()}>
-                {(draft) => (
-                  <svg
-                    class={styles.linkDraft}
-                    style={{ left: `${windowX().from}px`, height: `${bodyHeight()}px` }}
-                    width={windowX().to - windowX().from}
-                    height={bodyHeight()}
-                    viewBox={`${windowX().from} 0 ${windowX().to - windowX().from} ${bodyHeight()}`}
-                  >
-                    <line
-                      class={draft().invalid ? styles.draftInvalid : styles.draftLine}
-                      x1={draft().x1}
-                      y1={draft().y1}
-                      x2={draft().x2}
-                      y2={draft().y2}
+                <Show when={statusLine()}>
+                  {(day) => (
+                    <div
+                      class={styles.statusLine}
+                      data-testid="gantt-status-line"
+                      style={{ left: `${dateToPx(scale(), day())}px` }}
                     />
-                  </svg>
-                )}
-              </Show>
+                  )}
+                </Show>
+                <Show when={isInRange(today)}>
+                  <div class={styles.todayLine} style={{ left: `${dateCenterPx(scale(), today)}px` }} />
+                </Show>
+                <div
+                  class={styles.playhead}
+                  style={{ left: `${dateCenterPx(scale(), shownDate())}px` }}
+                  onPointerDown={startScrub}
+                />
+
+                <Show when={linkDraft()}>
+                  {(draft) => (
+                    <svg
+                      class={styles.linkDraft}
+                      style={{ left: `${windowX().from}px`, height: `${bodyHeight()}px` }}
+                      width={windowX().to - windowX().from}
+                      height={bodyHeight()}
+                      viewBox={`${windowX().from} 0 ${windowX().to - windowX().from} ${bodyHeight()}`}
+                    >
+                      <line
+                        class={draft().invalid ? styles.draftInvalid : styles.draftLine}
+                        x1={draft().x1}
+                        y1={draft().y1}
+                        x2={draft().x2}
+                        y2={draft().y2}
+                      />
+                    </svg>
+                  )}
+                </Show>
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <div
-        class={styles.splitter}
-        style={{ left: `${tableWidth() - 3}px` }}
-        role="separator"
-        tabIndex={0}
-        aria-orientation="vertical"
-        aria-label={t('gantt.colTask')}
-        aria-valuemin={TABLE_MIN_WIDTH}
-        aria-valuemax={TABLE_MAX_WIDTH}
-        aria-valuenow={Math.round(tableWidth())}
-        onPointerDown={startSplitterDrag}
-        onKeyDown={(e) => {
-          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-          e.preventDefault();
-          setTableWidth(clampTableWidth(tableWidth() + (e.key === 'ArrowLeft' ? -20 : 20)));
-        }}
-      />
+        <div
+          class={styles.splitter}
+          style={{ left: `${tableWidth() - 3}px` }}
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label={t('gantt.colTask')}
+          aria-valuemin={TABLE_MIN_WIDTH}
+          aria-valuemax={TABLE_MAX_WIDTH}
+          aria-valuenow={Math.round(tableWidth())}
+          onPointerDown={startSplitterDrag}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            setTableWidth(clampTableWidth(tableWidth() + (e.key === 'ArrowLeft' ? -20 : 20)));
+          }}
+        />
 
-      <Show when={editedLink()}>
-        {(edited) => (
-          <div
-            class={styles.linkPopover}
-            ref={popoverRef}
-            role="dialog"
-            aria-label={t('gantt.linkEditorTitle')}
-            data-testid="gantt-link-editor"
-            style={{ left: `${edited().state.x}px`, top: `${edited().state.y}px` }}
-          >
-            <div class={styles.popoverHeader}>
-              <span>{t('gantt.linkEditorTitle')}</span>
-              <button
-                type="button"
-                class={styles.iconBtn}
-                title={t('common.close')}
-                aria-label={t('common.close')}
-                onClick={() => setLinkEditor(null)}
-              >
-                <X size={12} />
+        <Show when={editedLink()}>
+          {(edited) => (
+            <div
+              class={styles.linkPopover}
+              ref={popoverRef}
+              role="dialog"
+              aria-label={t('gantt.linkEditorTitle')}
+              data-testid="gantt-link-editor"
+              style={{ left: `${edited().state.x}px`, top: `${edited().state.y}px` }}
+            >
+              <div class={styles.popoverHeader}>
+                <span>{t('gantt.linkEditorTitle')}</span>
+                <button
+                  type="button"
+                  class={styles.iconBtn}
+                  title={t('common.close')}
+                  aria-label={t('common.close')}
+                  onClick={() => setLinkEditor(null)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+              <div class={styles.linkNames}>{linkName(edited().state)}</div>
+              <div class={styles.fieldRow}>
+                <select
+                  class="select"
+                  aria-label={t('gantt.linkEditorTitle')}
+                  value={edited().link.type}
+                  onChange={(e) => changeLink(e.currentTarget.value as LinkType, edited().link.lag_days)}
+                >
+                  <For each={LINK_TYPES}>{(type) => <option value={type}>{linkTypeLabel(type)}</option>}</For>
+                </select>
+              </div>
+              <label class={styles.field}>
+                <span>{t('schedule4d.stepLagLabel')}</span>
+                <input
+                  type="number"
+                  step={1}
+                  class="input"
+                  value={editedLag()}
+                  onChange={(e) => {
+                    const lag = Number(e.currentTarget.value);
+                    if (e.currentTarget.value.trim() && Number.isFinite(lag)) changeLink(edited().link.type, lag);
+                    else e.currentTarget.value = String(editedLag());
+                  }}
+                />
+              </label>
+              <button type="button" class="btn btn-secondary btn-xs" data-testid="gantt-link-delete" onClick={deleteLink}>
+                <Trash2 size={12} />
+                <span>{t('gantt.deleteLinkBtn')}</span>
               </button>
             </div>
-            <div class={styles.linkNames}>{linkName(edited().state)}</div>
-            <div class={styles.fieldRow}>
-              <select
-                class="select"
-                aria-label={t('gantt.linkEditorTitle')}
-                value={edited().link.type}
-                onChange={(e) => changeLink(e.currentTarget.value as LinkType, edited().link.lag_days)}
-              >
-                <For each={LINK_TYPES}>{(type) => <option value={type}>{linkTypeLabel(type)}</option>}</For>
-              </select>
-            </div>
-            <label class={styles.field}>
-              <span>{t('schedule4d.stepLagLabel')}</span>
-              <input
-                type="number"
-                step={1}
-                class="input"
-                value={editedLag()}
-                onChange={(e) => {
-                  const lag = Number(e.currentTarget.value);
-                  if (e.currentTarget.value.trim() && Number.isFinite(lag)) changeLink(edited().link.type, lag);
-                  else e.currentTarget.value = String(editedLag());
-                }}
-              />
-            </label>
-            <button type="button" class="btn btn-secondary btn-xs" data-testid="gantt-link-delete" onClick={deleteLink}>
-              <Trash2 size={12} />
-              <span>{t('gantt.deleteLinkBtn')}</span>
-            </button>
-          </div>
-        )}
-      </Show>
+          )}
+        </Show>
+      </div>
+      {props.footer?.({ scale, scrollLeft: () => scroll().left, tableWidth })}
     </div>
   );
 };

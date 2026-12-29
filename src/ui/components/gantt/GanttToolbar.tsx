@@ -24,6 +24,7 @@ import { dismissable } from '../dismissable';
 import {
   Activity,
   Calendar,
+  ChartColumn,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -41,6 +42,7 @@ import {
   Route,
   Ruler,
   ShieldCheck,
+  Sliders,
   Users,
   Undo2,
   Unlink2,
@@ -77,7 +79,7 @@ function presetLabel(preset: Visual4dPreset): string {
 }
 
 /** Lists beside the chart. Only one is open at a time. */
-export type SidePanel = 'calendars' | 'resources' | 'quality' | 'compare' | 'drivers' | 'paths';
+export type SidePanel = 'calendars' | 'resources' | 'leveling' | 'quality' | 'compare' | 'drivers' | 'paths';
 
 export interface GanttToolbarProps {
   snapshot: GanttHostSnapshot;
@@ -91,6 +93,9 @@ export interface GanttToolbarProps {
   onNewStep: () => void;
   side: SidePanel | null;
   onToggleSide: (panel: SidePanel) => void;
+  /** Resource histogram under the chart. */
+  loadOpen: boolean;
+  onToggleLoad: () => void;
   durationsOpen: boolean;
   onToggleDurations: () => void;
   timeLocationOpen: boolean;
@@ -405,6 +410,7 @@ const TrackingControl: Component<{
 export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
   const snap = () => props.snapshot;
   const hasSchedule = () => (snap().schedule?.steps.length ?? 0) > 0;
+  const hasResources = () => hasSchedule() && (snap().schedule?.resources?.length ?? 0) > 0;
   const shiftDate = (days: number) => props.onActiveDate(addDaysIso(snap().activeDate, days));
   const selectedStep = () => snap().schedule?.steps.find((s) => s.id === snap().selectedStepId);
   const element = () => snap().selectedElement;
@@ -627,6 +633,30 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           >
             <Users size={12} />
             <span>{t('planning.resources.title')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.loadOpen ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!props.loadOpen && !hasResources()}
+            aria-pressed={props.loadOpen}
+            title={hasResources() ? t('planning.load.title') : t('planning.resources.needed')}
+            data-testid="gantt-load"
+            onClick={() => props.onToggleLoad()}
+          >
+            <ChartColumn size={12} />
+            <span>{t('planning.load.btn')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${props.side === 'leveling' ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={props.side !== 'leveling' && !hasResources()}
+            aria-pressed={props.side === 'leveling'}
+            title={hasResources() ? t('planning.leveling.title') : t('planning.resources.needed')}
+            data-testid="gantt-leveling"
+            onClick={() => props.onToggleSide('leveling')}
+          >
+            <Sliders size={12} />
+            <span>{t('planning.leveling.btn')}</span>
           </button>
           <button
             type="button"

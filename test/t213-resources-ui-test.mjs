@@ -27,6 +27,7 @@ registerHooks({
 const C = await import('../src/domain/schedule4d/calendar.ts');
 const S = await import('../src/domain/schedule4d/schedule.ts');
 const R = await import('../src/domain/schedule4d/resources.ts');
+const Load = await import('../src/domain/schedule4d/resourceLoad.ts');
 const B = await import('../src/ui/components/gantt/ganttBulk.ts');
 const V = await import('../src/ui/components/gantt/ganttView.ts');
 const { createSchedule4dStore } = await import('../src/ui/stores/schedule4dStore.ts');
@@ -60,7 +61,8 @@ const plan = (steps, extra = {}) => ({
   version: '1.0', project_name: 'x', start_date: '2026-01-05', calendar: { mode: 'workdays', workdays: [1, 2, 3, 4, 5] },
   calendars, resources, steps, ...extra
 });
-const lacking = (p) => Object.fromEntries(R.overloadedSteps(S.resolveScheduleDates(p)));
+const overloadedSteps = (resolved) => Load.overloadedSteps(Load.resourceLoads(resolved));
+const lacking = (p) => Object.fromEntries(overloadedSteps(S.resolveScheduleDates(p)));
 
 test('a task lacks a resource when, on one of its working days, more is needed than there is', () => {
   assert.deepEqual(lacking(plan([step('A', 3, uses('R2')), step('B', 3, uses('R2'))])), { A: ['R2'], B: ['R2'] });
@@ -111,7 +113,7 @@ test('random plans: the same answer as counting task by task, day by day', () =>
     const p = resolved.schedule;
     const at = (s, date) => date >= s.start_date && date < s.end_date && C.isWorkingDay(date, C.calendarOf(p, s));
     const need = (s, id) => R.demandOf(p, s).find((d) => d.resource_id === id)?.units ?? 0;
-    const result = R.overloadedSteps(resolved);
+    const result = overloadedSteps(resolved);
     for (const s of p.steps) {
       const expected = p.resources.filter((res) => {
         if (need(s, res.id) === 0) return false;
@@ -133,7 +135,7 @@ test('2,000 tasks with resources take little time', () => {
   );
   const resolved = S.resolveScheduleDates(plan(steps));
   const t0 = performance.now();
-  const size = R.overloadedSteps(resolved).size;
+  const size = overloadedSteps(resolved).size;
   const ms = performance.now() - t0;
   console.log(`  ${Math.round(ms)} ms, ${size} tasks`);
   assert.ok(ms < 500, String(ms));
@@ -193,7 +195,7 @@ test('deleting a resource takes it from its tasks, and one undo brings all back'
 
 test('the filter leaves the tasks that lack something, and the column says what each uses', () => {
   const resolved = S.resolveScheduleDates(plan([step('A', 3, uses('R2')), step('B', 3, uses('R2')), step('C', 3, uses('R1', 0.5))]));
-  const ctx = { schedule: resolved.schedule, stepMatchCounts: {}, today: '2026-01-01', overloaded: R.overloadedSteps(resolved) };
+  const ctx = { schedule: resolved.schedule, stepMatchCounts: {}, today: '2026-01-01', overloaded: overloadedSteps(resolved) };
   const only = { ...V.NO_FILTER, overloadedOnly: true };
   assert.equal(V.isFiltering(only), true);
   assert.deepEqual([...V.filterSteps(only, ctx)], ['A', 'B']);

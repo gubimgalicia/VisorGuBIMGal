@@ -1164,13 +1164,13 @@ export const en: I18nCatalogue = {
     importConstraints: 'Constraints not supported (as late as possible, or on a summary task): {count}. They were left out.',
     importInactive: 'Tasks inactive in MS Project: {count}. They were left out.',
     importShifted: 'Tasks that start on a different date than in the file: {count}. Check them.',
-    importResources: 'Resources in the file: {count}. They were not imported, nor were their assignments.',
+    importResources: 'Resources not imported (materials, costs, roles or unknown type): {count}. Nor were their assignments.',
     importCosts: 'Tasks or WBS levels with costs: {count}. The costs were not imported.',
     xerProject: 'Project in the file:',
     xerNoTasks: 'The project has no activities to import.',
     xerSkipped: 'Level-of-effort and summary activities left out: {count}.',
     xerExternalLinks: 'Links to other projects left out: {count}.',
-    xerCalendars: 'Other calendars in the file: {count}. Every task uses the calendar of the project.',
+    xerCalendars: 'Calendars missing from the file: {count}. Their tasks use the calendar of the project.',
     importMovedTasks:
       'Tasks that start on another date than in the file: {count} ({names}). Check their dates.',
     exportedStatus: '4D schedule exported to {filename}.',
@@ -1635,6 +1635,7 @@ export const en: I18nCatalogue = {
       hint: 'Choose the calendar of a task when editing it, or of several at once. Link lags count in the calendar of the successor.'
     },
     resources: {
+      needed: 'Add resources to the plan first',
       title: 'Resources',
       one: 'Resource',
       btnTitle: 'Crews and machines of the plan',
@@ -1840,6 +1841,7 @@ export const en: I18nCatalogue = {
       selectTaskTitle: 'Select task “{name}”'
     },
     load: {
+      btn: 'Histogram',
       title: 'Resource histogram',
       close: 'Close resource histogram',
       selectResource: 'Select resource',
@@ -1863,6 +1865,9 @@ export const en: I18nCatalogue = {
       barHint: 'Click a bar to select the tasks using this resource on those days.'
     },
     leveling: {
+      btn: 'Level',
+      applied: 'Levelling applied',
+      worse: '{name} would be shorter than now, adding up the days: {before} → {after}',
       title: 'Level resources',
       close: 'Close levelling panel',
       allowDelay: 'Allow delaying project finish',
@@ -1877,7 +1882,7 @@ export const en: I18nCatalogue = {
       floatNote: 'Float does not account for resources: after levelling, a task may show float yet still be unable to slip without creating another overload.',
       movesHeading: 'Proposed changes ({count})',
       unresolvedHeading: 'Unresolved overloads ({count})',
-      noOverloads: 'No resource overloads: the plan needs no levelling.',
+      noOverloads: 'The chosen resources have no overloads: there is nothing to level.',
       noMovesWithUnresolved: 'No task can be delayed with the current options.',
       delayDays: '+{days} d',
       dateShift: '{from} → {to}',

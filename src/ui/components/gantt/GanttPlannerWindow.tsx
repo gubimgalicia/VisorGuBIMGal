@@ -5,7 +5,8 @@ import {
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
-import { overloadedSteps } from '../../../domain/schedule4d/resources';
+import { applyLeveling, clearLeveling, isLevelingApplied, levelSchedule } from '../../../domain/schedule4d/leveling';
+import { overloadedSteps, resourceLoads } from '../../../domain/schedule4d/resourceLoad';
 import { criticalPaths } from '../../../domain/schedule4d/criticalPaths';
 import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
 import { addDaysIso, resolveScheduleDates, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -46,6 +47,8 @@ import { newMeasureId } from './production';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
 import { advanceLabel, GanttTimeline } from './GanttTimeline';
+import { LevelingPanel } from './LevelingPanel';
+import { ResourceHistogram } from './ResourceHistogram';
 import { ResourcesPanel } from './ResourcesPanel';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
 import { TaskDriversPanel } from './TaskDriversPanel';
@@ -172,10 +175,16 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setColumns(clean);
     saveColumns(clean);
   };
-  const overloaded = createMemo((): ReadonlyMap<string, readonly string[]> => {
-    const plan = resolved();
-    return plan ? overloadedSteps(plan) : new Map();
-  });
+  // Every snapshot brings new objects: the same loads must not draw the histogram again.
+  const loads = createMemo(
+    () => {
+      const plan = resolved();
+      return plan ? resourceLoads(plan) : [];
+    },
+    [],
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
+  );
+  const overloaded = createMemo((): ReadonlyMap<string, readonly string[]> => overloadedSteps(loads()));
   const viewContext = createMemo<GanttViewContext | null>(() => {
     const current = schedule();
     return current
@@ -352,6 +361,38 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const plan = side() === 'paths' ? studied() : null;
     return plan ? criticalPaths(plan) : [];
   });
+  const [withinFloat, setWithinFloat] = createSignal(true);
+  /** Resources taken out of the levelling. The others count, even those added later. */
+  const [notLevelled, setNotLevelled] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const resourceNames = createMemo(() =>
+    Object.fromEntries((studied()?.schedule.resources ?? []).map((r) => [r.id, r.name]))
+  );
+  const levelingOptions = createMemo(() => {
+    const ids = Object.keys(resourceNames());
+    const chosen = ids.filter((id) => !notLevelled().has(id));
+    return { withinFloat: withinFloat(), resourceIds: chosen.length === ids.length ? undefined : chosen };
+  });
+  const leveling = createMemo(() => {
+    const plan = side() === 'leveling' ? studied()?.schedule : null;
+    if (!plan) return null;
+    const proposal = levelSchedule(plan, levelingOptions());
+    return {
+      proposal,
+      applied: isLevelingApplied(plan, proposal),
+      hasLeveling: plan.steps.some((s) => s.leveling)
+    };
+  });
+
+  const [loadOpen, setLoadOpen] = createSignal(false);
+  const [loadResource, setLoadResource] = createSignal<string | null>(null);
+  /** The histogram lies under the bars, so it takes the place of the time-location chart. */
+  const loadShown = () => loadOpen() && !timeLocationOpen();
+  const toggleLoad = () => {
+    const open = !loadShown();
+    if (open && timeLocationOpen()) toggleTimeLocation();
+    setLoadOpen(open);
+  };
+
   const [highlight, setHighlight] = createSignal<ReadonlySet<string> | null>(null);
   const highlightPath = (ids: string[] | null) => {
     const first = highlight() === null;
@@ -432,6 +473,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     if (visible() && !visible()!.has(stepId)) setFilter(NO_FILTER);
     select(new Set([stepId]), stepId);
     setRevealed({ stepId });
+  };
+
+  const showSteps = (ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    if (ids.some((id) => visible() && !visible()!.has(id))) setFilter(NO_FILTER);
+    select(new Set(ids), ids[0]);
+    setRevealed({ stepId: ids[0] });
   };
 
   /** A date chosen by the user stops playback. */
@@ -569,6 +617,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onNewStep={() => setEditing({ stepId: null })}
         side={side()}
         onToggleSide={toggleSide}
+        loadOpen={loadShown()}
+        onToggleLoad={toggleLoad}
         durationsOpen={review() !== null}
         onToggleDurations={() => (review() ? closeReview() : measureForReview(withProduction()))}
         timeLocationOpen={timeLocationOpen()}
@@ -709,6 +759,21 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 }}
                 canReorder={canReorder()}
                 onPlace={placeOutline}
+                footer={(view) => (
+                  <Show when={loadOpen()}>
+                    <ResourceHistogram
+                      loads={loads()}
+                      resources={schedule()?.resources ?? []}
+                      scale={view.scale()}
+                      scrollLeft={view.scrollLeft()}
+                      inset={view.tableWidth()}
+                      selectedResourceId={loadResource()}
+                      onSelectResource={setLoadResource}
+                      onSelectSteps={showSteps}
+                      onClose={() => setLoadOpen(false)}
+                    />
+                  </Show>
+                )}
               />
             </Show>
           )}
@@ -729,6 +794,34 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               schedule={current()}
               overloaded={overloaded()}
               onResources={(resources) => props.onCommand({ kind: 'set-resources', resources })}
+              onClose={closeSide}
+            />
+          )}
+        </Show>
+        <Show when={!editing() ? leveling() : null}>
+          {(state) => (
+            <LevelingPanel
+              proposal={state().proposal}
+              options={levelingOptions()}
+              stepNames={stepNames()}
+              resourceNames={resourceNames()}
+              hasLeveling={state().hasLeveling}
+              applied={state().applied}
+              onOptions={(next) => {
+                setWithinFloat(next.withinFloat);
+                const chosen = next.resourceIds;
+                setNotLevelled(new Set(chosen ? Object.keys(resourceNames()).filter((id) => !chosen.includes(id)) : []));
+              }}
+              onApply={() => {
+                const current = schedule();
+                if (!current) return;
+                props.onCommand({ kind: 'batch-update-steps', steps: applyLeveling(current, state().proposal).steps });
+              }}
+              onClear={() => {
+                const current = schedule();
+                if (current) props.onCommand({ kind: 'batch-update-steps', steps: clearLeveling(current).steps });
+              }}
+              onSelectStep={showStep}
               onClose={closeSide}
             />
           )}

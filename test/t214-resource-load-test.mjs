@@ -339,8 +339,8 @@ test('matches day-by-day reference and overloadedSteps across 200 random plans',
     const loads = L.resourceLoads(resolved);
     assert.equal(loads.length, resources.length);
 
-    // Check parity with overloadedSteps() from resources.ts
-    const expectedOverloaded = R.overloadedSteps(resolved);
+    // The filter of the task list reads the same loads.
+    const expectedOverloaded = L.overloadedSteps(loads);
     const derivedOverloaded = new Map();
     for (const load of loads) {
       for (let i = 1; i < load.spans.length; i++) {

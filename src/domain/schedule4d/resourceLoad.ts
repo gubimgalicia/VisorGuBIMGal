@@ -223,3 +223,24 @@ export function resourceLoads(resolved: ResolvedScheduleResult): ResourceLoad[] 
     return { resourceId: resource.id, spans, peak, overloadedDays };
   });
 }
+
+/** Resources that each task lacks: on some working day of the task, more units are needed than there are. */
+export function overloadedSteps(loads: readonly ResourceLoad[]): Map<string, string[]> {
+  const lacking = new Map<string, string[]>();
+  for (const { resourceId, spans } of loads) {
+    const short = new Set(spans.flatMap((s) => (isOverloaded(s.demand, s.available) ? s.stepIds : [])));
+    for (const id of short) lacking.set(id, [...(lacking.get(id) ?? []), resourceId]);
+  }
+  return lacking;
+}
+
+/** What is missing of a resource over the whole plan: units short times days. */
+export function shortageOf(load: ResourceLoad): number {
+  return load.spans.reduce(
+    (sum, s) =>
+      isOverloaded(s.demand, s.available)
+        ? sum + (s.demand - s.available) * (dayNumber(s.to_date) - dayNumber(s.from_date))
+        : sum,
+    0
+  );
+}

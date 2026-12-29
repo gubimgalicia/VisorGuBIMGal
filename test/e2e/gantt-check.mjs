@@ -641,6 +641,79 @@ try {
       crewGone.resources.length === 1 && crewGone.steps[2] === '/' && JSON.stringify(crewBack) === JSON.stringify(crewed),
     { enough, stillChosen, blocked, crewed, crewUse, crewGone }
   );
+  // Histogram and levelling: two tasks need the only crane, and one more crew is needed than there is.
+  await ev(`(async () => {
+    const step = (id, start, days, assignments, more = {}) => ({ id, name: 'Task ' + id, phase: 'P', task_type: 'CONSTRUCT', ifc_guids: [], start_date: start,
+      end_date: start, duration_days: days, depends_on: [], lag_days: 0, links: [], assignments, ...more });
+    const crane = { resource_id: 'G', units: 1 };
+    (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.setSchedule({ version: '1.0', project_name: 'Load', start_date: '2026-01-05',
+      calendar: { mode: 'workdays', workdays: [1, 2, 3, 4, 5] },
+      resources: [{ id: 'G', name: 'Grúa', kind: 'machine', units: 1 }, { id: 'C', name: 'Cuadrilla', kind: 'crew', units: 2, availability: [{ from_date: '2026-01-19', units: 3 }] }],
+      steps: [step('A', '2026-01-05', 5, [crane, { resource_id: 'C', units: 1 }]), step('B', '2026-01-07', 5, [crane, { resource_id: 'C', units: 1.5 }], { deadline: '2026-01-14' }),
+        step('D', '2026-01-05', 4, [{ resource_id: 'C', units: 1 }], { depends_on: ['A'], links: [{ pred_id: 'A', type: 'FS', lag_days: 0 }] }),
+        step('E', '2026-01-21', 3, [{ resource_id: 'C', units: 4 }]), step('Z', '2026-01-05', 10, [], { depends_on: ['D'], links: [{ pred_id: 'D', type: 'FS', lag_days: 0 }] })] });
+    return true; })()`);
+  await frames();
+  await ev(`document.querySelector('${q('gantt-leveling')}[aria-pressed=true], ${q('gantt-resources')}[aria-pressed=true]')?.click(); true`);
+  await click(q('gantt-load'));
+  await waitFor(`!!document.querySelector('${q('gantt-histogram-overload-bar')}')`, 5000);
+  // The excess is on days 7 to 9: its bar must lie under those days, also after scrolling.
+  const aligned = () => ev(`(() => { const x = (el) => el.getBoundingClientRect();
+    const over = x(document.querySelector('${q('gantt-histogram-overload-bar')} rect')), b = x(document.querySelector('${q('gantt-bar')}[data-step-id="B"]')), a = x(document.querySelector('${q('gantt-bar')}[data-step-id="A"]'));
+    return [Math.round(over.left - b.left), Math.round(over.right - a.right)]; })()`);
+  const atFirst = await aligned();
+  await ev(`(() => { const s = document.querySelector('${q('gantt-timeline')}').firstElementChild; s.scrollLeft += 60; return true; })()`);
+  await frames();
+  const scrolled = await aligned();
+  await shot('histogram');
+  await ev(`document.querySelector('${q('gantt-histogram-overload-bar')}').dispatchEvent(new MouseEvent('click', { bubbles: true })); true`);
+  await frames();
+  const causes = await ev(`[...document.querySelectorAll('${q('gantt-row')}[aria-selected=true]')].map((r) => r.dataset.stepId).join()`);
+  const under = (d) => d.every((n) => Math.abs(n) <= 2);
+  check('G19 the histogram lies under its days, also after scrolling, and an excess selects its tasks',
+    under(atFirst) && under(scrolled) && causes === 'A,B', { atFirst, scrolled, causes });
+
+  const levelled = () => ev(`(async () => (await import('/src/ui/stores/schedule4dStore.ts')).schedule4dStore.getState().schedule.steps.map((s) => s.start_date + (s.leveling ? '*' : '')).join())()`);
+  const applyState = () => ev(`(() => { const b = document.querySelector('${q('gantt-leveling-apply')}'); return [b.disabled, b.textContent.trim()].join(); })()`);
+  const startDates = await levelled();
+  await click(q('gantt-leveling'));
+  await waitFor(`!!document.querySelector('${q('gantt-leveling-panel')}')`, 5000);
+  const inFloat = await applyState();
+  await click(q('gantt-leveling-allow-delay'));
+  await frames();
+  const canApply = await applyState();
+  const worse = await panel('gantt-leveling-worse');
+  await shot('leveling');
+  await click(q('gantt-leveling-apply'));
+  await frames();
+  const delayed = await levelled();
+  const done = await applyState();
+  await click(q('gantt-undo'));
+  await frames();
+  const afterUndo = await levelled();
+  await click(q('gantt-redo'));
+  await frames();
+  await click(q('gantt-leveling-clear'));
+  await frames();
+  const cleared = await levelled();
+  check('G20 levelling: a warning of what gets worse, applied and undone in one step, and removed',
+    inFloat === 'true,Aplicar nivelación' && canApply === 'false,Aplicar nivelación' && /5,5 → 6/.test(worse ?? '') &&
+      delayed === '2026-01-05,2026-01-16*,2026-01-12,2026-01-21,2026-01-16' && done === 'true,Nivelación aplicada' && afterUndo === startDates && cleared === startDates,
+    { startDates, inFloat, canApply, worse, delayed, done, afterUndo, cleared });
+
+  // A resource taken out of the levelling stays out; the histogram gives way to the time-location chart and back.
+  await ev(`[...document.querySelectorAll('${q('gantt-leveling-panel')} button[aria-pressed]')][0].click(); true`);
+  await frames();
+  const chips = await ev(`[...document.querySelectorAll('${q('gantt-leveling-panel')} button[aria-pressed]')].map((b) => b.textContent + ':' + b.getAttribute('aria-pressed')).join()`);
+  const isOpen = () => ev(`[!!document.querySelector('${q('gantt-resource-histogram')}'), document.querySelector('${q('gantt-load')}').getAttribute('aria-pressed')].join()`);
+  await click(q('gantt-time-location'));
+  await frames();
+  const hidden = await isOpen();
+  await click(q('gantt-load'));
+  await frames();
+  const back = await isOpen();
+  check('G21 choosing what to level, and the histogram instead of the time-location chart',
+    chips === 'Grúa:false,Cuadrilla:true' && hidden === 'false,false' && back === 'true,true', { chips, hidden, back });
 } catch (err) {
   await shot('error').catch(() => {});
   check('HARNESS', false, String(err));

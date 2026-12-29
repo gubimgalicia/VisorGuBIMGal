@@ -1164,13 +1164,13 @@ export const gl: I18nCatalogue = {
     importConstraints: 'Restricións non admitidas (o máis tarde posible ou nunha tarefa de resumo): {count}. Omitíronse.',
     importInactive: 'Tarefas inactivas en MS Project: {count}. Omitíronse.',
     importShifted: 'Tarefas que comezan nunha data distinta á do ficheiro: {count}. Revísaas.',
-    importResources: 'Recursos no ficheiro: {count}. Non se importaron, nin as súas asignacións.',
+    importResources: 'Recursos non importados (materiais, custos, roles ou de tipo descoñecido): {count}. Tampouco as súas asignacións.',
     importCosts: 'Tarefas ou niveis da EDT con custos: {count}. Os custos non se importaron.',
     xerProject: 'Proxecto do ficheiro:',
     xerNoTasks: 'O proxecto non ten actividades que importar.',
     xerSkipped: 'Actividades de nivel de esforzo ou de resumo omitidas: {count}.',
     xerExternalLinks: 'Vínculos con outros proxectos omitidos: {count}.',
-    xerCalendars: 'Outros calendarios no ficheiro: {count}. Todas as tarefas usan o calendario do proxecto.',
+    xerCalendars: 'Calendarios que faltan no ficheiro: {count}. As súas tarefas usan o do proxecto.',
     importMovedTasks:
       'Tarefas que comezan noutra data que no ficheiro: {count} ({names}). Revisa as súas datas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
@@ -1635,6 +1635,7 @@ export const gl: I18nCatalogue = {
       hint: 'O calendario de cada tarefa elíxese ao editala, ou en varias á vez. As demoras dos vínculos cóntanse no da sucesora.'
     },
     resources: {
+      needed: 'Primeiro engade recursos ao plan',
       title: 'Recursos',
       one: 'Recurso',
       btnTitle: 'Cuadrillas e máquinas do plan',
@@ -1840,6 +1841,7 @@ export const gl: I18nCatalogue = {
       selectTaskTitle: 'Seleccionar a tarefa «{name}»'
     },
     load: {
+      btn: 'Histograma',
       title: 'Histograma de recursos',
       close: 'Pechar histograma de recursos',
       selectResource: 'Seleccionar recurso',
@@ -1863,6 +1865,9 @@ export const gl: I18nCatalogue = {
       barHint: 'Preme unha barra para seleccionar as tarefas que usan este recurso ese día.'
     },
     leveling: {
+      btn: 'Nivelar',
+      applied: 'Nivelación aplicada',
+      worse: 'Falta máis {name} ca antes, sumando os días: {before} → {after}',
       title: 'Nivelar recursos',
       close: 'Pechar panel de nivelación',
       allowDelay: 'Permitir atrasar o fin de obra',
@@ -1877,7 +1882,7 @@ export const gl: I18nCatalogue = {
       floatNote: 'A folgura non conta os recursos: tras nivelar, unha tarefa pode mostrar folgura e non poder atrasarse sen crear outro exceso.',
       movesHeading: 'Cambios propostos ({count})',
       unresolvedHeading: 'Excesos sen resolver ({count})',
-      noOverloads: 'Non hai excesos de recursos: o plan non precisa nivelación.',
+      noOverloads: 'Os recursos elixidos non teñen excesos: non hai nada que nivelar.',
       noMovesWithUnresolved: 'Ningunha tarefa pode atrasarse coas opcións actuais.',
       delayDays: '+{days} d',
       dateShift: '{from} → {to}',

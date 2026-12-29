@@ -18,6 +18,8 @@ export interface LevelingPanelProps {
   stepNames: Record<string, string>;
   resourceNames: Record<string, string>;
   hasLeveling: boolean;
+  /** The plan already has these delays. */
+  applied: boolean;
   onOptions: (options: LevelingOptions) => void;
   onApply: () => void;
   onClear: () => void;
@@ -205,15 +207,30 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
             </span>
           </Show>
 
+          <For each={props.proposal.worse}>
+            {(item) => (
+              <span class={`${styles.statusBadge} ${styles.statusDanger}`} data-testid="gantt-leveling-worse">
+                <AlertTriangle size={13} aria-hidden="true" />
+                <span>
+                  {t('planning.leveling.worse', {
+                    name: nameOfResource(item.resourceId),
+                    before: fmtUnits(item.before),
+                    after: fmtUnits(item.after)
+                  })}
+                </span>
+              </span>
+            )}
+          </For>
+
           <div class={styles.actionsRow}>
             <button
               type="button"
               class={styles.applyBtn}
               data-testid="gantt-leveling-apply"
-              disabled={props.proposal.moves.length === 0}
+              disabled={props.applied || props.proposal.moves.length === 0}
               onClick={() => props.onApply()}
             >
-              {t('planning.leveling.apply')}
+              {props.applied && props.hasLeveling ? t('planning.leveling.applied') : t('planning.leveling.apply')}
             </button>
             <Show when={props.hasLeveling}>
               <button

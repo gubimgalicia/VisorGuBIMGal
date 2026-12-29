@@ -574,5 +574,34 @@ test('LevelingPanel.module.css uses only tokens.css colours with WCAG AA contras
   }
 });
 
+test('says when a resource would lack more than before, and whether the plan already has the delays', () => {
+  const crane = { resource_id: 'G', units: 1 };
+  const crew = (units) => ({ resource_id: 'C', units });
+  const p = plan(
+    [
+      step('A', 5, { assignments: [crane, crew(1)] }),
+      step('B', 5, { start_date: '2026-01-07', deadline: '2026-01-14', assignments: [crane, crew(1.5)] }),
+      step('D', 4, { assignments: [crew(1)], links: [link('A')] }),
+      step('E', 3, { start_date: '2026-01-21', assignments: [crew(4)] }),
+      step('Z', 10, { links: [link('D')] })
+    ],
+    [
+      { id: 'G', name: 'Crane', kind: 'machine', units: 1 },
+      { id: 'C', name: 'Crew', kind: 'crew', units: 2, availability: [{ from_date: '2026-01-19', units: 3 }] }
+    ],
+    { calendar: { mode: 'workdays', workdays: [1, 2, 3, 4, 5] } }
+  );
+  const proposal = Lev.levelSchedule(p, { withinFloat: false });
+  // Before: 3 and 2 days short of 0.5, and 3 days short of 1. B lands on two of the last ones.
+  assert.deepEqual(proposal.worse, [{ resourceId: 'C', before: 5.5, after: 6 }]);
+  assert.equal(Lev.isLevelingApplied(p, proposal), false);
+  const applied = S.resolveScheduleDates(Lev.applyLeveling(p, proposal)).schedule;
+  assert.equal(Lev.isLevelingApplied(applied, proposal), true);
+  assert.equal(Lev.isLevelingApplied(applied, Lev.levelSchedule(applied, { withinFloat: false })), true);
+  assert.equal(Lev.isLevelingApplied(Lev.clearLeveling(applied), proposal), false);
+  // Levelling only the crane still tells what happens to the crew that moves with it.
+  assert.equal(Lev.levelSchedule(p, { withinFloat: false, resourceIds: ['G'] }).worse.every((w) => w.resourceId === 'C'), true);
+});
+
 if (process.exitCode) console.error('t215 FAILED');
 else console.log(`t215 PASSED (${passed})`);

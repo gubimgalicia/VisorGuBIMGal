@@ -1164,13 +1164,13 @@ export const es = {
     importConstraints: 'Restricciones no admitidas (lo más tarde posible o en una tarea de resumen): {count}. Se han omitido.',
     importInactive: 'Tareas inactivas en MS Project: {count}. Se han omitido.',
     importShifted: 'Tareas que empiezan en una fecha distinta a la del archivo: {count}. Revísalas.',
-    importResources: 'Recursos en el archivo: {count}. No se han importado, ni sus asignaciones.',
+    importResources: 'Recursos no importados (materiales, costes, roles o de tipo desconocido): {count}. Tampoco sus asignaciones.',
     importCosts: 'Tareas o niveles de la EDT con costes: {count}. Los costes no se han importado.',
     xerProject: 'Proyecto del archivo:',
     xerNoTasks: 'El proyecto no tiene actividades que importar.',
     xerSkipped: 'Actividades de nivel de esfuerzo o de resumen omitidas: {count}.',
     xerExternalLinks: 'Vínculos con otros proyectos omitidos: {count}.',
-    xerCalendars: 'Otros calendarios en el archivo: {count}. Todas las tareas usan el calendario del proyecto.',
+    xerCalendars: 'Calendarios que faltan en el archivo: {count}. Sus tareas usan el del proyecto.',
     importMovedTasks:
       'Tareas que empiezan en otra fecha que en el archivo: {count} ({names}). Revisa sus fechas.',
     exportedStatus: 'Planificación 4D exportada a {filename}.',
@@ -1635,6 +1635,7 @@ export const es = {
       hint: 'El calendario de cada tarea se elige al editarla, o en varias a la vez. Las demoras de los vínculos se cuentan en el de la sucesora.'
     },
     resources: {
+      needed: 'Primero añade recursos al plan',
       title: 'Recursos',
       one: 'Recurso',
       btnTitle: 'Cuadrillas y máquinas del plan',
@@ -1840,6 +1841,7 @@ export const es = {
       selectTaskTitle: 'Seleccionar la tarea «{name}»'
     },
     load: {
+      btn: 'Histograma',
       title: 'Histograma de recursos',
       close: 'Cerrar histograma de recursos',
       selectResource: 'Seleccionar recurso',
@@ -1863,6 +1865,9 @@ export const es = {
       barHint: 'Pulsa una barra para seleccionar las tareas que usan este recurso ese día.'
     },
     leveling: {
+      btn: 'Nivelar',
+      applied: 'Nivelación aplicada',
+      worse: 'Falta más {name} que antes, sumando los días: {before} → {after}',
       title: 'Nivelar recursos',
       close: 'Cerrar panel de nivelación',
       allowDelay: 'Permitir retrasar el fin de obra',
@@ -1877,7 +1882,7 @@ export const es = {
       floatNote: 'La holgura no cuenta los recursos: tras nivelar, una tarea puede mostrar holgura y no poder retrasarse sin crear otro exceso.',
       movesHeading: 'Cambios propuestos ({count})',
       unresolvedHeading: 'Excesos sin resolver ({count})',
-      noOverloads: 'No hay excesos de recursos: el plan no necesita nivelación.',
+      noOverloads: 'Los recursos elegidos no tienen excesos: no hay nada que nivelar.',
       noMovesWithUnresolved: 'Ninguna tarea puede retrasarse con las opciones actuales.',
       delayDays: '+{days} d',
       dateShift: '{from} → {to}',

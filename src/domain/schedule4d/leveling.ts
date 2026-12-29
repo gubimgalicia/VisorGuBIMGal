@@ -3,6 +3,7 @@ import {
   isOverloaded,
   LOAD_EPS,
   resourceLoads,
+  shortageOf,
   sortedAvailability,
   type AvailabilitySegment,
   type LoadSpan
@@ -68,6 +69,13 @@ export interface MissedLimit {
   lateDays: number;
 }
 
+/** Units short times days, over the whole plan. */
+export interface WorseShortage {
+  resourceId: string;
+  before: number;
+  after: number;
+}
+
 export interface LevelingProposal {
   moves: LevelingMove[];
   finishBefore: string;
@@ -75,6 +83,8 @@ export interface LevelingProposal {
   unresolved: UnresolvedOverload[];
   /** Deadlines, SNLT, and FNLT limits missed by tasks moved during levelling. */
   missedLimits: MissedLimit[];
+  /** Resources that would lack more in total than now: a delayed task can land on days already short. */
+  worse: WorseShortage[];
 }
 
 interface FastCalendar {
@@ -238,6 +248,14 @@ export function applyLeveling(
   };
 }
 
+/** Whether the plan already has the delays of the proposal, so that applying it would change nothing. */
+export function isLevelingApplied(plan: ConstructionSchedule, proposal: LevelingProposal): boolean {
+  const wanted = new Map(
+    proposal.moves.filter((m) => m.resourceIds.length > 0).map((m) => [m.stepId, m.to_date])
+  );
+  return plan.steps.every((s) => isFixedStep(s) || s.leveling?.start_date === wanted.get(s.id));
+}
+
 /**
  * Computes a resource-levelling proposal using a serial schedule generation scheme (priority order:
  * lowest total float, earliest start, plan order). Always starts from the unlevelled plan so
@@ -265,7 +283,8 @@ export function levelSchedule(
       finishBefore,
       finishAfter: finishBefore,
       unresolved: [],
-      missedLimits: []
+      missedLimits: [],
+      worse: []
     };
   }
 
@@ -564,6 +583,14 @@ export function levelSchedule(
 
   // Compute remaining overloads via `resourceLoads` for exact parity with G8.
   const finalLoads = resourceLoads(finalResolved);
+  const shortBefore = new Map(resourceLoads(baseResolved).map((l) => [l.resourceId, shortageOf(l)]));
+  const worse: WorseShortage[] = [];
+  for (const load of finalLoads) {
+    // Resources left out of the levelling count too: moving a task moves all that it uses.
+    const before = shortBefore.get(load.resourceId) ?? 0;
+    const after = shortageOf(load);
+    if (after > before + LOAD_EPS) worse.push({ resourceId: load.resourceId, before, after });
+  }
   const demandByStepAndRes = new Map<string, Map<string, number>>();
   for (let i = 0; i < steps.length; i++) {
     if (stepDemand[i].length === 0) continue;
@@ -667,6 +694,7 @@ export function levelSchedule(
     finishBefore,
     finishAfter,
     unresolved,
-    missedLimits
+    missedLimits,
+    worse
   };
 }
