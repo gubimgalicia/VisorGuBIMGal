@@ -628,6 +628,8 @@ export const en: I18nCatalogue = {
   },
   terrain: {
     toggle: '3D terrain',
+    toggleTitle: 'Show the IGN terrain in 3D under georeferenced models',
+    noModel: 'Terrain needs a visible georeferenced model',
     loading: 'Loading terrain…',
     failed: 'Some of the terrain could not be loaded',
     opacityTitle: 'Terrain opacity: lower it to see what is buried',

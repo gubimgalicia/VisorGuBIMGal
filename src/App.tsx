@@ -2461,6 +2461,8 @@ export default function App() {
         onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
         isGisExpanded={workspaceState().isGisExpanded}
         onToggleGis={workspaceStore.toggleGis}
+        isTerrainOn={workspaceState().terrain}
+        onToggleTerrain={() => workspaceStore.setTerrain(!workspaceState().terrain)}
         isWorking={workspaceState().isWorking}
         activeBackend={workspaceState().activeBackend}
         isWebGpuAvailable={workspaceState().activeBackend === 'webgpu'}
@@ -2680,7 +2682,6 @@ export default function App() {
               subscribeFrame={minimapFrames.subscribe}
               on={workspaceState().terrain}
               opacity={workspaceState().terrainOpacity}
-              onChangeOn={workspaceStore.setTerrain}
               onChangeOpacity={workspaceStore.setTerrainOpacity}
             />
             <AlignmentOverlay

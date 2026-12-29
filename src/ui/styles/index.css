@@ -1201,7 +1201,7 @@ canvas.bim-viewport:focus-visible {
   height: 100%;
 }
 
-/* Terrain prototype, bottom left of the 3D view, above the dock */
+/* Terrain opacity, status and credit, bottom left of the 3D view, above the dock */
 .terrain-control {
   position: absolute;
   left: 12px;

@@ -628,6 +628,8 @@ export const es = {
   },
   terrain: {
     toggle: 'Terreno 3D',
+    toggleTitle: 'Mostrar el terreno del IGN en 3D bajo los modelos georreferenciados',
+    noModel: 'El terreno necesita un modelo visible con georreferencia',
     loading: 'Cargando terreno…',
     failed: 'Parte del terreno no se ha podido cargar',
     opacityTitle: 'Opacidad del terreno: bájala para ver lo que está enterrado',

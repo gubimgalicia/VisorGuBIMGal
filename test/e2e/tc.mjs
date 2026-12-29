@@ -344,7 +344,7 @@ try {
 
   // ---- TC-008: no model byte leaves the browser.
   const local = (u) => { try { const h = new URL(u).hostname; return h === '127.0.0.1' || h === 'localhost'; } catch { return true; } };
-  const allowedHost = (u) => { try { const h = new URL(u).hostname; return /(^|\.)tile\.openstreetmap\.org$/.test(h) || h === 'www.ign.es' || h === 'qm-mdt.idee.es'; } catch { return false; } };
+  const allowedHost = (u) => { try { const h = new URL(u).hostname; return /(^|\.)tile\.openstreetmap\.org$/.test(h) || h === 'www.ign.es'; } catch { return false; } };
   const external = requests.filter((r) => /^https?:/.test(r.url) && !local(r.url));
   const bad = external.filter((r) => r.method !== 'GET' || r.body || !allowedHost(r.url));
   const anyBody = requests.filter((r) => r.body);

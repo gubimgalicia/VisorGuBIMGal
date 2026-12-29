@@ -100,6 +100,7 @@ try {
     workspaceStore.setLeftTab('tree');
     workspaceStore.setRightTab('qto');
     workspaceStore.toggleDockTool('section');
+    document.querySelector('[data-testid="terrain-toggle"]').click();
     workspaceStore.setTerrainOpacity(60);
     selectionStore.setSelectedRef({ modelId: building.id, expressId });
     renderer.setSelection({ modelId: building.id, expressId });

@@ -628,9 +628,11 @@ export const gl: I18nCatalogue = {
   },
   terrain: {
     toggle: 'Terreo 3D',
+    toggleTitle: 'Mostrar o terreo do IGN en 3D baixo os modelos xeorreferenciados',
+    noModel: 'O terreo necesita un modelo visible con xeorreferencia',
     loading: 'Cargando terreo…',
     failed: 'Parte do terreo non se puido cargar',
-    opacityTitle: 'Opacidade do terreo: báixaa para ver o que está enterrado',
+    opacityTitle: 'Opacidade do terreo: báixao para ver o que está enterrado',
     unsupportedCrs: 'O modelo usa {crs}. O terreo só admite España, con EPSG:25829 ou EPSG:25830',
     credit: 'Terreo e ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
   },

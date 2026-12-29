@@ -27,7 +27,7 @@ export interface WorkspaceState {
   edges: boolean;
   /** C25 antialiasing; on by default, remembered between sessions. */
   antialias: boolean;
-  /** The IGN's ground in 3D under a georeferenced model. */
+  /** The IGN's ground in 3D under a georeferenced model; off by default. */
   terrain: boolean;
   /** Per cent. */
   terrainOpacity: number;
@@ -86,7 +86,7 @@ function initialWorkspaceState(): WorkspaceState {
     locale: getLocale(),
     edges: true,
     antialias: true,
-    terrain: true,
+    terrain: false,
     terrainOpacity: 100
   };
 }
@@ -268,7 +268,7 @@ export function createWorkspaceStore() {
         activeDockTool: null,
         edges: true,
         antialias: true,
-        terrain: true,
+        terrain: false,
         terrainOpacity: 100
       });
     }

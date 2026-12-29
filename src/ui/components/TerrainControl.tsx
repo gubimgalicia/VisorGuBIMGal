@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type Component } from 'solid-js';
-import { Map as MapIcon } from './icons';
 import type { RendererPort, TerrainTile } from '../../domain/kernel/RendererPort';
 import type { ModelRecord } from '../../domain/models/ModelRecord';
 import { terrainAreaForModel, terrainRootsFor } from '../../domain/gis/terrain';
@@ -14,7 +13,6 @@ interface TerrainControlProps {
   on: boolean;
   /** Per cent. */
   opacity: number;
-  onChangeOn: (on: boolean) => void;
   onChangeOpacity: (opacity: number) => void;
 }
 
@@ -22,7 +20,7 @@ interface TerrainControlProps {
 const REACH_M = 10_000;
 
 /**
- * IGN terrain and orthophoto under the first visible georeferenced model, and under
+ * The header's button turns it on. IGN terrain and orthophoto under the first visible georeferenced model, and under
  * every other placed by the same reference.
  */
 export const TerrainControl: Component<TerrainControlProps> = (props) => {
@@ -82,41 +80,31 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
     const p = progress();
     const crs = unsupportedCrs();
     if (crs) return t('terrain.unsupportedCrs', { crs });
+    if (!model()) return t('terrain.noModel');
     if (p?.loading) return t('terrain.loading');
     return p && p.failed > 0 ? t('terrain.failed') : '';
   };
 
-  // Without a georeferenced model there is no ground to offer.
   return (
-    <Show when={model() || unsupportedCrs()}>
-    <div class="terrain-control">
-      <button
-        type="button"
-        class={`btn btn-secondary btn-sm terrain-toggle-btn ${props.on ? 'active' : ''}`}
-        aria-pressed={props.on}
-        disabled={!model()}
-        onClick={() => props.onChangeOn(!props.on)}
-      >
-        <MapIcon size={14} />
-        <span>{t('terrain.toggle')}</span>
-      </button>
-      <span role="status" class="terrain-status">{status()}</span>
-      <Show when={progress()}>
-        <label class="gis-opacity-control terrain-opacity" title={t('terrain.opacityTitle')}>
-          <span>{t('gis.opacityLabel', { pct: props.opacity })}</span>
-          <input
-            type="range"
-            min={10}
-            max={100}
-            step={5}
-            class="gis-opacity-slider"
-            value={props.opacity}
-            onInput={(e) => props.onChangeOpacity(Number(e.currentTarget.value))}
-          />
-        </label>
-        <span class="terrain-credit">{t('terrain.credit')}</span>
-      </Show>
-    </div>
+    <Show when={props.on}>
+      <div class="terrain-control">
+        <span role="status" class="terrain-status">{status()}</span>
+        <Show when={progress()}>
+          <label class="gis-opacity-control terrain-opacity" title={t('terrain.opacityTitle')}>
+            <span>{t('gis.opacityLabel', { pct: props.opacity })}</span>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              class="gis-opacity-slider"
+              value={props.opacity}
+              onInput={(e) => props.onChangeOpacity(Number(e.currentTarget.value))}
+            />
+          </label>
+          <span class="terrain-credit">{t('terrain.credit')}</span>
+        </Show>
+      </div>
     </Show>
   );
 };
