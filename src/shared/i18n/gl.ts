@@ -1898,7 +1898,8 @@ export const gl: I18nCatalogue = {
       missedLimitsHeading: 'Límites incumpridos ({count})',
       limitDeadline: 'Data límite',
       limitSnlt: 'Inicio non posterior a',
-      limitFnlt: 'Fin non posterior a'
+      limitFnlt: 'Fin non posterior a',
+      limitLink: '«{name}» debe agardar, pero a súa data é obrigatoria'
     }
   }
 };

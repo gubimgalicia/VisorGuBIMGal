@@ -825,6 +825,25 @@ try {
       bulkBefore === 'calendar,SELECT' && bulkAfter === 'duration,INPUT' && bulkBack === bulkBefore && short === 2 && noResources === '3,false',
       { bulkBefore, bulkAfter, bulkBack, short, noResources });
   }
+  // Levelling past a mandatory task that waits: the panel names both.
+  {
+    await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+      const step = (id, start, days, preds, over) => ({ id, name: 'Task ' + id, phase: 'P', kind: 'construct', ifc_guids: [], start_date: start, end_date: start, duration_days: days, depends_on: [], lag_days: 0,
+        links: preds.map((pred_id) => ({ pred_id, type: 'FS', lag_days: 0 })), ...over });
+      const use = { assignments: [{ resource_id: 'R1', units: 1 }] };
+      s.setSchedule({ version: '1.0', project_name: 'Mandatory', start_date: '2026-03-02', calendar: { mode: 'workdays', workdays: [1, 2, 3, 4, 5] }, resources: [{ id: 'R1', name: 'Crew', kind: 'crew', units: 1 }],
+        steps: [step('Busy', '2026-03-02', 5, [], use), step('Wall', '2026-03-02', 3, [], use), step('Pour', '2026-03-05', 2, ['Wall'], { constraint: { type: 'MSO', date: '2026-03-05' } })] });
+      return true; })()`);
+    await frames();
+    await ev(`document.querySelector('${q('gantt-leveling-panel')}') ? true : (document.querySelector('${q('gantt-leveling')}').click(), true)`);
+    await waitFor(`!!document.querySelector('${q('gantt-leveling-allow-delay')}')`, 5000);
+    await ev(`(() => { const box = document.querySelector('${q('gantt-leveling-allow-delay')}'); if (!box.checked) box.click(); return true; })()`);
+    await waitFor(`!!document.querySelector('${q('gantt-leveling-missed-section')} [role=listitem]')`, 5000);
+    const missed = await ev(`document.querySelector('${q('gantt-leveling-missed-section')} [role=listitem]').textContent`);
+    await shot('mandatory');
+    check('G27 levelling warns when a mandatory task no longer waits for the one before it',
+      missed.includes('Task Wall') && missed.includes('Task Pour') && missed.includes('2026-03-12'), { missed });
+  }
   // The task list of the 4D panel, behind the planner: a long plan draws only what is near.
   {
     const store = (code) => ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts'); ${code}; return true; })()`);

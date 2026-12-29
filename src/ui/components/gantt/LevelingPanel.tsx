@@ -52,8 +52,10 @@ function reasonLabel(reason: UnresolvedReason): string {
   }
 }
 
-function limitKindLabel(kind: MissedLimitKind): string {
+function limitKindLabel(kind: MissedLimitKind, successor: string): string {
   switch (kind) {
+    case 'link':
+      return t('planning.leveling.limitLink', { name: successor });
     case 'deadline':
       return t('planning.leveling.limitDeadline');
     case 'SNLT':
@@ -328,7 +330,7 @@ export const LevelingPanel: Component<LevelingPanelProps> = (props) => {
                         </span>
                       </div>
                       <div class={styles.moveMeta}>
-                        <span>{limitKindLabel(item.kind)}</span>
+                        <span>{limitKindLabel(item.kind, nameOfStep(item.successorId ?? ''))}</span>
                         <span>
                           {t('planning.leveling.dateShift', {
                             from: item.limit_date,

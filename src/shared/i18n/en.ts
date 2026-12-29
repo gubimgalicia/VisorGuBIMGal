@@ -1898,7 +1898,8 @@ export const en: I18nCatalogue = {
       missedLimitsHeading: 'Missed limits ({count})',
       limitDeadline: 'Deadline',
       limitSnlt: 'Start no later than',
-      limitFnlt: 'Finish no later than'
+      limitFnlt: 'Finish no later than',
+      limitLink: '“{name}” should wait, but its date is mandatory'
     }
   }
 };

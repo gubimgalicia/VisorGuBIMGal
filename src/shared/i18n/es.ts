@@ -1898,7 +1898,8 @@ export const es = {
       missedLimitsHeading: 'Límites incumplidos ({count})',
       limitDeadline: 'Fecha límite',
       limitSnlt: 'Inicio no posterior a',
-      limitFnlt: 'Fin no posterior a'
+      limitFnlt: 'Fin no posterior a',
+      limitLink: '«{name}» debe esperar, pero su fecha es obligatoria'
     }
   }
 } as const;

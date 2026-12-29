@@ -12,6 +12,7 @@ import { demandOf } from './resources';
 import {
   addDaysIso,
   formatIsoDateUtc,
+  linkCandidateStart,
   parseIsoDateUtc,
   placeStep,
   resolveScheduleDates,
@@ -26,6 +27,7 @@ import {
   type ConstructionSchedule,
   type PlanResource,
   type ScheduleStep,
+  type StepDependency,
   type WorkCalendar
 } from './types';
 
@@ -57,16 +59,22 @@ export interface UnresolvedOverload {
   reason: UnresolvedReason;
 }
 
-export type MissedLimitKind = 'deadline' | 'SNLT' | 'FNLT';
+/** `link`: a mandatory task that waits for this one starts too soon for it. */
+export type MissedLimitKind = 'deadline' | 'SNLT' | 'FNLT' | 'link';
 
 export interface MissedLimit {
   stepId: string;
   kind: MissedLimitKind;
-  /** Inclusive limit date from the task's deadline or SNLT/FNLT constraint. */
+  /** The mandatory task, for `link`. */
+  successorId?: string;
+  /** Inclusive limit date from the task's deadline or SNLT/FNLT constraint; for `link`, the start of the successor. */
   limit_date: string;
-  /** Proposed date after levelling (`start_date` for SNLT; inclusive finish day for deadline/FNLT). */
+  /**
+   * Proposed date after levelling (`start_date` for SNLT; inclusive finish day for deadline/FNLT). For
+   * `link`, the earliest start that the link would give the successor.
+   */
   actual_date: string;
-  /** Schedule days (in the task's own calendar) past the limit. */
+  /** Schedule days past the limit, in the task's own calendar; for `link`, in that of the successor. */
   lateDays: number;
 }
 
@@ -416,9 +424,29 @@ export function levelSchedule(
     }
   }
 
+  // The float ignores tasks in a cycle and those after them, so what leads to them has none to use.
+  const heldByCycle = new Set<number>();
+  if (options.withinFloat) {
+    const pending = baseResolved.cyclicStepIds.map((id) => stepIndexById.get(id)!);
+    while (pending.length > 0) {
+      const i = pending.pop()!;
+      if (steps[i].actual_start) continue; // it waits for nobody
+      for (const link of normalizeStepLinks(steps[i])) {
+        const pIdx = stepIndexById.get(link.pred_id);
+        if (pIdx === undefined || fixedMask[pIdx] || cyclicSet.has(link.pred_id) || heldByCycle.has(pIdx)) continue;
+        heldByCycle.add(pIdx);
+        pending.push(pIdx);
+      }
+    }
+  }
+  const floatOf = (i: number): number => {
+    const float = cpmById[steps[i].id]?.totalFloatDays ?? 0;
+    return heldByCycle.has(i) ? Math.min(0, float) : float;
+  };
+
   const heap = new PriorityHeap((a, b) => {
-    const fa = cpmById[steps[a].id]?.totalFloatDays ?? 0;
-    const fb = cpmById[steps[b].id]?.totalFloatDays ?? 0;
+    const fa = floatOf(a);
+    const fb = floatOf(b);
     if (fa !== fb) return fa - fb;
     const ea = cpmById[steps[a].id]?.earlyStart ?? steps[a].start_date;
     const eb = cpmById[steps[b].id]?.earlyStart ?? steps[b].start_date;
@@ -547,7 +575,9 @@ export function levelSchedule(
       const cal = stepFastCal[idx];
       const earliestDay = dayNumber(earliest.start_date);
       const maxStartDay = options.withinFloat
-        ? dayNumber(cpmById[step.id]?.lateStart ?? earliest.start_date)
+        ? heldByCycle.has(idx)
+          ? earliestDay
+          : dayNumber(cpmById[step.id]?.lateStart ?? earliest.start_date)
         : null;
 
       // Only move the task if ALL of its target resources can be satisfied simultaneously;
@@ -593,7 +623,17 @@ export function levelSchedule(
   for (const id of baseResolved.cyclicStepIds) {
     const idx = stepIndexById.get(id)!;
     const step = steps[idx];
-    placedDates.set(id, placeStep(basePlan, step, datesOf));
+    const placed = placeStep(basePlan, step, datesOf);
+    placedDates.set(id, placed);
+    if (placed.start_date > step.start_date) {
+      moves.push({
+        stepId: id,
+        from_date: step.start_date,
+        to_date: placed.start_date,
+        delayDays: diffScheduleDays(step.start_date, placed.start_date, stepCalendar[idx]),
+        resourceIds: []
+      });
+    }
   }
 
   // Build final resolved view without re-running full CPM so 2,000-task levelling stays fast.
@@ -665,7 +705,18 @@ export function levelSchedule(
     }
   }
 
-  // Detect deadlines, SNLT, and FNLT constraints missed by tasks shifted during levelling.
+  /** Links to mandatory tasks not started, which stay on their date whatever their predecessors do. */
+  const mandatoryLinks = new Map<string, Array<{ idx: number; link: StepDependency }>>();
+  steps.forEach((s, idx) => {
+    if (!isFixedStep(s) || s.actual_start) return;
+    for (const link of normalizeStepLinks(s)) {
+      const list = mandatoryLinks.get(link.pred_id);
+      if (list) list.push({ idx, link });
+      else mandatoryLinks.set(link.pred_id, [{ idx, link }]);
+    }
+  });
+
+  // Detect the limits missed by tasks shifted during levelling: their own, and mandatory tasks after them.
   const missedLimits: MissedLimit[] = [];
   for (let i = 0; i < finalSteps.length; i++) {
     const step = finalSteps[i];
@@ -719,6 +770,19 @@ export function levelSchedule(
     }
     if (step.deadline) {
       checkFinishLimit('deadline', step.deadline);
+    }
+    for (const { idx, link } of mandatoryLinks.get(step.id) ?? []) {
+      const next = steps[idx];
+      const allowed = linkCandidateStart(link, step, next.duration_days, stepCalendar[idx]);
+      if (allowed <= next.start_date) continue;
+      missedLimits.push({
+        stepId: step.id,
+        kind: 'link',
+        successorId: next.id,
+        limit_date: next.start_date,
+        actual_date: allowed,
+        lateDays: Math.max(1, diffScheduleDays(next.start_date, allowed, stepCalendar[idx]))
+      });
     }
   }
 

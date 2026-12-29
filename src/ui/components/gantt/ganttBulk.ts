@@ -329,7 +329,6 @@ export function pasteSteps(
       remaining_days: undefined,
       actual_start: undefined,
       actual_finish: undefined,
-      // It keeps its date, but nobody has levelled the copy.
       leveling: undefined
     };
     const calendarGone = Boolean(copy.calendar_id && !calendars.has(copy.calendar_id));
@@ -339,6 +338,8 @@ export function pasteSteps(
       copy.install = { ...copy.install, equipment_id: undefined };
     }
     const links = normalizeStepLinks(source).filter((l) => newIds.has(l.pred_id));
+    // A copy keeps its date. Without links it does so alone; with them, only the delay holds it there.
+    if (links.length > 0 && !source.actual_start) copy.leveling = source.leveling;
     return withStepLinks(copy, links.map((l) => ({ ...l, pred_id: newIds.get(l.pred_id)! })));
   });
   const last = steps.reduce((at, s, i) => (after.has(s.id) ? i + 1 : at), 0) || steps.length;

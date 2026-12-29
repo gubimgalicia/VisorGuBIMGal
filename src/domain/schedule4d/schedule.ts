@@ -13,7 +13,7 @@ import {
   addWorkDuration,
   calendarOf,
   diffScheduleDays,
-  sameWorkingDays,
+  isWorkingDay,
   snapToWorkingDay,
   subtractWorkDuration
 } from './calendar';
@@ -123,9 +123,9 @@ export function linkCandidateStart(
 
 /**
  * Latest date of the predecessor (its start or its end, whichever the link looks at) that lets the
- * successor start by `latestStart`. Undoing the lag is not enough in two cases. With another calendar
- * it misses the days on which only the predecessor works. And a milestone may have its latest date on
- * a day off, where a lag never lands: the way back would allow a date too many. `guess` is near it.
+ * successor start by `latestStart`. Undoing the lag is not enough next to days off: several dates may
+ * lead to the same start, the predecessor may work on days when the successor does not, and a
+ * milestone may have its latest date on a day off, where a lag never lands. `guess` is near it.
  */
 function latestLinkDate(
   link: StepDependency,
@@ -134,6 +134,10 @@ function latestLinkDate(
   latestStart: string,
   guess: string
 ): string {
+  // The usual link needs no search: any later date would already lead to a later start.
+  if (link.lag_days === 0 && (link.type === 'FS' || link.type === 'SS') && isWorkingDay(latestStart, succCalendar)) {
+    return latestStart;
+  }
   const allowed = (date: string) =>
     linkCandidateStart(link, { start_date: date, end_date: date }, succDuration, succCalendar) <= latestStart;
   let date = guess;
@@ -346,16 +350,6 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
   }
 
   const calendarById = new Map(cloned.map((s) => [s.id, calendarOf({ calendar, calendars }, s)]));
-  // Tasks share a few calendars: comparing them once per pair, and not once per link.
-  const sameDays = new Map<WorkCalendar | undefined, Map<WorkCalendar | undefined, boolean>>();
-  const workTheSameDays = (a?: WorkCalendar, b?: WorkCalendar): boolean => {
-    if (a === b) return true;
-    let known = sameDays.get(a);
-    if (!known) sameDays.set(a, (known = new Map()));
-    let same = known.get(b);
-    if (same === undefined) known.set(b, (same = sameWorkingDays(a, b)));
-    return same;
-  };
   const placing: ConstructionSchedule = { ...input, start_date: baseStart, calendar, calendars, status_date: statusDate };
 
   // Forward pass: compute Early Start (ES) and Early Finish (EF) honoring FS/SS/FF/SF + calendar.
@@ -477,11 +471,8 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       if (!succLs || !succLf) continue;
       const succCalendar = calendarById.get(succId);
       const toFinish = link.type === 'FF' || link.type === 'SF';
-      let limit = addScheduleDays(toFinish ? succLf : succLs, -link.lag_days, succCalendar, 'none');
-      const succDuration = byId.get(succId)!.duration_days;
-      if (succDuration === 0 || !workTheSameDays(calendar, succCalendar)) {
-        limit = latestLinkDate(link, succDuration, succCalendar, succLs, limit);
-      }
+      const guess = addScheduleDays(toFinish ? succLf : succLs, -link.lag_days, succCalendar, 'none');
+      const limit = latestLinkDate(link, byId.get(succId)!.duration_days, succCalendar, succLs, guess);
       let candLs: string;
       if (link.type === 'SS' || link.type === 'SF') {
         candLs =
@@ -508,35 +499,14 @@ export function resolveScheduleDates(input: ConstructionSchedule): ResolvedSched
       let minSlack = Infinity;
       for (const { succId, link } of outgoing) {
         const succEs = esById.get(succId)!;
-        const succEf = efById.get(succId)!;
         const succCalendar = calendarById.get(succId);
-        let slack: number;
-        if (!workTheSameDays(calendar, succCalendar)) {
-          const fromStart = link.type === 'SS' || link.type === 'SF';
-          const date = fromStart ? es : ef;
-          let limit = latestLinkDate(link, byId.get(succId)!.duration_days, succCalendar, succEs, date);
-          if (fromStart && calendar?.mode === 'workdays' && duration > 0) {
-            limit = snapToWorkingDay(limit, calendar, 'backward');
-          }
-          slack = diffScheduleDays(date, limit, calendar);
-          if (slack < minSlack) minSlack = slack;
-          continue;
+        const fromStart = link.type === 'SS' || link.type === 'SF';
+        const date = fromStart ? es : ef;
+        let limit = latestLinkDate(link, byId.get(succId)!.duration_days, succCalendar, succEs, date);
+        if (fromStart && calendar?.mode === 'workdays' && duration > 0) {
+          limit = snapToWorkingDay(limit, calendar, 'backward');
         }
-        switch (link.type) {
-          case 'SS':
-            slack = diffScheduleDays(addScheduleDays(es, link.lag_days, calendar, 'forward'), succEs, calendar);
-            break;
-          case 'FF':
-            slack = diffScheduleDays(addScheduleDays(ef, link.lag_days, calendar, 'none'), succEf, calendar);
-            break;
-          case 'SF':
-            slack = diffScheduleDays(addScheduleDays(es, link.lag_days, calendar, 'none'), succEf, calendar);
-            break;
-          case 'FS':
-          default:
-            slack = diffScheduleDays(addScheduleDays(ef, link.lag_days, calendar, 'forward'), succEs, calendar);
-            break;
-        }
+        const slack = diffScheduleDays(date, limit, calendar);
         if (slack < minSlack) minSlack = slack;
       }
       freeFloatDays = Number.isFinite(minSlack) ? Math.max(0, Math.min(totalFloatDays, minSlack)) : totalFloatDays;
