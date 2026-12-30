@@ -2274,6 +2274,32 @@ export const es = {
       hoverMonthly: 'Mes: {amount}',
       hoverCumulative: 'Acum.: {amount}',
       empty: 'Enlaza partidas a tareas del plan para ver la curva S y el coste mensual.'
+    },
+    certification: {
+      title: 'Certificaciones a origen (BC3)',
+      closeLabel: 'Cerrar panel de certificaciones',
+      proposeBtn: 'Proponer desde avance',
+      importBtn: 'Importar BC3',
+      exportBtn: 'Exportar BC3',
+      color3dBtn: 'Colorear 3D',
+      numberLabel: 'Certificación n.º',
+      dateLabel: 'Fecha',
+      summaryBudget: 'Presupuesto: {amount}',
+      summaryPrevious: 'Anterior: {amount}',
+      summaryPeriod: 'Periodo: {amount}',
+      summaryCumulative: 'A origen: {amount} ({pct})',
+      summaryTotalWithVat: 'Total c/ IVA: {amount}',
+      colCode: 'Código',
+      colItem: 'Partida',
+      colUnit: 'Ud.',
+      colBudgetQty: 'Presup.',
+      colPrevQty: 'Anterior',
+      colCumQty: 'A origen',
+      colPeriodQty: 'Periodo',
+      colCumAmount: 'Importe',
+      colPct: '%',
+      editQtyAria: 'Cantidad certificada a origen de {code}',
+      empty: 'No hay partidas en el presupuesto.'
     }
   }
 } as const;

@@ -2274,6 +2274,32 @@ export const en: I18nCatalogue = {
       hoverMonthly: 'Month: {amount}',
       hoverCumulative: 'Cum.: {amount}',
       empty: 'Link budget items to schedule tasks to view the S-curve and monthly cost.'
+    },
+    certification: {
+      title: 'Cumulative certifications (BC3)',
+      closeLabel: 'Close certifications panel',
+      proposeBtn: 'Propose from progress',
+      importBtn: 'Import BC3',
+      exportBtn: 'Export BC3',
+      color3dBtn: 'Color 3D',
+      numberLabel: 'Certification #',
+      dateLabel: 'Date',
+      summaryBudget: 'Budget: {amount}',
+      summaryPrevious: 'Previous: {amount}',
+      summaryPeriod: 'Period: {amount}',
+      summaryCumulative: 'Cumulative: {amount} ({pct})',
+      summaryTotalWithVat: 'Total incl. VAT: {amount}',
+      colCode: 'Code',
+      colItem: 'Item',
+      colUnit: 'Unit',
+      colBudgetQty: 'Budget',
+      colPrevQty: 'Previous',
+      colCumQty: 'Cumulative',
+      colPeriodQty: 'Period',
+      colCumAmount: 'Amount',
+      colPct: '%',
+      editQtyAria: 'Cumulative certified quantity for {code}',
+      empty: 'No items in the budget.'
     }
   }
 };
