@@ -209,7 +209,7 @@ class Reader {
     const root = new TreeBuilder(this.drafts, this.keys, this.measurements, this.warnings, this.decimals).build();
     if (!this.currency) this.warnings.add('noCurrency', 0, '');
     return {
-      kind: this.kind ?? (this.measurements.size > 0 ? 'budget' : 'priceBank'),
+      kind: this.kind ?? (this.measurements.size > 0 || hasQuantities(root) ? 'budget' : 'priceBank'),
       header: this.header,
       ...(this.certification ? { certification: this.certification } : {}),
       currency: this.currency,
@@ -490,6 +490,11 @@ class Reader {
 
 /** `/` parts the steps of an id and `#` numbers them, so neither may come from a code. */
 const encodeId = (code: string): string => code.replace(/[%/#]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+
+/** A price bank lists each item once. */
+function hasQuantities(item: BudgetItem): boolean {
+  return item.chapter ? item.children.some(hasQuantities) : item.quantity !== 1;
+}
 
 const measurementKey = (parent: string | null, child: string): string => JSON.stringify([parent, child]);
 

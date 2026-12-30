@@ -1,3 +1,4 @@
+import type { Bc3Charset } from '../../domain/cost/charset';
 import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/selectionSets';
 import {
   isValidConstructionSchedule,
@@ -28,7 +29,7 @@ export const SESSION_DB_VERSION = 1;
 export const SESSION_STORE_NAME = 'records';
 export const SESSION_SCHEMA_VERSION = 1;
 
-export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui' | 'selectionSets' | 'schedule4d' | 'scene';
+export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui' | 'selectionSets' | 'schedule4d' | 'budget' | 'scene';
 /** A model's file is kept whole, under its model's id. */
 export type SessionRecordKey = SessionSectionKey | `file:${string}`;
 
@@ -92,6 +93,13 @@ export interface PersistedSchedule4dData {
   schedule: ConstructionSchedule | null;
   activeDate?: string;
   visualPreset?: Visual4dPreset;
+}
+
+export interface PersistedBudgetData {
+  name: string;
+  /** The BC3 file as it was opened. */
+  file: Blob;
+  charset: Bc3Charset | null;
 }
 
 export interface LoadedSession {
@@ -332,6 +340,18 @@ export function sanitizeSelectionSetsPayload(raw: unknown): PersistedSelectionSe
     updatedAt: typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt) ? s.updatedAt : Date.now()
   }));
   return { sets };
+}
+
+const CHARSETS: ReadonlySet<unknown> = new Set<Bc3Charset>(['ANSI', '850', '437', 'UTF-8']);
+
+export function sanitizeBudgetPayload(raw: unknown): PersistedBudgetData | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data) || typeof data.name !== 'string' || !(data.file instanceof Blob)) return null;
+  return {
+    name: data.name,
+    file: data.file,
+    charset: CHARSETS.has(data.charset) ? (data.charset as Bc3Charset) : null
+  };
 }
 
 export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData | null {
@@ -634,6 +654,25 @@ export function createSessionPersistence(backend: SessionBackend) {
         await backend.put('schedule4d', wrapEnvelope(data));
       } catch {
         // Ignore quota / private-mode storage errors
+      }
+    },
+
+    /** Apart from `loadAll`, which also runs to count what is stored: a price bank takes tens of MB. */
+    async loadBudget(): Promise<PersistedBudgetData | null> {
+      try {
+        return sanitizeBudgetPayload(await backend.get('budget'));
+      } catch {
+        return null;
+      }
+    },
+
+    /** Whether it was stored. Null forgets the budget. */
+    async saveBudget(data: PersistedBudgetData | null): Promise<boolean> {
+      try {
+        await (data ? backend.put('budget', wrapEnvelope(data)) : backend.delete('budget'));
+        return true;
+      } catch {
+        return false;
       }
     },
 

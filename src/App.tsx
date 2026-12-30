@@ -11,7 +11,7 @@ import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStat
 import type { StepStations } from './domain/schedule4d/timeLocation';
 import { LEFT_TABS } from './domain/session/workspaceTabs';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
-import { GanttDock } from './ui/components/gantt/GanttDock';
+import { GanttDock, type DockView } from './ui/components/gantt/GanttDock';
 import { loadPlace, savePlace, type GanttPlace } from './ui/components/gantt/ganttPlace';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisLayersPanel } from './ui/components/GisLayersPanel';
@@ -147,6 +147,7 @@ import {
 import type { MeasureState } from './domain/schedule4d/quantityDuration';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { createSceneSession } from './ui/stores/sceneSession';
+import { budgetStore } from './ui/stores/budgetStore';
 import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
 import { sessionPersistence } from './infrastructure/storage/sessionDb';
 import type {
@@ -202,6 +203,8 @@ export default function App() {
   const selectionSetsState = useStore(selectionSetsStore);
   const pluginState = useStore(pluginRegistry);
 
+  /** What is open under the model. The planner may be in its own window meanwhile. */
+  const [dockView, setDockView] = createSignal<DockView | null>(null);
   const [ganttDocked, setGanttDocked] = createSignal(false);
   const [ganttPlace, setGanttPlace] = createSignal(loadPlace());
   const changeGanttPlace = (patch: Partial<GanttPlace>) => savePlace(setGanttPlace((last) => ({ ...last, ...patch })));
@@ -774,6 +777,17 @@ export default function App() {
   const dockGantt = (): void => {
     changeGanttPlace({ where: 'docked' });
     setGanttDocked(true);
+    setDockView('plan');
+  };
+
+  const closeDock = (): void => {
+    setGanttDocked(false);
+    setDockView(null);
+  };
+
+  const openBudgetFile = (file: File): void => {
+    setDockView('budget');
+    void budgetStore.open(file);
   };
 
   const detachGantt = (): void => {
@@ -785,12 +799,14 @@ export default function App() {
       if (!popup) {
         // Not a choice of the user: the next time the window is tried again.
         setGanttDocked(true);
+        setDockView('plan');
         tellPlanner(t('gantt.popupBlockedNotice'), true);
         return;
       }
       ganttPopupRef = popup;
     }
     setGanttDocked(false);
+    if (dockView() === 'plan') setDockView(null);
     changeGanttPlace({ where: 'window' });
     schedule4dStore.setDetachedOpen(true);
     ganttBridge.send({ kind: 'snapshot', payload: ganttHostSnapshot() });
@@ -2594,13 +2610,14 @@ export default function App() {
         onToggleRightDrawer={() => workspaceStore.toggleRightDrawer()}
         locale={workspaceState().locale}
         onChangeLocale={(loc) => workspaceStore.setLocale(loc)}
+        onOpenBudgetFile={openBudgetFile}
         registerOpeners={(next) => (openers = next)}
       />
 
       <div
         class={`workspace ${shellStyles.workspace}`}
         data-testid="workspace"
-        inert={ganttDocked() && ganttPlace().maximised}
+        inert={dockView() !== null && ganttPlace().maximised}
       >
         {/* 44px Left Icon Rail */}
         <nav
@@ -2800,6 +2817,7 @@ export default function App() {
             onOpenFile={(file) => void loadIfcFile(file)}
             onOpenFiles={(files) => void loadIfcFiles(files)}
             onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
+            onOpenBudgetFile={openBudgetFile}
             onSelectElement={(ref) => void handleSelectElement(ref)}
             onHoverElement={selectionStore.setHoveredRef}
             onInitError={workspaceStore.setRendererError}
@@ -3073,6 +3091,7 @@ export default function App() {
                 modelSummary={ganttModelSummary()}
                 selectedElement={ganttSelectedSummary()}
                 onOpenGantt={handleOpenGantt}
+                onOpenBudget={() => setDockView('budget')}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
                 measured={measured4d()}
@@ -3142,14 +3161,17 @@ export default function App() {
         </aside>
       </div>
 
-      <Show when={ganttDocked()}>
+      <Show when={dockView() !== null}>
         <GanttDock
+          view={dockView() ?? 'budget'}
+          onView={(view) => (view === 'plan' ? handleOpenGantt() : setDockView('budget'))}
+          hasPlan={ganttDocked()}
           snapshot={ganttHostSnapshot()}
           onCommand={dispatchGanttCommand}
           place={ganttPlace()}
           onPlace={changeGanttPlace}
           onDetach={detachGantt}
-          onClose={() => setGanttDocked(false)}
+          onClose={closeDock}
         />
       </Show>
     </div>

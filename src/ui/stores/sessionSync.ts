@@ -4,6 +4,7 @@ import {
   type SessionPersistence
 } from '../../infrastructure/storage/sessionDb';
 import { bcfStore, type BcfStore } from './bcfStore';
+import { budgetStore, type BudgetSource, type BudgetStore } from './budgetStore';
 import { clashStore, type ClashStore } from './clashStore';
 import { schedule4dStore, type Schedule4dStore } from './schedule4dStore';
 import { selectionSetsStore, type SelectionSetsStore } from './selectionSetsStore';
@@ -17,6 +18,7 @@ export interface SessionStores {
   workspace: WorkspaceStore;
   selectionSets?: SelectionSetsStore;
   schedule4d?: Schedule4dStore;
+  budget?: BudgetStore;
 }
 
 const DEFAULT_STORES: SessionStores = {
@@ -25,7 +27,8 @@ const DEFAULT_STORES: SessionStores = {
   clash: clashStore,
   workspace: workspaceStore,
   selectionSets: selectionSetsStore,
-  schedule4d: schedule4dStore
+  schedule4d: schedule4dStore,
+  budget: budgetStore
 };
 
 let clearing = false;
@@ -85,12 +88,15 @@ export function startSessionSync(
   let hydrated = false;
   let hydrating = false;
 
-  const dirty = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false };
-  const pending = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false };
+  const dirty = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false, budget: false };
+  const pending = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false, budget: false };
   let lastUiPrefs = extractUiPrefs(stores.workspace);
   let lastScheduleRef = stores.schedule4d?.getState().schedule ?? null;
   let lastScheduleDate = stores.schedule4d?.getState().activeDate ?? '';
   let lastSchedulePreset = stores.schedule4d?.getState().visualPreset ?? 'status';
+  let lastBudgetSource = stores.budget?.getState().source ?? null;
+  /** What storage has, so that opening the session does not write the same file again. */
+  let storedBudget: BudgetSource | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancelTimer = () => {
@@ -104,6 +110,7 @@ export function startSessionSync(
     pending.ui = false;
     pending.selectionSets = false;
     pending.schedule4d = false;
+    pending.budget = false;
   };
   cancelHooks.add(cancelTimer);
 
@@ -142,6 +149,14 @@ export function startSessionSync(
         visualPreset: st.visualPreset
       });
     }
+    if (pending.budget && stores.budget) {
+      pending.budget = false;
+      const { budget } = stores;
+      const { source } = budget.getState();
+      void persistence.saveBudget(source).then((saved) => {
+        if (budget.getState().source === source) budget.setNotSaved(!saved);
+      });
+    }
   };
 
   const schedule = (key: keyof typeof pending) => {
@@ -173,6 +188,16 @@ export function startSessionSync(
     lastSchedulePreset = st.visualPreset;
     schedule('schedule4d');
   });
+  const unsubBudget = stores.budget?.subscribe(({ source, reading }) => {
+    // A file opened while the session loads must not be replaced by the one of last time.
+    if (!hydrated && reading !== null) dirty.budget = true;
+    if (source === lastBudgetSource) return;
+    lastBudgetSource = source;
+    const stored = storedBudget;
+    storedBudget = null;
+    if (stored && source?.file === stored.file && source.charset === stored.charset) return;
+    schedule('budget');
+  });
   const unsubWs = stores.workspace.subscribe(() => {
     const nextUi = extractUiPrefs(stores.workspace);
     if (sameUiPrefs(lastUiPrefs, nextUi)) return;
@@ -193,7 +218,7 @@ export function startSessionSync(
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
 
-  void persistence.loadAll().then((loaded) => {
+  void Promise.all([persistence.loadAll(), persistence.loadBudget()]).then(([loaded, budget]) => {
     if (disposed || clearing) return;
     hydrating = true;
     try {
@@ -227,6 +252,10 @@ export function startSessionSync(
       hydrating = false;
       hydrated = true;
     }
+    if (budget && !dirty.budget) {
+      storedBudget = budget;
+      void stores.budget?.hydrate(budget);
+    }
     // Persist any edits that happened before async IndexedDB hydration finished.
     if (dirty.views) schedule('views');
     if (dirty.bcf) schedule('bcf');
@@ -234,6 +263,7 @@ export function startSessionSync(
     if (dirty.ui) schedule('ui');
     if (dirty.selectionSets) schedule('selectionSets');
     if (dirty.schedule4d) schedule('schedule4d');
+    if (dirty.budget && lastBudgetSource) schedule('budget');
   });
 
   return () => {
@@ -245,6 +275,7 @@ export function startSessionSync(
     unsubClash();
     unsubSelectionSets?.();
     unsubSchedule4d?.();
+    unsubBudget?.();
     unsubWs();
     if (typeof window !== 'undefined') {
       window.removeEventListener('pagehide', onPageHide);
@@ -274,6 +305,7 @@ export async function clearSessionAndReset(
     stores.workspace.resetLayoutPrefs();
     stores.selectionSets?.clearAll();
     stores.schedule4d?.clearAll();
+    stores.budget?.close();
   } finally {
     clearing = false;
   }

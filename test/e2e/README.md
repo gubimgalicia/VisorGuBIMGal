@@ -40,6 +40,7 @@ Needs Google Chrome and Node 22 or later (global `WebSocket`).
 - `update-check.mjs`: the update pop-up of the desktop app with a stand-in for the shell: found at start, released while the app is open, put off, never over a user at work, download and failure.
 - `placement-check.mjs`: `docs/17`. Two buildingSMART models of one site with different map conversions: the second lands where the IFC text says, its switch takes it back and forth without mixing cached geometry, switching the reference off moves the scene to the other model, and the clash DXF records the placement.
 - `session-check.mjs`: `docs/18`. After a real reload two models, their place and the state of the viewer are as they were; closing the reference model moves nothing, a second tab does not take the session, and clearing it closes the models for good.
+- `budget-check.mjs`: BC3 budget panel: opening, search, details, planner tabs, session, wrong files and 60,000 items.
 - `smoke.mjs`: the production build (`vite preview`) loads a sample: `node test/e2e/smoke.mjs gpu "http://127.0.0.1:4173/VisorGuBIMGal/?model=/VisorGuBIMGal/samples/ManySimpleWalls.ifc" "$TEMP/gubim-e2e"`.
 
 ## CI

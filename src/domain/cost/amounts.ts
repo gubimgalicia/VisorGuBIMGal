@@ -14,6 +14,16 @@ export interface ItemAmount {
   amount: number;
 }
 
+/** A line of the breakdown of a price. */
+export interface BreakdownAmount {
+  line: BreakdownLine;
+  /** Factor by yield. */
+  quantity: number;
+  /** For one unit or, in a percentage, what it applies to. */
+  price: number;
+  amount: number;
+}
+
 export interface BudgetAmounts {
   /** By `BudgetItem.id`, chapters and root included. */
   items: Map<string, ItemAmount>;
@@ -124,14 +134,24 @@ class Costs {
     return this.calculated.get(key) ?? null;
   }
 
-  private sum(lines: readonly BreakdownLine[]): number {
+  /** The lines of a breakdown with their price and amount. Its own breakdowns must be calculated. */
+  amountsOf(lines: readonly BreakdownLine[]): BreakdownAmount[] {
     const { decimals } = this.budget;
     const sum = new RunningSum(lines.map((l) => l.code));
-    for (const line of lines) {
-      const price = isPercentCode(line.code) ? sum.baseOf(line.code) : this.unitPrice(line.code);
-      sum.add(line.code, roundTo(lineYield(line, this.budget) * price, decimals.breakdownAmount), line.percentCodes);
-    }
-    return roundTo(sum.total, decimals.breakdownAmount);
+    return lines.map((line) => {
+      const quantity = lineYield(line, this.budget);
+      const price = isPercentCode(line.code)
+        ? roundTo(sum.baseOf(line.code), decimals.breakdownAmount)
+        : this.unitPrice(line.code);
+      const amount = roundTo(quantity * price, decimals.breakdownAmount);
+      sum.add(line.code, amount, line.percentCodes);
+      return { line, quantity, price, amount };
+    });
+  }
+
+  private sum(lines: readonly BreakdownLine[]): number {
+    const total = this.amountsOf(lines).reduce((sum, l) => sum + l.amount, 0);
+    return roundTo(total, this.budget.decimals.breakdownAmount);
   }
 
   /** Price of a concept inside a breakdown, where there are no indirect costs. */
@@ -225,4 +245,11 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
     stated,
     agrees: agrees(pem, items.size)
   };
+}
+
+/** The breakdown of a concept, line by line, and its direct cost. */
+export function breakdownAmounts(budget: Budget, key: string): { lines: BreakdownAmount[]; direct: number } {
+  const costs = new Costs(budget);
+  const direct = costs.fromBreakdown(key) ?? 0;
+  return { lines: costs.amountsOf(conceptOf(budget, key)?.breakdown ?? []), direct };
 }

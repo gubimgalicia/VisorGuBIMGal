@@ -17,6 +17,7 @@ interface BimViewerProps {
   onOpenFile: (file: File) => void;
   onOpenFiles?: (files: readonly File[]) => void;
   onOpenLandXmlFiles?: (files: readonly File[]) => void;
+  onOpenBudgetFile?: (file: File) => void;
   onSelectElement: (ref: ElementRef | null) => void;
   onHoverElement?: (ref: ElementRef | null) => void;
   onInitError?: (message: string | null) => void;
@@ -163,6 +164,8 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
     if (xmlFiles.length > 0) {
       props.onOpenLandXmlFiles?.(xmlFiles);
     }
+    const budget = allFiles.find((f) => f.name.toLowerCase().endsWith('.bc3'));
+    if (budget) props.onOpenBudgetFile?.(budget);
     if (ifcFiles.length === 0) return;
     if (props.onOpenFiles) {
       props.onOpenFiles(ifcFiles);

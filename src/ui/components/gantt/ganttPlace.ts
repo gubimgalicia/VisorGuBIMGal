@@ -10,8 +10,8 @@ export interface GanttPlace {
   maximised: boolean;
 }
 
-/** Under this only the bars of the planner are left. */
-export const MIN_DOCK_HEIGHT = 220;
+/** Under this only the tabs and the bars of the planner are left. */
+export const MIN_DOCK_HEIGHT = 245;
 /** What is left to the viewer: enough for a 3D view above the GIS map. */
 export const MIN_VIEWER_HEIGHT = 240;
 

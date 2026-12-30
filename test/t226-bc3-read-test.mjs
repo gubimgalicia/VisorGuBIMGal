@@ -218,6 +218,11 @@ test('chapters: repeated codes, without a mark, measurements only, no root', () 
   assert.equal(new Set(ids).size, ids.length, ids.join(' '));
 });
 
+test('what the file is, when it does not say', () => {
+  const kind = (quantity, more = '') => parse(`~C|R##||r|0|~D|R##|A\\1\\${quantity}\\|~C|A|m|a|2|${more}`).budget.kind;
+  assert.deepEqual([kind(1), kind(3), kind(1, '~M|R##\\A|1\\|1||')], ['priceBank', 'budget', 'budget']);
+});
+
 test('broken files: warned about, never thrown, never for ever', () => {
   for (const bad of ['', 'hello', 'PK\x03\x04', '~', '~~~~', '~V|', 'ISO-10303-21;']) {
     assert.throws(() => parseBc3(latin(bad)), NotBc3Error, bad);
