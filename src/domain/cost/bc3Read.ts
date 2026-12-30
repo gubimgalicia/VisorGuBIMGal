@@ -41,6 +41,10 @@ export type Bc3WarningKind =
   | 'chapterQuantity'
   | 'badFormula'
   | 'noCurrency'
+  /** Chapters that no other one contains, in a file with a root. They stay out of the budget. */
+  | 'looseChapter'
+  /** The written price of an item is not the one of its breakdown. */
+  | 'priceMismatch'
   /** Records that the viewer keeps but does not use, such as attached files. */
   | 'unusedRecords';
 
@@ -99,6 +103,8 @@ interface Measurement {
   /** Decimals that the total is written with. */
   totalDecimals: number;
   lines: MeasurementLine[];
+  /** The last one, for the lines that come without their own. */
+  formula: string;
   label: string;
 }
 
@@ -107,15 +113,22 @@ class MeasurementSet {
   readonly all: Measurement[] = [];
   private readonly byPath = new Map<string, Measurement>();
   private readonly byLast = new Map<number, Measurement[]>();
+  /** Without a position. */
+  private readonly unplaced: Measurement[] = [];
   private readonly claimed = new Set<Measurement>();
   private firstFree = 0;
 
+  /** Without positions, the last one that has none. */
   at(positions: readonly number[]): Measurement | undefined {
-    return this.byPath.get(positions.join());
+    return positions.length > 0 ? this.byPath.get(positions.join()) : this.unplaced.at(-1);
   }
 
   add(m: Measurement): void {
     this.all.push(m);
+    if (m.positions.length === 0) {
+      this.unplaced.push(m);
+      return;
+    }
     const path = m.positions.join();
     if (!this.byPath.has(path)) this.byPath.set(path, m);
     const last = m.positions.at(-1) ?? 0;
@@ -133,14 +146,21 @@ class MeasurementSet {
     return m;
   }
 
-  /** The one for this place. Files that only give the last position, or count in another way, get the next free one. */
-  take(positions: readonly number[], repeated: boolean): Measurement | undefined {
-    const exact = this.at(positions);
+  /**
+   * The one for this place. Files that only give the last position, or count in another way, get the next free one.
+   * `nth` is which of its brothers with the same code it is. Null when it is the only one.
+   */
+  take(positions: readonly number[], nth: number | null): Measurement | undefined {
+    const exact = this.byPath.get(positions.join());
     if (exact) return this.claim(exact);
     const same = this.byLast.get(positions.at(-1) ?? 0) ?? [];
     while (same.length > 0 && this.claimed.has(same[0])) same.shift();
     if (same.length > 0) return this.claim(same[0]);
-    if (repeated) return undefined;
+    if (this.unplaced.length > 0) {
+      const m = nth === null ? this.unplaced.at(-1) : this.unplaced[nth];
+      return m && this.claim(m);
+    }
+    if (nth !== null) return undefined;
     while (this.firstFree < this.all.length && this.claimed.has(this.all[this.firstFree])) this.firstFree++;
     // A chapter that others share comes up more than once, with the same measurements.
     return this.claim(this.all[this.firstFree] ?? this.all[0]);
@@ -154,6 +174,8 @@ interface Child {
   /** Factor by yield. */
   quantity: number;
   factor: number;
+  yield: number;
+  percentCodes?: string[];
   record: number;
 }
 
@@ -164,6 +186,9 @@ interface Draft {
   children: Child[];
   breakdown: BreakdownLine[];
   described: boolean;
+  /** Record of its breakdown, or 0. */
+  brokenDown: number;
+  record: number;
 }
 
 /** GUID of IFC, or unique id of Revit. A shorter word after a `#` is part of the comment. */
@@ -193,9 +218,12 @@ class Reader {
   private kind: BudgetKind | undefined;
   private certification: Budget['certification'];
   private currency = '';
+  private otherCurrencies = '';
   private decimals: BudgetDecimals = { ...DEFAULT_DECIMALS };
   private rates: BudgetRates = { indirect: 0, overhead: 0, profit: 0, discount: 0, vat: 0 };
   private record = 0;
+  /** Keys of concepts that turned out to be another one. */
+  private readonly joined = new Map<string, string>();
 
   read(text: string): Budget {
     // A `~` inside a text does not start a record: a letter and a separator must follow.
@@ -206,13 +234,24 @@ class Reader {
       this.readRecord(records[i]);
     }
     if (this.drafts.size === 0 && this.measurements.size === 0) throw new NotBc3Error();
-    const root = new TreeBuilder(this.drafts, this.keys, this.measurements, this.warnings, this.decimals).build();
+    for (const set of this.measurements.values()) {
+      for (const m of set.all) while (m.parent !== null && this.joined.has(m.parent)) m.parent = this.joined.get(m.parent)!;
+    }
+    const builder = new TreeBuilder(this.drafts, this.keys, this.measurements, this.warnings, this.decimals);
+    const root = builder.build();
+    this.raw.push(...builder.looseChapters());
     if (!this.currency) this.warnings.add('noCurrency', 0, '');
     return {
-      kind: this.kind ?? (this.measurements.size > 0 || hasQuantities(root) ? 'budget' : 'priceBank'),
+      // A bank has no total. A budget may well have one of everything.
+      kind:
+        this.kind ??
+        (this.measurements.size > 0 || hasQuantities(root) || (this.drafts.get(root.concept)?.concept.prices[0] ?? 0) !== 0
+          ? 'budget'
+          : 'priceBank'),
       header: this.header,
       ...(this.certification ? { certification: this.certification } : {}),
       currency: this.currency,
+      ...(this.otherCurrencies ? { otherCurrencies: this.otherCurrencies } : {}),
       root,
       concepts: Object.fromEntries(
         [...this.drafts].map(([key, d]) => [key, { ...d.concept, breakdown: d.concept.chapter ? [] : d.breakdown }])
@@ -259,6 +298,15 @@ class Reader {
     return null;
   }
 
+  /** How many decimals: a whole number, and not one that no figure has. */
+  private decimalsIn(text: string | undefined): number | null {
+    const value = this.number(text);
+    if (value === null) return null;
+    const whole = Math.max(-10, Math.min(10, Math.trunc(value)));
+    if (whole !== value) this.warnings.add('badNumber', this.record, String(text).trim());
+    return whole;
+  }
+
   private readHeader(f: string[]): void {
     const [version = '', date = ''] = cells(f[2]);
     const [title = '', ...labels] = cells(f[4]);
@@ -279,24 +327,37 @@ class Reader {
   }
 
   private readCoefficients(f: string[]): void {
-    const rates = cells(f[2]).map((c) => this.number(c) ?? 0);
-    const [indirect = 0, overhead = 0, profit = 0, discount = 0, vat = 0] = rates;
-    this.rates = { indirect, overhead, profit, discount, vat };
+    // What a second record leaves empty stays as the first one said.
+    const rates = cells(f[2]).map((c) => this.number(c));
+    const known = this.rates;
+    this.rates = {
+      indirect: rates[0] ?? known.indirect,
+      overhead: rates[1] ?? known.overhead,
+      profit: rates[2] ?? known.profit,
+      discount: rates[3] ?? known.discount,
+      vat: rates[4] ?? known.vat
+    };
 
     // Only the first currency: the price that is used is the first one too.
     const upToCurrency = (field: string | undefined) => {
       const list = cells(field).map((c) => c.trim());
       const at = list.findIndex((c) => /^[A-Za-z]/.test(c));
       if (at >= 0) this.currency = list[at].toUpperCase();
-      return { values: (at < 0 ? list : list.slice(0, at)).map((c) => this.number(c)), at };
+      const rest = at < 0 ? [] : list.slice(at + 1);
+      while (rest.at(-1) === '') rest.pop();
+      const values = (at < 0 ? list : list.slice(0, at)).map((c) => this.decimalsIn(c));
+      while (at < 0 && values.at(-1) === null) values.pop();
+      return { values, at, rest: rest.join('\\') };
     };
     const old = upToCurrency(f[1]);
     const full = upToCurrency(f[3]);
     const or = (value: number | null | undefined, other: number) => value ?? other;
-    const d = DEFAULT_DECIMALS;
+    if (full.rest) this.otherCurrencies = full.rest;
+    const d = this.decimals;
     if (full.values.some((v) => v !== null)) {
       // Two places are empty, as their fields no longer exist. Some files leave them out.
-      const v = full.at === 12 ? full.values : full.values.filter((_, i) => i !== 2 && i !== 5);
+      const compact = full.at === 12 || (full.at < 0 && full.values.length === 12 && full.values[2] !== null && full.values[5] !== null);
+      const v = compact ? full.values : full.values.filter((_, i) => i !== 2 && i !== 5);
       this.decimals = {
         chapterYield: or(v[0], d.chapterYield),
         amount: or(v[1], d.amount),
@@ -332,7 +393,7 @@ class Reader {
 
   private newDraft(code: string, key = code): Draft {
     const concept: Concept = { code, unit: '', summary: '', prices: [], breakdown: [] };
-    const draft: Draft = { concept, root: false, children: [], breakdown: [], described: false };
+    const draft: Draft = { concept, root: false, children: [], breakdown: [], described: false, brokenDown: 0, record: 0 };
     this.drafts.set(key, draft);
     const list = this.keys.get(code);
     if (list) list.push(key);
@@ -353,38 +414,60 @@ class Reader {
   private readConcept(f: string[]): void {
     const [written, ...others] = cells(f[1]).filter((c) => c.trim());
     if (written === undefined) return;
-    const summary = (f[3] ?? '').trim();
+    // An empty field says nothing, and leaves what an earlier record said. `NUL` is what empties it.
+    const said = (field: string | undefined, before: string) => {
+      const text = (field ?? '').trim();
+      return text === 'NUL' ? '' : text || before;
+    };
+    const summary = said(f[3], '');
     let draft = this.draftOf(written);
     const isChapter = written.trim().endsWith('#') && !written.trim().endsWith('##');
-    // Another chapter with the same code, and not new data for the first: that one is complete.
-    if (draft.described && isChapter && draft.children.length > 0 && draft.concept.summary !== summary) {
+    // Another chapter with the same code, or new data for the first: how many times it is used will tell.
+    const known = draft.concept.summary;
+    if (draft.described && isChapter && (draft.brokenDown > 0 || (known && summary && known !== summary))) {
       const code = bare(written);
       draft = this.newDraft(code, `${code}@${this.keys.get(code)!.length + 1}`);
       draft.concept.chapter = true;
-      this.warnings.add('repeatedChapter', this.record, `${code} ${summary}`);
     }
+    if (!draft.described) draft.record = this.record;
     draft.described = true;
     const { concept } = draft;
-    // An empty field says nothing, and leaves what an earlier record said.
-    if (!isBlank(f[2])) concept.unit = f[2].trim();
-    if (summary) concept.summary = summary;
+    concept.unit = said(f[2], concept.unit);
+    concept.summary = said(f[3], concept.summary);
     const prices = cells(f[4]).map((c) => this.number(c));
     while (prices.length > 0 && prices.at(-1) === null) prices.pop();
     if (prices.length > 0) concept.prices = prices.map((p) => p ?? 0);
     const dates = cells(f[5]).map((c) => c.trim()).filter(Boolean);
     if (dates.length > 0) concept.dates = dates;
-    if (!isBlank(f[6])) concept.type = f[6].trim();
+    if (!isBlank(f[6])) concept.type = said(f[6], '') || undefined;
     for (const other of others.map(bare)) {
-      if (this.keys.has(other)) continue;
+      if (!other || (this.keys.has(other) && !this.join(other, draft))) continue;
       this.keys.set(other, this.keys.get(concept.code)!);
       (concept.aliases ??= []).push(other);
     }
   }
 
+  /** A code that others used before its concept said that it is one of its synonyms: what they said is about it. */
+  private join(code: string, draft: Draft): boolean {
+    const [key, ...more] = this.keys.get(code)!;
+    const early = this.drafts.get(key);
+    if (!early || early === draft || early.described || more.length > 0 || early.concept.code !== code) return false;
+    draft.root ||= early.root;
+    if (early.concept.chapter) draft.concept.chapter = true;
+    if (early.concept.text) draft.concept.text ??= early.concept.text;
+    if (early.brokenDown > 0 && draft.brokenDown === 0) {
+      ({ children: draft.children, breakdown: draft.breakdown, brokenDown: draft.brokenDown } = early);
+    }
+    this.drafts.delete(key);
+    this.joined.set(key, this.keys.get(draft.concept.code)!.at(-1)!);
+    return true;
+  }
+
   private readText(f: string[]): void {
     if (isBlank(f[1])) return;
     const text = (f[2] ?? '').trimEnd();
-    if (text) this.draftOf(f[1]).concept.text = text;
+    if (text.trim() === 'NUL') delete this.draftOf(f[1]).concept.text;
+    else if (text) this.draftOf(f[1]).concept.text = text;
   }
 
   private readRename(f: string[]): void {
@@ -393,11 +476,12 @@ class Reader {
     const keys = this.keys.get(from);
     if (!keys) return;
     if (!to) {
-      for (const [code, list] of this.keys) if (list === keys) this.keys.delete(code);
+      const codes = new Set([...this.keys].filter(([, list]) => list === keys).map(([code]) => code));
+      for (const code of codes) this.keys.delete(code);
       for (const key of keys) this.drafts.delete(key);
-      const measured = [...this.measurements].filter(([, { all: [m] }]) => m.child === from || keys.includes(m.parent ?? ''));
+      const measured = [...this.measurements].filter(([, { all: [m] }]) => codes.has(m.child) || keys.includes(m.parent ?? ''));
       for (const [key] of measured) this.measurements.delete(key);
-      const isOther = (line: { code: string }) => line.code !== from;
+      const isOther = (line: { code: string }) => !codes.has(line.code);
       for (const d of this.drafts.values()) {
         d.children = d.children.filter(isOther);
         d.breakdown = d.breakdown.filter(isOther);
@@ -411,6 +495,7 @@ class Reader {
   private readBreakdown(f: string[], add: boolean): void {
     if (isBlank(f[1])) return;
     const draft = this.draftOf(f[1]);
+    if (!add) this.makeRoom(bare(f[1]));
     // The third field is the full one. The second is for programs from before it.
     const full = !isBlank(f[3]);
     const list = cells(full ? f[3] : f[2]);
@@ -424,15 +509,33 @@ class Reader {
       const amount = this.number(list[i + 2]) ?? 1;
       const percentCodes = full ? (list[i + 3] ?? '').split(';').map((c) => c.trim()).filter(Boolean) : [];
       const code = bare(written);
-      children.push({ code, chapter: written.endsWith('#'), quantity: factor * amount, factor, record: this.record });
-      breakdown.push({ code, factor, yield: amount, ...(percentCodes.length > 0 ? { percentCodes } : {}) });
+      const percents = percentCodes.length > 0 ? { percentCodes } : {};
+      children.push({ code, chapter: written.endsWith('#'), quantity: factor * amount, factor, yield: amount, ...percents, record: this.record });
+      breakdown.push({ code, factor, yield: amount, ...percents });
     }
     if (!add) {
       draft.children = [];
       draft.breakdown = [];
     }
+    draft.brokenDown = this.record;
     for (const c of children) draft.children.push(c);
     for (const b of breakdown) draft.breakdown.push(b);
+  }
+
+  /**
+   * Some files describe all their chapters first and break them down later. The breakdowns of those that share
+   * a code come in the same order, so each new one moves the others to the chapter before.
+   */
+  private makeRoom(code: string): void {
+    const drafts = (this.keys.get(code) ?? []).map((key) => this.drafts.get(key)!);
+    if (drafts.length < 2 || drafts.at(-1)!.brokenDown === 0) return;
+    let empty = drafts.length - 1;
+    while (empty >= 0 && drafts[empty].brokenDown > 0) empty--;
+    // Only when it was described before the breakdowns: otherwise it is a chapter without content.
+    if (empty < 0 || drafts.at(-1)!.record > drafts[empty + 1].brokenDown) return;
+    for (let i = empty; i < drafts.length - 1; i++) {
+      ({ children: drafts[i].children, breakdown: drafts[i].breakdown, brokenDown: drafts[i].brokenDown } = drafts[i + 1]);
+    }
   }
 
   private readMeasurement(f: string[], add: boolean): void {
@@ -444,7 +547,11 @@ class Reader {
     const positions = cells(f[2]).map((c) => Number(c.trim())).filter((n) => Number.isInteger(n) && n > 0);
     const list = cells(f[4]);
     const lines: MeasurementLine[] = [];
-    let formula = '';
+    const key = measurementKey(parent, child);
+    let set = this.measurements.get(key);
+    if (!set) this.measurements.set(key, (set = new MeasurementSet()));
+    const known = set.at(positions);
+    let formula = (add && known?.formula) || '';
     for (let i = 0; i + 1 < list.length; i += 6) {
       const type = list[i].trim();
       const { comment, guids } = splitElementIds(list[i + 1] ?? '');
@@ -473,15 +580,14 @@ class Reader {
       total: this.number(written),
       totalDecimals: /[.,](\d*)/.exec(written)?.[1].length ?? 0,
       lines,
+      formula,
       label: (f[5] ?? '').trim()
     };
-    const key = measurementKey(parent, child);
-    let set = this.measurements.get(key);
-    if (!set) this.measurements.set(key, (set = new MeasurementSet()));
-    const known = set.at(positions);
-    if (!known) set.add(read);
+    // Without positions, another record may be for a brother with the same code.
+    if (!known || (!add && positions.length === 0)) set.add(read);
     else if (add) {
       for (const line of lines) known.lines.push(line);
+      known.formula = formula;
       if (read.total !== null) known.total = (known.total ?? 0) + read.total;
       known.totalDecimals = Math.max(known.totalDecimals, read.totalDecimals);
     } else Object.assign(known, read);
@@ -503,6 +609,9 @@ class TreeBuilder {
   private items = 0;
   /** How many times each code of a repeated chapter has come up. */
   private readonly seen = new Map<string, number>();
+
+  /** Chapters that are in the tree. A second time, their measurements are those of another place. */
+  private readonly placed = new Set<string>();
 
   private readonly drafts: Map<string, Draft>;
   private readonly keys: Map<string, string[]>;
@@ -547,6 +656,21 @@ class TreeBuilder {
     return root;
   }
 
+  /** The breakdowns of the chapters that did not find a place, to write them again. */
+  looseChapters(): string[] {
+    const records: string[] = [];
+    for (const [key, { concept, children, record }] of this.drafts) {
+      if (!concept.chapter || children.length === 0 || this.placed.has(key)) continue;
+      this.warnings.add('looseChapter', record, `${concept.code} ${concept.summary}`.trim());
+      const lines = children.map((c) => {
+        const mark = c.chapter || this.isChapter(this.keys.get(c.code)?.[0] ?? '') ? '#' : '';
+        return `${c.code}${mark}\\${c.factor}\\${c.yield}\\${(c.percentCodes ?? []).join(';')}\\`;
+      });
+      records.push(`D|${concept.code}#||${lines.join('')}|`);
+    }
+    return records;
+  }
+
   /** Some files do not mark their chapters. Without a unit, whoever has measurements or chapters inside is one. */
   private markChapters(): void {
     const parents = new Map<string, string[]>();
@@ -581,7 +705,7 @@ class TreeBuilder {
     const last = (m: Measurement) => m.positions.at(-1) ?? 0;
     for (const m of [...this.measurements.values()].flatMap((set) => set.all).sort((a, b) => last(a) - last(b))) {
       if (m.parent === null || !empty.has(m.parent)) continue;
-      const child = { code: m.child, chapter: false, quantity: m.total ?? 1, factor: 1, record: m.record };
+      const child = { code: m.child, chapter: false, quantity: m.total ?? 1, factor: 1, yield: m.total ?? 1, record: m.record };
       this.drafts.get(m.parent)!.children.push(child);
     }
   }
@@ -589,7 +713,10 @@ class TreeBuilder {
   /** Synonyms and old codes, wherever they are used, become the code of the concept. */
   private useMainCodes(): void {
     const main = (code: string) => this.drafts.get(this.keys.get(code)?.[0] ?? '')?.concept.code ?? code;
-    for (const d of this.drafts.values()) for (const line of [...d.children, ...d.breakdown]) line.code = main(line.code);
+    for (const d of this.drafts.values()) for (const line of [...d.children, ...d.breakdown]) {
+      line.code = main(line.code);
+      if (line.percentCodes) line.percentCodes = line.percentCodes.map((code) => main(bare(code)));
+    }
     const all = [...this.measurements.values()].flatMap((set) => set.all);
     this.measurements.clear();
     for (const m of all) {
@@ -611,11 +738,22 @@ class TreeBuilder {
     for (const d of this.drafts.values()) for (const c of d.children) uses.set(c.code, (uses.get(c.code) ?? 0) + 1);
     const moved = new Map<string, string>();
     for (const [code, list] of this.keys) {
-      if (list.length < 2 || (uses.get(code) ?? 0) >= list.length) continue;
+      if (list.length < 2) continue;
+      if ((uses.get(code) ?? 0) >= list.length) {
+        for (const key of list.slice(1)) {
+          const { concept, record } = this.drafts.get(key)!;
+          this.warnings.add('repeatedChapter', record, `${code} ${concept.summary}`);
+        }
+        continue;
+      }
       const first = this.drafts.get(list[0])!;
       for (const key of list.splice(1)) {
         const later = this.drafts.get(key)!;
+        const { unit, summary, prices } = first.concept;
         first.concept = { ...first.concept, ...later.concept, code: first.concept.code };
+        first.concept.unit ||= unit;
+        first.concept.summary ||= summary;
+        if (first.concept.prices.length === 0) first.concept.prices = prices;
         if (later.children.length > 0) ({ children: first.children, breakdown: first.breakdown } = later);
         this.drafts.delete(key);
         moved.set(key, list[0]);
@@ -626,17 +764,25 @@ class TreeBuilder {
 
   private buildRoot(): BudgetItem {
     const roots = [...this.drafts].filter(([, d]) => d.root).map(([key]) => key);
+    const hasChapters = [...this.drafts.values()].some((d) => d.concept.chapter && !d.root);
+    if (roots.length === 1 && !hasChapters && this.drafts.get(roots[0])!.children.length === 0) {
+      const root = this.drafts.get(roots[0])!;
+      root.children = this.unused().map(({ code }) => ({ code, chapter: false, quantity: 1, factor: 1, yield: 1, record: root.record }));
+    }
     if (roots.length === 1) return this.item(roots[0], { path: '', positions: [], quantity: 1, open: new Set() });
 
     // Without a root of its own: whatever nothing else contains.
     const inside = new Set([...this.drafts.values()].flatMap((d) => d.children.map((c) => c.code)));
     const tops = [...this.drafts].filter(([, d]) => !inside.has(d.concept.code) && d.concept.chapter).map(([key]) => key);
+    // Every chapter is inside another one: some of them go round in circles.
+    const round = tops.length === 0 ? [...this.drafts].find(([, d]) => d.concept.chapter) : undefined;
+    if (round) tops.push(round[0]);
     if (roots.length === 0 && tops.length === 1) {
       return this.item(tops[0], { path: '', positions: [], quantity: 1, open: new Set() });
     }
     this.warnings.add('noRoot', 0, tops.map((k) => this.drafts.get(k)!.concept.code).join(', '));
     const concept: Concept = { code: '', unit: '', summary: '', prices: [], chapter: true, breakdown: [] };
-    this.drafts.set('', { concept, root: true, children: [], breakdown: [], described: true });
+    this.drafts.set('', { concept, root: true, children: [], breakdown: [], described: true, brokenDown: 0, record: 0 });
     const root: BudgetItem = { id: '', concept: '', code: '', chapter: true, children: [], quantity: 1, lines: [] };
     const ids = new Map<string, number>();
     const place = (key: string, code: string, loose?: Measurement) => {
@@ -650,7 +796,17 @@ class TreeBuilder {
     for (const set of this.measurements.values()) {
       for (const m of set.all) if (m.parent === null) place(this.keyOf(m.child, m.record), m.child, set.claim(m));
     }
+    // A list of prices, and nothing else.
+    if (root.children.length === 0) for (const { key, code } of this.unused().slice(0, MAX_ITEMS)) place(key, code);
     return root;
+  }
+
+  /** The prices that no other one uses. */
+  private unused(): Array<{ key: string; code: string }> {
+    const used = new Set([...this.drafts.values()].flatMap((d) => d.children.map((c) => c.code)));
+    return [...this.drafts]
+      .filter(([, d]) => d.described && !d.root && !d.concept.chapter && !used.has(d.concept.code))
+      .map(([key, d]) => ({ key, code: d.concept.code }));
   }
 
   /** `ids` counts how many brothers have each code. */
@@ -673,38 +829,61 @@ class TreeBuilder {
     }
     this.warnings.add('missingConcept', record, code);
     const concept: Concept = { code, unit: '', summary: '', prices: [], missing: true, breakdown: [] };
-    this.drafts.set(code, { concept, root: false, children: [], breakdown: [], described: false });
+    this.drafts.set(code, { concept, root: false, children: [], breakdown: [], described: false, brokenDown: 0, record: 0 });
     this.keys.set(code, [code]);
     return code;
   }
 
   private item(
     key: string,
-    at: { path: string; positions: number[]; quantity: number; factor?: number; open: ReadonlySet<string>; parent?: string; loose?: Measurement; twice?: boolean }
+    at: {
+      path: string;
+      positions: number[];
+      quantity: number;
+      open: ReadonlySet<string>;
+      parent?: string;
+      child?: Child;
+      /** See `MeasurementSet.take`. */
+      nth?: number | null;
+      loose?: Measurement;
+      /** Its chapter came up before, in another place. */
+      again?: boolean;
+    }
   ): BudgetItem {
     this.items++;
     const draft = this.drafts.get(key)!;
     const { concept } = draft;
     const chapter = this.isChapter(key);
-    const measurement = at.loose ?? this.measurementOf(at.parent, concept.code, at.positions, Boolean(at.twice));
+    const measurement = at.loose ?? this.measurementOf(at.parent, concept.code, at.positions, at.nth ?? null);
+    const factor = chapter ? 1 : (at.child?.factor ?? 1);
+    const measured = chapter ? 1 : this.measuredIn(measurement, at.child?.yield ?? at.quantity, concept.code);
     const item: BudgetItem = {
       id: at.path,
       concept: key,
       code: concept.code,
       chapter,
       children: [],
-      quantity: chapter ? 1 : this.quantityOf(measurement, at.quantity, at.factor ?? 1, concept.code),
-      ...(!chapter && at.factor !== undefined && at.factor !== 1 ? { factor: at.factor } : {}),
+      quantity: factor === 1 ? measured : roundTo(measured * factor, this.decimals.quantity),
+      ...(factor === 1 ? {} : { factor, measured }),
+      ...(at.child?.percentCodes ? { percentCodes: at.child.percentCodes } : {}),
       lines: chapter ? [] : (measurement?.lines ?? []),
       ...(measurement?.label ? { label: measurement.label } : {})
     };
-    if (!chapter) return item;
+    if (!chapter) {
+      if (measurement && !at.again) this.checkQuantity(measurement, item.quantity, at.quantity, concept.code);
+      return item;
+    }
+    const again = this.placed.has(key);
+    this.placed.add(key);
 
     const open = new Set(at.open).add(key);
     const ids = new Map<string, number>();
     const times = new Map<string, number>();
     for (const c of draft.children) times.set(c.code, (times.get(c.code) ?? 0) + 1);
+    const seen = new Map<string, number>();
     for (const [i, child] of draft.children.entries()) {
+      const nth = seen.get(child.code) ?? 0;
+      seen.set(child.code, nth + 1);
       const childKey = this.keyOf(child.code, child.record);
       if (child.chapter) this.drafts.get(childKey)!.concept.chapter = true;
       if (open.has(childKey)) {
@@ -723,33 +902,43 @@ class TreeBuilder {
           path: this.freeId(ids, at.path, child.code),
           positions: [...at.positions, i + 1],
           quantity: child.quantity,
-          factor: child.factor,
+          child,
           open,
           parent: key,
-          twice: times.get(child.code)! > 1
+          nth: times.get(child.code)! > 1 ? nth : null,
+          again
         })
       );
     }
     return item;
   }
 
-  private measurementOf(parent: string | undefined, code: string, positions: number[], twice: boolean): Measurement | undefined {
-    return parent === undefined ? undefined : this.measurements.get(measurementKey(parent, code))?.take(positions, twice);
+  private measurementOf(parent: string | undefined, code: string, positions: number[], nth: number | null): Measurement | undefined {
+    if (parent === undefined) return undefined;
+    const own = this.measurements.get(measurementKey(parent, code));
+    // The position tells apart chapters with the same code better than the order of the records.
+    for (const other of this.keys.get(this.drafts.get(parent)!.concept.code) ?? []) {
+      const set = other === parent ? own : this.measurements.get(measurementKey(other, code));
+      const exact = positions.length > 1 ? set?.at(positions) : undefined;
+      if (exact) return set!.claim(exact);
+    }
+    return own?.take(positions, nth);
   }
 
-  private quantityOf(m: Measurement | undefined, inChapter: number, factor: number, code: string): number {
-    if (!m) return factor === 1 ? inChapter : roundTo(inChapter, this.decimals.quantity);
-    // Only a total, or only text: nothing to add up.
-    const measured = m.lines.some((l) => l.kind === 'formula' || l.dims.some((d) => d !== null))
-      ? this.sumOf(m, code)
-      : (m.total ?? inChapter / (factor || 1));
-    const quantity = factor === 1 ? measured : roundTo(measured * factor, this.decimals.quantity);
+  /** Before the factor. */
+  private measuredIn(m: Measurement | undefined, inChapter: number, code: string): number {
+    if (!m) return inChapter;
+    // Only a total, text or subtotals: nothing to add up.
+    const adds = m.lines.some((l) => l.kind === 'formula' || (l.kind === 'normal' && l.dims.some((d) => d !== null)));
+    return adds ? this.sumOf(m, code) : (m.total ?? inChapter);
+  }
+
+  private checkQuantity(m: Measurement, quantity: number, inChapter: number, code: string): void {
     const decimals = Math.min(Math.max(Math.abs(this.decimals.quantity), 2), m.totalDecimals || Infinity);
     const margin = 0.5 * 10 ** -decimals * (1 + 1e-6) + Math.abs(quantity) * 1e-9;
     if (Math.abs(quantity - inChapter) > margin) {
       this.warnings.add('yieldMismatch', m.record, `${code}: ${inChapter} / ${quantity}`);
     }
-    return quantity;
   }
 
   /** The sum of the lines. The total of the file stays when it is the same but for the rounding. */
@@ -759,6 +948,8 @@ class TreeBuilder {
       lines.reduce((sum, l) => sum + roundTo(lineValue(l) ?? 0, decimals), 0);
     const exact = (lines: readonly MeasurementLine[]) => lines.reduce((sum, l) => sum + (lineValue(l) ?? 0), 0);
     const { total } = m;
+    // Whoever wrote the file could work out what we cannot.
+    if (total !== null && m.lines.some((l) => lineValue(l) === null)) return total;
     const agrees = (lines: readonly MeasurementLine[]) => {
       if (total === null) return true;
       const margin = (0.5 * 10 ** -m.totalDecimals) * (1 + 1e-6) + Math.abs(total) * 1e-9;

@@ -75,7 +75,8 @@ export interface ItemElements {
 export function elementsOfItem(
   item: BudgetItem,
   links: CostLinks,
-  models: ReadonlyMap<ModelId, ModelElements>
+  models: ReadonlyMap<ModelId, ModelElements>,
+  hidden: ReadonlySet<ModelId> = new Set()
 ): ItemElements {
   const matches = new Map<ModelId, Set<number>>();
   const add = (modelId: ModelId, expressId: number) => {
@@ -83,8 +84,9 @@ export function elementsOfItem(
     if (ids) ids.add(expressId);
     else matches.set(modelId, new Set([expressId]));
   };
-  // As in the plan, the same GUID in two open models belongs to the last one.
-  const newestFirst = [...models].reverse();
+  // As in the plan, the same GUID in two open models belongs to the last one. But not to one that is not seen.
+  const all = [...models].reverse();
+  const newestFirst = [...all.filter(([id]) => !hidden.has(id)), ...all.filter(([id]) => hidden.has(id))];
   const missing = new Set<string>();
   let byProperty = false;
   for (const leaf of leavesOf(item)) {

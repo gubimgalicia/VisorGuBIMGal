@@ -359,7 +359,7 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     ...(calendarId ? { calendar_id: calendarId } : {}),
     ...(assignments.length > 0 ? { assignments } : {}),
     ...(costLinks ? { cost_links: costLinks } : {}),
-    ...(typeof raw.actual_cost === 'number' && Number.isFinite(raw.actual_cost) ? { actual_cost: raw.actual_cost } : {}),
+    ...(typeof raw.actual_cost === 'number' && raw.actual_cost >= 0 && Number.isFinite(raw.actual_cost) ? { actual_cost: raw.actual_cost } : {}),
     ...(isValidStepLeveling(raw.leveling) ? { leveling: { ...raw.leveling } } : {})
   };
 }
@@ -751,6 +751,28 @@ function frozenCostsMeta(baselines: readonly ScheduleBaseline[], stepId: string)
     return planned?.cost === undefined ? [] : [[number, planned.start_date, planned.cost, b.currency ?? '']];
   });
   return costs.length > 0 ? { baseline_costs: costs } : {};
+}
+
+/** Tasks of the baselines that the plan no longer has. MS Project has no place for them, and their cost counts. */
+function deletedTasksMeta(baselines: readonly ScheduleBaseline[], steps: readonly ScheduleStep[]): Record<string, unknown> {
+  const known = new Set(steps.map((s) => s.id));
+  const deleted = baselines.flatMap((b, number) =>
+    Object.entries(b.steps)
+      .filter(([id]) => !known.has(id))
+      .map(([id, d]) => [number, id, d.start_date, d.end_date, d.duration_days, d.cost ?? null, b.currency ?? ''])
+  );
+  return deleted.length > 0 ? { baseline_deleted: deleted } : {};
+}
+
+function readDeletedTasks(raw: unknown): Array<{ number: number; id: string; dates: BaselineDates; currency: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry: unknown) => {
+    if (!Array.isArray(entry)) return [];
+    const [number, id, start_date, end_date, duration_days, cost, currency] = entry as unknown[];
+    const dates = { start_date, end_date, duration_days, ...(typeof cost === 'number' && Number.isFinite(cost) ? { cost } : {}) };
+    if (typeof number !== 'number' || typeof id !== 'string' || id === '__proto__' || !isValidBaseline({ steps: { [id]: dates } })) return [];
+    return [{ number, id, dates: dates as BaselineDates, currency: typeof currency === 'string' ? currency : '' }];
+  });
 }
 
 /** Only while the baseline is the one exported: MS Project may have saved another in its place. */
@@ -1332,7 +1354,14 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         ...(stepCalUid !== undefined ? [leaf('CalendarUID', stepCalUid)] : []),
         ...progress.leaves,
         ...mspConstraintLeaves(step),
-        leaf('Notes', encodeMsProjectNotes(step, { ...progress.extra, ...frozenCostsMeta(savedBaselines, step.id) })),
+        leaf(
+          'Notes',
+          encodeMsProjectNotes(step, {
+            ...progress.extra,
+            ...frozenCostsMeta(savedBaselines, step.id),
+            ...(step === clean.steps[0] ? deletedTasksMeta(savedBaselines, clean.steps) : {})
+          })
+        ),
         ...predLinks,
         ...savedBaselines.flatMap((b, number) => mspBaseline(b.steps[step.id], number))
       ]
@@ -1726,6 +1755,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   /** Dates of each baseline, by its number in the file. */
   const baselineSteps = new Map<number, Record<string, BaselineDates>>();
   const baselineCurrency = new Map<number, string>();
+  const deletedTasks: ReturnType<typeof readDeletedTasks> = [];
 
   const readPredLinks = (tNode: (typeof taskNodes)[number]): MspPredLink[] => {
     const predUids: MspPredLink[] = [];
@@ -1860,6 +1890,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       percent = plan[3];
       remaining = meta.remaining_days;
     }
+    deletedTasks.push(...readDeletedTasks(meta.baseline_deleted));
     for (const saved of children(tNode, 'Baseline')) {
       const number = numberOr(childText(saved, 'Number'), 0);
       const savedStart = normalizeDateString(childText(saved, 'Start'), '');
@@ -1967,6 +1998,13 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       links: resolvedLinks
     };
   });
+
+  const stepIds = new Set(steps.map((s) => s.id));
+  for (const { number, id, dates, currency } of deletedTasks) {
+    const saved = baselineSteps.get(number);
+    // Only if the baseline is still ours, as its other costs tell.
+    if (saved && !stepIds.has(id) && baselineCurrency.get(number) === currency) saved[id] = dates;
+  }
 
   const schedule = resolveScheduleDates({
     version: SCHEDULE_4D_VERSION,

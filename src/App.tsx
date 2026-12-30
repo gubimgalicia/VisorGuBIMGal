@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Header } from './ui/components/Header';
 import { ModelsPanel } from './ui/components/ModelsPanel';
 import { SpatialTreePanel } from './ui/components/SpatialTreePanel';
@@ -150,7 +150,7 @@ import { createSceneSession } from './ui/stores/sceneSession';
 import { titleOf, findItem } from './domain/cost/budgetRows';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
 import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
-import type { PlanCosts } from './domain/schedule4d/earnedValue';
+import { linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
 import { certificationCurveSamples } from './domain/cost/certification';
 import { createBudgetTools } from './ui/components/cost/budgetTools';
 import type { BudgetPlan, LinkReport } from './ui/components/cost/BudgetPlanBar';
@@ -518,7 +518,9 @@ export default function App() {
   const planCosts = createMemo((): PlanCosts | null => {
     const read = budgetRead();
     const allocation = costAllocation();
-    if (!read || !allocation || allocation.byStep.size === 0) return null;
+    if (!read || !allocation) return null;
+    // Links to another budget say nothing about this one, and are not a plan without costs.
+    if (allocation.byStep.size === 0 && allocation.stale > 0) return null;
     return {
       currency: read.budget.currency,
       decimals: Math.abs(read.budget.decimals.amount),
@@ -834,6 +836,7 @@ export default function App() {
     const read = budgetRead();
     const trees = spatialTrees();
     const ready = models().filter((m) => m.status === 'ready');
+    const hidden = new Set(ready.filter((m) => !m.visible).map((m) => m.id));
     const item = dockView() === 'budget' && read && id !== null ? findItem(read.budget.root, id) : null;
     if (!item || !links || ready.length === 0) {
       setItemElements(null);
@@ -841,7 +844,7 @@ export default function App() {
     }
     void indexElementsOf(ready.map((m) => ({ id: m.id, tree: trees[m.id] ?? null })))
       .then((index) => {
-        if (ticket === itemTicket) setItemElements(elementsOfItem(item, links, index));
+        if (ticket === itemTicket) setItemElements(elementsOfItem(item, links, index, hidden));
       })
       .catch((err: unknown) => {
         // A model closed meanwhile starts this again.
@@ -951,6 +954,20 @@ export default function App() {
     allocation: costAllocation,
     filePort
   });
+
+  // The user has painted the model in another way: the budget does not go on saying that it is its colours.
+  createEffect(
+    on(
+      () => displayState().colorOverrideMode,
+      (mode, before) => {
+        if (before !== 'budget-item' || mode === 'budget-item' || mode === 'schedule-4d') return;
+        if (untrack(budgetTools.scheme) === null) return;
+        budgetStore.select(null);
+        budgetTools.setColors('item');
+      },
+      { defer: true }
+    )
+  );
 
   const openBudgetFile = (file: File): void => {
     setDockView('budget');
@@ -3240,7 +3257,7 @@ export default function App() {
                 cost={elementCost()}
                 onOpenBudgetItem={(id) => {
                   setDockView('budget');
-                  budgetStore.select(id);
+                  budgetStore.show(id);
                 }}
               />
             </Show>
@@ -3271,7 +3288,7 @@ export default function App() {
                 selectedElement={ganttSelectedSummary()}
                 onOpenGantt={handleOpenGantt}
                 onOpenBudget={() => setDockView('budget')}
-                costs={planCosts()}
+                costs={linkedCosts(planCosts())}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
                 measured={measured4d()}

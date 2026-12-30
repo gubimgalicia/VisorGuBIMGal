@@ -1,10 +1,12 @@
 import {
   sessionPersistence,
+  type PersistedBudgetData,
   type PersistedUiPrefs,
   type SessionPersistence
 } from '../../infrastructure/storage/sessionDb';
+import { changesBetween, everyChange, withChanges, type CertificationChange } from '../../domain/cost/certificationSync';
 import { bcfStore, type BcfStore } from './bcfStore';
-import { budgetStore, type BudgetSource, type BudgetStore } from './budgetStore';
+import { budgetStore, type BudgetStore } from './budgetStore';
 import { clashStore, type ClashStore } from './clashStore';
 import { schedule4dStore, type Schedule4dStore } from './schedule4dStore';
 import { selectionSetsStore, type SelectionSetsStore } from './selectionSetsStore';
@@ -30,6 +32,53 @@ const DEFAULT_STORES: SessionStores = {
   schedule4d: schedule4dStore,
   budget: budgetStore
 };
+
+/** Between the tabs of this browser. They share what is stored, and without a word each would undo the others. */
+type TabMessage =
+  /** I have just opened this budget: who has it? */
+  | { kind: 'open'; print: string }
+  | { kind: 'changes'; print: string; changes: CertificationChange[] }
+  /** The next session will open this one, or none. */
+  | { kind: 'stored'; print: string | null; name: string };
+
+export interface TabChannel {
+  post(message: TabMessage): void;
+  listen(hear: (message: TabMessage) => void): void;
+  close(): void;
+}
+
+function openTabChannel(): TabChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
+  const channel = new BroadcastChannel('visorgubimgal-budget');
+  return {
+    post: (message) => channel.postMessage(message),
+    listen: (hear) => (channel.onmessage = ({ data }: MessageEvent<TabMessage>) => hear(data)),
+    close: () => channel.close()
+  };
+}
+
+const prints = new WeakMap<Blob, Promise<string>>();
+/** The same for the same bytes, whatever the file is called. */
+function printOf(file: Blob): Promise<string> {
+  let print = prints.get(file);
+  if (!print) {
+    print = file.arrayBuffer().then(async (buffer) => {
+      // Not every address has it: a viewer served in a local network may not.
+      if (globalThis.crypto?.subtle) {
+        return [...new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      }
+      let a = 0x811c9dc5;
+      let b = 0x9e3779b9;
+      for (const byte of new Uint8Array(buffer)) {
+        a = Math.imul(a ^ byte, 0x01000193);
+        b = Math.imul(b ^ byte, 0x5bd1e995);
+      }
+      return `${buffer.byteLength}-${a >>> 0}-${b >>> 0}`;
+    });
+    prints.set(file, print);
+  }
+  return print;
+}
 
 let clearing = false;
 const cancelHooks = new Set<() => void>();
@@ -78,7 +127,8 @@ function sameUiPrefs(a: PersistedUiPrefs, b: PersistedUiPrefs): boolean {
 export function startSessionSync(
   persistence: SessionPersistence = sessionPersistence,
   stores: SessionStores = DEFAULT_STORES,
-  debounceMs = 80
+  debounceMs = 80,
+  tabs: TabChannel | null = openTabChannel()
 ): () => void {
   if (!persistence.available) {
     return () => {};
@@ -96,8 +146,13 @@ export function startSessionSync(
   let lastSchedulePreset = stores.schedule4d?.getState().visualPreset ?? 'status';
   let lastBudgetSource = stores.budget?.getState().source ?? null;
   /** What storage has, so that opening the session does not write the same file again. */
-  let storedBudget: BudgetSource | null = null;
+  let storedBudget: PersistedBudgetData | null = null;
   let lastCertifications = stores.budget?.getState().certifications ?? null;
+  /** Of the certifications of the open budget. */
+  let clock = new Map<number, number>();
+  /** Of its file, once it is known. */
+  let print: string | null = null;
+  let receiving = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancelTimer = () => {
@@ -115,7 +170,49 @@ export function startSessionSync(
   };
   cancelHooks.add(cancelTimer);
 
-  const flush = () => {
+  let saves: Promise<unknown> = Promise.resolve();
+  /** With `now`, the page is closing: there is no time to look at what another tab may have stored. */
+  const saveBudget = async (now: boolean): Promise<void> => {
+    const budget = stores.budget!;
+    const { source } = budget.getState();
+    const mine = source && (now ? print : await printOf(source.file));
+    if (source && !now) {
+      const stored = await persistence.loadBudget();
+      // Saved while the page was closing, it may have no print.
+      const print = stored && (stored.print ?? (await printOf(stored.file)));
+      if (stored && print === mine && !clearing && budget.getState().source === source) {
+        receive(everyChange(stored.certifications ?? [], new Map(stored.clock)));
+      }
+    }
+    if (clearing || budget.getState().source !== source) return;
+    const saved = await persistence.saveBudget(
+      source && {
+        ...source,
+        certifications: [...budget.getState().certifications],
+        clock: [...clock],
+        ...(mine ? { print: mine } : {})
+      }
+    );
+    if (clearing || budget.getState().source !== source) return;
+    budget.setNotSaved(!saved);
+    if (!saved) return;
+    budget.setElsewhere(null);
+    tabs?.post({ kind: 'stored', print: mine, name: source?.name ?? '' });
+  };
+  /** What another tab did goes in the store, and does not come out as a change of this one. */
+  const receive = (changes: readonly CertificationChange[]) => {
+    const budget = stores.budget!;
+    const { certifications } = budget.getState();
+    const next = withChanges(certifications, changes, clock);
+    if (next === certifications) return;
+    receiving = true;
+    try {
+      budget.receiveCertifications(next);
+    } finally {
+      receiving = false;
+    }
+  };
+  const flush = (now = false) => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
@@ -152,11 +249,8 @@ export function startSessionSync(
     }
     if (pending.budget && stores.budget) {
       pending.budget = false;
-      const { budget } = stores;
-      const { source, certifications } = budget.getState();
-      void persistence.saveBudget(source && { ...source, certifications: [...certifications] }).then((saved) => {
-        if (budget.getState().source === source) budget.setNotSaved(!saved);
-      });
+      if (now) void saveBudget(true);
+      else saves = saves.then(() => saveBudget(false)).catch((err: unknown) => console.error('Budget session:', err));
     }
   };
 
@@ -168,7 +262,7 @@ export function startSessionSync(
     }
     pending[key] = true;
     if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(flush, debounceMs);
+    timer = setTimeout(() => flush(), debounceMs);
   };
 
   const unsubViews = stores.views.subscribe(() => schedule('views'));
@@ -195,12 +289,33 @@ export function startSessionSync(
     const { certifications } = stores.budget!.getState();
     const changed = certifications !== lastCertifications;
     if (source === lastBudgetSource && !changed) return;
+    const before = lastCertifications ?? [];
+    const sameFile = source?.file === lastBudgetSource?.file;
     lastBudgetSource = source;
     lastCertifications = certifications;
+    if (receiving) return;
     const stored = storedBudget;
     storedBudget = null;
-    if (stored && source?.file === stored.file && source.charset === stored.charset) return;
-    schedule('budget');
+    const asStored = Boolean(stored && source?.file === stored.file && source.charset === stored.charset);
+    let changes: CertificationChange[] = [];
+    if (sameFile) changes = changesBetween(before, certifications, clock);
+    else {
+      clock = new Map(asStored ? stored!.clock : []);
+      print = null;
+      if (!asStored) changesBetween([], certifications, clock);
+    }
+    if (source) {
+      void printOf(source.file).then((found) => {
+        if (disposed || stores.budget!.getState().source?.file !== source.file) return;
+        print = found;
+        if (!sameFile) {
+          tabs?.post({ kind: 'open', print: found });
+          changes = everyChange(certifications, clock);
+        }
+        if (changes.length > 0) tabs?.post({ kind: 'changes', print: found, changes });
+      });
+    }
+    if (!asStored) schedule('budget');
   });
   const unsubWs = stores.workspace.subscribe(() => {
     const nextUi = extractUiPrefs(stores.workspace);
@@ -209,7 +324,26 @@ export function startSessionSync(
     schedule('ui');
   });
 
-  const onPageHide = () => flush();
+  tabs?.listen((message) => {
+    const budget = stores.budget;
+    const source = budget?.getState().source;
+    if (!budget || !source || clearing || disposed) return;
+    if (message.kind === 'stored') {
+      if (message.print === null) schedule('budget');
+      else void printOf(source.file).then((mine) => budget.setElsewhere(mine === message.print ? null : message.name));
+      return;
+    }
+    void printOf(source.file).then((mine) => {
+      if (mine !== message.print || budget.getState().source?.file !== source.file) return;
+      if (message.kind === 'changes') receive(message.changes);
+      else {
+        const changes = everyChange(budget.getState().certifications, clock);
+        if (changes.length > 0) tabs.post({ kind: 'changes', print: mine, changes });
+      }
+    });
+  });
+
+  const onPageHide = () => flush(true);
   const onVisibilityChange = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       flush();
@@ -256,10 +390,14 @@ export function startSessionSync(
       hydrating = false;
       hydrated = true;
     }
-    if (budget && !dirty.budget) {
+    const open = stores.budget?.getState();
+    // Opened and closed before this: the user does not want it. One that could not be read changes nothing.
+    const closed = dirty.budget && open?.source === null && open.reading === null && open.error === null;
+    const other = dirty.budget && (Boolean(open?.source) || open?.reading != null);
+    if (budget && !closed && !other) {
       storedBudget = budget;
       void stores.budget?.hydrate(budget, budget.certifications);
-    }
+    } else if (budget && other) stores.budget?.remember(budget, budget.certifications ?? []);
     // Persist any edits that happened before async IndexedDB hydration finished.
     if (dirty.views) schedule('views');
     if (dirty.bcf) schedule('bcf');
@@ -267,12 +405,13 @@ export function startSessionSync(
     if (dirty.ui) schedule('ui');
     if (dirty.selectionSets) schedule('selectionSets');
     if (dirty.schedule4d) schedule('schedule4d');
-    if (dirty.budget && lastBudgetSource) schedule('budget');
+    if (closed || (dirty.budget && lastBudgetSource)) schedule('budget');
   });
 
   return () => {
+    flush(true);
     disposed = true;
-    flush();
+    tabs?.close();
     cancelHooks.delete(cancelTimer);
     unsubViews();
     unsubBcf();
@@ -309,7 +448,7 @@ export async function clearSessionAndReset(
     stores.workspace.resetLayoutPrefs();
     stores.selectionSets?.clearAll();
     stores.schedule4d?.clearAll();
-    stores.budget?.close();
+    stores.budget?.forget();
   } finally {
     clearing = false;
   }

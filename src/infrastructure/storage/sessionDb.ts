@@ -104,6 +104,10 @@ export interface PersistedBudgetData {
   charset: Bc3Charset | null;
   /** Against the items of the file. Absent in sessions from before they existed. */
   certifications?: Certification[];
+  /** When each one last changed, those removed included: another tab may have the same budget. */
+  clock?: Array<[number: number, at: number]>;
+  /** Of the bytes of the file. */
+  print?: string;
 }
 
 export interface LoadedSession {
@@ -123,6 +127,8 @@ export interface SessionSummary {
   selectionSetsCount: number;
   hasClashPrefs: boolean;
   hasUiPrefs: boolean;
+  /** A plan or a budget. */
+  hasWork: boolean;
 }
 
 export interface SessionBackend {
@@ -355,7 +361,11 @@ export function sanitizeBudgetPayload(raw: unknown): PersistedBudgetData | null 
     name: data.name,
     file: data.file,
     charset: CHARSETS.has(data.charset) ? (data.charset as Bc3Charset) : null,
-    certifications: cleanCertifications(data.certifications)
+    certifications: cleanCertifications(data.certifications),
+    ...(Array.isArray(data.clock)
+      ? { clock: data.clock.filter((e): e is [number, number] => Array.isArray(e) && Number.isInteger(e[0]) && Number.isFinite(e[1])) }
+      : {}),
+    ...(typeof data.print === 'string' ? { print: data.print } : {})
   };
 }
 
@@ -402,7 +412,7 @@ export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData
         ...(s.install ? { install: { ...s.install } } : {}),
         ...(s.assignments ? { assignments: s.assignments.map((a) => ({ ...a })) } : {}),
         ...(s.cost_links ? { cost_links: cleanCostLinks(s.cost_links) } : {}),
-        ...(s.actual_cost === undefined || Number.isFinite(s.actual_cost) ? {} : { actual_cost: undefined }),
+        ...(s.actual_cost === undefined || (Number.isFinite(s.actual_cost) && s.actual_cost >= 0) ? {} : { actual_cost: undefined }),
         ...(s.leveling ? { leveling: { ...s.leveling } } : {}),
         ifc_guids: [...s.ifc_guids]
       }))
@@ -727,10 +737,11 @@ export function createSessionPersistence(backend: SessionBackend) {
           bcfTopicsCount: 0,
           selectionSetsCount: 0,
           hasClashPrefs: false,
-          hasUiPrefs: false
+          hasUiPrefs: false,
+          hasWork: false
         };
       }
-      const [loaded, scene] = await Promise.all([this.loadAll(), this.loadScene()]);
+      const [loaded, scene, keys] = await Promise.all([this.loadAll(), this.loadScene(), backend.keys()]);
       return {
         available: true,
         modelsCount: scene?.models.length ?? 0,
@@ -738,7 +749,8 @@ export function createSessionPersistence(backend: SessionBackend) {
         bcfTopicsCount: loaded.bcf?.project.topics.length ?? 0,
         selectionSetsCount: loaded.selectionSets?.sets.length ?? 0,
         hasClashPrefs: loaded.clash !== null,
-        hasUiPrefs: loaded.ui !== null
+        hasUiPrefs: loaded.ui !== null,
+        hasWork: Boolean(loaded.schedule4d?.schedule) || keys.includes('budget')
       };
     },
 

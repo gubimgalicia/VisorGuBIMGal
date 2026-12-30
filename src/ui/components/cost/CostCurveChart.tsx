@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import {
   plannedCostAt,
   type CostCurveResult,
@@ -26,9 +26,11 @@ export interface CostCurveChartProps {
 }
 
 const CHART_HEIGHT = 120;
+const MIN_CHART_HEIGHT = 56;
+/** The heads of the plan and of the chart, the status line and some rows: the chart is there to be read with them. */
+const REST_OF_PLAN = 200;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 12;
-const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
 const formatAmount = (value: number, currency: string, decimals = 2): string =>
   formatMoney(value, { currency, decimals: { amount: decimals } });
@@ -42,11 +44,13 @@ function buildPolyline(
   yOf: (v: number) => number
 ): string {
   if (points.length === 0) return '';
-  let d = '';
+  // A single day would be a point, which nobody sees: it starts from what there was before.
+  const from = points.length === 1 && points[0].value !== 0;
+  let d = from ? `M${dateToPx(scale, points[0].date).toFixed(1)} ${yOf(0).toFixed(1)} ` : '';
   for (let i = 0; i < points.length; i++) {
     const x = endOf(scale, points[i].date);
     const y = yOf(points[i].value);
-    d += `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)} `;
+    d += `${i === 0 && !from ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)} `;
   }
   return d.trim();
 }
@@ -56,6 +60,18 @@ function buildPolyline(
  * Props-only component with no store access.
  */
 export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
+  const [chartHeight, setChartHeight] = createSignal(CHART_HEIGHT);
+  const plotHeight = () => chartHeight() - PAD_TOP - PAD_BOTTOM;
+  let containerRef!: HTMLElement;
+  onMount(() => {
+    const plan = containerRef.parentElement;
+    if (!plan) return;
+    const fit = () => setChartHeight(Math.max(MIN_CHART_HEIGHT, Math.min(CHART_HEIGHT, plan.clientHeight - REST_OF_PLAN)));
+    const observer = new ResizeObserver(fit);
+    observer.observe(plan);
+    onCleanup(() => observer.disconnect());
+    fit();
+  });
   const [hoveredMonth, setHoveredMonth] = createSignal<MonthlyCost | null>(null);
 
   const currency = () => (props.currency ?? '').trim();
@@ -79,8 +95,8 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
     return maxVal;
   });
 
-  const yCum = (val: number): number => PAD_TOP + PLOT_HEIGHT * (1 - val / yMaxCumulative());
-  const yZero = PAD_TOP + PLOT_HEIGHT;
+  const yCum = (val: number): number => PAD_TOP + plotHeight() * (1 - val / yMaxCumulative());
+  const yZero = () => PAD_TOP + plotHeight();
 
   const hasEarned = createMemo(() => props.curve.points.some((p) => p.earned !== undefined));
   const hasCertified = createMemo(() => props.curve.points.some((p) => p.certified !== undefined));
@@ -105,7 +121,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
   const certifiedPoints = createMemo(() =>
     props.curve.points
       .filter((p) => p.certified !== undefined)
-      .map((p) => ({ date: p.date, value: p.certified! }))
+      .map((p) => ({ date: p.date, value: p.certified!, certification: p.certification }))
   );
 
   const certifiedPath = createMemo(() => buildPolyline(certifiedPoints(), props.scale, yCum));
@@ -115,7 +131,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
   );
 
   const activeDateX = createMemo(() =>
-    props.activeDate ? dateToPx(props.scale, props.activeDate) : null
+    props.activeDate ? endOf(props.scale, props.activeDate) : null
   );
 
   const statusDateX = createMemo(() =>
@@ -142,6 +158,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
 
   return (
     <section
+      ref={containerRef}
       class={styles.container}
       aria-label={t('costTools.curve.title')}
       data-testid="cost-curve-chart"
@@ -157,7 +174,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
               amount: formatAmount(props.curve.linked, currency(), decimals())
             })}
           </span>
-          <Show when={props.curve.unlinked > 0}>
+          <Show when={props.curve.unlinked !== 0}>
             <span class={`${styles.badge} ${styles.badgeWarn}`} data-testid="cost-curve-unlinked">
               <AlertTriangle size={11} />
               <span>
@@ -213,12 +230,14 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
 
       <div class={styles.body}>
         <div class={styles.axisPane} style={{ width: `${Math.max(120, props.inset)}px` }}>
+          <Show when={chartHeight() > 100 || !hoveredMonth()}>
           <div class={styles.axisMeta}>
             <span class={styles.axisLabel}>{t('costTools.curve.totalLabel')}</span>
             <span class={styles.axisValue}>
               {formatAmount(props.curve.total, currency(), decimals())}
             </span>
           </div>
+          </Show>
           <Show when={hoveredMonth()}>
             {(m) => (
               <div class={styles.hoverBox} data-testid="cost-curve-hover">
@@ -246,18 +265,18 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
             <svg
               class={styles.svg}
               width={totalWidth()}
-              height={CHART_HEIGHT}
+              height={chartHeight()}
               style={{ transform: `translateX(${-props.scrollLeft}px)` }}
             >
               <line x1={0} y1={PAD_TOP} x2={totalWidth()} y2={PAD_TOP} class={styles.gridLine} />
               <line
                 x1={0}
-                y1={PAD_TOP + PLOT_HEIGHT / 2}
+                y1={PAD_TOP + plotHeight() / 2}
                 x2={totalWidth()}
-                y2={PAD_TOP + PLOT_HEIGHT / 2}
+                y2={PAD_TOP + plotHeight() / 2}
                 class={styles.gridLine}
               />
-              <line x1={0} y1={yZero} x2={totalWidth()} y2={yZero} class={styles.axisZero} />
+              <line x1={0} y1={yZero()} x2={totalWidth()} y2={yZero()} class={styles.axisZero} />
 
               <For each={props.curve.monthly}>
                 {(m, i) => {
@@ -265,11 +284,11 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
                   const x2 = () => dateToPx(props.scale, m.endDate);
                   const width = () => Math.max(2, x2() - x1() - 2);
                   // Monthly bars scale up to 75% of plot height so the S-curve stays legible above them.
-                  const barH = () => Math.max(0, (m.planned / yMaxMonthly()) * (PLOT_HEIGHT * 0.75));
+                  const barH = () => Math.max(0, (m.planned / yMaxMonthly()) * (plotHeight() * 0.75));
                   return (
                     <rect
                       x={x1() + 1}
-                      y={yZero - barH()}
+                      y={yZero() - barH()}
                       width={width()}
                       height={barH()}
                       class={styles.monthBar}
@@ -313,7 +332,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
 
               <Show when={certifiedPath()}>
                 <path d={certifiedPath()} class={styles.certifiedPath} />
-                <For each={certifiedPoints()}>
+                <For each={certifiedPoints().filter((p) => p.certification)}>
                   {(pt) => (
                     <circle
                       cx={endOf(props.scale, pt.date)}
@@ -330,7 +349,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
                   x1={statusDateX()!}
                   y1={PAD_TOP}
                   x2={statusDateX()!}
-                  y2={yZero}
+                  y2={yZero()}
                   class={styles.statusDateLine}
                 />
               </Show>
@@ -340,7 +359,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
                   x1={activeDateX()!}
                   y1={PAD_TOP}
                   x2={activeDateX()!}
-                  y2={yZero}
+                  y2={yZero()}
                   class={styles.activeDateLine}
                 />
               </Show>

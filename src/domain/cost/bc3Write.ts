@@ -274,6 +274,7 @@ class Writer {
       dec(d.auxiliaryPrice)
     ];
     if (curr) fullParts.push(curr);
+    if (curr && this.budget.otherCurrencies) fullParts.push(...this.budget.otherCurrencies.split('\\').map((c) => this.sanitize(c)));
     const fullField = `${fullParts.join('\\')}\\`;
 
     this.push(`~K|${oldField}|${ratesField}|${fullField}||`);
@@ -289,7 +290,14 @@ class Writer {
     if (this.emittedConcepts.has(key)) return;
     this.emittedConcepts.add(key);
     const concept = conceptOf(this.budget, key);
-    if (!concept || concept.missing) return;
+    if (!concept) return;
+    if (concept.missing) {
+      // The file breaks it down without saying what it is.
+      const code = this.formatCode(concept.code, concept.chapter ? '#' : '');
+      if (concept.text?.trimEnd()) this.push(`~T|${code}|${this.sanitize(concept.text.trimEnd(), { multiline: true })}|`);
+      if (!concept.chapter && concept.breakdown.length > 0) this.emitPriceBreakdown(code, concept);
+      return;
+    }
 
     const suffix = isRoot ? '##' : isChapter || concept.chapter ? '#' : '';
     const writtenCode = this.formatCode(concept.code, suffix);
@@ -356,6 +364,7 @@ class Writer {
   /** Returns the unfactored measured quantity (`~M` total / `~D` yield) of an item. */
   private measuredQuantityOf(item: BudgetItem): number {
     const factor = item.factor;
+    if (item.measured !== undefined) return item.measured;
     if (factor === undefined || factor === 1) return item.quantity;
     if (item.lines.some((l) => l.kind === 'formula' || l.dims.some((d) => d !== null))) {
       const sum = item.lines.reduce(
@@ -396,6 +405,8 @@ class Writer {
         if (item.children.length > 0 && !emittedChapterBreakdowns.has(item.concept)) {
           emittedChapterBreakdowns.add(item.concept);
           const cells: string[] = [];
+          const full: string[] = [];
+          const hasPercentCodes = item.children.some((c) => c.percentCodes?.length);
           for (const child of item.children) {
             const childCode = this.writtenCodeOfKey(child.concept, false, child.chapter);
             const factor =
@@ -406,8 +417,9 @@ class Writer {
               ? formatNumber(1, this.budget.decimals.chapterYield)
               : formatNumber(this.measuredQuantityOf(child), this.budget.decimals.quantity);
             cells.push(childCode, factor, qty);
+            full.push(childCode, factor, qty, (child.percentCodes ?? []).map((p) => this.sanitize(p)).join(';'));
           }
-          this.push(`~D|${writtenCode}|${cells.join('\\')}\\|`);
+          this.push(`~D|${writtenCode}|${cells.join('\\')}\\|${hasPercentCodes ? `${full.join('\\')}\\|` : ''}`);
         }
         // Push children in reverse so stack pops them in document order.
         for (let i = item.children.length - 1; i >= 0; i--) {
@@ -419,7 +431,8 @@ class Writer {
             positions: [...positions, i + 1]
           });
         }
-      } else if (parentCode !== null && (item.lines.length > 0 || item.label)) {
+      } else if (parentCode !== null && (item.lines.length > 0 || item.label || this.budget.kind !== 'priceBank')) {
+        // Always, as the standard asks: a chapter in several places has one breakdown, and other quantities in each.
         this.emitMeasurement(parentCode, writtenCode, positions, item);
       }
     }
@@ -482,7 +495,7 @@ class Writer {
   private emitRemainingConcepts(): void {
     for (const key of Object.keys(this.budget.concepts)) {
       const concept = conceptOf(this.budget, key);
-      if (!concept || concept.missing) continue;
+      if (!concept) continue;
       this.emitConceptRecords(key, false, Boolean(concept.chapter));
     }
   }

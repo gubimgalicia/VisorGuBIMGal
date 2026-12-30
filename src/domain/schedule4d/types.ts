@@ -212,6 +212,8 @@ export interface BaselineDates {
   duration_days: number;
   /** What it cost when the baseline was saved: a new price must not change the past. */
   cost?: number;
+  /** Of `ScheduleBaseline.work`. */
+  calendar_id?: string;
 }
 
 /** The approved plan, to compare the current dates with. */
@@ -222,6 +224,8 @@ export interface ScheduleBaseline {
   saved_on?: string;
   /** Of the costs of its tasks: an ISO code, or empty when the budget named none. */
   currency?: string;
+  /** Working days when it was saved: a new holiday must not change the past. Absent in older ones. */
+  work?: Pick<ConstructionSchedule, 'calendar' | 'calendars'>;
   steps: Record<string, BaselineDates>;
 }
 
@@ -524,6 +528,10 @@ export function isValidBaseline(raw: unknown): raw is ScheduleBaseline {
     (raw.saved_on === undefined || isValidIsoDate(raw.saved_on)) &&
     (raw.id === undefined || typeof raw.id === 'string') &&
     (raw.name === undefined || typeof raw.name === 'string') &&
+    (raw.work === undefined ||
+      (isRecord(raw.work) &&
+        (raw.work.calendar === undefined || isValidWorkCalendar(raw.work.calendar)) &&
+        (raw.work.calendars === undefined || isListOf(raw.work.calendars, isValidNamedCalendar)))) &&
     isRecord(raw.steps) &&
     Object.values(raw.steps).every(
       (s) =>

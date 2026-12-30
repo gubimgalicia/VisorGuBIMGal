@@ -35,6 +35,18 @@ export function calendarOf(
   return plan.calendars?.find((c) => c.id === step.calendar_id) ?? plan.calendar;
 }
 
+/** The calendar that a task had in the baseline. Older ones did not keep it, and then it is the one of now. */
+export function baselineCalendarOf(
+  plan: PlanCalendars & Pick<ConstructionSchedule, 'baseline'>,
+  id: string,
+  step: Pick<ScheduleStep, 'calendar_id'> | undefined
+): WorkCalendar | undefined {
+  const { work, steps } = plan.baseline ?? {};
+  if (work) return calendarOf(work, steps?.[id] ?? {});
+  // A deleted task counts in the project calendar: its own is no longer known.
+  return calendarOf(plan, step ?? {});
+}
+
 export interface CompiledWorkCalendar {
   isWorkdaysMode: boolean;
   workdayMask: number; // bitmask of UTC weekdays (0..6)

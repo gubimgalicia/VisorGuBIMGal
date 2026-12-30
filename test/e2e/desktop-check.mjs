@@ -19,6 +19,8 @@
 //   D6 saving (debug shell, dialog replaced by GUBIM_DESKTOP_TEST_SAVE_DIR): the CSV and GLB
 //      exports land on disk with their real content.
 //   D7 no console errors, exceptions or CSP violations.
+//   D9 (debug shell) a BC3 budget opens under the desktop CSP, is compared with its model through the
+//      native kernel, and a certification and the quantities of the model are saved as BC3 files.
 //   D8 the shell's own messages (errors, phases, dialogs) follow the page's language.
 // Usage: node test/e2e/desktop-check.mjs [outDir]   (outDir outside the repo; default <tmp>/gubim-desktop)
 import { spawn, spawnSync } from 'node:child_process';
@@ -305,6 +307,50 @@ try {
     { csv: csvPath && path.basename(csvPath), csvLines: csv.split(/\r?\n/).length, glb: glbPath && path.basename(glbPath), glbBytes: glb.length, glbOk }
   );
   await shot(dbg.cdp, 'D6-debug-saved');
+
+  // D9
+  const q = (id) => `[data-testid="${id}"]`;
+  const press = (selector) => dbg.cdp.evaluate(`(document.querySelector('${selector}').click(), true)`);
+  const seen = (id) => dbg.waitFor(`!!document.querySelector('${q(id)}')`, 20000);
+  const textOf = (id) => dbg.cdp.evaluate(`document.querySelector('${q(id)}')?.textContent ?? ''`);
+  const give = async (selector, file) => {
+    const { root } = await dbg.cdp.send('DOM.getDocument');
+    const { nodeId } = await dbg.cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    await dbg.cdp.send('DOM.setFileInputFiles', { nodeId, files: [path.join(REPO, 'test/fixtures/generated', file)] });
+  };
+  await give('input[type=file][accept=".ifc"]', 'building-5d.ifc');
+  await dbg.waitFor(`document.querySelectorAll('.model-card[data-status="ready"]').length === 2`, 60000);
+  await give(q('bc3-file-input'), 'building-5d.bc3');
+  await seen('budget-view-compare');
+  await press(q('budget-view-compare'));
+  await seen('budget-compare-run');
+  await press(q('budget-compare-run'));
+  await seen('quantity-compare-panel');
+  const compared = await textOf('quantity-compare-summary');
+  await shot(dbg.cdp, 'D9-compared');
+  await press(q('budget-view-certify'));
+  await press(q('cert-add'));
+  await seen('cert-quantity');
+  await dbg.cdp.evaluate(`(() => { const el = document.querySelector('${q('cert-quantity')}'); el.value = '2'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await press(q('cert-export-btn'));
+  const certPath = await waitFile((n) => n.endsWith('#certificacion001.bc3'));
+  await seen('cert-notice');
+  await press('.tab-qto');
+  await press(q('qto-calculate-btn'));
+  await seen('qto-export-bc3-btn');
+  await press(q('qto-export-bc3-btn'));
+  await seen('bc3-export-confirm-btn');
+  await press(q('bc3-export-confirm-btn'));
+  const qtoPath = await waitFile((n) => n.endsWith('.bc3') && !n.includes('#'));
+  const certText = certPath ? readFileSync(certPath, 'latin1') : '';
+  const qtoText = qtoPath ? readFileSync(qtoPath, 'latin1') : '';
+  const guids = (qtoText.match(/#[0-9A-Za-z_$]{22}/g) ?? []).length;
+  await shot(dbg.cdp, 'D9-saved');
+  check(
+    'D9 a budget is compared with its model, and a certification and the quantities are saved as BC3',
+    /5 coinciden/.test(compared) && /1 difiere/.test(compared) && certText.startsWith('~V|') && certText.includes('~M|') && qtoText.startsWith('~V|') && guids >= 30,
+    { compared, cert: certPath && path.basename(certPath), certBytes: certText.length, qto: qtoPath && path.basename(qtoPath), guids }
+  );
   const csp2 = await dbg.cdp.evaluate('window.__csp');
   check('D7 debug shell: no console errors, exceptions or CSP violations', dbg.errors.length === 0 && csp2.length === 0, { errors: dbg.errors.slice(0, 5), csp: csp2 });
 
@@ -326,7 +372,7 @@ try {
   check(
     "D4 links to other sites go to the user's browser; the WebView never requests them and stays on the app",
     d4.origin === 'https://app.gubim.localhost' &&
-      d4.models === 1 &&
+      d4.models === 2 &&
       hits.length === 0 &&
       JSON.stringify(handedOver) === JSON.stringify([`${siteUrl}/en-sitio`, `${siteUrl}/ventana-nueva`]),
     { ...d4, hits, handedOver }

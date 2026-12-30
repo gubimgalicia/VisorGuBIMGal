@@ -65,6 +65,8 @@ export interface ColumnData {
   costs: boolean;
   /** The active baseline has costs. */
   frozenCosts: boolean;
+  /** Somebody wrote what a task has cost. */
+  actualCosts: boolean;
 }
 
 /** Columns of the baseline or the budget say nothing until there is one. */
@@ -72,7 +74,7 @@ export function columnHasData(id: GanttColumnId, data: ColumnData): boolean {
   if (id === 'variance' || id === 'baselineFinish') return data.baseline;
   if (id === 'cost') return data.costs;
   if (id === 'earned') return data.frozenCosts;
-  if (id === 'actualCost') return data.costs || data.frozenCosts;
+  if (id === 'actualCost') return data.costs || data.frozenCosts || data.actualCosts;
   return true;
 }
 

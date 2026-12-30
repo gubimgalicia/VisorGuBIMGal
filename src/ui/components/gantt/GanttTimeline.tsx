@@ -469,12 +469,13 @@ const SortHeader: Component<{
 
 const NUMERIC_COLUMNS: ReadonlySet<GanttColumnId> = new Set(['variance', 'float', 'count', 'cost', 'earned', 'actualCost']);
 
-/** Money of the budget or, without one open, of the baseline. */
-const moneyText = (ctx: GanttContext, value: number | undefined): string | undefined => {
+/** Money of the budget or, when it was earned or spent, of the baseline that it is compared with. */
+const moneyText = (ctx: GanttContext, value: number | undefined, of: 'budget' | 'baseline'): string | undefined => {
   if (value === undefined) return undefined;
   const { costs, schedule } = ctx.props;
+  const [first, other] = of === 'budget' ? [costs, schedule.baseline] : [schedule.baseline, costs];
   return formatMoney(value, {
-    currency: costs?.currency ?? schedule.baseline?.currency ?? '',
+    currency: first?.currency ?? other?.currency ?? '',
     decimals: { amount: costs?.decimals ?? 2 }
   });
 };
@@ -524,11 +525,11 @@ const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           return last && formatDay(lastDayOf(last));
         });
       case 'cost':
-        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => p.ctx.props.costs?.byStep[s.id]))));
+        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => p.ctx.props.costs?.byStep[s.id])), 'budget'));
       case 'earned':
-        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => earnedOf(p.ctx.props.schedule, s)))));
+        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => earnedOf(p.ctx.props.schedule, s))), 'baseline'));
       case 'actualCost':
-        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => s.actual_cost))));
+        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => s.actual_cost)), 'baseline'));
       default:
         return null;
     }
@@ -631,8 +632,8 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const commitActualCost = (input: HTMLInputElement) => {
     const typed = input.value.trim();
     const value = typed === '' ? undefined : parseAmount(typed, getIntlLocale());
-    if (value === null) p.ctx.props.onReject(t('cost.actualCostWrong', { name: name() }));
-    else if (typed !== actualCost()) save({ ...row().step, actual_cost: value });
+    if (value === null || (value ?? 0) < 0) p.ctx.props.onReject(t('cost.actualCostWrong', { name: name() }));
+    else if (typed !== actualCost()) save({ ...row().step, actual_cost: value ?? undefined });
     input.value = actualCost();
   };
   const predecessors = createMemo(() => predecessorsText(row().step, p.ctx.codes()));
@@ -800,9 +801,9 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           return dates && formatDay(lastDayOf(dates));
         });
       case 'cost':
-        return text(() => moneyText(p.ctx, p.ctx.props.costs?.byStep[row().step.id]));
+        return text(() => moneyText(p.ctx, p.ctx.props.costs?.byStep[row().step.id], 'budget'));
       case 'earned':
-        return text(() => moneyText(p.ctx, earnedOf(p.ctx.props.schedule, row().step)));
+        return text(() => moneyText(p.ctx, earnedOf(p.ctx.props.schedule, row().step), 'baseline'));
       case 'actualCost':
         return (
           <input

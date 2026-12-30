@@ -23,7 +23,7 @@ const CHARSETS: readonly Bc3Charset[] = ['ANSI', '850', '437', 'UTF-8'];
 /** Problems that change what the budget says, and not only how the file is written. */
 const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
   'badNumber', 'missingConcept', 'repeatedChapter', 'cycle', 'tooLarge', 'noRoot', 'orphanMeasurement',
-  'quantityMismatch', 'yieldMismatch', 'chapterQuantity', 'badFormula'
+  'quantityMismatch', 'yieldMismatch', 'chapterQuantity', 'badFormula', 'looseChapter', 'priceMismatch'
 ]);
 
 type BudgetView = 'items' | 'compare' | 'certify';
@@ -54,6 +54,8 @@ export const BudgetPanel: Component<{
   const [view, setView] = createSignal<BudgetView>('items');
 
   const read = createMemo(() => state().read);
+  const shown = createMemo(() => state().shown);
+  createEffect(on(shown, () => setView('items'), { defer: true }));
   createEffect(
     on(read, (now) => {
       setQuery('');
@@ -101,6 +103,14 @@ export const BudgetPanel: Component<{
       if (!next.delete(id)) next.add(id);
       return next;
     });
+
+  const replacedText = () => {
+    const { replaced, read: now } = state();
+    if (!replaced?.kept) return t(replaced?.adoptable ? 'cost.certAsk' : 'cost.budgetReplaced');
+    const { before, now: after } = replaced;
+    if (!now || before === undefined || after === undefined || before === after) return t('cost.certKept');
+    return t('cost.certKeptOther', { before: formatMoney(before, now.budget), now: formatMoney(after, now.budget) });
+  };
 
   const openFile = (input: HTMLInputElement) => {
     const file = input.files?.[0];
@@ -261,12 +271,30 @@ export const BudgetPanel: Component<{
         <Show when={state().notSaved}>
           <p class={styles.notice}>
             <AlertTriangle size={14} />
-            <span>{t('cost.notSaved')}</span>
+            <span>{t(state().certifications.length > 0 ? 'cost.certsNotKept' : 'cost.notSaved')}</span>
           </p>
+        </Show>
+        <Show when={state().elsewhere}>
+          {(name) => (
+            <p class={styles.notice} data-testid="budget-elsewhere">
+              <AlertTriangle size={14} />
+              <span>{t('cost.elsewhere', { name: name() })}</span>
+            </p>
+          )}
         </Show>
         <Show when={state().undo}>
             <p class={styles.notice} data-testid="budget-undo">
-              <span>{t('cost.budgetReplaced')}</span>
+              <span>{replacedText()}</span>
+              <Show when={state().replaced?.adoptable}>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-testid="budget-adopt"
+                  onClick={() => budgetStore.adoptCertifications()}
+                >
+                  {t('cost.certAdopt')}
+                </button>
+              </Show>
               <button type="button" class="btn btn-secondary btn-xs" onClick={() => budgetStore.undo()}>
                 {t('cost.budgetBack')}
               </button>
@@ -317,6 +345,9 @@ export const BudgetPanel: Component<{
       >
         {(now) => (
           <>
+            <Show when={warningsOpen()}>
+              <Warnings warnings={now().warnings} />
+            </Show>
             <Show when={view() !== 'items'}>
               <div class={styles.tool}>
                 <Show when={view() === 'compare'} fallback={<CertificationsView tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
@@ -326,9 +357,6 @@ export const BudgetPanel: Component<{
             </Show>
             <Show when={view() === 'items'}>
             <Totals read={now()} />
-            <Show when={warningsOpen()}>
-              <Warnings warnings={now().warnings} />
-            </Show>
             <Show when={props.plan}>
               {(plan) => (
                 <BudgetPlanBar
@@ -520,6 +548,11 @@ const Totals: Component<{ read: ReadBudget }> = (props) => {
           <p class={styles.notice} role="alert" data-testid="budget-disagrees">
             <AlertTriangle size={14} />
             <span>{t('cost.disagrees', { stated: money(amounts().stated ?? 0), sum: money(amounts().pem) })}</span>
+          </p>
+        </Show>
+        <Show when={amounts().agrees && amounts().stated !== null && amounts().stated !== amounts().pem}>
+          <p class={styles.none} data-testid="budget-rounding">
+            {t('cost.roundingGap', { stated: money(amounts().stated ?? 0), gap: money((amounts().stated ?? 0) - amounts().pem) })}
           </p>
         </Show>
       </Match>

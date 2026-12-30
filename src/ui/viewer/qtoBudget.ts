@@ -93,6 +93,8 @@ export interface QtoBudgetResult {
   doubtfulVolumeCount: number;
   /** Included elements that lacked a GlobalId (exported without `#GUID`). */
   missingGuidCount: number;
+  /** Elements left out because a model opened later has them too. */
+  duplicateCount: number;
   /** Elements matching more than one Selection Set; placed once in their first matching set. */
   multiSetCount: number;
 }
@@ -133,7 +135,7 @@ const LENGTH_CLASSES = new Set([
   'ifccablecarriersegment',
   'ifccablesegment',
   'ifcrailing',
-  'ifckern'
+  'ifckerb'
 ]);
 
 const COUNT_CLASSES = new Set([
@@ -153,13 +155,17 @@ const COUNT_CLASSES = new Set([
   'ifcductfitting'
 ]);
 
-const EXPORT_DECIMALS: BudgetDecimals = {
-  ...DEFAULT_DECIMALS,
-  units: 2,
-  dimensions: 3,
-  quantity: 3,
-  lineQuantity: 3
-};
+const MIN_DECIMALS = 3;
+const MAX_DECIMALS = 6;
+
+/** Enough for the smallest element to keep its size: a thousand bolts of 0.0004 m³ are not nothing. */
+function decimalsFor(values: Iterable<number>): BudgetDecimals {
+  let smallest = 1;
+  for (const value of values) if (value > 0 && value < smallest) smallest = value;
+  const needed = Math.ceil(-Math.log10(smallest)) + 1;
+  const decimals = Math.min(MAX_DECIMALS, Math.max(MIN_DECIMALS, needed));
+  return { ...DEFAULT_DECIMALS, units: 2, dimensions: decimals, quantity: decimals, lineQuantity: decimals };
+}
 
 function todayDdMmYyyy(): string {
   const now = new Date();
@@ -309,6 +315,9 @@ export function buildBudgetFromQto(
   const seenElements = new Set<string>();
   const chapterMap = new Map<string, ChapterBucket>();
   let multiSetCount = 0;
+  let duplicateCount = 0;
+  // As in the plan, the same GUID in two open models belongs to the last one.
+  const modelOf = new Map(rows.map((row) => [row.globalId.trim(), row.modelId]));
 
   const ensureChapter = (key: string, label: string, sortOrder: number | null): ChapterBucket => {
     let bucket = chapterMap.get(key);
@@ -323,6 +332,10 @@ export function buildBudgetFromQto(
     const elemKey = `${row.modelId}:${row.expressId}`;
     if (seenElements.has(elemKey)) continue;
     seenElements.add(elemKey);
+    if (row.globalId.trim() && modelOf.get(row.globalId.trim()) !== row.modelId) {
+      duplicateCount++;
+      continue;
+    }
 
     let key: string;
     let label: string;
@@ -400,14 +413,9 @@ export function buildBudgetFromQto(
   let doubtfulVolumeCount = 0;
   let missingGuidCount = 0;
 
-  const rootCodeClean = sanitizeRootCode(rootCode);
-  const resolvedTitle = title?.trim() || rows[0]?.modelName || 'Mediciones BIM';
-  let chapterSeq = 0;
-
-  for (let cIdx = 0; cIdx < sortedChapters.length; cIdx++) {
-    const bucket = sortedChapters[cIdx];
-    const chapterCode = padCode(chapterSeq + 1, sortedChapters.length);
-
+  const measureOf = (ifcClass: string, group: readonly QtoElementRow[]): QtoResolvedMeasure =>
+    measure === 'auto' ? autoMeasureForGroup(ifcClass, group) : measure;
+  const groups = sortedChapters.map((bucket) => {
     // Sub-group items inside each chapter by IFC class (or by material when chapters already group by class).
     const subMap = new Map<string, { label: string; ifcClass: string; rows: QtoElementRow[] }>();
     for (const row of bucket.rows) {
@@ -422,8 +430,26 @@ export function buildBudgetFromQto(
       }
       sub.rows.push(row);
     }
+    return [...subMap.values()].map((sub) => ({ ...sub, measure: measureOf(sub.ifcClass, sub.rows) }));
+  });
+  const decimals = decimalsFor(
+    groups.flat().flatMap((sub) =>
+      sub.rows.map((row) => {
+        const measured = measureRowFor(row, sub.measure);
+        return measured.ok ? measured.value : 1;
+      })
+    )
+  );
 
-    const sortedSubs = [...subMap.values()].sort((a, b) =>
+  const rootCodeClean = sanitizeRootCode(rootCode);
+  const resolvedTitle = title?.trim() || rows[0]?.modelName || 'Mediciones BIM';
+  let chapterSeq = 0;
+
+  for (let cIdx = 0; cIdx < sortedChapters.length; cIdx++) {
+    const bucket = sortedChapters[cIdx];
+    const chapterCode = padCode(chapterSeq + 1, sortedChapters.length);
+
+    const sortedSubs = groups[cIdx].sort((a, b) =>
       a.label.localeCompare(b.label, locale, { numeric: true })
     );
 
@@ -432,8 +458,7 @@ export function buildBudgetFromQto(
     let itemSeq = 0;
 
     for (const sub of sortedSubs) {
-      const resolvedMeasure: QtoResolvedMeasure =
-        measure === 'auto' ? autoMeasureForGroup(sub.ifcClass, sub.rows) : measure;
+      const resolvedMeasure = sub.measure;
       const unit = UNIT_BY_MEASURE[resolvedMeasure];
 
       // Natural sort elements inside each item for readable, deterministic measurement sheets.
@@ -455,7 +480,9 @@ export function buildBudgetFromQto(
       let itemGuidCount = 0;
 
       for (const row of orderedRows) {
-        const measured = measureRowFor(row, resolvedMeasure);
+        let measured = measureRowFor(row, resolvedMeasure);
+        // Too small even for all the decimals.
+        if (measured.ok && roundTo(measured.value, decimals.dimensions) === 0) measured = { ok: false, reason: 'non-positive' };
         if (!measured.ok) {
           excluded.push({
             modelId: row.modelId,
@@ -490,7 +517,7 @@ export function buildBudgetFromQto(
         const dims: LineDims =
           resolvedMeasure === 'count'
             ? [1, null, null, null]
-            : [1, roundTo(measured.value, EXPORT_DECIMALS.dimensions), null, null];
+            : [1, roundTo(measured.value, decimals.dimensions), null, null];
 
         lines.push({
           kind: 'normal',
@@ -505,10 +532,10 @@ export function buildBudgetFromQto(
       itemSeq++;
       const itemCode = `${chapterCode}.${padCode(itemSeq, sortedSubs.length)}`;
       const rawTotal = lines.reduce(
-        (sum, l) => sum + roundTo(lineValue(l) ?? 0, EXPORT_DECIMALS.lineQuantity),
+        (sum, l) => sum + roundTo(lineValue(l) ?? 0, decimals.lineQuantity),
         0
       );
-      const quantity = roundTo(rawTotal, EXPORT_DECIMALS.quantity);
+      const quantity = roundTo(rawTotal, decimals.quantity);
       const summary =
         groupBy === 'class'
           ? `${bucket.label} - ${sub.label}`
@@ -620,7 +647,7 @@ export function buildBudgetFromQto(
     },
     concepts,
     rates: { indirect: 0, overhead: 0, profit: 0, discount: 0, vat: 0 },
-    decimals: { ...EXPORT_DECIMALS },
+    decimals,
     bimFiles: [...bimFileSet].sort((a, b) => a.localeCompare(b, locale)),
     rawRecords: []
   };
@@ -634,6 +661,7 @@ export function buildBudgetFromQto(
     excludedByReason,
     doubtfulVolumeCount,
     missingGuidCount,
+    duplicateCount,
     multiSetCount
   };
 }

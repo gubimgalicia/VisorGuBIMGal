@@ -58,7 +58,7 @@ import { ScheduleHealthPanel } from './ScheduleHealthPanel';
 import { stepCodes } from './ganttView';
 import { blankStep } from './tableEdit';
 import { costCurve } from '../../../domain/cost/costSchedule';
-import { earnedValue, hasFrozenCosts } from '../../../domain/schedule4d/earnedValue';
+import { earnedValue, hasFrozenCosts, linkedCosts } from '../../../domain/schedule4d/earnedValue';
 import { CostCurveChart } from '../cost/CostCurveChart';
 import { StatusLine } from './StatusLine';
 import { TaskDriversPanel } from './TaskDriversPanel';
@@ -217,6 +217,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
   );
   const overloaded = createMemo((): ReadonlyMap<string, readonly string[]> => overloadedSteps(loads()));
+  const costs = () => linkedCosts(props.snapshot.costs);
   const viewContext = createMemo<GanttViewContext | null>(() => {
     const current = schedule();
     return current
@@ -224,7 +225,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           schedule: current,
           cpmByStepId: resolved()?.cpmByStepId,
           stepMatchCounts: props.snapshot.stepMatchCounts,
-          costs: props.snapshot.costs,
+          costs: costs(),
           today: todayIsoUtc(),
           overloaded: overloaded()
         }
@@ -240,8 +241,9 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   });
   const columnData = createMemo(() => ({
     baseline: Boolean(schedule()?.baseline),
-    costs: Boolean(props.snapshot.costs),
-    frozenCosts: hasFrozenCosts(schedule()?.baseline)
+    costs: Boolean(costs()),
+    frozenCosts: hasFrozenCosts(schedule()?.baseline),
+    actualCosts: Boolean(schedule()?.steps.some((s) => s.actual_cost !== undefined))
   }));
   const drawnColumns = createMemo(() => shownColumns(columns(), columnData()));
 
@@ -463,7 +465,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
 
   // The cost curve goes in the place of the histogram: with both there would be no room for the tasks.
   const [curveOpen, setCurveOpen] = createSignal(false);
-  const curveShown = () => curveOpen() && !timeLocationOpen() && Boolean(props.snapshot.costs);
+  const curveShown = () => curveOpen() && !timeLocationOpen() && Boolean(costs());
   const toggleCurve = () => {
     const open = !curveShown();
     if (open && timeLocationOpen()) toggleTimeLocation();
@@ -472,20 +474,22 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   };
   const curve = createMemo(() => {
     const current = schedule();
-    const { costs } = props.snapshot;
-    if (!curveShown() || !current || !costs) return null;
-    const earned = current.status_date ? earnedValue(current, costs)?.earned : undefined;
+    const now = costs();
+    if (!curveShown() || !current || !now) return null;
+    // Money of another budget does not go in the same axis.
+    const sameMoney = (current.baseline?.currency ?? now.currency) === now.currency;
+    const earned = current.status_date && sameMoney ? earnedValue(current, now)?.earned : undefined;
     return costCurve(
       { schedule: resolved()?.schedule ?? current },
       {
-        byStep: new Map(Object.entries(costs.byStep).map(([id, amount]) => [id, [{ amount }]])),
-        linked: costs.linked,
-        unlinked: costs.unlinked,
-        total: costs.linked + costs.unlinked
+        byStep: new Map(Object.entries(now.byStep).map(([id, amount]) => [id, [{ amount }]])),
+        linked: now.linked,
+        unlinked: now.unlinked,
+        total: now.linked + now.unlinked
       },
       {
-        decimals: costs.decimals,
-        certifications: costs.certified,
+        decimals: now.decimals,
+        certifications: now.certified,
         ...(earned === undefined ? {} : { earnedByDate: [{ date: current.status_date!, amount: earned }] })
       }
     );
@@ -1003,7 +1007,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 overloaded={overloaded()}
                 issueCounts={props.snapshot.issueCountsByStepId}
                 cpmByStepId={resolved()?.cpmByStepId}
-                costs={props.snapshot.costs}
+                costs={costs()}
                 highlight={highlight()}
                 onCommand={(msg) => props.onCommand(msg)}
                 onActiveDate={setActiveDate}
@@ -1039,8 +1043,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                         scale={view.scale()}
                         scrollLeft={view.scrollLeft()}
                         inset={view.tableWidth()}
-                        currency={props.snapshot.costs?.currency}
-                        decimals={props.snapshot.costs?.decimals}
+                        currency={costs()?.currency}
+                        decimals={costs()?.decimals}
                         activeDate={props.snapshot.activeDate}
                         statusDate={current().status_date}
                         onSelectDate={setActiveDate}
@@ -1220,7 +1224,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           <StatusLine
             schedule={current()}
             loads={loads()}
-            costs={props.snapshot.costs ?? null}
+            costs={costs()}
             activeDate={props.snapshot.activeDate}
             onFinish={() => toggleSide('paths')}
             onVariance={() => toggleSide('compare')}

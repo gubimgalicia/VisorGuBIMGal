@@ -1,5 +1,6 @@
 import type { BudgetAmounts } from './amounts';
-import { roundTo } from './measurement';
+import { leavesOf } from './costLinks';
+import { lineValue, roundTo } from './measurement';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /** Canonical physical magnitude recognized from a BC3 unit string. */
@@ -38,7 +39,13 @@ export interface ItemQuantityComparison {
   unit: string;
   measure: CompareMeasureKind | null;
   status: CompareStatus;
+  /** What the budget measures of its elements, before the factor: the part that the model can answer for. */
   budgetQuantity: number;
+  /** Multiplies the measurement, as for waste. The model does not have it. */
+  factor: number;
+  /** Measured in lines that name no element. */
+  outsideQuantity: number;
+  /** Null while some element is missing or has no measure: a part of the sum says nothing. */
   modelQuantity: number | null;
   delta: number | null;
   deltaPct: number | null;
@@ -76,7 +83,7 @@ export interface CompareQuantitiesOptions {
   tolerancePct?: number;
   /** Absolute quantity difference still considered a match. Default 0.001. */
   toleranceAbs?: number;
-  /** Optional extra element GUIDs per BudgetItem.id (e.g. linked via IFC `BC3` property). */
+  /** Elements of the items whose own GUIDs are not in the model, by their IFC `BC3` property. They replace those. */
   extraGuidsByItemId?: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -135,7 +142,7 @@ function lookupModelElement(
     : undefined;
 }
 
-/** Collects distinct element GUIDs linked to a budget item from its `~M` lines and any external links. */
+/** The elements of a budget item: those of its property or, without them, those of its `~M` lines. */
 export function itemGuidsOf(
   item: BudgetItem,
   extraGuidsByItemId?: ReadonlyMap<string, readonly string[]>
@@ -148,14 +155,76 @@ export function itemGuidsOf(
     seen.add(clean);
     out.push(clean);
   };
-  for (const line of item.lines) {
-    for (const g of line.guids) add(g);
-  }
   const extra = extraGuidsByItemId?.get(item.id);
-  if (extra) {
-    for (const g of extra) add(g);
-  }
+  if (extra?.length) for (const g of extra) add(g);
+  else for (const line of item.lines) for (const g of line.guids) add(g);
   return out;
+}
+
+/** What an item measures of each element, with its sign, and what it measures of none. */
+interface Measured {
+  item: BudgetItem;
+  kind: CompareMeasureKind;
+  unitScale: number;
+  byGuid: Map<string, number>;
+  linked: number;
+  outside: number;
+}
+
+function measuredOf(item: BudgetItem, parsed: ParsedUnit, extra: ReadonlyMap<string, readonly string[]> | undefined): Measured {
+  const whole = item.measured ?? item.quantity;
+  const guids = itemGuidsOf(item, extra);
+  const byGuid = new Map(guids.map((g) => [g, 0]));
+  const base = { item, kind: parsed.kind, unitScale: parsed.unitScale, byGuid };
+  let linked = 0;
+  let outside = 0;
+  for (const line of item.lines) {
+    const value = lineValue(line) ?? 0;
+    const own = new Set(line.guids.map((g) => g.trim()).filter((g) => byGuid.has(g)));
+    if (own.size === 0) outside += value;
+    else linked += value;
+    for (const g of own) byGuid.set(g, byGuid.get(g)! + value / own.size);
+  }
+  // The property, or a line with nothing but the element, does not say how much: it is the whole item.
+  if (extra?.get(item.id)?.length || [...byGuid.values()].every((v) => v === 0)) {
+    for (const g of guids) byGuid.set(g, whole / guids.length);
+    return { ...base, linked: whole, outside: 0 };
+  }
+  return outside === 0 ? { ...base, linked: whole, outside } : { ...base, linked, outside };
+}
+
+/**
+ * Part of an element that each item measures. Several items may measure the same thing of it in full, such as
+ * plaster and paint. But if they are the same item in another chapter, or only together they give what the model
+ * has, they are phases of one.
+ */
+function partsOf(
+  all: ReadonlyMap<string, Measured>,
+  modelOf: (guid: string, kind: CompareMeasureKind) => number | null,
+  tolerance: number
+): (m: Measured, guid: string) => number {
+  const byElement = new Map<string, Measured[]>();
+  const keyOf = (guid: string, kind: string) => `${kind} ${guid}`;
+  for (const m of all.values()) {
+    for (const guid of m.byGuid.keys()) {
+      const list = byElement.get(keyOf(guid, m.kind));
+      if (list) list.push(m);
+      else byElement.set(keyOf(guid, m.kind), [m]);
+    }
+  }
+  return (m, guid) => {
+    const others = byElement.get(keyOf(guid, m.kind))!;
+    const own = m.byGuid.get(guid)!;
+    const valueOf = (o: Measured) => o.byGuid.get(guid)! * o.unitScale;
+    const sum = (list: readonly Measured[]) => list.reduce((total, o) => total + valueOf(o), 0);
+    const alike = others.filter((o) => valueOf(o) * own > 0);
+    const same = alike.filter((o) => o.item.code === m.item.code);
+    if (same.length > 1) return valueOf(m) / sum(same);
+    const model = modelOf(guid, m.kind);
+    if (alike.length < 2 || model === null) return 1;
+    const agrees = (value: number) => Math.abs(Math.abs(value) - model) <= Math.abs(model) * tolerance + 1e-9;
+    return agrees(sum(alike)) && !alike.some((o) => agrees(valueOf(o))) ? valueOf(m) / sum(alike) : 1;
+  };
 }
 
 /**
@@ -185,6 +254,17 @@ export function compareBudgetWithModel(
     unsupportedUnitCount: 0,
     netAmountDelta: 0
   };
+
+  const measured = new Map<string, Measured>();
+  for (const item of leavesOf(budget.root)) {
+    const parsed = parseMeasureUnit(conceptOf(budget, item.concept)?.unit);
+    if (parsed) measured.set(item.id, measuredOf(item, parsed, options.extraGuidsByItemId));
+  }
+  const inModel = (guid: string, kind: CompareMeasureKind) => {
+    const element = lookupModelElement(modelByGuid, guid);
+    return element ? elementQuantityFor(element, { kind, unitScale: 1 }) : null;
+  };
+  const partOf = partsOf(measured, inModel, tolerancePct / 100);
 
   // Iterative DFS so deeply nested chapter trees never overflow the call stack.
   interface Frame {
@@ -220,6 +300,9 @@ export function compareBudgetWithModel(
     const budgetAmount = itemAmt?.amount ?? 0;
     const parsedUnit = parseMeasureUnit(unit);
     const guids = itemGuidsOf(item, options.extraGuidsByItemId);
+    const own = measured.get(item.id);
+    const factor = item.factor ?? 1;
+    const budgetQuantity = own && guids.length > 0 ? roundTo(own.linked, qtyDecimals) : (item.measured ?? item.quantity);
 
     let status: CompareStatus;
     let modelQuantity: number | null = null;
@@ -254,7 +337,8 @@ export function compareBudgetWithModel(
         if (val === null) {
           unmeasuredGuidCount++;
         } else {
-          sum += val;
+          // An opening is taken off.
+          sum += (own!.byGuid.get(g)! < 0 ? -val : val) * partOf(own!, g);
           measuredGuidCount++;
         }
       }
@@ -264,19 +348,19 @@ export function compareBudgetWithModel(
       } else if (measuredGuidCount === 0) {
         status = 'unmeasured';
       } else {
-        modelQuantity = roundTo(sum, qtyDecimals);
-        delta = roundTo(modelQuantity - item.quantity, qtyDecimals);
-        deltaPct = item.quantity !== 0 ? ((modelQuantity - item.quantity) / Math.abs(item.quantity)) * 100 : null;
-        amountDelta = roundTo(delta * unitPrice, amtDecimals);
-
         if (missingGuids.length > 0) {
           status = 'missing-in-model';
         } else if (unmeasuredGuidCount > 0) {
           status = 'unmeasured';
         } else {
+          modelQuantity = roundTo(sum, qtyDecimals);
+          delta = roundTo(modelQuantity - budgetQuantity, qtyDecimals);
+          deltaPct = budgetQuantity !== 0 ? (delta / Math.abs(budgetQuantity)) * 100 : null;
+          // In the budget, the difference would also be multiplied.
+          amountDelta = roundTo(delta * factor * unitPrice, amtDecimals);
           const agrees = (model: number) => {
-            const gap = Math.abs(model - item.quantity);
-            return gap <= toleranceAbs || (item.quantity !== 0 && (gap / Math.abs(item.quantity)) * 100 <= tolerancePct);
+            const gap = Math.abs(model - budgetQuantity);
+            return gap <= toleranceAbs || (budgetQuantity !== 0 && (gap / Math.abs(budgetQuantity)) * 100 <= tolerancePct);
           };
           if (agrees(modelQuantity)) status = 'match';
           // The model gives one face of a wall, and plaster or paint is measured on both.
@@ -323,7 +407,9 @@ export function compareBudgetWithModel(
       unit,
       measure: parsedUnit?.kind ?? null,
       status,
-      budgetQuantity: item.quantity,
+      budgetQuantity,
+      factor,
+      outsideQuantity: roundTo(own && guids.length > 0 ? own.outside : 0, qtyDecimals),
       modelQuantity,
       delta,
       deltaPct,

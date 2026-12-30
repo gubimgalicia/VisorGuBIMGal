@@ -1141,8 +1141,27 @@ export const gl: I18nCatalogue = {
     certUnreadable: 'Non se puido ler «{name}».',
     certNothing: '«{name}» non certifica ningunha partida deste orzamento.',
     certNotSaved: 'Non se puido gardar «{name}».',
-    budgetReplaced: 'O orzamento anterior tiña certificacións, que se foron con el.',
-    budgetBack: 'Volver a el',
+    budgetReplaced: 'O orzamento anterior tiña certificacións, que seguen con el.',
+    certKept: 'As certificacións seguen con esta versión do orzamento.',
+    certKeptOther: 'As certificacións seguen con esta versión do orzamento. Cos seus prezos, a última pasa de {before} a {now}.',
+    certAsk: 'Este orzamento non parece do mesmo proxecto que o anterior, que tiña certificacións. Consérvalas aquí?',
+    certAdopt: 'Conservalas',
+    elsewhere: 'Outra lapela ten aberto «{name}», que é o que se gardará para a próxima sesión.',
+    certsNotKept: 'O navegador non puido gardar o orzamento nin as súas certificacións: expórtaas a BC3 para non perdelas.',
+    certExported: 'Certificación gardada en {filename}.',
+    certOtherAmount: 'O ficheiro suma {file} e aquí son {here}, cos prezos deste orzamento.',
+    certTaken: 'Xa hai unha certificación n.º {number}.',
+    certNotNumber: '{code}: «{text}» non é unha cantidade e non se cambiou nada.',
+    certOver: '{code}: certificado o {percent} do orzado.',
+    certOverCount: { one: '{count} partida por riba do 100 %', other: '{count} partidas por riba do 100 %' },
+    certRounded: '{code}: redondeouse a {value}, cos decimais do orzamento.',
+    roundingGap: 'O ficheiro di {stated}: {gap} de diferenza, que pode ser redondeo.',
+    written: {
+      charset: { one: '{count} letra que o ficheiro non admite cambiouse por «?».', other: '{count} letras que o ficheiro non admite cambiáronse por «?».' },
+      sanitizedText: { one: 'Cambiouse {count} texto con signos reservados do formato BC3.', other: 'Cambiáronse {count} textos con signos reservados do formato BC3.' },
+      longCode: { one: '{count} código pasa de 20 caracteres e outro programa pode cortalo.', other: '{count} códigos pasan de 20 caracteres e outro programa pode cortalos.' }
+    },
+    budgetBack: 'Volver ao anterior',
     spi: 'SPI',
     cpi: 'CPI',
     spiTitle: 'SPI: o feito entre o previsto. Menos de 1 é atraso.',
@@ -1204,6 +1223,8 @@ export const gl: I18nCatalogue = {
       chapterQuantity: 'Capítulos con cantidade distinta de 1; contan unha vez',
       badFormula: 'Fórmulas de medición que non se poden calcular; contan como 0',
       noCurrency: 'O ficheiro non di a moeda',
+      looseChapter: 'Capítulos sen sitio no orzamento: non contan no total',
+      priceMismatch: 'O prezo escrito non é o da descomposición (escrito / usado)',
       unusedRecords: 'Rexistros que o visor conserva pero non mostra'
     }
   },
@@ -2228,7 +2249,7 @@ export const gl: I18nCatalogue = {
         other: 'Hai {count} modelos ocultos fóra destas medicións.'
       },
       includeHiddenBtn: 'Incluír modelos ocultos',
-      loadingHiddenBtn: 'Midindo todos os modelos…',
+      loadingHiddenBtn: 'Medindo todos os modelos…',
       summaryChapters: { one: '{count} capítulo', other: '{count} capítulos' },
       summaryItems: { one: '{count} partida', other: '{count} partidas' },
       summaryIncluded: { one: '{count} elemento incluído', other: '{count} elementos incluídos' },
@@ -2241,6 +2262,10 @@ export const gl: I18nCatalogue = {
         one: '{count} elemento sen GlobalId: exportarase sen ligazón #GUID.',
         other: '{count} elementos sen GlobalId: exportaranse sen ligazón #GUID.'
       },
+      lostLetters: 'Este xogo de caracteres non ten estas letras, que sairían como «?»: {letters}',
+      saveUtf8: 'Gardar en UTF-8',
+      saveAnyway: 'Gardar así',
+      warningDuplicates: { one: '{count} elemento está en dous modelos abertos: mídese unha soa vez.', other: '{count} elementos están en dous modelos abertos: mídense unha soa vez.' },
       warningMultiSet: {
         one: '{count} elemento pertence a varios conxuntos: inclúese unha soa vez no primeiro.',
         other: '{count} elementos pertencen a varios conxuntos: inclúense unha soa vez no primeiro.'
@@ -2311,6 +2336,8 @@ export const gl: I18nCatalogue = {
       statusMissing: 'Falta en 3D',
       statusUnmeasured: 'Sen medición',
       statusUnsupported: 'Ud. non 3D',
+      factorNote: 'Sen o factor {factor}',
+      outsideNote: 'Fóra das ligazóns: {quantity} {unit}',
       noValue: '—',
       empty: 'Non hai partidas neste filtro.'
     },

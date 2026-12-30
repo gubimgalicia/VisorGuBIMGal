@@ -1,5 +1,5 @@
 import { isValidIsoDate, type ScheduleStep } from '../schedule4d/types';
-import { amountsOfQuantities, budgetAmounts, type BudgetAmounts } from './amounts';
+import { amountsOfQuantities, type BudgetAmounts, type ItemAmount } from './amounts';
 import { parseBc3, type Bc3Warning } from './bc3Read';
 import { writeBc3, type Bc3WriteWarning } from './bc3Write';
 import type { Bc3Charset } from './charset';
@@ -23,7 +23,7 @@ export interface Certification {
 /** Certifications as the session kept them: what is not one is left out, and the rest stays. */
 export function cleanCertifications(raw: unknown): Certification[] {
   if (!Array.isArray(raw)) return [];
-  return raw.flatMap((c: Partial<Certification> | null) => {
+  const found = raw.flatMap((c: Partial<Certification> | null) => {
     if (!c || typeof c !== 'object' || !isValidIsoDate(c.date)) return [];
     if (typeof c.number !== 'number' || !Number.isInteger(c.number) || c.number < 1) return [];
     const quantities = Object.entries(c.quantities ?? {}).filter(([, q]) => typeof q === 'number' && Number.isFinite(q));
@@ -36,6 +36,8 @@ export function cleanCertifications(raw: unknown): Certification[] {
       }
     ];
   });
+  // In order and with one of each number, as everything else expects them.
+  return found.sort((a, b) => a.number - b.number).filter((c, i) => c.number !== found[i - 1]?.number);
 }
 
 export interface CertificationItemRow {
@@ -81,6 +83,8 @@ export interface ProposeCertificationOptions {
   previous?: Certification | null;
   /** When true (default), never propose less than the previous cumulative certification. */
   preservePrevious?: boolean;
+  /** What is written now. The plan says nothing of the part of an item that has no task, so it never lowers it. */
+  current?: Record<string, number>;
   /** Percentages of other items. They follow those, so they go whole: a part of them would count twice. */
   percentItems?: ReadonlySet<string>;
   label?: string;
@@ -120,22 +124,28 @@ export function isoToBc3Date(iso: string): string {
   return `${iso.slice(8, 10)}${iso.slice(5, 7)}${iso.slice(0, 4)}`;
 }
 
-/** Converts FIEBDC-3 `DDMMYYYY` or `DDMMYY` (or ISO) into ISO `YYYY-MM-DD`, or null when invalid. */
+/**
+ * Converts a date of FIEBDC-3 (or ISO) into ISO `YYYY-MM-DD`, or null when invalid. The format allows
+ * `DDMMYYYY`, `DDMMYY`, `MMYY` and `YY`; without a day, it is the last one of that month or year.
+ */
 export function bc3DateToIso(raw: string | undefined): string | null {
   const clean = (raw ?? '').trim();
   if (!clean) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(clean) && isValidIsoDate(clean)) return clean;
-  if (/^\d{8}$/.test(clean)) {
-    const iso = `${clean.slice(4, 8)}-${clean.slice(2, 4)}-${clean.slice(0, 2)}`;
-    return isValidIsoDate(iso) ? iso : null;
-  }
-  if (/^\d{6}$/.test(clean)) {
-    const yy = Number(clean.slice(4, 6));
-    const yyyy = yy >= 70 ? 1900 + yy : 2000 + yy;
-    const iso = `${yyyy}-${clean.slice(2, 4)}-${clean.slice(0, 2)}`;
-    return isValidIsoDate(iso) ? iso : null;
-  }
-  return null;
+  if (!/^\d{1,8}$/.test(clean)) return null;
+  // An odd number of digits lost the zero at the start.
+  const digits = clean.length % 2 ? `0${clean}` : clean;
+  const long = digits.length === 8;
+  const yy = Number(digits.slice(long ? -4 : -2));
+  const year = String(long ? yy : yy >= 80 ? 1900 + yy : 2000 + yy).padStart(4, '0');
+  const rest = digits.slice(0, long ? -4 : -2);
+  const month = rest.slice(-2) || '00';
+  const day = rest.length === 4 ? rest.slice(0, 2) : '00';
+  if (month === '00') return day === '00' ? `${year}-12-31` : null;
+  if (day !== '00') return isValidIsoDate(`${year}-${month}-${day}`) ? `${year}-${month}-${day}` : null;
+  if (Number(month) > 12) return null;
+  const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  return `${year}-${month}-${last}`;
 }
 
 function ownQty(map: Record<string, number> | undefined, id: string): number {
@@ -151,6 +161,39 @@ function ownQty(map: Record<string, number> | undefined, id: string): number {
 function certified(quantity: number, item: BudgetItem, decimals: number): number {
   const half = 0.5 * 10 ** -Math.abs(decimals) * (1 + 1e-6);
   return Math.abs(quantity - item.quantity) <= half && quantity !== 0 ? item.quantity : roundTo(quantity, decimals);
+}
+
+type Quantities = Certification['quantities'];
+
+/** The last ones worked out: a change in one certification leaves the others as they were. */
+const recent: Array<{ quantities: Quantities | undefined; amounts: BudgetAmounts; items: Map<string, ItemAmount> }> = [];
+const MAX_RECENT = 4;
+
+/** What each item amounts to with what is certified of it. */
+function certifiedAmounts(budget: Budget, amounts: BudgetAmounts, quantities: Quantities | undefined): Map<string, ItemAmount> {
+  const at = recent.findIndex((r) => r.quantities === quantities && r.amounts === amounts);
+  const found = at < 0 ? undefined : recent.splice(at, 1)[0];
+  const entry = found ?? {
+    quantities,
+    amounts,
+    items: amountsOfQuantities(budget, amounts, (item) =>
+      certified(ownQty(quantities, item.id), item, budget.decimals.quantity)
+    )
+  };
+  recent.push(entry);
+  if (recent.length > MAX_RECENT) recent.shift();
+  return entry.items;
+}
+
+const certifiedPems = new WeakMap<Quantities, { amounts: BudgetAmounts; pem: number }>();
+
+/** Only the total, for the charts and the notices. */
+export function certifiedPem(budget: Budget, amounts: BudgetAmounts, { quantities }: Pick<Certification, 'quantities'>): number {
+  const known = certifiedPems.get(quantities);
+  if (known?.amounts === amounts) return known.pem;
+  const pem = certifiedAmounts(budget, amounts, quantities).get(budget.root.id)!.amount;
+  certifiedPems.set(quantities, { amounts, pem });
+  return pem;
 }
 
 function applyRates(
@@ -183,8 +226,8 @@ export function evaluateCertification(
 
   const quantityIn = (of: Certification | null | undefined) => (item: BudgetItem) =>
     certified(ownQty(of?.quantities, item.id), item, qtyDec);
-  const now = amountsOfQuantities(budget, amounts, quantityIn(cert));
-  const before = amountsOfQuantities(budget, amounts, quantityIn(previous));
+  const now = certifiedAmounts(budget, amounts, cert.quantities);
+  const before = certifiedAmounts(budget, amounts, previous?.quantities);
   const previousPem = before.get(budget.root.id)!.amount;
   const cumulativePem = now.get(budget.root.id)!.amount;
 
@@ -294,7 +337,7 @@ export function proposeCertificationFromProgress(
   steps: readonly Pick<ScheduleStep, 'id' | 'percent_complete' | 'actual_finish'>[],
   options: ProposeCertificationOptions
 ): Certification {
-  const { number, date, previous, preservePrevious = true, percentItems, label } = options;
+  const { number, date, previous, preservePrevious = true, percentItems, label, current } = options;
   const qtyDec = budget.decimals.quantity;
   const progressByStep = new Map<string, number>();
   for (const step of steps) {
@@ -306,13 +349,19 @@ export function proposeCertificationFromProgress(
     const prevQty = ownQty(previous?.quantities, item.id);
     const links = allocation.byItem.get(item.id) ?? [];
     let progressFraction = 0;
+    let planned = 0;
     for (const link of links) {
+      planned += link.share;
       progressFraction += link.share * (progressByStep.get(link.stepId) ?? 0);
     }
     const clamped = percentItems?.has(item.id) ? 1 : Math.max(0, Math.min(1, progressFraction));
     let qty = certified(item.quantity * clamped, item, qtyDec);
-    // Deductions have negative quantities.
-    if (preservePrevious && Math.abs(prevQty) > Math.abs(qty)) qty = certified(prevQty, item, qtyDec);
+    // Deductions have negative quantities, and what has the other sign is an old mistake.
+    const keep = (known: number) => {
+      if (known * item.quantity > 0 && Math.abs(known) > Math.abs(qty)) qty = certified(known, item, qtyDec);
+    };
+    if (preservePrevious) keep(prevQty);
+    if (planned < 1 - 1e-9 && !percentItems?.has(item.id)) keep(ownQty(current, item.id));
     if (qty !== 0) quantities[item.id] = qty;
   }
 
@@ -326,7 +375,7 @@ export function proposeCertificationFromProgress(
 
 /**
  * Imports a FIEBDC-3 certification (`.bc3`, ideally `~V` type 3) and matches its certified
- * quantities onto `referenceBudget` leaf items (by `BudgetItem.id`, falling back to unique code).
+ * quantities onto `referenceBudget` leaf items (see `matchCertification`).
  */
 export function importCertificationBc3(
   bytes: Uint8Array,
@@ -337,7 +386,13 @@ export function importCertificationBc3(
   return { ...matchCertification(budget, referenceBudget), warnings };
 }
 
-/** The certification in a budget already read, for example in the worker. */
+/** Path of the chapter and code, without the number of its brothers with the same one. */
+const placeOf = (id: string): string => id.replace(/#\d+$/, '');
+
+/**
+ * The certification in a budget already read, for example in the worker. Items are known by their place or,
+ * when the file has other chapters, by a code that only one has: then what the file splits is added up.
+ */
 export function matchCertification(
   imported: Budget,
   referenceBudget: Budget
@@ -352,22 +407,43 @@ export function matchCertification(
     else refByCode.set(item.code, [item]);
   }
 
-  const quantities: Record<string, number> = {};
+  const leaves = leavesOf(imported.root);
+  const countPlaces = (items: readonly BudgetItem[]) => {
+    const counts = new Map<string, number>();
+    for (const { id } of items) counts.set(placeOf(id), (counts.get(placeOf(id)) ?? 0) + 1);
+    return counts;
+  };
+  const here = countPlaces(leaves);
+  const there = countPlaces(refLeaves);
+  const sums = new Map<BudgetItem, number>();
+  const exact = new Set<BudgetItem>();
   const unmatchedItems: string[] = [];
-
-  for (const item of leavesOf(imported.root)) {
-    let target = refById.get(item.id);
-    if (!target) {
-      const byCode = refByCode.get(item.code);
-      if (byCode && byCode.length === 1) target = byCode[0];
-    }
-    if (!target) {
-      if (item.quantity !== 0) unmatchedItems.push(item.id || item.code);
+  const rest: BudgetItem[] = [];
+  for (const item of leaves) {
+    const place = placeOf(item.id);
+    const brothers = there.get(place) ?? 0;
+    // Of several brothers with one code, the file must have them all: otherwise nobody knows which are missing.
+    if (brothers > 1 && here.get(place) !== brothers) {
+      if (item.quantity !== 0) unmatchedItems.push(item.id);
       continue;
     }
-    if (item.quantity !== 0) {
-      quantities[target.id] = certified(item.quantity, target, referenceBudget.decimals.quantity);
+    const target = refById.get(brothers === 1 ? place : item.id);
+    if (!target) rest.push(item);
+    else {
+      sums.set(target, (sums.get(target) ?? 0) + item.quantity);
+      exact.add(target);
     }
+  }
+  for (const item of rest) {
+    if (item.quantity === 0) continue;
+    const byCode = refByCode.get(item.code) ?? [];
+    if (byCode.length !== 1 || exact.has(byCode[0])) unmatchedItems.push(item.id || item.code);
+    else sums.set(byCode[0], (sums.get(byCode[0]) ?? 0) + item.quantity);
+  }
+  const quantities: Record<string, number> = {};
+  for (const [target, sum] of sums) {
+    const quantity = certified(sum, target, referenceBudget.decimals.quantity);
+    if (quantity !== 0) quantities[target.id] = quantity;
   }
 
   const certNumber = imported.certification?.number && imported.certification.number > 0
@@ -403,6 +479,7 @@ export function exportCertificationBc3(
 ): ExportedCertification {
   const qtyDec = budget.decimals.quantity;
   const bc3Date = isoToBc3Date(cert.date);
+  const certAmounts = certifiedAmounts(budget, amounts, cert.quantities);
 
   const cloneTree = (item: BudgetItem): BudgetItem => {
     if (item.chapter) {
@@ -411,7 +488,9 @@ export function exportCertificationBc3(
         children: item.children.map(cloneTree)
       };
     }
-    const certQty = certified(ownQty(cert.quantities, item.id), item, qtyDec);
+    // A percentage of nothing: written with its quantity, another program would take its price for one unit.
+    const ofNothing = amounts.percentItems.has(item.id) && certAmounts.get(item.id)?.amount === 0;
+    const certQty = ofNothing ? 0 : certified(ownQty(cert.quantities, item.id), item, qtyDec);
     // Keep original measurement lines + GUIDs when the item is certified at 100%;
     // omit lines at 0; emit a single cumulative line for partial certifications so ~M agrees with ~D.
     const fullMatch = certQty === item.quantity;
@@ -435,7 +514,9 @@ export function exportCertificationBc3(
     return {
       ...item,
       quantity: certQty,
-      ...(factor !== undefined ? { factor } : { factor: undefined }),
+      factor,
+      // What was measured before the factor is of the whole item.
+      measured: factor === undefined ? undefined : item.measured,
       lines
     };
   };
@@ -471,11 +552,9 @@ export function exportCertificationBc3(
     rawRecords: [...budget.rawRecords]
   };
 
-  // Recompute chapter and root totals using the same price basis as the reference budget.
-  const certAmounts = budgetAmounts(certBudget, amounts.basis);
   const updateChapterPrices = (item: BudgetItem) => {
     if (!item.chapter) return;
-    const amt = certAmounts.items.get(item.id)?.amount ?? 0;
+    const amt = certAmounts.get(item.id)?.amount ?? 0;
     const c = conceptOf(certBudget, item.concept);
     if (c) c.prices = [amt];
     for (const child of item.children) updateChapterPrices(child);
@@ -507,6 +586,6 @@ export function certificationCurveSamples(
     .sort((a, b) => a.date.localeCompare(b.date) || a.number - b.number)
     .map((c) => ({
       date: c.date,
-      amount: evaluateCertification(budget, amounts, c).cumulativePem
+      amount: certifiedPem(budget, amounts, c)
     }));
 }

@@ -95,8 +95,13 @@ export function withShare(steps: readonly Step[], itemId: string, stepId: string
   for (const s of steps) {
     if (s.id !== stepId) for (const l of s.cost_links ?? []) if (l.item_id === itemId) others += l.share;
   }
-  const next = Math.min(Number.isFinite(share) ? share : 0, 1 - others);
   const links = step.cost_links ?? [];
+  const now = links.reduce((sum, l) => (l.item_id === itemId ? sum + l.share : sum), 0);
+  // A plan from another program may share out more than the whole: what the task has cannot grow, but it stays.
+  const room = Math.max(1 - others, now);
+  const wanted = Number.isFinite(share) ? share : 0;
+  if (wanted > NOISE && room <= NOISE) return new Map();
+  const next = Math.min(wanted, room);
   const at = links.findIndex((l) => l.item_id === itemId);
   const kept = links.filter((l) => l.item_id !== itemId);
   if (next > NOISE) kept.splice(at < 0 ? kept.length : at, 0, { item_id: itemId, share: next });

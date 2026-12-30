@@ -367,6 +367,12 @@ try {
   const curveText = await text('cost-curve-chart');
   const drawnCurve = await ev(`document.querySelectorAll('${q('cost-curve-chart')} svg rect').length`);
   await shot('curve');
+  // With the panel at its usual height, some tasks are still seen over the curve.
+  const rowsLeft = await ev(`(() => {
+    const top = document.querySelector('${q('cost-curve-chart')}').getBoundingClientRect().top;
+    return [...document.querySelectorAll('[data-testid="gantt-timeline"] [role="row"]')].filter((r) => { if (r.querySelector('[role="columnheader"]')) return false; const b = r.getBoundingClientRect(); return b.height > 10 && b.height < 60 && b.bottom <= top + 1 && b.top > 0; }).length;
+  })()`);
+  check('B25 the curve leaves room for the tasks', rowsLeft > 0, { rowsLeft });
   // The months, with the keyboard.
   const month = () => ev(`[document.activeElement?.getAttribute('aria-label') ?? '', document.querySelector('${q('cost-curve-hover')}')?.textContent ?? '']`);
   await ev(`(() => { document.querySelector('${q('cost-curve-chart')} [data-month][tabindex="0"]').focus({ preventScroll: true }); return true; })()`);

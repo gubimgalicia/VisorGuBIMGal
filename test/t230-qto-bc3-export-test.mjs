@@ -253,4 +253,17 @@ await test('selectionSet grouping deduplicates elements belonging to multiple se
   }
 });
 
+await test('small elements keep their measure, and one that is in two models counts once', () => {
+  const small = makeRow(1, { usableArea: 0.0042, declaredArea: 0.0042 });
+  const measured = buildBudgetFromQto([small], { groupBy: 'class', measure: 'area' });
+  assert.equal(measured.items.length, 1);
+  assert.ok(measured.budget.decimals.quantity > 3);
+  near(measured.items[0].quantity, 0.0042, 1e-9);
+
+  const row = makeRow(2, { usableArea: 10, declaredArea: 10 });
+  const twice = buildBudgetFromQto([row, { ...row, modelId: 'm2' }], { groupBy: 'class', measure: 'area' });
+  assert.equal(twice.duplicateCount, 1);
+  near(twice.items[0].quantity, 10);
+});
+
 console.log(`t230: ${passed} passed`);

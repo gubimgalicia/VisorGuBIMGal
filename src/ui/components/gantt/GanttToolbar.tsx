@@ -53,7 +53,7 @@ import {
   Unlink2,
   TrendingUp
 } from '../icons';
-import { earnedValue, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
+import { earnedValue, linkedCosts, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
 import { formatIndex, formatMoney } from '../cost/costFormat';
 import styles from './GanttChart.module.css';
 import { PrintForm } from './PrintControl';
@@ -131,7 +131,7 @@ const EarnedSummary: Component<{ schedule: ConstructionSchedule; costs: PlanCost
     <Show
       when={value()}
       fallback={
-        <Show when={props.costs && props.schedule.baseline}>
+        <Show when={linkedCosts(props.costs) && props.schedule.baseline}>
           <div class={styles.hint} data-testid="gantt-no-frozen-costs">{t('cost.noFrozenCosts')}</div>
         </Show>
       }
@@ -566,8 +566,8 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
             <MenuItem
               label={t('costTools.curve.title')}
               icon={<TrendingUp size={12} />}
-              title={snap().costs ? undefined : t('cost.noCosts')}
-              disabled={!snap().costs}
+              title={linkedCosts(snap().costs) ? undefined : t('cost.noCosts')}
+              disabled={!linkedCosts(snap().costs)}
               checked={props.curveOpen}
               testid="gantt-cost-curve"
               onSelect={() => props.onToggleCurve()}

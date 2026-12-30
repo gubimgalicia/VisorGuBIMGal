@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { Portal } from 'solid-js/web';
+import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import type { SelectionSet, SelectionSetMatches } from '../../../domain/selection/selectionSets';
 import { formatFixed, t } from '../../i18n';
@@ -29,6 +30,7 @@ export interface Bc3ExportDialogProps {
     bytes: Uint8Array;
     filename: string;
     preview: QtoBudgetResult;
+    warnings: readonly Bc3WriteWarning[];
   }) => void | Promise<void>;
   onClose: () => void;
 }
@@ -75,9 +77,6 @@ function originText(item: QtoBudgetItemPreview): string {
   return t('costTools.bc3Export.originIfc', { count: item.ifcOriginCount });
 }
 
-function formatQty(val: number): string {
-  return formatFixed(val, 3, { decimalStyle: 'locale' });
-}
 
 function defaultBc3Filename(title: string): string {
   const stem = title
@@ -96,7 +95,12 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
   const [charset, setCharset] = createSignal<Bc3Charset>('ANSI');
   const [showExcluded, setShowExcluded] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
+  const quantityText = (value: number) =>
+    formatFixed(value, preview().budget.decimals.quantity, { decimalStyle: 'locale' });
+  /** Letters that the chosen set does not have. The user decides before saving. */
+  const [lostLetters, setLostLetters] = createSignal<string | null>(null);
   let titleRef: HTMLInputElement | undefined;
+  let dialogRef!: HTMLDivElement;
 
   onMount(() => {
     const opener = document.activeElement;
@@ -104,6 +108,15 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
     onCleanup(() => opener instanceof HTMLElement && opener.focus());
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') props.onClose();
+      if (e.key !== 'Tab') return;
+      // The keyboard stays in the dialog: behind it nothing can be used.
+      const stops = [...dialogRef.querySelectorAll<HTMLElement>('button, input, select, [tabindex="0"]')].filter(
+        (el) => !el.hasAttribute('disabled') && el.offsetParent !== null
+      );
+      const end = e.shiftKey ? stops[0] : stops.at(-1);
+      if (document.activeElement !== end && dialogRef.contains(document.activeElement)) return;
+      e.preventDefault();
+      (e.shiftKey ? stops.at(-1) : stops[0])?.focus();
     };
     window.addEventListener('keydown', onKeyDown);
     onCleanup(() => window.removeEventListener('keydown', onKeyDown));
@@ -130,7 +143,7 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
     }));
   });
 
-  const handleSave = async () => {
+  const handleSave = async (anyway = false) => {
     if (saving() || preview().items.length === 0) return;
     setSaving(true);
     try {
@@ -145,7 +158,13 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
         unclassifiedLabel: t('csv.unclassified'),
         charset: charset()
       });
+      const lost = written.warnings.find((w) => w.kind === 'charset');
+      if (lost && !anyway) {
+        setLostLetters([...new Set(lost.samples.map((s) => s.about))].join(' '));
+        return;
+      }
       await props.onExport({
+        warnings: written.warnings,
         bytes: written.bytes,
         filename: defaultBc3Filename(title() || built.budget.header.title),
         preview: built
@@ -167,6 +186,7 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
       }}
     >
       <div
+        ref={dialogRef}
         class={styles.dialog}
         role="dialog"
         aria-modal="true"
@@ -240,7 +260,10 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
                 class="select"
                 data-testid="bc3-export-charset"
                 value={charset()}
-                onChange={(e) => setCharset(e.currentTarget.value as Bc3Charset)}
+                onChange={(e) => {
+                  setLostLetters(null);
+                  setCharset(e.currentTarget.value as Bc3Charset);
+                }}
               >
                 <option value="ANSI">{t('costTools.bc3Export.charsetAnsi')}</option>
                 <option value="850">{t('costTools.bc3Export.charset850')}</option>
@@ -272,6 +295,31 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
             </div>
           </Show>
 
+          <Show when={lostLetters()}>
+            {(letters) => (
+              <div class={styles.hiddenBanner} role="alert" data-testid="bc3-export-letters">
+                <span class={styles.hiddenBannerText}>
+                  <AlertTriangle size={13} />
+                  <span>{t('costTools.bc3Export.lostLetters', { letters: letters() })}</span>
+                </span>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  onClick={() => {
+                    setCharset('UTF-8');
+                    setLostLetters(null);
+                    void handleSave();
+                  }}
+                >
+                  {t('costTools.bc3Export.saveUtf8')}
+                </button>
+                <button type="button" class="btn btn-secondary btn-xs" onClick={() => void handleSave(true)}>
+                  {t('costTools.bc3Export.saveAnyway')}
+                </button>
+              </div>
+            )}
+          </Show>
+
           <div class={styles.summaryBar} data-testid="bc3-export-summary">
             <span class={styles.chip}>
               {t('costTools.bc3Export.summaryChapters', { count: preview().chapters.length })}
@@ -296,6 +344,7 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
             when={
               preview().doubtfulVolumeCount > 0 ||
               preview().missingGuidCount > 0 ||
+              preview().duplicateCount > 0 ||
               preview().multiSetCount > 0
             }
           >
@@ -318,6 +367,12 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
                       count: preview().missingGuidCount
                     })}
                   </span>
+                </div>
+              </Show>
+              <Show when={preview().duplicateCount > 0}>
+                <div class={styles.warningItem} data-testid="bc3-export-duplicates">
+                  <AlertTriangle size={12} />
+                  <span>{t('costTools.bc3Export.warningDuplicates', { count: preview().duplicateCount })}</span>
                 </div>
               </Show>
               <Show when={preview().multiSetCount > 0}>
@@ -357,7 +412,7 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
                           {item.summary}
                         </span>
                         <span>{item.unit}</span>
-                        <span class={styles.numCell}>{formatQty(item.quantity)}</span>
+                        <span class={styles.numCell}>{quantityText(item.quantity)}</span>
                         <span class={styles.numCell}>{item.elementCount}</span>
                         <span class={styles.originCell}>{originText(item)}</span>
                       </div>

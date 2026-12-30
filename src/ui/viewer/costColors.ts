@@ -14,6 +14,8 @@ export interface ModelElementCostRef {
   modelId: ModelId;
   expressId: number;
   globalId: string;
+  /** Painted, but not counted: its model is hidden, or another one has the same element. */
+  uncounted?: boolean;
 }
 
 export interface CostColorOptions {
@@ -78,10 +80,9 @@ export function computeElementCosts(
     if (sum !== 0) costByGuid.set(guid, sum);
   }
 
-  // Fallback for items linked externally (e.g. via IFC `BC3` property) without `~M` GUID lines.
+  // Items whose GUIDs are in no open model, by the IFC `BC3` property.
   if (extraGuidsByItemId && extraGuidsByItemId.size > 0) {
     for (const item of leavesOf(budget.root)) {
-      if (links.guids.has(item.id)) continue;
       const extra = extraGuidsByItemId.get(item.id);
       if (!extra || extra.length === 0) continue;
       const guids = [...new Set(extra.map((g) => g.trim()).filter(Boolean))];
@@ -146,7 +147,7 @@ export function buildCostColorScheme(options: CostColorOptions): ColorSchemeResu
   // In cents: shares of one amount may differ in the last digit of the computer.
   const decimals = Math.abs(budget.decimals.amount);
   const costOf = (el: ModelElementCostRef) => roundTo(costByGuid.get(el.globalId.trim()) ?? 0, decimals);
-  const bands = costBands(elements.map(costOf).filter((c) => c > 0));
+  const bands = costBands(elements.filter((el) => !el.uncounted).map(costOf).filter((c) => c > 0));
 
   const money = (value: number) => formatMoney(value, { currency, decimals: { amount: decimals } });
   const bandLabel = ({ from, to }: CostBand) =>
@@ -159,8 +160,9 @@ export function buildCostColorScheme(options: CostColorOptions): ColorSchemeResu
   const colorsByModel = new Map<ModelId, Map<number, number>>();
   for (const el of elements) {
     const cost = costOf(el);
-    const item = cost > 0 ? legend[bands.findIndex((band) => cost <= band.to)] : cost < 0 ? negative : none;
-    item.count = (item.count ?? 0) + 1;
+    const band = bands.findIndex(({ to }) => cost <= to);
+    const item = cost > 0 ? (legend[band] ?? legend.at(-1) ?? none) : cost < 0 ? negative : none;
+    if (!el.uncounted) item.count = (item.count ?? 0) + 1;
     let modelMap = colorsByModel.get(el.modelId);
     if (!modelMap) colorsByModel.set(el.modelId, (modelMap = new Map<number, number>()));
     modelMap.set(el.expressId, item.rgba);
@@ -225,7 +227,7 @@ export function buildCertificationColorScheme(options: CertificationColorOptions
       colorsByModel.set(el.modelId, modelMap);
     }
     modelMap.set(el.expressId, rgba);
-    counts.set(status, (counts.get(status) ?? 0) + 1);
+    if (!el.uncounted) counts.set(status, (counts.get(status) ?? 0) + 1);
   }
 
   const legend: ColorLegendItem[] = [];

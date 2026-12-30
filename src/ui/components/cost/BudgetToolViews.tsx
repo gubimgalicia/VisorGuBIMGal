@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, type Component } from 'solid-js';
+import { createSignal, For, Match, onCleanup, Show, Switch, type Component } from 'solid-js';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import { formatDay, t } from '../../i18n';
@@ -13,6 +13,8 @@ import { QuantityComparePanel } from './QuantityComparePanel';
 /** What the budget measures against what the model has. Measuring takes time, so it waits to be asked. */
 export const CompareView: Component<{ tools: BudgetTools; read: ReadBudget }> = (props) => {
   const { tools } = props;
+  // What it painted goes with it.
+  onCleanup(() => tools.showElements(null));
   return (
     <Switch
       fallback={
@@ -53,6 +55,7 @@ export const CompareView: Component<{ tools: BudgetTools; read: ReadBudget }> = 
           <QuantityComparePanel
             comparison={done().result}
             currency={props.read.budget.currency}
+            decimals={props.read.budget.decimals}
             onSelectItem={(id) => {
               tools.setColors('item');
               budgetStore.select(id);
@@ -84,6 +87,8 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
     const known = new Set(leavesOf(props.read.budget.root).map((item) => item.id));
     return Object.keys(tools.certification()?.quantities ?? {}).filter((id) => !known.has(id)).length;
   };
+  /** What the certification did not take as it was written. */
+  const [said, setSaid] = createSignal<string | null>(null);
   const canUndo = useStoreSelector(budgetStore, (s) => s.history.length > 0);
   const Choice = () => (
     <div class={styles.certChoice}>
@@ -153,12 +158,20 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
           if (file) tools.importCertification(file);
         }}
       />
-      <Show when={strange() > 0 || tools.notice()}>
+      <Show when={strange() > 0 || tools.notice() || said()}>
         <div class={styles.plan}>
         <Show when={strange() > 0}>
           <span class={styles.serious} data-testid="cert-strange">
             {t('cost.certStrange', { count: strange() })}
           </span>
+        </Show>
+        <Show when={said()}>
+          {(text) => (
+            <span role="alert" class={styles.report} data-testid="cert-said">
+              <AlertTriangle size={14} class={styles.serious} />
+              <span>{text()}</span>
+            </span>
+          )}
         </Show>
         <span role="status" class={styles.report}>
           <Show when={tools.notice()}>
@@ -202,6 +215,7 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
             budgetName={props.budgetName}
             onProposeFromProgress={tools.propose() ? () => tools.propose()?.() : undefined}
             onChange={(next) => budgetStore.putCertification(next, current().number)}
+            onSay={setSaid}
             onExport={(file) => tools.exportCertification(file)}
             onSelectItem={(id) => budgetStore.select(id)}
             onColorByCertification={tools.hasModels() ? () => tools.setColors('certification') : undefined}

@@ -1141,8 +1141,27 @@ export const es = {
     certUnreadable: 'No se ha podido leer «{name}».',
     certNothing: '«{name}» no certifica ninguna partida de este presupuesto.',
     certNotSaved: 'No se ha podido guardar «{name}».',
-    budgetReplaced: 'El presupuesto anterior tenía certificaciones, que se han ido con él.',
-    budgetBack: 'Volver a él',
+    budgetReplaced: 'El presupuesto anterior tenía certificaciones, que siguen con él.',
+    certKept: 'Las certificaciones siguen con esta versión del presupuesto.',
+    certKeptOther: 'Las certificaciones siguen con esta versión del presupuesto. Con sus precios, la última pasa de {before} a {now}.',
+    certAsk: 'Este presupuesto no parece del mismo proyecto que el anterior, que tenía certificaciones. ¿Las conservas aquí?',
+    certAdopt: 'Conservarlas',
+    elsewhere: 'Otra pestaña tiene abierto «{name}», que es el que se guardará para la próxima sesión.',
+    certsNotKept: 'El navegador no ha podido guardar el presupuesto ni sus certificaciones: expórtalas a BC3 para no perderlas.',
+    certExported: 'Certificación guardada en {filename}.',
+    certOtherAmount: 'El archivo suma {file} y aquí son {here}, con los precios de este presupuesto.',
+    certTaken: 'Ya hay una certificación n.º {number}.',
+    certNotNumber: '{code}: «{text}» no es una cantidad y no se ha cambiado nada.',
+    certOver: '{code}: certificado el {percent} de lo presupuestado.',
+    certOverCount: { one: '{count} partida por encima del 100 %', other: '{count} partidas por encima del 100 %' },
+    certRounded: '{code}: se ha redondeado a {value}, con los decimales del presupuesto.',
+    roundingGap: 'El archivo dice {stated}: {gap} de diferencia, que puede ser redondeo.',
+    written: {
+      charset: { one: '{count} letra que el archivo no admite se ha cambiado por «?».', other: '{count} letras que el archivo no admite se han cambiado por «?».' },
+      sanitizedText: { one: 'Se ha cambiado {count} texto con signos reservados del formato BC3.', other: 'Se han cambiado {count} textos con signos reservados del formato BC3.' },
+      longCode: { one: '{count} código pasa de 20 caracteres y otro programa puede cortarlo.', other: '{count} códigos pasan de 20 caracteres y otro programa puede cortarlos.' }
+    },
+    budgetBack: 'Volver al anterior',
     spi: 'SPI',
     cpi: 'CPI',
     spiTitle: 'SPI: lo hecho entre lo previsto. Menos de 1 es retraso.',
@@ -1204,6 +1223,8 @@ export const es = {
       chapterQuantity: 'Capítulos con cantidad distinta de 1; cuentan una vez',
       badFormula: 'Fórmulas de medición que no se pueden calcular; cuentan como 0',
       noCurrency: 'El archivo no dice la moneda',
+      looseChapter: 'Capítulos sin sitio en el presupuesto: no cuentan en el total',
+      priceMismatch: 'El precio escrito no es el de la descomposición (escrito / usado)',
       unusedRecords: 'Registros que el visor conserva pero no muestra'
     }
   },
@@ -2241,6 +2262,10 @@ export const es = {
         one: '{count} elemento sin GlobalId: se exportará sin enlace #GUID.',
         other: '{count} elementos sin GlobalId: se exportarán sin enlace #GUID.'
       },
+      lostLetters: 'Este juego de caracteres no tiene estas letras, que saldrían como «?»: {letters}',
+      saveUtf8: 'Guardar en UTF-8',
+      saveAnyway: 'Guardar así',
+      warningDuplicates: { one: '{count} elemento está en dos modelos abiertos: se mide una sola vez.', other: '{count} elementos están en dos modelos abiertos: se miden una sola vez.' },
       warningMultiSet: {
         one: '{count} elemento pertenece a varios conjuntos: se incluye una sola vez en el primero.',
         other: '{count} elementos pertenecen a varios conjuntos: se incluyen una sola vez en el primero.'
@@ -2311,6 +2336,8 @@ export const es = {
       statusMissing: 'Falta en 3D',
       statusUnmeasured: 'Sin medición',
       statusUnsupported: 'Ud. no 3D',
+      factorNote: 'Sin el factor {factor}',
+      outsideNote: 'Fuera de los enlaces: {quantity} {unit}',
       noValue: '—',
       empty: 'No hay partidas en este filtro.'
     },

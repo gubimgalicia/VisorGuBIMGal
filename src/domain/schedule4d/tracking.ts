@@ -1,4 +1,4 @@
-import { addWorkDuration, calendarOf, diffScheduleDays, snapToWorkingDay } from './calendar';
+import { addWorkDuration, baselineCalendarOf, calendarOf, diffScheduleDays, snapToWorkingDay } from './calendar';
 import { frozenCost, type PlanCosts } from './earnedValue';
 import { addDaysIso, resolveScheduleDates } from './schedule';
 import { t } from '../../shared/i18n';
@@ -39,19 +39,31 @@ export function makeBaseline(
   costs: PlanCosts | null = null
 ): ScheduleBaseline {
   const { steps } = resolveScheduleDates(schedule).schedule;
+  // With the budget open and nothing linked, there is no cost to freeze.
+  const none = costs !== null && Object.keys(costs.byStep).length === 0;
   const costOf = (id: string) => (costs ? (costs.byStep[id] ?? 0) : frozenCost(schedule.baseline, id));
   const cost = (id: string) => {
-    const value = costOf(id);
+    const value = none ? undefined : costOf(id);
     return value === undefined ? {} : { cost: value };
   };
-  const currency = costs ? costs.currency : schedule.baseline?.currency;
+  const currency = none ? undefined : costs ? costs.currency : schedule.baseline?.currency;
   return {
     saved_on: savedOn,
     ...(currency === undefined ? {} : { currency }),
+    work: structuredClone({
+      ...(schedule.calendar ? { calendar: schedule.calendar } : {}),
+      ...(schedule.calendars ? { calendars: schedule.calendars } : {})
+    }),
     steps: Object.fromEntries(
       steps.map((s) => [
         s.id,
-        { start_date: s.start_date, end_date: s.end_date, duration_days: s.duration_days, ...cost(s.id) }
+        {
+          start_date: s.start_date,
+          end_date: s.end_date,
+          duration_days: s.duration_days,
+          ...cost(s.id),
+          ...(s.calendar_id ? { calendar_id: s.calendar_id } : {})
+        }
       ])
     )
   };
@@ -266,10 +278,9 @@ export function trackingSummary(schedule: ConstructionSchedule): TrackingSummary
   const end = latestOf(steps);
   const summary: TrackingSummary = { finish: lastDayOf(end), actualPercent: percentOf(steps) };
   const byId = new Map(steps.map((s) => [s.id, s]));
-  // A deleted task counts in the project calendar: its own is no longer known.
   const planned = Object.entries(baseline?.steps ?? {}).map(([id, dates]) => ({
     ...dates,
-    calendar: calendarOf(schedule, byId.get(id) ?? {})
+    calendar: baselineCalendarOf(schedule, id, byId.get(id))
   }));
   if (planned.length === 0) return summary;
   const plannedEnd = latestOf(planned);

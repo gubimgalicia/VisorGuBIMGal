@@ -4,6 +4,7 @@
   gap: var(--space-2);
   height: 100%;
   min-height: 0;
+  overflow-y: auto;
   background: var(--surface-panel);
   color: var(--text-primary);
   padding: var(--space-2) var(--space-3);
@@ -91,15 +92,14 @@
   font-weight: 600;
 }
 
+/* On a small screen the whole panel scrolls, rather than leave no room for the rows. */
 .tableWrap {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 110px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--surface-base);
-  overflow: hidden;
+  overflow: auto;
 }
 
 .tableHead,
@@ -108,20 +108,19 @@
   grid-template-columns: 76px minmax(150px, 1fr) 40px 84px 84px 96px 104px;
   gap: var(--space-2);
   align-items: center;
+  min-width: 700px;
   padding: 3px var(--space-2);
   font-size: var(--text-xs);
 }
 
 .tableHead {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   background: var(--surface-elevated);
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-weight: 600;
-}
-
-.scrollArea {
-  flex: 1 1 auto;
-  overflow-y: auto;
 }
 
 .tableRow {
@@ -154,9 +153,24 @@
 }
 
 .summaryMain {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* What the comparison leaves out: it must not be cut before the name of the chapter. */
+.aside {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 10px;
 }
 
 /* Beside the name and not under it: twice the rows fit. */

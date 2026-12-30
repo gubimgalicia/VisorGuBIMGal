@@ -14,6 +14,8 @@ export interface CostPoint {
   earned?: number;
   /** Cumulative certified amount through `date`, when provided. */
   certified?: number;
+  /** There is a certification of this very day. */
+  certification?: true;
 }
 
 export interface MonthlyCost {
@@ -165,6 +167,7 @@ export function costCurve(
   const certs = sortDatedSamples(options.certifications);
   const earnedSamples = sortDatedSamples(options.earnedByDate);
 
+  const certDates = new Set(certs.map((c) => c.date));
   const dateSet = new Set<string>(dailyMap.keys());
   for (const c of certs) dateSet.add(c.date);
   for (const e of earnedSamples) dateSet.add(e.date);
@@ -191,7 +194,8 @@ export function costCurve(
       planned,
       dailyPlanned: roundTo(dayAmount, decimals),
       ...(earned !== undefined ? { earned: roundTo(earned, decimals) } : {}),
-      ...(certified !== undefined ? { certified: roundTo(certified, decimals) } : {})
+      ...(certified !== undefined ? { certified: roundTo(certified, decimals) } : {}),
+      ...(certDates.has(date) ? { certification: true as const } : {})
     };
     points.push(point);
 
@@ -233,7 +237,8 @@ export function costCurve(
       if (certs.length > 0) {
         const lastDayOfMonth = addDaysIso(`${next}-01`, -1);
         const certAtEnd = latestAtOrBefore(certs, lastDayOfMonth);
-        if (certAtEnd !== undefined) {
+        // As in the curve, nothing is known after the last one.
+        if (certAtEnd !== undefined && cursor <= monthKeyOf(certs.at(-1)!.date)) {
           const cumCert = roundTo(certAtEnd, decimals);
           entry.cumulativeCertified = cumCert;
           entry.certified = roundTo(cumCert - prevCumCertified, decimals);

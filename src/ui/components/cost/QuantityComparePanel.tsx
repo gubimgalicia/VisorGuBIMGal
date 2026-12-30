@@ -7,12 +7,14 @@ import type {
 import { formatFixed, t } from '../../i18n';
 import { AlertTriangle, Focus, X } from '../icons';
 import { LazyRows } from '../LazyRows';
-import { formatMoney } from './costFormat';
+import { formatMoney, formatPlain } from './costFormat';
 import styles from './QuantityComparePanel.module.css';
 
 export interface QuantityComparePanelProps {
   comparison: QuantityComparisonResult;
   currency?: string;
+  /** Of the budget. */
+  decimals?: { quantity: number; amount: number };
   onSelectItem?: (itemId: string, guids: readonly string[]) => void;
   onHighlightDiffs?: (guids: readonly string[]) => void;
   onClose?: () => void;
@@ -20,19 +22,6 @@ export interface QuantityComparePanelProps {
 
 type CompareFilter = 'all' | 'differs' | 'issues' | 'match' | 'unlinked';
 
-function formatQty(val: number): string {
-  return formatFixed(val, 3, { decimalStyle: 'locale' });
-}
-
-function formatSignedQty(val: number): string {
-  const prefix = val > 0 ? '+' : '';
-  return `${prefix}${formatFixed(val, 3, { decimalStyle: 'locale' })}`;
-}
-
-function formatSignedMoney(val: number, currency: string): string {
-  const prefix = val > 0 ? '+' : '';
-  return `${prefix}${formatMoney(val, { currency, decimals: { amount: 2 } })}`;
-}
 
 function statusLabel(status: CompareStatus): string {
   switch (status) {
@@ -96,6 +85,20 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
   const [filter, setFilter] = createSignal<CompareFilter>('all');
 
   const currency = () => (props.currency ?? '').trim();
+  const formatQty = (val: number) =>
+    formatFixed(val, Math.min(6, Math.abs(props.decimals?.quantity ?? 3)), { decimalStyle: 'locale' });
+  const signed = (val: number, text: string) => `${val > 0 ? '+' : ''}${text}`;
+  const formatSignedQty = (val: number) => signed(val, formatQty(val));
+  const formatSignedMoney = (val: number, code: string) =>
+    signed(val, formatMoney(val, { currency: code, decimals: { amount: Math.abs(props.decimals?.amount ?? 2) } }));
+  /** What the comparison leaves out of the budget of an item. */
+  const aside = (row: ItemQuantityComparison): string =>
+    [
+      row.factor !== 1 && t('costTools.compare.factorNote', { factor: formatPlain(row.factor) }),
+      row.outsideQuantity !== 0 && t('costTools.compare.outsideNote', { quantity: formatQty(row.outsideQuantity), unit: row.unit })
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const filteredRows = createMemo(() =>
     props.comparison.rows.filter((r) => matchesFilter(r, filter()))
   );
@@ -243,7 +246,7 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
         </div>
       </div>
 
-      <div class={styles.tableWrap}>
+      <div class={styles.tableWrap} data-lazy-scroll>
         <div class={styles.tableHead}>
           <span>{t('costTools.compare.colCode')}</span>
           <span>{t('costTools.compare.colItem')}</span>
@@ -258,7 +261,6 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
           when={filteredRows().length > 0}
           fallback={<div class={styles.empty}>{t('costTools.compare.empty')}</div>}
         >
-          <div class={styles.scrollArea} data-lazy-scroll>
             <LazyRows items={filteredRows()} rowPx={27}>
               {(row) => (
                 <div
@@ -270,12 +272,19 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
                     {row.code}
                   </span>
                   <div class={styles.summaryCell}>
-                    <span class={styles.summaryMain} title={row.summary}>
+                    <button type="button" class={styles.summaryMain} title={row.summary}>
                       {row.summary}
-                    </span>
+                    </button>
                     <span class={styles.summarySub} title={row.chapterName}>
                       {row.chapterName}
                     </span>
+                    <Show when={aside(row)}>
+                      {(text) => (
+                        <span class={styles.aside} title={text()} data-testid="quantity-compare-aside">
+                          {text()}
+                        </span>
+                      )}
+                    </Show>
                   </div>
                   <span>{row.unit}</span>
                   <span class={styles.numCell}>{formatQty(row.budgetQuantity)}</span>
@@ -313,7 +322,6 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
                 </div>
               )}
             </LazyRows>
-          </div>
         </Show>
       </div>
     </section>

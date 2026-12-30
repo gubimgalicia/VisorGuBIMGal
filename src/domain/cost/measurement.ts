@@ -24,12 +24,13 @@ const FUNCTIONS: Record<string, (...args: number[]) => number> = {
   ASIN: (n) => Math.asin(n) / DEGREES,
   ACOS: (n) => Math.acos(n) / DEGREES,
   ATAN: (n) => Math.atan(n) / DEGREES,
+  ATAN2: (x, y) => Math.atan2(y, x) / DEGREES,
   SQRT: Math.sqrt
 };
 
 /** Value of a measurement formula, such as `2*(a+b)*c`. Null when it cannot be calculated. */
 export function evaluateFormula(formula: string, dims: LineDims): number | null {
-  const tokens = formula.match(/\d+\.?\d*|\.\d+|[A-Za-z]+\d*|[-+*/^(),]|\S/g) ?? [];
+  const tokens = formula.match(/(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[A-Za-z]+\d*|[-+*/^(),]|\S/g) ?? [];
   let at = 0;
   let depth = 0;
   const fail = (): never => {
@@ -56,7 +57,7 @@ export function evaluateFormula(formula: string, dims: LineDims): number | null 
   };
   const power = (): number => {
     let value = atom();
-    while (take('^')) value **= take('-') ? -atom() : atom();
+    while (take('^')) value **= take('-') ? -atom() : (take('+'), atom());
     return value;
   };
   const atom = (): number => {

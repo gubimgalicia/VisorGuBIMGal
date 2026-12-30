@@ -1,5 +1,8 @@
+import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
+import { roundTo } from '../../../domain/cost/measurement';
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js';
 import {
+  certifiedPem,
   evaluateCertification,
   matchCertification,
   proposeCertificationFromProgress,
@@ -17,6 +20,7 @@ import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule } from '../../../domain/schedule4d/types';
 import { readBudgetInWorker } from '../../../infrastructure/cost/budgetReader';
 import { t } from '../../i18n';
+import { formatMoney } from './costFormat';
 import type { BudgetStore } from '../../stores/budgetStore';
 import { useStoreSelector } from '../../stores/useStore';
 import { elementsOfSteps, itemColors, type ModelElements } from '../../viewer/budgetElements';
@@ -39,7 +43,8 @@ export interface BudgetTools {
   comparison: Accessor<Comparison | null>;
   compare: () => void;
   stopComparing: () => void;
-  showElements: (guids: readonly string[]) => void;
+  /** Null paints them no more. */
+  showElements: (guids: readonly string[] | null) => void;
   certifications: Accessor<readonly Certification[]>;
   certification: Accessor<Certification | null>;
   previous: Accessor<Certification | null>;
@@ -47,7 +52,7 @@ export interface BudgetTools {
   propose: Accessor<(() => void) | null>;
   addCertification: () => void;
   importCertification: (file: File) => void;
-  exportCertification: (file: { bytes: Uint8Array; filename: string }) => void;
+  exportCertification: (file: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }) => void;
   /** What the last file imported or saved had to say. */
   notice: Accessor<{ text: string; failed: boolean } | null>;
   dismissNotice: () => void;
@@ -71,16 +76,23 @@ export function modelQuantities(rows: readonly QtoElementRow[]): Map<string, Mod
   return byGuid;
 }
 
-/** Elements that the budget does not name by GUID, and that name the item in their `BC3` property. */
+/** What a saved file has that is not as it was. Null when nothing changed. */
+export function writtenText(warnings: readonly Bc3WriteWarning[]): string | null {
+  const said = warnings.map(({ kind, count }) => t(`cost.written.${kind}`, { count }));
+  return said.length > 0 ? said.join(' ') : null;
+}
+
+/** Items with no GUID in the open models, and the elements that name them in their `BC3` property. */
 export function guidsByProperty(
   read: ReadBudget,
   links: CostLinks,
   index: ReadonlyMap<ModelId, ModelElements>
 ): Map<string, readonly string[]> {
-  const { byCode } = elementsOfSteps([], {}, index).open;
+  const { byCode, guids: open } = elementsOfSteps([], {}, index).open;
   return new Map(
     leavesOf(read.budget.root).flatMap((item) => {
-      const guids = links.guids.has(item.id) ? undefined : byCode.get(item.code);
+      // A model exported again may have other GUIDs. The property is still there.
+      const guids = links.guids.get(item.id)?.some((g) => open.has(g)) ? undefined : byCode.get(item.code);
       return guids?.length ? [[item.id, guids] as const] : [];
     })
   );
@@ -100,6 +112,7 @@ export function proposal(
   const proposed = proposeCertificationFromProgress(read.budget, allocation, schedule.steps, {
     ...certification,
     previous,
+    current: certification.quantities,
     percentItems: read.amounts.percentItems
   });
   const unplanned = Object.entries(certification.quantities).filter(([id]) => !allocation.byItem.has(id));
@@ -130,6 +143,7 @@ export function createBudgetTools(host: {
   const [colors, setColors] = createSignal<BudgetColors>('item');
   const [index, setIndex] = createSignal<Map<ModelId, ModelElements> | null>(null);
   const [shown, setShown] = createSignal<readonly string[] | null>(null);
+  const hidden = createMemo(() => new Set(host.models().filter((m) => !m.visible).map((m) => m.id)));
   const [comparison, setComparison] = createSignal<Comparison | null>(null);
   const [notice, setNotice] = createSignal<{ text: string; failed: boolean } | null>(null);
   const treesOf = () => {
@@ -176,17 +190,23 @@ export function createBudgetTools(host: {
       const found = Object.values(matches).reduce((sum, ids) => sum + ids.length, 0);
       return itemColors({ itemId: '', matches, found, missing: 0, byProperty: false }, t('costTools.compare.statusDiffers'));
     }
-    const elements = [...models].flatMap(([modelId, { byGuid }]) =>
-      [...byGuid].map(([globalId, expressId]) => ({ modelId, expressId, globalId }))
+    const counted = new Set<string>();
+    const elements = [...models].reverse().flatMap(([modelId, { byGuid }]) =>
+      [...byGuid].map(([globalId, expressId]) => {
+        const uncounted = hidden().has(modelId) || counted.has(globalId);
+        if (!uncounted) counted.add(globalId);
+        return { modelId, expressId, globalId, uncounted };
+      })
     );
-    if (colors() === 'cost') return buildCostColorScheme({ elements, ...now });
+    const extraGuidsByItemId = guidsByProperty(now, known, models);
+    if (colors() === 'cost') return buildCostColorScheme({ elements, ...now, extraGuidsByItemId });
     const current = certification();
     if (colors() !== 'certification' || !current) return null;
     return buildCertificationColorScheme({
       elements,
       budget: now.budget,
       certifiedFractionByItemId: evaluateCertification(now.budget, now.amounts, current).fractionByItemId,
-      extraGuidsByItemId: guidsByProperty(now, known, models)
+      extraGuidsByItemId
     });
   });
 
@@ -200,6 +220,8 @@ export function createBudgetTools(host: {
   };
   // What was measured belongs to that budget and those models.
   createEffect(on([read, ready], stopComparing, { defer: true }));
+  // The elements of the comparison make way for those of the item that the user goes to.
+  createEffect(on(useStoreSelector(store, (s) => s.selectedId), (id) => id !== null && setShown(null), { defer: true }));
   createEffect(on(read, () => setNotice(null), { defer: true }));
   createEffect(on(certifications, (list) => list.length === 0 && setColors((c) => (c === 'certification' ? 'item' : c))));
   onCleanup(() => running?.abort());
@@ -272,20 +294,28 @@ export function createBudgetTools(host: {
       // Nothing is replaced: it takes the next number when its own is in use.
       const taken = certifications().some((c) => c.number === found.certification.number);
       const number = taken ? nextNumber() : found.certification.number;
-      store.putCertification({ ...found.certification, number });
+      const certification = { ...found.certification, number };
+      store.putCertification(certification);
+      // Its prices may be others: here everything is valued with those of the budget.
+      const { currency, decimals } = now.budget;
+      const inFile = result.value.amounts.pem;
+      const here = certifiedPem(now.budget, now.amounts, certification);
+      const differs = Math.abs(inFile - here) > 0.01 * (1 + Object.keys(certification.quantities).length);
+      const money = (value: number) => formatMoney(roundTo(value, 2), { currency, decimals });
       const said = [
         t('cost.certImported', { number }),
+        ...(differs ? [t('cost.certOtherAmount', { file: money(inFile), here: money(here) })] : []),
         ...(taken ? [t('cost.certRenumbered', { number: found.certification.number })] : []),
         ...(found.isType3 ? [] : [t('cost.certNotType3')]),
         ...(found.unmatchedItems.length > 0 ? [t('cost.certUnmatched', { count: found.unmatchedItems.length })] : [])
       ];
-      setNotice({ text: said.join(' '), failed: found.unmatchedItems.length > 0 || !found.isType3 });
+      setNotice({ text: said.join(' '), failed: found.unmatchedItems.length > 0 || !found.isType3 || differs });
     } catch (err) {
       console.error('Certification:', err);
       fail();
     }
   };
-  const exportCertification = async ({ bytes, filename }: { bytes: Uint8Array; filename: string }): Promise<void> => {
+  const exportCertification = async ({ bytes, filename, warnings }: Parameters<BudgetTools['exportCertification']>[0]): Promise<void> => {
     setNotice(null);
     try {
       const saved = await host.filePort.saveFile({
@@ -295,7 +325,8 @@ export function createBudgetTools(host: {
         filterName: t('costTools.bc3Export.filterName'),
         extensions: ['bc3']
       });
-      if (saved) setNotice({ text: t('qto.exportedStatus', { filename }), failed: false });
+      const changed = writtenText(warnings);
+      if (saved) setNotice({ text: [t('cost.certExported', { filename }), changed].filter(Boolean).join(' '), failed: changed !== null });
     } catch (err) {
       console.error('Certification:', err);
       setNotice({ text: t('cost.certNotSaved', { name: filename }), failed: true });

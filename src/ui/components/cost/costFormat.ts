@@ -25,21 +25,26 @@ export const formatPlain = (value: number): string => formatNumber(value, { maxi
  * mark before three digits is doubtful, and then it is read as this language writes thousands.
  */
 export function parseAmount(text: string, locale: string): number | null {
-  const clean = text.replace(/[\s€$£]/g, '');
-  if (!/^-?\d[\d.,]*$/.test(clean)) return null;
-  const last = Math.max(clean.lastIndexOf('.'), clean.lastIndexOf(','));
-  if (last < 0) return Number(clean);
-  const mark = clean[last];
+  const clean = text.replace(/\s/g, '').replace(/^(?:[A-Z]{3}|[€$£])|(?:[A-Z]{3}|[€$£])$/g, '');
+  if (!/^-?[\d.,]*\d[\d.,]*$/.test(clean)) return null;
+  const sign = clean.startsWith('-') ? -1 : 1;
+  const digits = clean.replace('-', '');
+  const last = Math.max(digits.lastIndexOf('.'), digits.lastIndexOf(','));
+  if (last < 0) return sign * Number(digits);
+  const mark = digits[last];
   const thousands = new Intl.NumberFormat(locale, { useGrouping: true }).format(1234567).replace(/\d/g, '')[0];
-  const both = clean.includes('.') && clean.includes(',');
-  const grouped = clean.split(mark).slice(1).every((group) => /^\d{3}$/.test(group));
-  const repeated = clean.indexOf(mark) !== last;
-  if (repeated && (both || !grouped)) return null;
-  const whole = !both && grouped && (repeated || mark === thousands);
-  const value = whole
-    ? Number(clean.replace(/[.,]/g, ''))
-    : Number(`${clean.slice(0, last).replace(/[.,]/g, '')}.${clean.slice(last + 1)}`);
-  return Number.isFinite(value) ? value : null;
+  /** `0.500` and `1234.567` are not thousands, whatever the language: nobody writes them so. */
+  const ungroup = (whole: string, by: string): string | null => {
+    const [first, ...groups] = whole.split(by);
+    if (groups.length === 0) return /^\d*$/.test(first) ? first : null;
+    return /^[1-9]\d{0,2}$/.test(first) && groups.every((g) => /^\d{3}$/.test(g)) ? whole.replaceAll(by, '') : null;
+  };
+  const repeated = digits.indexOf(mark) !== last;
+  const other = mark === '.' ? ',' : '.';
+  const asWhole = digits.includes(other) ? null : ungroup(digits, mark);
+  if (asWhole !== null && (repeated || mark === thousands)) return sign * Number(asWhole);
+  const whole = repeated ? null : ungroup(digits.slice(0, last), other);
+  return whole === null ? null : sign * Number(`${whole || '0'}.${digits.slice(last + 1)}`);
 }
 
 /** SPI and CPI: 0.996 must not read as on target. */
@@ -51,5 +56,7 @@ export function formatIndex(value: number): string {
 /** The part of a total, or nothing when there is no total. */
 export function formatShare(value: number, total: number): string {
   if (total === 0) return '';
-  return formatNumber(value / total, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const share = value / total;
+  // Not `-0,0 %`.
+  return formatNumber(Math.abs(share) < 0.0005 ? 0 : share, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }

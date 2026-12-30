@@ -1,10 +1,12 @@
 import { createMemo, Show, type Component, type JSX } from 'solid-js';
 import type { BudgetAmounts } from '../../../domain/cost/amounts';
+import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import {
   evaluateCertification,
   exportCertificationBc3,
   type Certification
 } from '../../../domain/cost/certification';
+import type { Bc3Charset } from '../../../domain/cost/charset';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import type { Budget } from '../../../domain/cost/types';
 import { formatFixed, getIntlLocale, t } from '../../i18n';
@@ -20,9 +22,12 @@ export interface CertificationPanelProps {
   previous?: Certification | null;
   budgetName?: string;
   onProposeFromProgress?: () => void;
-  onChange?: (next: Certification) => void;
+  /** False when the number is already in use. */
+  onChange?: (next: Certification) => boolean | void;
+  /** What was not taken as it was written. Null when it was. */
+  onSay?: (text: string | null) => void;
   onImportFile?: (file: File) => void;
-  onExport?: (payload: { bytes: Uint8Array; filename: string }) => void;
+  onExport?: (payload: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }) => void;
   onSelectItem?: (itemId: string) => void;
   onColorByCertification?: (fractionByItemId: ReadonlyMap<string, number>) => void;
   onClose?: () => void;
@@ -39,7 +44,7 @@ function fmtMoney(val: number, currency: string, decimals: number): string {
 }
 
 function fmtPct(fraction: number): string {
-  return `${formatFixed(fraction * 100, 1, { decimalStyle: 'locale' })} %`;
+  return `${formatFixed(Math.abs(fraction) < 0.0005 ? 0 : fraction * 100, 1, { decimalStyle: 'locale' })} %`;
 }
 
 /**
@@ -57,13 +62,18 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
   const qtyDec = () => props.budget.decimals.quantity;
   const amtDec = () => props.budget.decimals.amount;
 
-  const updateNumber = (raw: string) => {
-    const num = Math.max(1, Math.trunc(Number(raw) || 1));
-    props.onChange?.({ ...props.certification, number: num });
+  const say = (text: string | null) => props.onSay?.(text);
+  const updateNumber = (input: HTMLInputElement) => {
+    const number = Math.max(1, Math.trunc(Number(input.value) || 1));
+    if (number !== props.certification.number) {
+      const taken = props.onChange?.({ ...props.certification, number }) === false;
+      say(taken ? t('cost.certTaken', { number }) : null);
+    }
+    input.value = String(props.certification.number);
   };
 
   const updateDate = (iso: string) => {
-    if (!iso) return;
+    if (!iso || iso === props.certification.date) return;
     props.onChange?.({ ...props.certification, date: iso });
   };
 
@@ -73,26 +83,35 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
   const rowById = createMemo(() => new Map(summary().rows.map((row) => [row.itemId, row])));
 
   const updateItemQty = (itemId: string, input: HTMLInputElement) => {
-    const saved = formatPlain(rowById().get(itemId)?.cumulativeQuantity ?? 0);
+    const now = rowById().get(itemId)?.cumulativeQuantity ?? 0;
     const typed = input.value.trim();
     const nextQty = typed === '' ? 0 : parseAmount(typed, getIntlLocale());
-    // What is not a number changes nothing.
-    if (nextQty === null || typed === saved) {
-      input.value = saved;
+    const code = rowById().get(itemId)?.code ?? '';
+    // What is not a number changes nothing, nor does the same one written in another way.
+    if (nextQty === null || nextQty === now || typed === formatPlain(now)) {
+      input.value = formatPlain(now);
+      say(nextQty === null ? t('cost.certNotNumber', { code, text: typed }) : null);
       return;
     }
     const nextMap = { ...props.certification.quantities };
     if (nextQty === 0) delete nextMap[itemId];
     else nextMap[itemId] = nextQty;
     props.onChange?.({ ...props.certification, quantities: nextMap });
-    input.value = formatPlain(rowById().get(itemId)?.cumulativeQuantity ?? 0);
+    const row = rowById().get(itemId);
+    const saved = row?.cumulativeQuantity ?? 0;
+    input.value = formatPlain(saved);
+    if (row && row.fraction > 1 + 1e-9) say(t('cost.certOver', { code, percent: fmtPct(row.fraction) }));
+    else say(saved === nextQty ? null : t('cost.certRounded', { code, value: formatPlain(saved) }));
   };
+  const over = createMemo(() => summary().rows.filter((row) => row.fraction > 1 + 1e-9).length);
 
   const handleExport = () => {
-    const exported = exportCertificationBc3(props.budget, props.amounts, props.certification, {
-      budgetName: props.budgetName
-    });
-    props.onExport?.({ bytes: exported.bytes, filename: exported.filename });
+    const write = (charset: Bc3Charset) =>
+      exportCertificationBc3(props.budget, props.amounts, props.certification, { budgetName: props.budgetName, charset });
+    const ansi = write('ANSI');
+    // Letters that the usual set does not have would come out as `?`.
+    const exported = ansi.warnings.some((w) => w.kind === 'charset') ? write('UTF-8') : ansi;
+    props.onExport?.({ bytes: exported.bytes, filename: exported.filename, warnings: exported.warnings });
   };
 
   const handleFileChange = (input: HTMLInputElement) => {
@@ -116,7 +135,7 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
             data-testid="cert-number-input"
             disabled={!props.onChange}
             value={props.certification.number}
-            onChange={(e) => updateNumber(e.currentTarget.value)}
+            onChange={(e) => updateNumber(e.currentTarget)}
           />
         </label>
         <label class={styles.field}>
@@ -224,9 +243,14 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
             amount: fmtMoney(summary().cumulativeTotal, currency(), amtDec())
           })}
         </span>
+        <Show when={over() > 0}>
+          <span class={`${styles.chip} ${styles.chipWarn}`} data-testid="cert-over">
+            {t('cost.certOverCount', { count: over() })}
+          </span>
+        </Show>
       </div>
 
-      <div class={styles.tableWrap}>
+      <div class={styles.tableWrap} data-lazy-scroll>
         <div class={styles.tableHead}>
           <span>{t('costTools.certification.colCode')}</span>
           <span>{t('costTools.certification.colItem')}</span>
@@ -243,7 +267,6 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
           when={summary().rows.length > 0}
           fallback={<div class={styles.empty}>{t('costTools.certification.empty')}</div>}
         >
-          <div class={styles.scrollArea} data-lazy-scroll>
             <LazyRows items={itemIds()} rowPx={29}>
               {(id) => {
                 const row = () => rowById().get(id)!;
@@ -257,9 +280,9 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
                     {row().code}
                   </span>
                   <div class={styles.summaryCell}>
-                    <span class={styles.summaryMain} title={row().summary}>
+                    <button type="button" class={styles.summaryMain} title={row().summary}>
                       {row().summary}
-                    </span>
+                    </button>
                     <span class={styles.summarySub} title={row().chapterName}>
                       {row().chapterName}
                     </span>
@@ -293,7 +316,6 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
                 );
               }}
             </LazyRows>
-          </div>
         </Show>
       </div>
     </section>

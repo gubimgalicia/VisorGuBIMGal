@@ -1141,8 +1141,27 @@ export const en: I18nCatalogue = {
     certUnreadable: '“{name}” could not be read.',
     certNothing: '“{name}” certifies no item of this budget.',
     certNotSaved: '“{name}” could not be saved.',
-    budgetReplaced: 'The previous budget had certifications, which went away with it.',
-    budgetBack: 'Go back to it',
+    budgetReplaced: 'The previous budget had certifications, which stay with it.',
+    certKept: 'The certifications go on with this version of the budget.',
+    certKeptOther: 'The certifications go on with this version of the budget. At its prices, the last one goes from {before} to {now}.',
+    certAsk: 'This budget does not look like the same project as the previous one, which had certifications. Keep them here?',
+    certAdopt: 'Keep them',
+    elsewhere: 'Another tab has “{name}” open, and that is the one that will be kept for the next session.',
+    certsNotKept: 'The browser could not keep the budget or its certifications: export them to BC3 so as not to lose them.',
+    certExported: 'Certification saved in {filename}.',
+    certOtherAmount: 'The file adds up to {file} and here it is {here}, at the prices of this budget.',
+    certTaken: 'There is already a certification no. {number}.',
+    certNotNumber: '{code}: “{text}” is not a quantity, and nothing was changed.',
+    certOver: '{code}: {percent} of the budgeted quantity is certified.',
+    certOverCount: { one: '{count} item above 100%', other: '{count} items above 100%' },
+    certRounded: '{code}: rounded to {value}, with the decimals of the budget.',
+    roundingGap: 'The file says {stated}: a difference of {gap}, which may be rounding.',
+    written: {
+      charset: { one: '{count} letter that the file cannot hold was replaced with “?”.', other: '{count} letters that the file cannot hold were replaced with “?”.' },
+      sanitizedText: { one: '{count} text with reserved BC3 characters was changed.', other: '{count} texts with reserved BC3 characters were changed.' },
+      longCode: { one: '{count} code is longer than 20 characters, and other programs may cut it.', other: '{count} codes are longer than 20 characters, and other programs may cut them.' }
+    },
+    budgetBack: 'Go back to the previous one',
     spi: 'SPI',
     cpi: 'CPI',
     spiTitle: 'SPI: done by planned. Below 1 is late.',
@@ -1204,6 +1223,8 @@ export const en: I18nCatalogue = {
       chapterQuantity: 'Chapters with a quantity other than 1; they count once',
       badFormula: 'Measurement formulas that cannot be calculated; they count as 0',
       noCurrency: 'The file does not say the currency',
+      looseChapter: 'Chapters with no place in the budget: they do not count in the total',
+      priceMismatch: 'The written price is not the one of the breakdown (written / used)',
       unusedRecords: 'Records that the viewer keeps but does not show'
     }
   },
@@ -2241,6 +2262,10 @@ export const en: I18nCatalogue = {
         one: '{count} element lacks a GlobalId and will be exported without a #GUID link.',
         other: '{count} elements lack a GlobalId and will be exported without #GUID links.'
       },
+      lostLetters: 'This character set does not have these letters, which would come out as “?”: {letters}',
+      saveUtf8: 'Save as UTF-8',
+      saveAnyway: 'Save anyway',
+      warningDuplicates: { one: '{count} element is in two open models: it is measured only once.', other: '{count} elements are in two open models: they are measured only once.' },
       warningMultiSet: {
         one: '{count} element belongs to multiple sets and is placed once in its first match.',
         other: '{count} elements belong to multiple sets and are placed once in their first match.'
@@ -2311,6 +2336,8 @@ export const en: I18nCatalogue = {
       statusMissing: 'Missing in 3D',
       statusUnmeasured: 'Unmeasured',
       statusUnsupported: 'Non-3D unit',
+      factorNote: 'Without the factor {factor}',
+      outsideNote: 'Outside the links: {quantity} {unit}',
       noValue: '—',
       empty: 'No items in this filter.'
     },

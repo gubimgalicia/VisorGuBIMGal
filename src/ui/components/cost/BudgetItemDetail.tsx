@@ -176,7 +176,7 @@ export const BudgetItemDetail: Component<{
                         (line.kind === 'partial' ? t('cost.subtotal') : line.kind === 'cumulative' ? t('cost.cumulative') : '')}
                     </span>
                     <For each={line.dims}>{(d) => <span class={styles.num}>{d === null ? '' : formatPlain(d)}</span>}</For>
-                    <span class={styles.num}>{formatQuantity(value, budget())}</span>
+                    <span class={styles.num}>{formatPlain(roundTo(value, budget().decimals.lineQuantity))}</span>
                   </div>
                 )}
               </LazyRows>

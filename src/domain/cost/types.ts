@@ -60,6 +60,10 @@ export interface BudgetItem {
   quantity: number;
   /** Multiplies the measurement, as for waste. Only when it is not 1. */
   factor?: number;
+  /** Before the factor. Only with one: rounding the way back from `quantity` would change it. */
+  measured?: number;
+  /** Percentages of its chapter that apply to it, when the file names them. */
+  percentCodes?: string[];
   lines: MeasurementLine[];
   /** Number that the program prints for it, such as `2.10`. */
   label?: string;
@@ -129,6 +133,8 @@ export interface Budget {
   certification?: { number: number; date: string };
   /** ISO 4217, or empty when the file does not say: old ones are in pesetas. */
   currency: string;
+  /** Decimals of the other currencies of the file, as written after those of the first one. */
+  otherCurrencies?: string;
   root: BudgetItem;
   concepts: Record<string, Concept>;
   rates: BudgetRates;

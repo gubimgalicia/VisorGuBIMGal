@@ -1,4 +1,5 @@
 import { roundTo } from './measurement';
+import { leavesOf } from './costLinks';
 import { conceptOf, type BreakdownLine, type Budget, type BudgetItem } from './types';
 
 /** Where the price of an item comes from, and whether the indirect costs of the header are still to be added. */
@@ -59,18 +60,31 @@ const READINGS: readonly PriceBasis[] = [
   { from: 'written', addIndirect: false }
 ];
 
-/** A percentage of other lines, and not something with a price. */
-const isPercentCode = (code: string): boolean => /[%&]/.test(code);
+interface Line {
+  code: string;
+  percentCodes?: readonly string[];
+}
+
+/** Which lines are a percentage of others: those with the mark in their code, and those that other lines name. */
+function percentsAmong(lines: readonly Line[]): (code: string) => boolean {
+  const named = new Set(lines.flatMap((l) => l.percentCodes ?? []));
+  return (code) => PERCENT_MARK.test(code) || named.has(code);
+}
+
+const PERCENT_MARK = /[%&]/;
+
+/** Measured in something of its own, and priced: by hand or by a breakdown. */
+function hasUnitAndPrice(budget: Budget, code: string): boolean {
+  const concept = conceptOf(budget, code);
+  const unit = concept?.unit.trim() ?? '';
+  return unit !== '' && !unit.includes('%') && ((concept?.prices[0] ?? 0) !== 0 || concept!.breakdown.length > 0);
+}
 
 /**
  * Some programs name a normal resource with `%`. Only one that has a real unit, a price and nothing before
  * it to be a percentage of is taken as such: many true percentages have a price, and no unit.
  */
-function hasOwnPrice(budget: Budget, code: string, base: number): boolean {
-  const concept = conceptOf(budget, code);
-  const unit = concept?.unit.trim() ?? '';
-  return base === 0 && unit !== '' && !unit.includes('%') && (concept?.prices[0] ?? 0) !== 0;
-}
+const hasOwnPrice = (budget: Budget, code: string, base: number): boolean => base === 0 && hasUnitAndPrice(budget, code);
 
 /** Decimals that a number is written with. */
 function decimalsOf(value: number): number {
@@ -89,21 +103,29 @@ class RunningSum {
   total = 0;
   /** Sums by the start of the code, for the percentages that only look at those. */
   private readonly byPrefix = new Map<string, number>();
+  private readonly prefixLengths: ReadonlySet<number>;
   private readonly byPercentCode = new Map<string, number>();
 
-  constructor(codes: Iterable<string>) {
-    for (const code of codes) if (isPercentCode(code)) this.byPrefix.set(code.slice(0, code.search(/[%&]/)), 0);
+  constructor(lines: readonly Line[]) {
+    for (const { code } of lines) if (PERCENT_MARK.test(code)) this.byPrefix.set(code.slice(0, code.search(PERCENT_MARK)), 0);
+    this.prefixLengths = new Set([...this.byPrefix.keys()].map((prefix) => prefix.length));
   }
 
   add(code: string, amount: number, percentCodes: readonly string[] = []): void {
     this.total += amount;
-    for (const [prefix, sum] of this.byPrefix) if (code.startsWith(prefix)) this.byPrefix.set(prefix, sum + amount);
+    for (const length of this.prefixLengths) {
+      const prefix = code.slice(0, length);
+      const sum = this.byPrefix.get(prefix);
+      if (sum !== undefined) this.byPrefix.set(prefix, sum + amount);
+    }
     for (const p of percentCodes) this.byPercentCode.set(p, (this.byPercentCode.get(p) ?? 0) + amount);
   }
 
   /** What a percentage applies to: the lines that name it or, if none does, those that its code covers. */
   baseOf(code: string): number {
-    return this.byPercentCode.get(code) ?? this.byPrefix.get(code.slice(0, code.search(/[%&]/))) ?? 0;
+    const named = this.byPercentCode.get(code);
+    if (named !== undefined || !PERCENT_MARK.test(code)) return named ?? 0;
+    return this.byPrefix.get(code.slice(0, code.search(PERCENT_MARK))) ?? 0;
   }
 }
 
@@ -138,7 +160,10 @@ class Costs {
         continue;
       }
       const lines = conceptOf(this.budget, top)?.breakdown ?? [];
-      const waiting = lines.filter((l) => !isPercentCode(l.code) && !this.calculated.has(l.code));
+      const isPercent = percentsAmong(lines);
+      const waiting = lines.filter(
+        (l) => !this.calculated.has(l.code) && (!isPercent(l.code) || hasUnitAndPrice(this.budget, l.code))
+      );
       if (waiting.length > 0) for (const l of waiting) stack.push(l.code);
       else {
         this.calculated.set(top, lines.length > 0 ? this.sum(lines) : null);
@@ -151,11 +176,12 @@ class Costs {
   /** The lines of a breakdown with their price and amount. Its own breakdowns must be calculated. */
   amountsOf(lines: readonly BreakdownLine[]): BreakdownAmount[] {
     const { decimals } = this.budget;
-    const sum = new RunningSum(lines.map((l) => l.code));
+    const sum = new RunningSum(lines);
+    const isPercent = percentsAmong(lines);
     return lines.map((line) => {
       const quantity = lineYield(line, this.budget);
-      const base = isPercentCode(line.code) ? sum.baseOf(line.code) : 0;
-      const percent = isPercentCode(line.code) && !hasOwnPrice(this.budget, line.code, base);
+      const base = isPercent(line.code) ? sum.baseOf(line.code) : 0;
+      const percent = isPercent(line.code) && !hasOwnPrice(this.budget, line.code, base);
       const price = percent ? roundTo(base, decimals.breakdownAmount) : this.unitPrice(line.code);
       const amount = roundTo(quantity * price, decimals.breakdownAmount);
       sum.add(line.code, amount, line.percentCodes);
@@ -191,10 +217,11 @@ function amountsOfTree(budget: Budget, reading: TreeReading): Pick<BudgetAmounts
     let amount: number;
     let price: number;
     if (item.chapter) {
-      const sum = new RunningSum(item.children.map((c) => c.code));
+      const sum = new RunningSum(item.children);
+      const isPercent = percentsAmong(item.children);
       for (const child of item.children) {
-        if (child.chapter || !isPercentCode(child.code) || !reading.isPercent(child, sum.baseOf(child.code))) {
-          sum.add(child.code, visit(child));
+        if (child.chapter || !isPercent(child.code) || !reading.isPercent(child, sum.baseOf(child.code))) {
+          sum.add(child.code, visit(child), child.percentCodes);
           continue;
         }
         // A percentage of the items before it, such as 1 % for quality control.
@@ -202,7 +229,7 @@ function amountsOfTree(budget: Budget, reading: TreeReading): Pick<BudgetAmounts
         const part = roundTo(base * reading.quantityOf(child), decimals.amount);
         items.set(child.id, { price: base, amount: part });
         percentItems.add(child.id);
-        sum.add(child.code, part);
+        sum.add(child.code, part, child.percentCodes);
       }
       amount = roundTo(sum.total, decimals.amount);
       price = amount;
@@ -293,6 +320,23 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
     stated,
     agrees: agrees(pem, items.size)
   };
+}
+
+/**
+ * Items whose written price is not the one that their breakdown gives, and that counts. A cent or a
+ * thousandth is only the rounding of another program.
+ */
+export function priceMismatches(budget: Budget, amounts: BudgetAmounts): Array<{ item: BudgetItem; written: number; used: number }> {
+  if (amounts.basis.from !== 'breakdown') return [];
+  const found = [];
+  for (const item of leavesOf(budget.root)) {
+    const concept = conceptOf(budget, item.concept);
+    const written = concept?.prices[0] ?? 0;
+    if (!concept?.breakdown.length || written === 0 || amounts.percentItems.has(item.id)) continue;
+    const used = amounts.items.get(item.id)?.price ?? 0;
+    if (Math.abs(used - written) > Math.max(0.011, Math.abs(written) * 1e-3)) found.push({ item, written, used });
+  }
+  return found;
 }
 
 /** The breakdown of a concept, line by line, and its direct cost. */

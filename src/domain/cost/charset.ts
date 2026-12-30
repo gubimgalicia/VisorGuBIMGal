@@ -40,6 +40,16 @@ export function ansiByte(char: string): number | null {
   return char.length === 1 && code < 256 ? code : null;
 }
 
+/** What the letters, units and signs of a budget are, once the text is right. `Ø½` must not become Arabic. */
+const EXPECTED = /^[\u00a1-\u024f\u2010-\u203a€™]+$/;
+
+function isExpected(text: string): boolean {
+  let expected = 0;
+  let strange = 0;
+  for (const char of text) if (char > '\x7f') EXPECTED.test(char) ? expected++ : strange++;
+  return expected >= strange;
+}
+
 /** Text that was UTF-8, read as Windows and saved again: `HormigÃ³n`. Null when it is not that. */
 function undoDoubleEncoding(text: string): string | null {
   let runs = 0;
@@ -48,29 +58,73 @@ function undoDoubleEncoding(text: string): string | null {
     runs++;
     const bytes = [...run].map(ansiByte);
     const once = bytes.includes(null) ? null : decodeUtf8(Uint8Array.from(bytes as number[]));
-    if (once === null) return run;
+    if (once === null || !EXPECTED.test(once)) return run;
     fixed++;
     return once;
   });
   return fixed * 2 > runs ? result : null;
 }
 
-/** Letters of Spanish, Galician and Catalan, and the ² and ³ of the units, by their byte in each family of sets. */
-const DOS_LETTERS = new Set([0x81, 0x82, 0x85, 0x87, 0x8a, 0x95, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x90, 0xfd]);
-const ANSI_LETTERS = new Set([
-  0xe0, 0xe1, 0xe7, 0xe8, 0xe9, 0xed, 0xf1, 0xf2, 0xf3, 0xfa, 0xfc, 0xc1, 0xc9, 0xcd, 0xd1, 0xd3, 0xda, 0xb2, 0xb3
-]);
+const SMALL = 'áéíóúüñçàèòï';
+const CAPITAL = 'ÁÉÍÓÚÜÑÇÀÈÒÏ';
+/** Signs that budgets use, and where: `m²`, `Nº`, `½"`. Between two letters they are something else. */
+const SIGNS = new Set('ºª°²³½¼¾·€•…–—“”‘’´¨«»¿¡±×Øø÷µ§©®™');
 
-/** The other family when the letters say so clearly. Files that lie about it are common. */
-function checkedCharset(bytes: Uint8Array, declared: 'ANSI' | '850' | '437'): 'ANSI' | '850' | '437' {
-  let dos = 0;
-  let ansi = 0;
-  for (const b of bytes) {
-    if (DOS_LETTERS.has(b)) dos++;
-    else if (ANSI_LETTERS.has(b)) ansi++;
+type Alphabet = 'ANSI' | '850' | '437';
+
+/** The high half of a set: what each byte would be. */
+const highHalf = (charset: Alphabet): string =>
+  charset === 'ANSI' ? new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 128 }, (_, i) => 128 + i)) : DOS[charset];
+
+const isLetter = (char: string): boolean => /[A-Za-z]/.test(char) || SMALL.includes(char) || CAPITAL.includes(char);
+
+/**
+ * How much the text looks like a budget in that set. The same byte is `Ó` in one and `à` in another, so what
+ * tells them apart is the word around it: `CIMENTACIàN` and `mü` are not one.
+ */
+function likeness(bytes: Uint8Array, charset: Alphabet): number {
+  const high = highHalf(charset);
+  const at = (i: number): string => {
+    const b = bytes[i];
+    return b === undefined ? ' ' : b < 128 ? String.fromCharCode(b) : high[b - 128];
+  };
+  let score = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] < 128) continue;
+    const char = at(i);
+    const before = at(i - 1);
+    const after = at(i + 1);
+    if (SMALL.includes(char)) {
+      const inCapitals = /[A-Z]/.test(before) && (/[A-Z]/.test(after) || !isLetter(after));
+      const alone = char === 'ü' ? !isLetter(after) : 'çèòï'.includes(char) && !isLetter(before) && !isLetter(after);
+      score += inCapitals || alone ? -0.5 : 1;
+    } else if (CAPITAL.includes(char)) {
+      score += /[a-z]/.test(before) ? -0.5 : 1;
+    } else if (SIGNS.has(char)) {
+      score += isLetter(before) && isLetter(after) && char !== '·' && char !== '’' ? -2 : 1;
+    } else score -= 2;
   }
-  if (declared === 'ANSI') return dos > ansi * 4 ? '850' : 'ANSI';
-  return ansi > dos * 4 ? 'ANSI' : declared;
+  return score;
+}
+
+/** The other family when the text says so clearly. Files that lie about it are common. */
+function checkedCharset(bytes: Uint8Array, declared: Alphabet): Alphabet {
+  const other = declared === 'ANSI' ? '850' : 'ANSI';
+  const said = likeness(bytes, declared);
+  const instead = likeness(bytes, other);
+  return instead > 0 && instead > said * 1.5 ? other : declared;
+}
+
+/** UTF-8 but for a byte or two, as when a program cuts a text in the middle of a letter. */
+function almostUtf8(bytes: Uint8Array): string | null {
+  const text = new TextDecoder('utf-8').decode(bytes);
+  let letters = 0;
+  let broken = 0;
+  for (const char of text) {
+    if (char === '\ufffd') broken++;
+    else if (char > '\x7f') letters++;
+  }
+  return letters > broken * 10 ? text : null;
 }
 
 export interface DecodedBc3 {
@@ -89,9 +143,11 @@ export function decodeBc3(bytes: Uint8Array, charset?: Bc3Charset): DecodedBc3 {
   const declared = (header[4] ?? '').trim().toUpperCase();
   if (charset) return { text: decodeAs(bytes, charset), charset, declared, corrected: false };
   if (isAscii(bytes)) return { text: decodeAs(bytes, 'ANSI'), charset: 'ANSI', declared, corrected: false };
-  const utf8 = decodeUtf8(bytes);
-  if (utf8 !== null) {
-    return { text: undoDoubleEncoding(utf8) ?? utf8, charset: 'UTF-8', declared, corrected: true };
+  const utf8 = decodeUtf8(bytes) ?? almostUtf8(bytes);
+  // `Ø½` of Windows is also valid UTF-8, for a letter that no budget has.
+  if (utf8 !== null && (/^UTF-?8$/.test(declared) || isExpected(utf8))) {
+    const once = undoDoubleEncoding(utf8);
+    return { text: once ?? utf8, charset: 'UTF-8', declared, corrected: once !== null || !/^UTF-?8$/.test(declared) };
   }
   const said = declared === 'ANSI' || declared === '437' ? declared : '850';
   const used = checkedCharset(bytes, said);

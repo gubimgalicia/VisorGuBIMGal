@@ -36,7 +36,7 @@ export const SessionStorageControl: Component = () => {
     return (
       s !== null &&
       s.available &&
-      (s.modelsCount > 0 || s.viewsCount > 0 || s.bcfTopicsCount > 0 || s.hasClashPrefs || s.hasUiPrefs)
+      (s.modelsCount > 0 || s.viewsCount > 0 || s.bcfTopicsCount > 0 || s.selectionSetsCount > 0 || s.hasClashPrefs || s.hasUiPrefs || s.hasWork)
     );
   };
 

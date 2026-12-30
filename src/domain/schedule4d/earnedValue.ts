@@ -1,4 +1,4 @@
-import { calendarOf, compileWorkCalendar, diffScheduleDays, isWorkingDay } from './calendar';
+import { baselineCalendarOf, calendarOf, compileWorkCalendar, diffScheduleDays, isWorkingDay } from './calendar';
 import { addDaysIso, diffDaysIso } from './schedule';
 import type { BaselineDates, ConstructionSchedule, ScheduleBaseline, WorkCalendar } from './types';
 
@@ -15,6 +15,10 @@ export interface PlanCosts {
   /** Certified up to each date, of all the certifications. */
   certified?: ReadonlyArray<{ date: string; amount: number }>;
 }
+
+/** The same costs, or null while no task has any. */
+export const linkedCosts = (costs: PlanCosts | null | undefined): PlanCosts | null =>
+  costs && Object.keys(costs.byStep).length > 0 ? costs : null;
 
 /** A file may say anything: only a number is a cost. */
 const amount = (raw: unknown): number | undefined =>
@@ -92,7 +96,10 @@ export interface EarnedValue {
   earned: number;
   /** Earned by planned: below 1, late. */
   spi?: number;
-  /** Only of the tasks whose real cost somebody wrote: it is never taken from the progress. */
+  /**
+   * Only of the tasks whose real cost somebody wrote: it is never taken from the progress. What was spent
+   * outside the baseline counts and earns nothing.
+   */
   actual?: {
     cost: number;
     earned: number;
@@ -102,7 +109,7 @@ export interface EarnedValue {
     /** Tasks with progress and a frozen cost: how many could have a real cost. */
     of: number;
   };
-  /** Tasks with a cost now that the baseline does not have. */
+  /** Tasks with a cost now, or with money spent, that the baseline has without a cost or not at all. */
   outside: number;
 }
 
@@ -121,9 +128,8 @@ export function earnedValue(schedule: ConstructionSchedule, costs: PlanCosts | n
     if (cost === undefined) continue;
     budget += cost;
     const step = byId.get(id);
-    // A deleted task counts in the project calendar: its own is no longer known.
-    if (status) planned += cost * elapsedPart(dates, status, calendarOf(schedule, step ?? {}));
-    if (!step) continue;
+    if (status) planned += cost * elapsedPart(dates, status, baselineCalendarOf(schedule, id, step));
+    if (!step || cost === 0) continue;
     const value = (cost * (step.percent_complete ?? 0)) / 100;
     earned += value;
     if (step.percent_complete || step.actual_cost !== undefined) started++;
@@ -133,6 +139,13 @@ export function earnedValue(schedule: ConstructionSchedule, costs: PlanCosts | n
       actual.tasks++;
     }
   }
+  const others = steps.filter((s) => !frozenCost(baseline, s.id));
+  for (const { actual_cost: spent } of others) {
+    if (spent === undefined) continue;
+    started++;
+    actual.cost += spent;
+    actual.tasks++;
+  }
   return {
     budget,
     earned,
@@ -140,6 +153,6 @@ export function earnedValue(schedule: ConstructionSchedule, costs: PlanCosts | n
     ...(actual.tasks > 0
       ? { actual: { ...actual, of: started, ...(actual.cost > 0 ? { cpi: actual.earned / actual.cost } : {}) } }
       : {}),
-    outside: steps.filter((s) => (costs?.byStep[s.id] ?? 0) !== 0 && frozenCost(baseline, s.id) === undefined).length
+    outside: others.filter((s) => (costs?.byStep[s.id] ?? 0) !== 0 || Boolean(s.actual_cost)).length
   };
 }

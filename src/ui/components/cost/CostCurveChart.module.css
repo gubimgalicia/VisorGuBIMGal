@@ -115,7 +115,6 @@
 .body {
   display: flex;
   align-items: stretch;
-  min-height: 120px;
   background: var(--surface-base);
 }
 

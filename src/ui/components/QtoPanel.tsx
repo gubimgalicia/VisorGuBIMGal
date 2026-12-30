@@ -38,7 +38,9 @@ import {
 } from '../viewer/qtoEngine';
 import { alignmentStore, selectionSetsStore, useStore } from '../stores';
 import { formatFixed, t } from '../i18n';
+import type { Bc3WriteWarning } from '../../domain/cost/bc3Write';
 import { Bc3ExportDialog } from './cost/Bc3ExportDialog';
+import { writtenText } from './cost/budgetTools';
 
 interface QtoPanelProps {
   models: ModelRecord[];
@@ -60,11 +62,9 @@ const MAX_GROUP_ELEMENTS = 100;
 async function saveOutputWithFallback(
   filePort: Pick<FilePort, 'saveFile'> | undefined,
   options: SaveFileOptions
-): Promise<void> {
-  if (filePort) {
-    await filePort.saveFile(options);
-    return;
-  }
+): Promise<boolean> {
+  // False when the user cancels it: nothing was saved, and nothing is said.
+  if (filePort) return Boolean(await filePort.saveFile(options));
   const blobPart =
     typeof options.content === 'string'
       ? options.content
@@ -78,6 +78,7 @@ async function saveOutputWithFallback(
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
 }
 
 function formatVol(val: number): string {
@@ -303,14 +304,14 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
     try {
       const csv = buildQtoSummaryCsv(agg.groups, agg.totals, groupBy());
       const filename = t('qto.csvFilename');
-      await saveOutputWithFallback(props.filePort, {
+      const saved = await saveOutputWithFallback(props.filePort, {
         defaultName: filename,
         content: csv,
         mimeType: 'text/csv;charset=utf-8',
         filterName: 'CSV',
         extensions: ['csv']
       });
-      setStatusMessage(t('qto.exportedStatus', { filename }));
+      if (saved) setStatusMessage(t('qto.exportedStatus', { filename }));
     } catch (err) {
       reportExportFailure(err);
     }
@@ -323,14 +324,14 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
       const sheets = buildQtoWorkbookSheets(agg.groups, agg.totals, agg.visibleRows, groupBy());
       const bytes = await writeXlsxWorkbook(sheets);
       const filename = t('qto.xlsxFilename');
-      await saveOutputWithFallback(props.filePort, {
+      const saved = await saveOutputWithFallback(props.filePort, {
         defaultName: filename,
         content: bytes,
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         filterName: 'Excel',
         extensions: ['xlsx']
       });
-      setStatusMessage(t('qto.exportedStatus', { filename }));
+      if (saved) setStatusMessage(t('qto.exportedStatus', { filename }));
     } catch (err) {
       reportExportFailure(err);
     }
@@ -372,16 +373,18 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
     }
   };
 
-  const handleExportBc3 = async (payload: { bytes: Uint8Array; filename: string }) => {
+  const handleExportBc3 = async (payload: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }) => {
     try {
-      await saveOutputWithFallback(props.filePort, {
+      const saved = await saveOutputWithFallback(props.filePort, {
         defaultName: payload.filename,
         content: payload.bytes,
         mimeType: 'application/octet-stream',
         filterName: t('costTools.bc3Export.filterName'),
         extensions: ['bc3']
       });
-      setStatusMessage(t('qto.exportedStatus', { filename: payload.filename }));
+      const changed = writtenText(payload.warnings);
+      const done = t('qto.exportedStatus', { filename: payload.filename });
+      if (saved) setStatusMessage(changed ? `${done} ${changed}` : done);
     } catch (err) {
       reportExportFailure(err);
     }
