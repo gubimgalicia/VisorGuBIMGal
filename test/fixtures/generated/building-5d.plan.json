@@ -1,0 +1,172 @@
+{
+  "version": "1.0",
+  "project_name": "Edificio 5D de prueba",
+  "start_date": "2027-01-11",
+  "calendar": {
+    "mode": "workdays",
+    "workdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "steps": [
+    {
+      "id": "T1",
+      "name": "Cimentación",
+      "phase": "Estructura",
+      "kind": "construct",
+      "duration_days": 5,
+      "start_date": "2027-01-11",
+      "end_date": "2027-01-16",
+      "depends_on": [],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc3$5D_Gubim000000000",
+        "2Bc35DGubim00000000001",
+        "2Bc35DGubim00000000002",
+        "2Bc35DGubim00000000003",
+        "2Bc35DGubim00000000004",
+        "2Bc35DGubim00000000005",
+        "2Bc35DGubim00000000006",
+        "2Bc35DGubim00000000007",
+        "2Bc35DGubim00000000008",
+        "2Bc35DGubim00000000009",
+        "2Bc35DGubim00000000010",
+        "2Bc35DGubim00000000011"
+      ]
+    },
+    {
+      "id": "T2",
+      "name": "Pilares planta baja",
+      "phase": "Estructura",
+      "kind": "construct",
+      "duration_days": 4,
+      "start_date": "2027-01-18",
+      "end_date": "2027-01-22",
+      "depends_on": [
+        "T1"
+      ],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc35DGubim00000000012",
+        "2Bc35DGubim00000000013",
+        "2Bc35DGubim00000000014",
+        "2Bc35DGubim00000000015",
+        "2Bc35DGubim00000000016",
+        "2Bc35DGubim00000000017"
+      ]
+    },
+    {
+      "id": "T3",
+      "name": "Forjado planta baja",
+      "phase": "Estructura",
+      "kind": "construct",
+      "duration_days": 5,
+      "start_date": "2027-01-22",
+      "end_date": "2027-01-29",
+      "depends_on": [
+        "T2"
+      ],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc35DGubim00000000018"
+      ]
+    },
+    {
+      "id": "T4",
+      "name": "Pilares planta primera",
+      "phase": "Estructura",
+      "kind": "construct",
+      "duration_days": 4,
+      "start_date": "2027-01-29",
+      "end_date": "2027-02-04",
+      "depends_on": [
+        "T3"
+      ],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc35DGubim00000000024",
+        "2Bc35DGubim00000000025",
+        "2Bc35DGubim00000000026",
+        "2Bc35DGubim00000000027",
+        "2Bc35DGubim00000000028",
+        "2Bc35DGubim00000000029"
+      ]
+    },
+    {
+      "id": "T5",
+      "name": "Forjado planta primera",
+      "phase": "Estructura",
+      "kind": "construct",
+      "duration_days": 5,
+      "start_date": "2027-02-04",
+      "end_date": "2027-02-11",
+      "depends_on": [
+        "T4"
+      ],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc35DGubim00000000030"
+      ]
+    },
+    {
+      "id": "T6",
+      "name": "Muros planta baja",
+      "phase": "Acabados",
+      "kind": "construct",
+      "duration_days": 6,
+      "start_date": "2027-01-29",
+      "end_date": "2027-02-06",
+      "depends_on": [
+        "T3"
+      ],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc35DGubim00000000019",
+        "2Bc35DGubim00000000020",
+        "2Bc35DGubim00000000021",
+        "2Bc35DGubim00000000022"
+      ]
+    },
+    {
+      "id": "T7",
+      "name": "Muros planta primera",
+      "phase": "Acabados",
+      "kind": "construct",
+      "duration_days": 6,
+      "start_date": "2027-02-11",
+      "end_date": "2027-02-19",
+      "depends_on": [
+        "T5",
+        "T6"
+      ],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc35DGubim00000000031",
+        "2Bc35DGubim00000000032",
+        "2Bc35DGubim00000000033",
+        "2Bc35DGubim00000000034"
+      ]
+    },
+    {
+      "id": "T8",
+      "name": "Aparatos sanitarios",
+      "phase": "Acabados",
+      "kind": "construct",
+      "duration_days": 2,
+      "start_date": "2027-02-19",
+      "end_date": "2027-02-23",
+      "depends_on": [
+        "T7"
+      ],
+      "lag_days": 0,
+      "ifc_guids": [
+        "2Bc35DGubim00000000023",
+        "2Bc35DGubim00000000035"
+      ]
+    }
+  ]
+}

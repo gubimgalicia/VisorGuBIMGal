@@ -30,6 +30,7 @@
 | [`18_gantt_resources.md`](./18_gantt_resources.md) | Etapa 3 del planificador Gantt: propuesta de recursos, varios calendarios, histograma y nivelación, con contratos y reparto entre Claude y Gemini. | Antes de tocar calendarios o recursos del planificador. |
 | [`18_sesion_del_visor.md`](./18_sesion_del_visor.md) | Qué se guarda en el navegador para que al recargar todo siga igual, dónde, y por qué así: modelos, estado del visor, varias pestañas y enlaces. | Antes de añadir estado al visor o de tocar la apertura de modelos al arrancar. |
 | [`19_capas_gis.md`](./19_capas_gis.md) | Capas del GIS 3D: terrenos, mapas base y proveedores WMS, cómo añadir una y qué fuentes se descartaron. | Antes de añadir una capa GIS o de tocar el terreno. |
+| [`21_bc3_5d.md`](./21_bc3_5d.md) | BC3 (FIEBDC-3) y 5D: lectura y escritura, visor de presupuesto, enlace con el modelo y el plan, curva S, y reparto entre Claude y Gemini. | Antes de tocar `src/domain/cost/`, la exportación de mediciones o los costes. |
 | [`plugins.md`](./plugins.md) | API pública de extensiones (*plugins*) locales y puntos de montaje en la interfaz. | Al crear o auditar extensiones del visor. |
 
 Son **históricos** (reflejan su momento y no se actualizan): 04, 07, 08, 09, 13 y 15.
