@@ -121,7 +121,9 @@ export interface RendererPort {
   setSectionPlanes(planes: readonly SectionPlane[]): void;
 
   setViewPreset(preset: ViewPreset): void;
-  fitToView(): void;
+  /** `fly`: the camera travels there in plain sight, so the user keeps their bearings. */
+  fitToView(fly?: boolean): void;
+  /** With `keepAngles` it goes from what the user sees to something in it, so it flies too. */
   fitToBounds(bounds: ModelBounds, keepAngles?: boolean): void;
   getCameraPose(): CameraPose | null;
   setCameraPose(pose: CameraPose): void;

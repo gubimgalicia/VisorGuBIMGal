@@ -129,6 +129,33 @@ try {
   await flip(ROAD, 'off');
   const [roadOff, alone] = [await where(ROAD), await where(BUILDING)];
   check('G7 without the reference, the other model takes its place', alone.status === 'reference' && near(alone.min, own.min) && near(roadOff.toMap, [building.e, building.n, building.h]), { alone: alone.status, roadToMap: roadOff.toMap });
+
+  // The button flies: it leaves from where the camera is, and pressing on the view stops it there.
+  const flight = await run(`const R = window.__gubim_dev__.renderer;
+    const pose = () => { const { target, distance } = R.getCameraPose(); return [...target, distance]; };
+    const frame = () => new Promise(requestAnimationFrame);
+    const m = model('${BUILDING}');
+    const away = { target: [500, 500, 0], distance: 40, azimuth: 1, elevation: 0.5 };
+    const button = [...document.querySelectorAll('.model-card')].find((c) => c.querySelector('.model-card-name').title === m.fileName).querySelector('.model-center-btn');
+    const canvas = document.querySelector('canvas');
+    const press = (type) => canvas.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0 }));
+    R.setCameraPose(away);
+    const start = pose();
+    button.click();
+    const leaving = pose();
+    press('pointerdown'); press('pointercancel');
+    for (let i = 0; i < 5; i++) await frame();
+    const stopped = pose();
+    button.click();
+    const seen = [];
+    for (const t0 = performance.now(); performance.now() - t0 < 20000; ) {
+      await frame();
+      seen.push(pose());
+      if (seen.length > 3 && String(seen.at(-1)) !== String(start) && String(seen.at(-1)) === String(seen.at(-3))) break;
+    }
+    const { min, max } = m.bounds;
+    return { start, leaving, stopped, end: pose(), frames: seen.length, middle: [(min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2] };`);
+  check('G8 centring a model flies there, and a press stops it', near(flight.leaving, flight.start) && near(flight.stopped, flight.start) && near(flight.end.slice(0, 3), flight.middle), flight);
 } catch (err) {
   check('HARNESS', false, String(err?.stack ?? err));
 } finally {

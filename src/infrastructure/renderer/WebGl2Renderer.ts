@@ -45,6 +45,7 @@ import {
 } from '../../domain/kernel/RendererPort';
 import type { Ray, Vec3 } from '../../domain/measure/geometry';
 import { Camera, resolveOrbitPivot, type SurfacePickSample } from './Camera';
+import { CameraFlight } from './cameraFlight';
 import { attachCanvasInput, PICKER_CURSOR } from './canvasInput';
 import { canvasPoint, canvasRay } from './canvasView';
 import { boxMayShow, markBatchesInView, rectWindow } from './frustum';
@@ -577,6 +578,7 @@ export class WebGl2Renderer implements RendererPort {
   private terrainOpacity = 1;
 
   private readonly camera = new Camera();
+  private readonly flight = new CameraFlight(this.camera, () => this.requestRender(true));
   /** Projection, view, then the section planes relative to the eye. */
   private readonly sceneUniformData = new Float32Array(32 + SECTION_FLOATS);
   private sectionPlanes: SectionPlane[] = [];
@@ -930,6 +932,7 @@ export class WebGl2Renderer implements RendererPort {
     }
 
     const stopInput = attachCanvasInput(canvas, this.camera, {
+      onPress: () => this.flight.stop(),
       onViewChange: () => this.requestRender(true),
       onHover: (at) => {
         if (this.pointerMode === 'measure') this.handlers.onPointerMove?.(at);
@@ -951,6 +954,7 @@ export class WebGl2Renderer implements RendererPort {
     this.cleanupListeners = () => {
       window.removeEventListener('resize', onResize);
       stopInput();
+      this.flight.stop();
     };
   }
 
@@ -1512,17 +1516,23 @@ export class WebGl2Renderer implements RendererPort {
     this.requestRender();
   }
 
-  fitToView(): void {
+  fitToView(fly = false): void {
     const bounds = this.computeVisibleBounds();
     if (bounds) {
-      this.camera.fitToBounds(bounds);
+      this.fit(bounds, false, fly);
     }
     this.requestRender();
   }
 
   fitToBounds(bounds: ModelBounds, keepAngles = false): void {
-    this.camera.fitToBounds(bounds, keepAngles);
+    this.fit(bounds, keepAngles, keepAngles);
     this.requestRender();
+  }
+
+  private fit(bounds: ModelBounds, keepAngles: boolean, fly: boolean): void {
+    const place = (): void => this.camera.fitToBounds(bounds, keepAngles);
+    if (fly) this.flight.to(place);
+    else place();
   }
 
   getCameraPose(): CameraPose {

@@ -880,7 +880,7 @@ export default function App() {
           void handleZoomToSelection();
           break;
         case 'fit-view':
-          renderer.fitToView();
+          renderer.fitToView(true);
           break;
         case 'hide-selection': {
           const ref = selectionStore.getState().selectedRef;
