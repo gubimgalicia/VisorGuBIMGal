@@ -77,6 +77,7 @@ export const en: I18nCatalogue = {
       search: 'Search',
       compare: 'Compare',
       clash: 'Clashes',
+      gis: 'GIS layers',
       properties: 'Properties',
       qto: 'QTO',
       schedule4d: '4D',
@@ -628,6 +629,7 @@ export const en: I18nCatalogue = {
   },
   terrain: {
     toggle: '3D GIS',
+    layer: 'Terrain and orthophoto',
     toggleTitle: 'Show the IGN terrain in 3D under georeferenced models',
     noModel: 'Terrain needs a visible georeferenced model',
     loading: 'Loading terrain…',

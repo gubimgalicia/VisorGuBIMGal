@@ -77,6 +77,7 @@ export const gl: I18nCatalogue = {
       search: 'Buscar',
       compare: 'Comparar',
       clash: 'Choques',
+      gis: 'Capas GIS',
       properties: 'Propiedades',
       qto: 'QTO',
       schedule4d: '4D',
@@ -628,6 +629,7 @@ export const gl: I18nCatalogue = {
   },
   terrain: {
     toggle: 'GIS 3D',
+    layer: 'Terreo e ortofoto',
     toggleTitle: 'Mostrar o terreo do IGN en 3D baixo os modelos xeorreferenciados',
     noModel: 'O terreo necesita un modelo visible con xeorreferencia',
     loading: 'Cargando terreo…',

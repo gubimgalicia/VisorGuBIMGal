@@ -11,7 +11,7 @@ import type { BcfProject, BcfTopic, BcfViewpoint } from '../../domain/bcf/bcfTyp
 import type { ClashPresetId } from '../../domain/clash/ClashTypes';
 import type { SavedView } from '../../domain/views/savedViewTypes';
 import { sanitizeScene, type PersistedScene } from '../../domain/session/persistedScene';
-import type { DockToolId, LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import { LEFT_TABS, type DockToolId, type LeftTabId, type RightTabId } from '../../domain/session/workspaceTabs';
 import type { LocaleId } from '../../shared/i18n';
 
 /**
@@ -120,7 +120,7 @@ export interface SessionBackend {
 }
 
 const VALID_PRESETS = new Set<ClashPresetId>(['all-vs-all', 'pipes-vs-structure', 'custom']);
-const VALID_LEFT_TABS = new Set<LeftTabId>(['models', 'tree', 'search', 'compare', 'clash']);
+const VALID_LEFT_TABS = new Set<LeftTabId>(LEFT_TABS);
 const VALID_RIGHT_TABS = new Set<RightTabId>(['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf']);
 const VALID_DOCK_TOOLS = new Set<unknown>(['display', 'section', 'measure', 'color', 'views', null]);
 const VALID_LOCALES = new Set<LocaleId>(['es', 'gl', 'en']);

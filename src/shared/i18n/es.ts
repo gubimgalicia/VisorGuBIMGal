@@ -77,6 +77,7 @@ export const es = {
       search: 'Buscar',
       compare: 'Comparar',
       clash: 'Choques',
+      gis: 'Capas GIS',
       properties: 'Propiedades',
       qto: 'QTO',
       schedule4d: '4D',
@@ -628,6 +629,7 @@ export const es = {
   },
   terrain: {
     toggle: 'GIS 3D',
+    layer: 'Terreno y ortofoto',
     toggleTitle: 'Mostrar el terreno del IGN en 3D bajo los modelos georreferenciados',
     noModel: 'El terreno necesita un modelo visible con georreferencia',
     loading: 'Cargando terreno…',

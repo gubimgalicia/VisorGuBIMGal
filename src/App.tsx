@@ -9,10 +9,11 @@ import { bindAlignmentToModel, type HorizontalAlignment } from './domain/alignme
 import { ganttToSvgPages } from './domain/schedule4d/ganttPrint';
 import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStations';
 import type { StepStations } from './domain/schedule4d/timeLocation';
+import { LEFT_TABS } from './domain/session/workspaceTabs';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
 import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
-import { TerrainControl } from './ui/components/TerrainControl';
+import { GisLayersPanel } from './ui/components/GisLayersPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
 import { SearchPanel } from './ui/components/SearchPanel';
 import { ComparePanel } from './ui/components/ComparePanel';
@@ -159,6 +160,7 @@ import { withPinAtModel } from './domain/coordinates/Coordinates';
 import { describeGeoreference } from './domain/coordinates/scenePlacement';
 import {
   Layers,
+  Map as MapIcon,
   FolderTree,
   Sliders,
   FileSpreadsheet,
@@ -176,7 +178,6 @@ import {
 import { formatLength, formatNumber, getIntlLocale, t } from './ui/i18n';
 import shellStyles from './ui/styles/WorkspaceShell.module.css';
 
-const LEFT_TABS: readonly LeftTabId[] = ['models', 'tree', 'search', 'compare', 'clash'];
 const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf'];
 
 /** Equality of memos that build an object: the same value in every field. */
@@ -1379,6 +1380,13 @@ export default function App() {
   };
 
   // Load IFC file handler
+  const [quietStatus, setQuietStatus] = createSignal('');
+  /** For screen readers only: the models panel already shows it. */
+  const announce = (text: string) => {
+    workspaceStore.setStatusText('');
+    setQuietStatus(text);
+  };
+
   const loadIfcFile = async (
     fileInput: ModelFileSource,
     existingModelId?: ModelId
@@ -1497,7 +1505,7 @@ export default function App() {
       }
       selectionSetsStore.clearCachedMatches();
       schedule4dStore.clearMatches();
-      workspaceStore.setStatusText(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
+      announce(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
       return { model: newModel, tree };
     } catch (err) {
       if (opened) {
@@ -1738,11 +1746,8 @@ export default function App() {
     renderer.removeModel(id);
     void kernel.closeModel(id);
     modelsStore.removeModel(id);
-    workspaceStore.setStatusText(
-      modelsStore.getState().models.length > 0
-        ? t('app.statusModelRemoved', { fileName })
-        : t('app.statusReady')
-    );
+    announce(t('app.statusModelRemoved', { fileName }));
+    if (modelsStore.getState().models.length === 0) workspaceStore.setStatusText(t('app.statusReady'));
     alignmentStore.forgetModel(id);
     if (selectionStore.forgetModel(id)) {
       renderer.setSelection(null);
@@ -2416,11 +2421,20 @@ export default function App() {
         return t('app.tabs.compare');
       case 'clash':
         return t('app.tabs.clash');
+      case 'gis':
+        return t('app.tabs.gis');
     }
   };
 
   const leftTabClick = (tab: LeftTabId) => {
     workspaceStore.toggleLeftRailTab(tab);
+  };
+
+  /** Turning it on opens its layers: what goes wrong and the IGN's credit show there. */
+  const handleToggleTerrain = () => {
+    const on = !workspaceState().terrain;
+    workspaceStore.setTerrain(on);
+    if (on) workspaceStore.setLeftTab('gis');
   };
 
   const handleLeftRailKeyDown = (event: KeyboardEvent) => {
@@ -2472,7 +2486,7 @@ export default function App() {
         isGisExpanded={workspaceState().isGisExpanded}
         onToggleGis={workspaceStore.toggleGis}
         isTerrainOn={workspaceState().terrain}
-        onToggleTerrain={() => workspaceStore.setTerrain(!workspaceState().terrain)}
+        onToggleTerrain={handleToggleTerrain}
         isWorking={workspaceState().isWorking}
         activeBackend={workspaceState().activeBackend}
         isWebGpuAvailable={workspaceState().activeBackend === 'webgpu'}
@@ -2553,6 +2567,18 @@ export default function App() {
           >
             <AlertTriangle size={16} />
             <span class={shellStyles.srOnly}>{t('app.tabs.clash')}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceState().leftTab === 'gis' && workspaceState().leftDrawerOpen}
+            class={`tab-btn ${shellStyles.railBtn} ${workspaceState().leftTab === 'gis' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
+            data-testid="tab-gis"
+            onClick={() => leftTabClick('gis')}
+            title={t('app.tabs.gis')}
+          >
+            <MapIcon size={16} />
+            <span class={shellStyles.srOnly}>{t('app.tabs.gis')}</span>
           </button>
           <div class={shellStyles.railSpacer} />
           <button
@@ -2646,6 +2672,17 @@ export default function App() {
                 onReloadPatchedModel={handleReloadPatchedModel}
               />
             </div>
+            <div style={{ display: workspaceState().leftTab === 'gis' ? 'block' : 'none' }}>
+              <GisLayersPanel
+                models={models()}
+                renderer={renderer}
+                subscribeFrame={minimapFrames.subscribe}
+                on={workspaceState().terrain}
+                onToggle={workspaceStore.setTerrain}
+                opacity={workspaceState().terrainOpacity}
+                onChangeOpacity={workspaceStore.setTerrainOpacity}
+              />
+            </div>
           </div>
         </aside>
 
@@ -2686,14 +2723,7 @@ export default function App() {
             onRequestOpenLandXml={() => openers?.landXml()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
-            <TerrainControl
-              models={models()}
-              renderer={renderer}
-              subscribeFrame={minimapFrames.subscribe}
-              on={workspaceState().terrain}
-              opacity={workspaceState().terrainOpacity}
-              onChangeOpacity={workspaceStore.setTerrainOpacity}
-            />
+            <div role="status" class={shellStyles.srOnly} data-testid="quiet-status">{quietStatus()}</div>
             <AlignmentOverlay
               entries={alignmentState().entries}
               activeId={alignmentState().activeId}

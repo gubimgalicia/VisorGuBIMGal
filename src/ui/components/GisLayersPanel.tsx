@@ -7,11 +7,12 @@ import { IGN_MAX_ZOOM, ignTileLoader } from '../../infrastructure/gis/ignTerrain
 import { MIN_TERRAIN_OPACITY } from '../stores/workspaceStore';
 import { t } from '../i18n';
 
-interface TerrainControlProps {
+interface GisLayersPanelProps {
   models: readonly ModelRecord[];
   renderer: RendererPort;
   subscribeFrame: (cb: () => void) => () => void;
   on: boolean;
+  onToggle: (on: boolean) => void;
   /** Per cent. */
   opacity: number;
   onChangeOpacity: (opacity: number) => void;
@@ -21,10 +22,10 @@ interface TerrainControlProps {
 const REACH_M = 10_000;
 
 /**
- * The header's button turns it on. IGN terrain and orthophoto under the first visible georeferenced model, and under
- * every other placed by the same reference.
+ * The layers of the 3D GIS. IGN terrain and orthophoto under the first visible georeferenced model,
+ * and under every other placed by the same reference. Must stay mounted: it also loads the tiles.
  */
-export const TerrainControl: Component<TerrainControlProps> = (props) => {
+export const GisLayersPanel: Component<GisLayersPanelProps> = (props) => {
   const [progress, setProgress] = createSignal<TerrainStatus | null>(null);
   createEffect(() => props.renderer.setTerrainOpacity?.(props.opacity / 100));
   const model = createMemo(() =>
@@ -87,11 +88,15 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
   };
 
   return (
-    <Show when={props.on}>
-      <div class="terrain-control">
-        <span role="status" class="terrain-status">{status()}</span>
+    <div class="gis-layer" data-testid="gis-layer-terrain">
+      <label class="gis-layer-name" title={t('terrain.toggleTitle')}>
+        <input type="checkbox" checked={props.on} onChange={(e) => props.onToggle(e.currentTarget.checked)} />
+        <span>{t('terrain.layer')}</span>
+      </label>
+      <Show when={props.on}>
+        <span role="status">{status()}</span>
         <Show when={progress()}>
-          <label class="gis-opacity-control terrain-opacity" title={t('terrain.opacityTitle')}>
+          <label class="gis-opacity-control" title={t('terrain.opacityTitle')}>
             <span>{t('gis.opacityLabel', { pct: props.opacity })}</span>
             <input
               type="range"
@@ -103,9 +108,9 @@ export const TerrainControl: Component<TerrainControlProps> = (props) => {
               onInput={(e) => props.onChangeOpacity(Number(e.currentTarget.value))}
             />
           </label>
-          <span class="terrain-credit">{t('terrain.credit')}</span>
         </Show>
-      </div>
-    </Show>
+        <span class="gis-layer-credit">{t('terrain.credit')}</span>
+      </Show>
+    </div>
   );
 };

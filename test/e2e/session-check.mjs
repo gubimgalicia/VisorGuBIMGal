@@ -97,7 +97,6 @@ try {
     displayStore.hide({ by: 'class', type: 'IfcSlab' });
     displayStore.changeColorByMode('class');
     sectionStore.setSection((s) => ({ ...s, mode: 'plane', axis: 'z', position: building.bounds.max.z - 1 }));
-    workspaceStore.setLeftTab('tree');
     workspaceStore.setRightTab('qto');
     workspaceStore.toggleDockTool('section');
     document.querySelector('[data-testid="terrain-toggle"]').click();
@@ -107,6 +106,8 @@ try {
     selectionStore.setSelectedElement(await window.__gubim_kernel__.getElementDetails({ modelId: building.id, expressId }));
     return true;`);
   await sleep(1200);
+  const layer = await ev(`(() => { const l = document.querySelector('[data-testid="gis-layer-terrain"]'); return { shown: l.offsetParent !== null, on: l.querySelector('input[type=checkbox]').checked, text: l.textContent }; })()`);
+  check('S7 the 3D GIS button opens its layer in the side panel', layer.shown && layer.on && layer.text.includes('scne.es'), layer);
   const before = await state();
   await shot('before');
 
