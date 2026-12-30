@@ -151,7 +151,9 @@ class MeasurementSet {
 interface Child {
   code: string;
   chapter: boolean;
+  /** Factor by yield. */
   quantity: number;
+  factor: number;
   record: number;
 }
 
@@ -422,7 +424,7 @@ class Reader {
       const amount = this.number(list[i + 2]) ?? 1;
       const percentCodes = full ? (list[i + 3] ?? '').split(';').map((c) => c.trim()).filter(Boolean) : [];
       const code = bare(written);
-      children.push({ code, chapter: written.endsWith('#'), quantity: factor * amount, record: this.record });
+      children.push({ code, chapter: written.endsWith('#'), quantity: factor * amount, factor, record: this.record });
       breakdown.push({ code, factor, yield: amount, ...(percentCodes.length > 0 ? { percentCodes } : {}) });
     }
     if (!add) {
@@ -574,7 +576,7 @@ class TreeBuilder {
     const last = (m: Measurement) => m.positions.at(-1) ?? 0;
     for (const m of [...this.measurements.values()].flatMap((set) => set.all).sort((a, b) => last(a) - last(b))) {
       if (m.parent === null || !empty.has(m.parent)) continue;
-      const child = { code: m.child, chapter: false, quantity: m.total ?? 1, record: m.record };
+      const child = { code: m.child, chapter: false, quantity: m.total ?? 1, factor: 1, record: m.record };
       this.drafts.get(m.parent)!.children.push(child);
     }
   }
@@ -673,7 +675,7 @@ class TreeBuilder {
 
   private item(
     key: string,
-    at: { path: string; positions: number[]; quantity: number; open: ReadonlySet<string>; parent?: string; loose?: Measurement; twice?: boolean }
+    at: { path: string; positions: number[]; quantity: number; factor?: number; open: ReadonlySet<string>; parent?: string; loose?: Measurement; twice?: boolean }
   ): BudgetItem {
     this.items++;
     const draft = this.drafts.get(key)!;
@@ -686,7 +688,8 @@ class TreeBuilder {
       code: concept.code,
       chapter,
       children: [],
-      quantity: chapter ? 1 : this.quantityOf(measurement, at.quantity, concept.code),
+      quantity: chapter ? 1 : this.quantityOf(measurement, at.quantity, at.factor ?? 1, concept.code),
+      ...(!chapter && at.factor !== undefined && at.factor !== 1 ? { factor: at.factor } : {}),
       lines: chapter ? [] : (measurement?.lines ?? []),
       ...(measurement?.label ? { label: measurement.label } : {})
     };
@@ -715,6 +718,7 @@ class TreeBuilder {
           path: this.freeId(ids, at.path, child.code),
           positions: [...at.positions, i + 1],
           quantity: child.quantity,
+          factor: child.factor,
           open,
           parent: key,
           twice: times.get(child.code)! > 1
@@ -728,12 +732,13 @@ class TreeBuilder {
     return parent === undefined ? undefined : this.measurements.get(measurementKey(parent, code))?.take(positions, twice);
   }
 
-  private quantityOf(m: Measurement | undefined, inChapter: number, code: string): number {
+  private quantityOf(m: Measurement | undefined, inChapter: number, factor: number, code: string): number {
     if (!m) return inChapter;
     // Only a total, or only text: nothing to add up.
-    const quantity = m.lines.some((l) => l.kind === 'formula' || l.dims.some((d) => d !== null))
+    const measured = m.lines.some((l) => l.kind === 'formula' || l.dims.some((d) => d !== null))
       ? this.sumOf(m, code)
-      : (m.total ?? inChapter);
+      : (m.total ?? inChapter / (factor || 1));
+    const quantity = factor === 1 ? measured : roundTo(measured * factor, this.decimals.quantity);
     const decimals = Math.min(Math.max(Math.abs(this.decimals.quantity), 2), m.totalDecimals || Infinity);
     const margin = 0.5 * 10 ** -decimals * (1 + 1e-6) + Math.abs(quantity) * 1e-9;
     if (Math.abs(quantity - inChapter) > margin) {

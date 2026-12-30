@@ -56,8 +56,10 @@ export interface BudgetItem {
   code: string;
   chapter: boolean;
   children: BudgetItem[];
-  /** 1 in a chapter. */
+  /** What was measured, by the factor. 1 in a chapter. */
   quantity: number;
+  /** Multiplies the measurement, as for waste. Only when it is not 1. */
+  factor?: number;
   lines: MeasurementLine[];
   /** Number that the program prints for it, such as `2.10`. */
   label?: string;
