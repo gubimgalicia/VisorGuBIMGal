@@ -1,6 +1,6 @@
 # 14 — Planificación y backlog del siguiente sprint
 
-**Repositorio de trabajo:** `NickNunes26/VisorGuBIMGal`  
+**Repositorio de trabajo:** [`gubimgalicia/VisorGuBIMGal`](https://github.com/gubimgalicia/VisorGuBIMGal)  
 **Organización:** pistas independientes en paralelo para evitar conflictos entre escritorio nativo, kernel/DXF y frontend.
 
 ---
@@ -85,8 +85,20 @@
 
 ---
 
+## Después del sprint (diciembre de 2026, hecho)
+
+| Elemento | Detalle | PR |
+|---|---|---|
+| Planificador Gantt, Primavera P6 y constructibilidad | [`16_gantt_coordination.md`](./16_gantt_coordination.md) | #8, #9, #14, #15 |
+| Paso a pnpm y versiones declaradas una sola vez | `package.json`, `pnpm-workspace.yaml` | #10, #11, #12 |
+| Colocación de cada modelo por su georreferencia y terreno 3D | [`17_colocacion_georreferencia.md`](./17_colocacion_georreferencia.md) | #16 |
+| Recuperar la sesión al recargar | [`18_sesion_del_visor.md`](./18_sesion_del_visor.md) | #17 |
+| Capas GIS de todo el mundo | [`19_capas_gis.md`](./19_capas_gis.md) | #18 |
+
+---
+
 ## Backlog aprobado para iteraciones posteriores
-*Pendientes tras cerrar el sprint actual.*
+*Pendientes.*
 
 | ID | Elemento | Tamaño | Notas técnicas / reutilización |
 |---|---|---|---|

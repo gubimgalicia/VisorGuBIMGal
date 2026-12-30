@@ -1,6 +1,7 @@
 # 16 — Coordinación del planificador Gantt 4D (Claude + Gemini)
 
 **Propósito:** repartir el trabajo del Gantt entre dos agentes en paralelo sin pisarse los archivos.
+**Estado:** completado y fusionado en `main` (PR #14, 2026-12-28). Los contratos de §1 y §4 siguen vigentes.  
 **Rama base:** `feat/gantt-wbs-tracking` (parte de `main` en `b6535b7`; código base en `7f19bdc`).
 
 Cada agente edita solo **su** tabla de estado (§6). Lo demás se cambia de acuerdo con Nick.
