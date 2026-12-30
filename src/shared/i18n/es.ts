@@ -629,14 +629,31 @@ export const es = {
   },
   terrain: {
     toggle: 'GIS 3D',
-    layer: 'Terreno y ortofoto',
-    toggleTitle: 'Mostrar el terreno del IGN en 3D bajo los modelos georreferenciados',
+    show: 'Mostrar el terreno',
+    toggleTitle: 'Mostrar el terreno en 3D bajo los modelos georreferenciados',
     noModel: 'El terreno necesita un modelo visible con georreferencia',
     loading: 'Cargando terreno…',
     failed: 'Parte del terreno no se ha podido cargar',
     opacityTitle: 'Opacidad del terreno: bájala para ver lo que está enterrado',
-    unsupportedCrs: 'El modelo usa {crs}. El terreno solo admite España, con EPSG:25829 o EPSG:25830',
-    credit: 'Terreno y ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
+    unsupportedCrs: 'El modelo usa {crs}, un sistema de coordenadas que el visor no sabe situar en el mapa'
+  },
+  gisLayers: {
+    terrain: 'Terreno',
+    base: 'Mapas base',
+    wms: 'Proveedores WMS',
+    theme: {
+      cadastre: 'Catastro',
+      flood: 'Zonas inundables',
+      geology: 'Geología',
+      territory: 'Territorio'
+    },
+    worldwide: 'Mundial',
+    credits: 'Créditos',
+    creditsOf: 'Créditos de {name}',
+    terms: 'Condiciones de uso',
+    opacityOf: 'Opacidad de {name}',
+    failing: 'El servicio no responde',
+    onlyHere: 'Solo aparecen las capas con datos donde está el modelo. Catastro, inundaciones y geología se dibujan al acercarse.'
   },
   gis: {
     headerTitle: 'Contexto GIS 2D (Leaflet / PNOA / OSM)',

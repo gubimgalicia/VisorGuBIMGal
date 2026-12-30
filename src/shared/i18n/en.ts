@@ -629,14 +629,31 @@ export const en: I18nCatalogue = {
   },
   terrain: {
     toggle: '3D GIS',
-    layer: 'Terrain and orthophoto',
-    toggleTitle: 'Show the IGN terrain in 3D under georeferenced models',
+    show: 'Show the terrain',
+    toggleTitle: 'Show the terrain in 3D under georeferenced models',
     noModel: 'Terrain needs a visible georeferenced model',
     loading: 'Loading terrain…',
     failed: 'Some of the terrain could not be loaded',
     opacityTitle: 'Terrain opacity: lower it to see what is buried',
-    unsupportedCrs: 'The model uses {crs}. Terrain only covers Spain, with EPSG:25829 or EPSG:25830',
-    credit: 'Terrain and PNOA orthophoto: CC BY 4.0 scne.es (IGN)'
+    unsupportedCrs: 'The model uses {crs}, a coordinate system the viewer cannot place on the map'
+  },
+  gisLayers: {
+    terrain: 'Terrain',
+    base: 'Base maps',
+    wms: 'WMS providers',
+    theme: {
+      cadastre: 'Cadastre',
+      flood: 'Flood zones',
+      geology: 'Geology',
+      territory: 'Territory'
+    },
+    worldwide: 'Worldwide',
+    credits: 'Credits',
+    creditsOf: 'Credits of {name}',
+    terms: 'Terms of use',
+    opacityOf: 'Opacity of {name}',
+    failing: 'The service does not answer',
+    onlyHere: 'Only the layers with data where the model stands are listed. Cadastre, floods and geology are drawn as you get closer.'
   },
   gis: {
     headerTitle: '2D GIS Context (Leaflet / PNOA / OSM)',

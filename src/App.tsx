@@ -2677,10 +2677,6 @@ export default function App() {
                 models={models()}
                 renderer={renderer}
                 subscribeFrame={minimapFrames.subscribe}
-                on={workspaceState().terrain}
-                onToggle={workspaceStore.setTerrain}
-                opacity={workspaceState().terrainOpacity}
-                onChangeOpacity={workspaceStore.setTerrainOpacity}
               />
             </div>
           </div>

@@ -74,7 +74,7 @@ const state = () =>
       camera: [...camera.target, camera.distance, camera.azimuth, camera.elevation].map((v) => +v.toFixed(4)),
       displayRule, colorByMode, section: sectionStore.getState().section,
       selected: selectionStore.getState().selectedRef?.expressId, details: selectionStore.getState().selectedElement?.globalId,
-      ui: [ui.leftTab, ui.rightTab, ui.activeDockTool, ui.showMinimap, ui.terrain, ui.terrainOpacity]
+      ui: [ui.leftTab, ui.rightTab, ui.activeDockTool, ui.showMinimap, ui.terrain, ui.terrainOpacity, ui.gisBase, ui.gisOverlays]
     };`);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const shot = async (name) => {
@@ -101,13 +101,28 @@ try {
     workspaceStore.toggleDockTool('section');
     document.querySelector('[data-testid="terrain-toggle"]').click();
     workspaceStore.setTerrainOpacity(60);
+    workspaceStore.setGisBase('world-osm');
+    workspaceStore.setGisOverlay('es-snczi-100', 50);
     selectionStore.setSelectedRef({ modelId: building.id, expressId });
     renderer.setSelection({ modelId: building.id, expressId });
     selectionStore.setSelectedElement(await window.__gubim_kernel__.getElementDetails({ modelId: building.id, expressId }));
     return true;`);
   await sleep(1200);
-  const layer = await ev(`(() => { const l = document.querySelector('[data-testid="gis-layer-terrain"]'); return { shown: l.offsetParent !== null, on: l.querySelector('input[type=checkbox]').checked, text: l.textContent }; })()`);
-  check('S7 the 3D GIS button opens its layer in the side panel', layer.shown && layer.on && layer.text.includes('scne.es'), layer);
+  const layer = await ev(`(() => {
+    const l = document.querySelector('[data-testid="gis-layers"]');
+    const row = l.querySelector('[data-layer="world-osm"]');
+    const credit = row.querySelector('.gis-layer-credit');
+    const hidden = credit.hidden;
+    row.querySelector('button').click();
+    return {
+      shown: l.offsetParent !== null,
+      on: l.querySelector('input[type=checkbox]').checked,
+      groups: l.querySelectorAll('fieldset').length,
+      base: row.querySelector('input').checked,
+      credit: hidden && !credit.hidden && credit.textContent.includes('OpenStreetMap')
+    };
+  })()`);
+  check('S7 the 3D GIS button opens its layers in the side panel, each with its credits', layer.shown && layer.on && layer.groups === 3 && layer.base && layer.credit, layer);
   const before = await state();
   await shot('before');
 

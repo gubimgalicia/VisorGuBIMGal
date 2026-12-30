@@ -64,6 +64,13 @@ export function terrainTileBox({ z, x, y }: TerrainTileId): GeoBox {
   };
 }
 
+/** The tile itself, or the one of `maxZoom` that contains it. */
+export function terrainTileAtMost(tile: TerrainTileId, maxZoom: number): TerrainTileId {
+  if (tile.z <= maxZoom) return tile;
+  const up = 2 ** (tile.z - maxZoom);
+  return { z: maxZoom, x: Math.floor(tile.x / up), y: Math.floor(tile.y / up) };
+}
+
 /** The extent of the model plus `marginM` metres around it; null when it cannot be placed. */
 export function terrainAreaForModel(model: GeoreferencedModel, marginM: number): GeoBox | null {
   const { bounds, coordinateReference } = model;

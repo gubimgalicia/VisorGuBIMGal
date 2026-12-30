@@ -1201,39 +1201,83 @@ canvas.bim-viewport:focus-visible {
   height: 100%;
 }
 
-/* One layer in the GIS layers tab */
-.gis-layer {
+/* GIS layers tab */
+.gis-layers {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-main);
+}
+
+.gis-layers-switch {
+  font-weight: 600;
+}
+
+.gis-layer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px 10px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background-color: var(--bg-tertiary);
-  font-size: 12px;
-  color: var(--text-main);
+}
+
+.gis-layer-group legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.gis-layer-group h4 {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.gis-layer-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .gis-layer-name {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-weight: 600;
+  min-width: 0;
   cursor: pointer;
 }
 
-.gis-layer [role='status']:empty {
-  display: none;
-}
-
-.gis-layer .gis-opacity-slider {
-  flex: 1;
-  min-width: 0;
-}
-
+.gis-layer-name small,
 .gis-layer-credit {
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.gis-layer-credit {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.gis-layer-credit a {
+  color: inherit;
+}
+
+.gis-layer-failing {
+  color: var(--status-warn);
+}
+
+.gis-layers [role='status']:empty {
+  display: none;
+}
+
+.gis-layers .gis-opacity-slider {
+  flex: 1;
+  min-width: 0;
 }
 
 /* Floor-plan minimap in the bottom right corner of the 3D view; it only shows, never takes a click */

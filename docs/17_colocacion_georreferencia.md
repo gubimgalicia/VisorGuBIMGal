@@ -86,7 +86,7 @@ De la definición sale `F · P = L`: **en coordenadas de escena, todos los model
 - **Escala relativa:** la longitud de cada columna de la parte 3×3 de `P` debe estar entre 0,999 y 1,001. Admite factores de cuadrícula UTM y descarta errores de unidades. Dentro del margen se aplica tal cual, de modo que las medidas de ese modelo cambian como mucho un 0,1 %.
 - Una matriz que no se pueda invertir cuenta como si no hubiera `localToMap`.
 
-**Sistema de coordenadas que falta.** Si el archivo no declara un código EPSG y el centro del modelo cae en el rango UTM de la península (E 100.000–900.000, N 3.900.000–4.900.000), la ficha pide elegir `EPSG:25829` o `EPSG:25830`, los dos que el visor sabe situar. El elegido se guarda con `source: 'user-defined'` y `confidence: 'user-supplied'`. Nunca sustituye a uno declarado.
+**Sistema de coordenadas que falta.** Si el archivo no declara un código EPSG y el centro del modelo cae en el rango UTM de la península (E 100.000–900.000, N 3.900.000–4.900.000), la ficha pide elegir `EPSG:25829` o `EPSG:25830`, los dos de la península que más se usan. El elegido se guarda con `source: 'user-defined'` y `confidence: 'user-supplied'`. Nunca sustituye a uno declarado.
 
 **Altura que falta.** Si `OrthogonalHeight` es 0 e `IfcSite.RefElevation` no, se ofrece sumarla a `L`. Solo cuando la base del modelo está más cerca de 0 que de esa altura: si no, el modelo ya está dibujado a su cota.
 

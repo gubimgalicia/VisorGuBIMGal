@@ -78,6 +78,9 @@ export interface PersistedUiPrefs {
   activeDockTool?: DockToolId;
   terrain?: boolean;
   terrainOpacity?: number;
+  gisTerrain?: string | null;
+  gisBase?: string | null;
+  gisOverlays?: Readonly<Record<string, number>>;
 }
 
 export interface PersistedSelectionSetsData {
@@ -401,7 +404,16 @@ export function sanitizeUiPrefsPayload(raw: unknown): PersistedUiPrefs | null {
     ...(typeof data.showMinimap === 'boolean' ? { showMinimap: data.showMinimap } : {}),
     ...(VALID_DOCK_TOOLS.has(data.activeDockTool) ? { activeDockTool: data.activeDockTool as DockToolId } : {}),
     ...(typeof data.terrain === 'boolean' ? { terrain: data.terrain } : {}),
-    ...(typeof data.terrainOpacity === 'number' ? { terrainOpacity: data.terrainOpacity } : {})
+    ...(typeof data.terrainOpacity === 'number' ? { terrainOpacity: data.terrainOpacity } : {}),
+    ...(typeof data.gisTerrain === 'string' ? { gisTerrain: data.gisTerrain } : {}),
+    ...(typeof data.gisBase === 'string' ? { gisBase: data.gisBase } : {}),
+    ...(isRecord(data.gisOverlays)
+      ? {
+          gisOverlays: Object.fromEntries(
+            Object.entries(data.gisOverlays).filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+          )
+        }
+      : {})
   };
 }
 

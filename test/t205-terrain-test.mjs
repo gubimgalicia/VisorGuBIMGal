@@ -175,6 +175,7 @@ function streamerWorld({ fail = () => false } = {}) {
     const size = 20000 / 2 ** (z - 10);
     return { min: [x * size - 10000, y * size - 10000, 0], max: [(x + 1) * size - 10000, (y + 1) * size - 10000, 0] };
   };
+  world.boxOf = boxOf;
   world.streamer = new TerrainStreamer({
     roots: [root],
     maxZoom: 19,
@@ -261,6 +262,25 @@ await test('a failed tile keeps its parent on screen and is asked for again late
   } finally {
     console.warn = warn;
   }
+});
+
+await test('another feed replaces the tiles on screen without holes, and only those', async () => {
+  const world = streamerWorld();
+  await world.settle(view(0, 0, 3000));
+  const before = [...world.drawn];
+  const served = [];
+  world.streamer.refresh({
+    maxZoom: 19,
+    load: async (id) => {
+      served.push(terrainTileKey(id));
+      await tick();
+      return world.boxOf(id);
+    }
+  });
+  assert.deepEqual(world.drawn, before);
+  await world.settle(view(0, 0, 3000));
+  assert.deepEqual(world.drawn, before);
+  assert.deepEqual([...served].sort(), [...before].sort());
 });
 
 console.log(`${passed} passed`);
