@@ -2108,6 +2108,46 @@ export const en: I18nCatalogue = {
       exportBtn: 'Save BC3',
       defaultFilename: 'bim-quantities.bc3',
       filterName: 'BC3 (FIEBDC-3)'
+    },
+    colors: {
+      noCost: 'No linked cost',
+      costBandRange: '{from} – {to}',
+      certCertified: 'Certified (100 %)',
+      certPartial: 'Partially certified',
+      certPending: 'Pending certification',
+      certUnlinked: 'No linked budget item'
+    },
+    compare: {
+      title: 'Compare quantities: budget vs model',
+      closeLabel: 'Close quantity comparison',
+      readOnlyNote: 'Comparison only: no budget quantity is modified automatically.',
+      highlightDiffsBtn: 'Highlight differences in 3D',
+      summaryMatch: { one: '{count} match', other: '{count} matches' },
+      summaryDiffers: { one: '{count} differs', other: '{count} differ' },
+      summaryMissing: { one: '{count} missing in model', other: '{count} missing in model' },
+      summaryUnmeasured: { one: '{count} unmeasured', other: '{count} unmeasured' },
+      summaryUnlinked: { one: '{count} unlinked', other: '{count} unlinked' },
+      summaryNetDelta: 'Net impact: {amount}',
+      filterAll: 'All ({count})',
+      filterDiffers: 'Differ ({count})',
+      filterIssues: 'Issues ({count})',
+      filterMatch: 'Match ({count})',
+      filterUnlinked: 'Unlinked ({count})',
+      colCode: 'Code',
+      colItem: 'Item',
+      colUnit: 'Unit',
+      colBudget: 'Budget',
+      colModel: 'Model',
+      colDelta: 'Delta',
+      colStatus: 'Status',
+      statusMatch: 'Match',
+      statusDiffers: 'Differs',
+      statusUnlinked: 'Unlinked',
+      statusMissing: 'Missing in 3D',
+      statusUnmeasured: 'Unmeasured',
+      statusUnsupported: 'Non-3D unit',
+      noValue: '—',
+      empty: 'No items in this filter.'
     }
   }
 };

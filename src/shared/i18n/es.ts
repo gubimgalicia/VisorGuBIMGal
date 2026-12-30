@@ -2108,6 +2108,46 @@ export const es = {
       exportBtn: 'Guardar BC3',
       defaultFilename: 'mediciones-bim.bc3',
       filterName: 'BC3 (FIEBDC-3)'
+    },
+    colors: {
+      noCost: 'Sin coste enlazado',
+      costBandRange: '{from} – {to}',
+      certCertified: 'Certificado (100 %)',
+      certPartial: 'Certificado parcial',
+      certPending: 'Pendiente de certificar',
+      certUnlinked: 'Sin partida enlazada'
+    },
+    compare: {
+      title: 'Comparar mediciones: presupuesto contra modelo',
+      closeLabel: 'Cerrar comparación de mediciones',
+      readOnlyNote: 'Solo comparación: ninguna medición del presupuesto se modifica automáticamente.',
+      highlightDiffsBtn: 'Resaltar diferencias en 3D',
+      summaryMatch: { one: '{count} coincide', other: '{count} coinciden' },
+      summaryDiffers: { one: '{count} difiere', other: '{count} difieren' },
+      summaryMissing: { one: '{count} sin GUID en modelo', other: '{count} sin GUID en modelo' },
+      summaryUnmeasured: { one: '{count} sin medición fiable', other: '{count} sin medición fiable' },
+      summaryUnlinked: { one: '{count} sin enlazar', other: '{count} sin enlazar' },
+      summaryNetDelta: 'Impacto neto: {amount}',
+      filterAll: 'Todas ({count})',
+      filterDiffers: 'Difieren ({count})',
+      filterIssues: 'Incidencias ({count})',
+      filterMatch: 'Coinciden ({count})',
+      filterUnlinked: 'Sin enlazar ({count})',
+      colCode: 'Código',
+      colItem: 'Partida',
+      colUnit: 'Ud.',
+      colBudget: 'Presupuesto',
+      colModel: 'Modelo',
+      colDelta: 'Diferencia',
+      colStatus: 'Estado',
+      statusMatch: 'Coincide',
+      statusDiffers: 'Difiere',
+      statusUnlinked: 'Sin enlazar',
+      statusMissing: 'Falta en 3D',
+      statusUnmeasured: 'Sin medición',
+      statusUnsupported: 'Ud. no 3D',
+      noValue: '—',
+      empty: 'No hay partidas en este filtro.'
     }
   }
 } as const;
