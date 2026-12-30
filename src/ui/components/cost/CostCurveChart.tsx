@@ -1,0 +1,310 @@
+import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
+import {
+  plannedCostAt,
+  type CostCurveResult,
+  type MonthlyCost
+} from '../../../domain/cost/costSchedule';
+import { formatFixed, t } from '../../i18n';
+import { dateToPx, type GanttScale } from '../gantt/ganttLayout';
+import { AlertTriangle, X } from '../icons';
+import styles from './CostCurveChart.module.css';
+
+export interface CostCurveChartProps {
+  curve: CostCurveResult;
+  scale: GanttScale;
+  scrollLeft: number;
+  /** Width of the Gantt task table so the plot starts directly under the timeline. */
+  inset: number;
+  currency?: string;
+  decimals?: number;
+  activeDate?: string | null;
+  statusDate?: string | null;
+  onSelectDate?: (isoDate: string) => void;
+  onClose?: () => void;
+}
+
+const CHART_HEIGHT = 120;
+const PAD_TOP = 14;
+const PAD_BOTTOM = 12;
+const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
+
+function formatAmount(value: number, currency: string, decimals = 2): string {
+  const text = formatFixed(value, decimals, { decimalStyle: 'locale' });
+  return currency ? `${text} ${currency}` : text;
+}
+
+function buildPolyline(
+  points: ReadonlyArray<{ date: string; value: number }>,
+  scale: GanttScale,
+  yOf: (v: number) => number
+): string {
+  if (points.length === 0) return '';
+  let d = '';
+  for (let i = 0; i < points.length; i++) {
+    const x = dateToPx(scale, points[i].date);
+    const y = yOf(points[i].value);
+    d += `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)} `;
+  }
+  return d.trim();
+}
+
+/**
+ * Cumulative S-curve and monthly cost bar chart aligned horizontally with the Gantt timeline.
+ * Props-only component with no store access.
+ */
+export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
+  const [hoveredMonth, setHoveredMonth] = createSignal<MonthlyCost | null>(null);
+
+  const currency = () => (props.currency ?? '').trim();
+  const decimals = () => Math.max(0, Math.min(4, Math.abs(props.decimals ?? 2)));
+
+  const yMaxCumulative = createMemo(() => {
+    let maxVal = Math.max(props.curve.linked, 1);
+    for (const p of props.curve.points) {
+      if (p.planned > maxVal) maxVal = p.planned;
+      if (p.earned !== undefined && p.earned > maxVal) maxVal = p.earned;
+      if (p.certified !== undefined && p.certified > maxVal) maxVal = p.certified;
+    }
+    return maxVal;
+  });
+
+  const yMaxMonthly = createMemo(() => {
+    let maxVal = 1;
+    for (const m of props.curve.monthly) {
+      if (m.planned > maxVal) maxVal = m.planned;
+    }
+    return maxVal;
+  });
+
+  const yCum = (val: number): number => PAD_TOP + PLOT_HEIGHT * (1 - val / yMaxCumulative());
+  const yZero = PAD_TOP + PLOT_HEIGHT;
+
+  const hasEarned = createMemo(() => props.curve.points.some((p) => p.earned !== undefined));
+  const hasCertified = createMemo(() => props.curve.points.some((p) => p.certified !== undefined));
+
+  const plannedPath = createMemo(() =>
+    buildPolyline(
+      props.curve.points.map((p) => ({ date: p.date, value: p.planned })),
+      props.scale,
+      yCum
+    )
+  );
+
+  const earnedPath = createMemo(() => {
+    const pts = props.curve.points
+      .filter((p) => p.earned !== undefined)
+      .map((p) => ({ date: p.date, value: p.earned! }));
+    return buildPolyline(pts, props.scale, yCum);
+  });
+
+  const certifiedPoints = createMemo(() =>
+    props.curve.points
+      .filter((p) => p.certified !== undefined)
+      .map((p) => ({ date: p.date, value: p.certified! }))
+  );
+
+  const certifiedPath = createMemo(() => buildPolyline(certifiedPoints(), props.scale, yCum));
+
+  const activePlanned = createMemo(() =>
+    props.activeDate ? plannedCostAt(props.curve, props.activeDate) : null
+  );
+
+  const activeDateX = createMemo(() =>
+    props.activeDate ? dateToPx(props.scale, props.activeDate) : null
+  );
+
+  const statusDateX = createMemo(() =>
+    props.statusDate ? dateToPx(props.scale, props.statusDate) : null
+  );
+
+  const totalWidth = () => Math.max(1, props.scale.width);
+
+  return (
+    <section
+      class={styles.container}
+      aria-label={t('costTools.curve.title')}
+      data-testid="cost-curve-chart"
+    >
+      <div class={styles.header}>
+        <div class={styles.titleGroup}>
+          <span class={styles.title}>{t('costTools.curve.title')}</span>
+        </div>
+
+        <div class={styles.metrics}>
+          <span class={styles.metric}>
+            {t('costTools.curve.linkedLabel', {
+              amount: formatAmount(props.curve.linked, currency(), decimals())
+            })}
+          </span>
+          <Show when={props.curve.unlinked > 0}>
+            <span class={`${styles.badge} ${styles.badgeWarn}`} data-testid="cost-curve-unlinked">
+              <AlertTriangle size={11} />
+              <span>
+                {t('costTools.curve.unlinkedLabel', {
+                  amount: formatAmount(props.curve.unlinked, currency(), decimals())
+                })}
+              </span>
+            </span>
+          </Show>
+          <Show when={props.activeDate && activePlanned() !== null}>
+            <span class={`${styles.badge} ${styles.badgeActive}`} data-testid="cost-curve-at-date">
+              {t('costTools.curve.atDateLabel', {
+                date: props.activeDate!,
+                amount: formatAmount(activePlanned()!, currency(), decimals())
+              })}
+            </span>
+          </Show>
+        </div>
+
+        <div class={styles.legend}>
+          <span class={styles.legendItem}>
+            <span class={styles.swatchBar} />
+            <span>{t('costTools.curve.legendMonthly')}</span>
+          </span>
+          <span class={styles.legendItem}>
+            <span class={styles.swatchLine} />
+            <span>{t('costTools.curve.legendPlanned')}</span>
+          </span>
+          <Show when={hasEarned()}>
+            <span class={styles.legendItem}>
+              <span class={styles.swatchEarned} />
+              <span>{t('costTools.curve.legendEarned')}</span>
+            </span>
+          </Show>
+          <Show when={hasCertified()}>
+            <span class={styles.legendItem}>
+              <span class={styles.swatchCertified} />
+              <span>{t('costTools.curve.legendCertified')}</span>
+            </span>
+          </Show>
+          <Show when={props.onClose}>
+            <button
+              type="button"
+              class="btn btn-ghost btn-icon"
+              aria-label={t('costTools.curve.closeLabel')}
+              onClick={() => props.onClose?.()}
+            >
+              <X size={13} />
+            </button>
+          </Show>
+        </div>
+      </div>
+
+      <div class={styles.body}>
+        <div class={styles.axisPane} style={{ width: `${Math.max(120, props.inset)}px` }}>
+          <div class={styles.axisMeta}>
+            <span class={styles.axisLabel}>{t('costTools.curve.totalLabel')}</span>
+            <span class={styles.axisValue}>
+              {formatAmount(props.curve.total, currency(), decimals())}
+            </span>
+          </div>
+          <Show when={hoveredMonth()}>
+            {(m) => (
+              <div class={styles.hoverBox} data-testid="cost-curve-hover">
+                <div>{m().month}</div>
+                <div>
+                  {t('costTools.curve.hoverMonthly', {
+                    amount: formatAmount(m().planned, currency(), decimals())
+                  })}
+                </div>
+                <div>
+                  {t('costTools.curve.hoverCumulative', {
+                    amount: formatAmount(m().cumulativePlanned, currency(), decimals())
+                  })}
+                </div>
+              </div>
+            )}
+          </Show>
+        </div>
+
+        <div class={styles.plotViewport}>
+          <Show
+            when={props.curve.points.length > 0}
+            fallback={<div class={styles.empty}>{t('costTools.curve.empty')}</div>}
+          >
+            <svg
+              class={styles.svg}
+              width={totalWidth()}
+              height={CHART_HEIGHT}
+              style={{ transform: `translateX(${-props.scrollLeft}px)` }}
+            >
+              <line x1={0} y1={PAD_TOP} x2={totalWidth()} y2={PAD_TOP} class={styles.gridLine} />
+              <line
+                x1={0}
+                y1={PAD_TOP + PLOT_HEIGHT / 2}
+                x2={totalWidth()}
+                y2={PAD_TOP + PLOT_HEIGHT / 2}
+                class={styles.gridLine}
+              />
+              <line x1={0} y1={yZero} x2={totalWidth()} y2={yZero} class={styles.axisZero} />
+
+              <For each={props.curve.monthly}>
+                {(m) => {
+                  const x1 = () => dateToPx(props.scale, m.startDate);
+                  const x2 = () => dateToPx(props.scale, m.endDate);
+                  const width = () => Math.max(2, x2() - x1() - 2);
+                  // Monthly bars scale up to 75% of plot height so the S-curve stays legible above them.
+                  const barH = () => Math.max(0, (m.planned / yMaxMonthly()) * (PLOT_HEIGHT * 0.75));
+                  return (
+                    <rect
+                      x={x1() + 1}
+                      y={yZero - barH()}
+                      width={width()}
+                      height={barH()}
+                      class={styles.monthBar}
+                      onMouseEnter={() => setHoveredMonth(m)}
+                      onMouseLeave={() => setHoveredMonth(null)}
+                      onClick={() => props.onSelectDate?.(m.startDate)}
+                    />
+                  );
+                }}
+              </For>
+
+              <Show when={plannedPath()}>
+                <path d={plannedPath()} class={styles.plannedPath} />
+              </Show>
+
+              <Show when={earnedPath()}>
+                <path d={earnedPath()} class={styles.earnedPath} />
+              </Show>
+
+              <Show when={certifiedPath()}>
+                <path d={certifiedPath()} class={styles.certifiedPath} />
+                <For each={certifiedPoints()}>
+                  {(pt) => (
+                    <circle
+                      cx={dateToPx(props.scale, pt.date)}
+                      cy={yCum(pt.value)}
+                      r={3}
+                      class={styles.certMarker}
+                    />
+                  )}
+                </For>
+              </Show>
+
+              <Show when={statusDateX() !== null}>
+                <line
+                  x1={statusDateX()!}
+                  y1={PAD_TOP}
+                  x2={statusDateX()!}
+                  y2={yZero}
+                  class={styles.statusDateLine}
+                />
+              </Show>
+
+              <Show when={activeDateX() !== null}>
+                <line
+                  x1={activeDateX()!}
+                  y1={PAD_TOP}
+                  x2={activeDateX()!}
+                  y2={yZero}
+                  class={styles.activeDateLine}
+                />
+              </Show>
+            </svg>
+          </Show>
+        </div>
+      </div>
+    </section>
+  );
+};
