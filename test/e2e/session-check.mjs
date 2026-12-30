@@ -74,7 +74,7 @@ const state = () =>
       camera: [...camera.target, camera.distance, camera.azimuth, camera.elevation].map((v) => +v.toFixed(4)),
       displayRule, colorByMode, section: sectionStore.getState().section,
       selected: selectionStore.getState().selectedRef?.expressId, details: selectionStore.getState().selectedElement?.globalId,
-      ui: [ui.leftTab, ui.rightTab, ui.activeDockTool, ui.showMinimap, ui.terrain, ui.terrainOpacity, ui.gisBase, ui.gisOverlays]
+      ui: [ui.leftTab, ui.rightTab, ui.activeDockTool, ui.showMinimap, ui.terrain, ui.terrainOpacity, ui.gisBase, ui.gisOverlays, ui.gisFolded]
     };`);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const shot = async (name) => {
@@ -117,12 +117,14 @@ try {
     return {
       shown: l.offsetParent !== null,
       on: l.querySelector('input[type=checkbox]').checked,
-      groups: l.querySelectorAll('fieldset').length,
+      groups: l.querySelectorAll('.gis-layer-group[open]').length,
       base: row.querySelector('input').checked,
       credit: hidden && !credit.hidden && credit.textContent.includes('OpenStreetMap')
     };
   })()`);
   check('S7 the 3D GIS button opens its layers in the side panel, each with its credits', layer.shown && layer.on && layer.groups === 3 && layer.base && layer.credit, layer);
+  const folded = await ev(`(() => { const g = document.querySelector('.gis-layer-group[data-group="base"]'); g.querySelector('summary').click(); return !g.open; })()`);
+  check('S8 a group of layers folds', folded, folded);
   const before = await state();
   await shot('before');
 

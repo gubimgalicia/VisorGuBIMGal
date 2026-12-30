@@ -58,7 +58,8 @@ function extractUiPrefs(ws: WorkspaceStore): PersistedUiPrefs {
     terrainOpacity: s.terrainOpacity,
     gisTerrain: s.gisTerrain,
     gisBase: s.gisBase,
-    gisOverlays: s.gisOverlays
+    gisOverlays: s.gisOverlays,
+    gisFolded: s.gisFolded
   };
 }
 

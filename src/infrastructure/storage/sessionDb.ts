@@ -81,6 +81,7 @@ export interface PersistedUiPrefs {
   gisTerrain?: string | null;
   gisBase?: string | null;
   gisOverlays?: Readonly<Record<string, number>>;
+  gisFolded?: readonly string[];
 }
 
 export interface PersistedSelectionSetsData {
@@ -407,6 +408,9 @@ export function sanitizeUiPrefsPayload(raw: unknown): PersistedUiPrefs | null {
     ...(typeof data.terrainOpacity === 'number' ? { terrainOpacity: data.terrainOpacity } : {}),
     ...(typeof data.gisTerrain === 'string' ? { gisTerrain: data.gisTerrain } : {}),
     ...(typeof data.gisBase === 'string' ? { gisBase: data.gisBase } : {}),
+    ...(Array.isArray(data.gisFolded)
+      ? { gisFolded: data.gisFolded.filter((id): id is string => typeof id === 'string') }
+      : {}),
     ...(isRecord(data.gisOverlays)
       ? {
           gisOverlays: Object.fromEntries(

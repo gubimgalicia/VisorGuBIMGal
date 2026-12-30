@@ -1215,20 +1215,40 @@ canvas.bim-viewport:focus-visible {
 }
 
 .gis-layer-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  margin: 0;
-  padding: 6px 10px 10px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background-color: var(--bg-tertiary);
 }
 
-.gis-layer-group legend {
-  padding: 0 4px;
+.gis-layer-group summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* The arrow in line with the credits buttons */
+  padding: 8px 17px 8px 10px;
+  border-radius: 6px;
   font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.gis-layer-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.gis-layer-group summary:focus-visible {
+  outline: 2px solid var(--border-focus);
+}
+
+.gis-layer-group:not([open]) summary svg {
+  transform: rotate(-90deg);
+}
+
+.gis-layer-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 10px 10px;
 }
 
 .gis-layer-group h4 {
@@ -1242,6 +1262,11 @@ canvas.bim-viewport:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+.gis-layer-name input {
+  flex: none;
+  margin: 0;
 }
 
 .gis-layer-name {

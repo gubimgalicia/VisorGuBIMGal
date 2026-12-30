@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component, type JSX } from 'solid-js';
 import { BASE_MAPS, OVERLAYS, TERRAINS } from '../../domain/gis/gisCatalogue';
 import { layersAt, pickLayer, type GisTheme } from '../../domain/gis/gisLayers';
 import { terrainAreaForModel, terrainRootsFor } from '../../domain/gis/terrain';
@@ -8,8 +8,9 @@ import type { ModelRecord } from '../../domain/models/ModelRecord';
 import { createGroundSource, type GroundLayers } from '../../infrastructure/gis/groundTiles';
 import { t } from '../i18n';
 import { useStore } from '../stores/useStore';
-import { MIN_TERRAIN_OPACITY, workspaceStore } from '../stores/workspaceStore';
+import { MIN_TERRAIN_OPACITY, workspaceStore, type GisGroup } from '../stores/workspaceStore';
 import { GisLayerRow } from './GisLayerRow';
+import { ChevronDown } from './icons';
 
 interface GisLayersPanelProps {
   models: readonly ModelRecord[];
@@ -159,8 +160,7 @@ export const GisLayersPanel: Component<GisLayersPanelProps> = (props) => {
                 title={t('terrain.opacityTitle')}
                 onChange={workspaceStore.setTerrainOpacity}
               />
-              <fieldset class="gis-layer-group">
-                <legend>{t('gisLayers.terrain')}</legend>
+              <LayerGroup id="terrain">
                 <For each={here().terrains}>
                   {(layer) => (
                     <GisLayerRow
@@ -171,9 +171,8 @@ export const GisLayersPanel: Component<GisLayersPanelProps> = (props) => {
                     />
                   )}
                 </For>
-              </fieldset>
-              <fieldset class="gis-layer-group">
-                <legend>{t('gisLayers.base')}</legend>
+              </LayerGroup>
+              <LayerGroup id="base">
                 <For each={here().bases}>
                   {(layer) => (
                     <GisLayerRow
@@ -184,9 +183,8 @@ export const GisLayersPanel: Component<GisLayersPanelProps> = (props) => {
                     />
                   )}
                 </For>
-              </fieldset>
-              <fieldset class="gis-layer-group">
-                <legend>{t('gisLayers.wms')}</legend>
+              </LayerGroup>
+              <LayerGroup id="wms">
                 <For each={THEMES.filter((theme) => here().overlays.some((layer) => layer.theme === theme))}>
                   {(theme) => (
                     <>
@@ -216,13 +214,32 @@ export const GisLayersPanel: Component<GisLayersPanelProps> = (props) => {
                     </>
                   )}
                 </For>
-              </fieldset>
+              </LayerGroup>
               <p class="gis-layer-credit">{t('gisLayers.onlyHere')}</p>
             </>
           )}
         </Show>
       </Show>
     </div>
+  );
+};
+
+/** A group of layers that folds; which ones are folded is remembered. */
+const LayerGroup: Component<{ id: GisGroup; children: JSX.Element }> = (props) => {
+  const workspace = useStore(workspaceStore);
+  return (
+    <details class="gis-layer-group" open={!workspace().gisFolded.includes(props.id)} data-group={props.id}>
+      <summary
+        onClick={(e) => {
+          e.preventDefault();
+          workspaceStore.toggleGisGroup(props.id);
+        }}
+      >
+        <span>{t(`gisLayers.${props.id}`)}</span>
+        <ChevronDown size={14} />
+      </summary>
+      <div class="gis-layer-group-body">{props.children}</div>
+    </details>
   );
 };
 

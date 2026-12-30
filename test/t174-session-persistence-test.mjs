@@ -244,12 +244,15 @@ await test('the GIS layers survive a reload; damaged ones are dropped', async ()
   ws.setGisOverlay('es-catastro', 100);
   ws.setGisOverlay('es-snczi-100', 45);
   ws.setGisOverlay('es-catastro', null);
+  ws.toggleGisGroup('base');
   await new Promise((resolve) => setTimeout(resolve, 20));
   stop();
   const again = createWorkspaceStore();
   again.hydratePrefs((await persistence.loadAll()).ui);
   const { gisTerrain, gisBase, gisOverlays } = again.getState();
   assert.deepEqual({ gisTerrain, gisBase, gisOverlays }, { gisTerrain: null, gisBase: 'world-osm', gisOverlays: { 'es-snczi-100': 45 } });
+
+  assert.deepEqual(again.getState().gisFolded, ['base']);
 
   const damaged = sanitizeUiPrefsPayload({ version: SESSION_SCHEMA_VERSION, data: { gisBase: 3, gisOverlays: { a: 'x', b: 900 } } });
   assert.equal(damaged.gisBase, undefined);

@@ -6,6 +6,9 @@ import type { DockToolId, LeftTabId, RightTabId } from '../../domain/session/wor
 
 export type ActiveBackend = 'webgpu' | 'webgl2' | null;
 
+/** The groups of the GIS layers tab. */
+export type GisGroup = 'terrain' | 'base' | 'wms';
+
 export interface WorkspaceState {
   leftTab: LeftTabId;
   leftDrawerOpen: boolean;
@@ -36,6 +39,8 @@ export interface WorkspaceState {
   gisBase: string | null;
   /** Opacity, per cent, of the overlays that are on, by id. */
   gisOverlays: Readonly<Record<string, number>>;
+  /** Groups of layers folded in the panel. */
+  gisFolded: readonly string[];
 }
 
 const DEFAULT_DRAWER_WIDTH = 300;
@@ -103,7 +108,8 @@ function initialWorkspaceState(): WorkspaceState {
     terrainOpacity: 100,
     gisTerrain: null,
     gisBase: null,
-    gisOverlays: {}
+    gisOverlays: {},
+    gisFolded: []
   };
 }
 
@@ -232,6 +238,13 @@ export function createWorkspaceStore() {
       store.setState({ gisOverlays: opacity === null ? rest : { ...rest, [id]: clampTerrainOpacity(opacity) } });
     },
 
+    toggleGisGroup(group: GisGroup): void {
+      const { gisFolded } = store.getState();
+      store.setState({
+        gisFolded: gisFolded.includes(group) ? gisFolded.filter((id) => id !== group) : [...gisFolded, group]
+      });
+    },
+
     setLocale(locale: LocaleId): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -262,6 +275,7 @@ export function createWorkspaceStore() {
       gisTerrain?: string | null;
       gisBase?: string | null;
       gisOverlays?: Readonly<Record<string, number>>;
+      gisFolded?: readonly string[];
     }): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -286,6 +300,7 @@ export function createWorkspaceStore() {
           : {}),
         ...(prefs.gisTerrain !== undefined ? { gisTerrain: prefs.gisTerrain } : {}),
         ...(prefs.gisBase !== undefined ? { gisBase: prefs.gisBase } : {}),
+        ...(prefs.gisFolded !== undefined ? { gisFolded: prefs.gisFolded } : {}),
         ...(prefs.gisOverlays !== undefined
           ? {
               gisOverlays: Object.fromEntries(
@@ -315,7 +330,8 @@ export function createWorkspaceStore() {
         terrainOpacity: 100,
         gisTerrain: null,
         gisBase: null,
-        gisOverlays: {}
+        gisOverlays: {},
+        gisFolded: []
       });
     }
   };
