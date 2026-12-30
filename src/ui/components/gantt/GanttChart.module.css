@@ -829,6 +829,11 @@
   text-overflow: ellipsis;
 }
 
+.cellMoney {
+  font-variant-numeric: var(--font-numeric);
+  text-align: right;
+}
+
 .cellInput:hover {
   border-color: var(--border-default);
 }

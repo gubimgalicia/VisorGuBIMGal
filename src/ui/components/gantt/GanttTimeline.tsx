@@ -29,6 +29,9 @@ import { wbsParts, WBS_SEPARATOR, renameWbsGroup } from '../../../domain/schedul
 import { formatDay, formatNumber, getIntlLocale, t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Pin, Plus, Trash2, X } from '../icons';
+import type { PlanCosts } from '../../../domain/schedule4d/earnedValue';
+import { formatMoney, parseAmount } from '../cost/costFormat';
+import { earnedOf } from './ganttView';
 import styles from './GanttChart.module.css';
 import {
   calendarName,
@@ -156,6 +159,7 @@ export interface GanttTimelineProps {
   overloaded?: ReadonlyMap<string, readonly string[]>;
   issueCounts?: Record<string, { errors: number; warnings: number }>;
   cpmByStepId?: Record<string, CpmStepMetrics>;
+  costs?: PlanCosts | null;
   /** Tasks of the path being shown; the others fade. Null: no path. */
   highlight: ReadonlySet<string> | null;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
@@ -463,7 +467,23 @@ const SortHeader: Component<{
   );
 };
 
-const NUMERIC_COLUMNS: ReadonlySet<GanttColumnId> = new Set(['variance', 'float', 'count']);
+const NUMERIC_COLUMNS: ReadonlySet<GanttColumnId> = new Set(['variance', 'float', 'count', 'cost', 'earned', 'actualCost']);
+
+/** Money of the budget or, without one open, of the baseline. */
+const moneyText = (ctx: GanttContext, value: number | undefined): string | undefined => {
+  if (value === undefined) return undefined;
+  const { costs, schedule } = ctx.props;
+  return formatMoney(value, {
+    currency: costs?.currency ?? schedule.baseline?.currency ?? '',
+    decimals: { amount: costs?.decimals ?? 2 }
+  });
+};
+
+/** Undefined when none has a value, which is not the same as zero. */
+const sumOf = (values: ReadonlyArray<number | undefined>): number | undefined => {
+  const known = values.filter((v) => v !== undefined);
+  return known.length > 0 ? known.reduce((a, b) => a + b, 0) : undefined;
+};
 
 const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   const row = useRow<GanttPhaseRow>(p.ctx, p.rowKey);
@@ -503,6 +523,12 @@ const PhaseTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           const last = planned();
           return last && formatDay(lastDayOf(last));
         });
+      case 'cost':
+        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => p.ctx.props.costs?.byStep[s.id]))));
+      case 'earned':
+        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => earnedOf(p.ctx.props.schedule, s)))));
+      case 'actualCost':
+        return text(() => moneyText(p.ctx, sumOf(steps().map((s) => s.actual_cost))));
       default:
         return null;
     }
@@ -594,6 +620,21 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
   };
   const actualStart = createMemo(() => row().step.actual_start ?? '');
   const actualFinish = createMemo(() => row().step.actual_finish ?? '');
+  const actualCost = createMemo(() => {
+    const cost = row().step.actual_cost;
+    return cost === undefined ? '' : formatNumber(cost, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 6,
+      useGrouping: true
+    });
+  });
+  const commitActualCost = (input: HTMLInputElement) => {
+    const typed = input.value.trim();
+    const value = typed === '' ? undefined : parseAmount(typed, getIntlLocale());
+    if (value === null) p.ctx.props.onReject(t('cost.actualCostWrong', { name: name() }));
+    else if (typed !== actualCost()) save({ ...row().step, actual_cost: value });
+    input.value = actualCost();
+  };
   const predecessors = createMemo(() => predecessorsText(row().step, p.ctx.codes()));
   const predecessorNames = () => {
     const names = new Map(p.ctx.props.schedule.steps.map((s) => [s.id, s.name]));
@@ -758,6 +799,23 @@ const TaskTableRow: Component<{ ctx: GanttContext; rowKey: string }> = (p) => {
           const dates = p.ctx.props.schedule.baseline?.steps[row().step.id];
           return dates && formatDay(lastDayOf(dates));
         });
+      case 'cost':
+        return text(() => moneyText(p.ctx, p.ctx.props.costs?.byStep[row().step.id]));
+      case 'earned':
+        return text(() => moneyText(p.ctx, earnedOf(p.ctx.props.schedule, row().step)));
+      case 'actualCost':
+        return (
+          <input
+            type="text"
+            inputmode="decimal"
+            class={classes(styles.cellInput, styles.cellMoney)}
+            value={actualCost()}
+            aria-label={`${t('cost.colActualCost')}: ${name()}`}
+            data-testid="gantt-actual-cost"
+            onChange={(e) => commitActualCost(e.currentTarget)}
+            onKeyDown={(e) => cellKeys(p.ctx, actualCost)(e)}
+          />
+        );
       default:
         return <>{p.ctx.props.stepMatchCounts[row().step.id] ?? 0}</>;
     }

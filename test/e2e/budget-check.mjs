@@ -300,6 +300,74 @@ try {
   check('B14 an item gets a task by hand, whole or in part',
     pendingRows.join() === '04,04/04.02' && complete === euros(0) && quarter[0].includes(euros(306)) && quarter[1] === euros(894), { pendingRows, complete, quarter });
 
+  // Cost in the planner: frozen by the baseline, earned with the progress, spent only when written.
+  const setField = (selector, value) => ev(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); el.value = '${value}';
+    el.dispatchEvent(new Event('change', { bubbles: true })); el.blur(); return true; })()`);
+  const plan = (expr) => ev(`import('/src/ui/stores/schedule4dStore.ts').then(({ schedule4dStore: s }) => { const p = s.getState().schedule; return ${expr}; })`);
+  const cell = (id, column) => `[data-testid="gantt-row"][data-step-id="${id}"] [data-column="${column}"]`;
+  const cellText = (id, column) => ev(`document.querySelector('${cell(id, column)}')?.textContent.trim() ?? null`);
+  await click(q('dock-view-plan'));
+  await waitFor(`!!document.querySelector('${cell('T1', 'cost')}')`);
+  const allCost = await plan('p.steps.map((s) => s.end_date).sort().at(-1)');
+  const goTo = (date) => ev(`import('/src/ui/stores/schedule4dStore.ts').then(({ schedule4dStore: s }) => { s.setActiveDate('${date}'); return true; })`);
+  await goTo('2000-01-01');
+  await sleep(150);
+  const atStart = await text('gantt-status-cost');
+  await goTo(allCost);
+  await sleep(150);
+  const atEnd = await text('gantt-status-cost');
+  const inPanel = await text('s4d-cost');
+  await shot('planner-cost');
+  const linkedNow = Number(expected.linked) + 306;
+  check('B15 the planner shows the cost of each task, and adds it up as the date advances',
+    /€/.test(await cellText('T1', 'cost')) && atStart.includes(euros(0)) && atEnd.includes(euros(linkedNow)) && inPanel === euros(linkedNow),
+    { cell: await cellText('T1', 'cost'), atStart, atEnd, inPanel });
+
+  await click(q('gantt-tracking-btn'));
+  await waitFor(has('gantt-baseline-save'));
+  await click(q('gantt-baseline-save'));
+  await waitFor(has('gantt-earned-value'));
+  await setField(q('gantt-status-date'), await plan('p.steps.map((s) => s.end_date).sort().at(-1)'));
+  await setField(`${cell('T1', 'percent')} input`, '50');
+  await sleep(200);
+  const noCpi = await text('gantt-tracking-popover');
+  await click(q('gantt-tracking-btn'));
+  await click(q('gantt-columns-btn'));
+  await click(q('gantt-column-earned'));
+  await click(q('gantt-column-actualCost'));
+  await click(q('gantt-columns-btn'));
+  await waitFor(`!!document.querySelector('${cell('T1', 'actualCost')} input')`);
+  await setField(`${cell('T1', 'actualCost')} input`, 'mucho');
+  const refused = await plan(`p.steps.find((s) => s.id === 'T1').actual_cost ?? null`);
+  await setField(`${cell('T1', 'actualCost')} input`, '20.000,50');
+  await sleep(200);
+  const spent = await plan(`p.steps.find((s) => s.id === 'T1').actual_cost`);
+  const frozen = await plan(`p.baseline.steps.T1.cost`);
+  const earned = await cellText('T1', 'earned');
+  const line = await text('gantt-status-indexes');
+  await click(q('gantt-tracking-btn'));
+  await waitFor(has('gantt-earned-value'));
+  const ev1 = await text('gantt-tracking-popover');
+  await ev(`document.querySelector('${q('gantt-earned-value')}').scrollIntoView({ block: 'start' }); true`);
+  await shot('earned-value');
+  await click(q('gantt-tracking-btn'));
+  check('B16 earned value comes from the baseline, and the CPI only from costs written by hand',
+    /Sin CPI/.test(noCpi) && refused === null && spent === 20000.5 && earned === euros(frozen / 2) &&
+      line.includes('SPI') && line.includes('CPI') && ev1.includes(euros(20000.5)) && /1 de 1/.test(ev1),
+    { noCpi, refused, spent, frozen, earned, line, ev1 });
+
+  // Without the budget the baseline keeps what it froze.
+  await click(q('dock-view-budget'));
+  await click(nameOf('01/01.01'));
+  await sleep(100);
+  await setFile(q('budget-file'), odd);
+  await waitFor(has('budget-disagrees'));
+  await click(q('dock-view-plan'));
+  await sleep(300);
+  const after = [await plan('p.baseline.steps.T1.cost'), await cellText('T1', 'earned'), await cellText('T1', 'cost')];
+  await shot('other-budget');
+  check('B17 another budget does not change what the baseline froze', after[0] === frozen && after[1].startsWith(earned.slice(0, 5)) && after[2] === null, { after });
+
   check('B9 no errors in the console', errors.length === 0, errors.slice(0, 5));
 } catch (err) {
   await shot('failed').catch(() => {});

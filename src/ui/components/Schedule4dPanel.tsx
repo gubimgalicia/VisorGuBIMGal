@@ -22,6 +22,8 @@ import {
   Undo2,
   Unlink2
 } from './icons';
+import { costMeter, type PlanCosts } from '../../domain/schedule4d/earnedValue';
+import { formatMoney } from './cost/costFormat';
 import type { ElementBoxes } from '../../domain/kernel/elementBoxes';
 import type { FilePort } from '../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../domain/kernel/KernelPort';
@@ -74,6 +76,7 @@ interface Schedule4dPanelProps {
   selectedElement?: DetachedSelectionSummary | null;
   onOpenGantt?: () => void;
   onOpenBudget?: () => void;
+  costs?: PlanCosts | null;
   onFocusStep3d?: (stepId: string, isolate: boolean) => void;
   onLinkSelectedToStep?: (stepId: string) => void;
   measured: MeasureState | null;
@@ -209,6 +212,20 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       }
     )
   );
+
+  const costOn = createMemo(() => {
+    const plan = activeSchedule();
+    return props.costs && plan ? costMeter(plan, props.costs) : null;
+  });
+  const costNow = createMemo(() => {
+    const { costs } = props;
+    const cost = costOn()?.(s4dState().activeDate);
+    if (!costs || cost === undefined) return null;
+    return formatMoney(cost, {
+      currency: costs.currency,
+      decimals: { amount: costs.decimals }
+    });
+  });
 
   // Only the last one to start plays: this panel or the Gantt planner.
   createEffect(on(playing, (on) => schedule4dStore.setPlaying('panel', on), { defer: true }));
@@ -608,6 +625,14 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   {s4dState().activeDate}
                 </span>
               </div>
+              <Show when={costNow()}>
+                {(cost) => (
+                  <div class="s4d-date-row" title={t('cost.costUntilTitle')}>
+                    <span class="s4d-date-picker-label">{t('cost.costSoFar')}</span>
+                    <strong class="tabular-nums" data-testid="s4d-cost">{cost()}</strong>
+                  </div>
+                )}
+              </Show>
 
               {/* Exact date inspection picker */}
               <div class="s4d-date-row">

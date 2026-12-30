@@ -1,4 +1,5 @@
 import { addWorkDuration, calendarOf, diffScheduleDays, snapToWorkingDay } from './calendar';
+import { frozenCost, type PlanCosts } from './earnedValue';
 import { addDaysIso, resolveScheduleDates } from './schedule';
 import { t } from '../../shared/i18n';
 import {
@@ -28,15 +29,29 @@ export function projectLastDay(steps: readonly ScheduleStep[]): string | undefin
   return steps.length > 0 ? lastDayOf(latestOf(steps)) : undefined;
 }
 
-/** Copies the current dates as the plan to compare with. */
-export function makeBaseline(schedule: ConstructionSchedule, savedOn: string): ScheduleBaseline {
+/**
+ * Copies the current dates as the plan to compare with, and freezes what each task costs. Without a budget
+ * at hand it keeps the costs of the active baseline: that none is open does not make the work free.
+ */
+export function makeBaseline(
+  schedule: ConstructionSchedule,
+  savedOn: string,
+  costs: PlanCosts | null = null
+): ScheduleBaseline {
   const { steps } = resolveScheduleDates(schedule).schedule;
+  const costOf = (id: string) => (costs ? (costs.byStep[id] ?? 0) : frozenCost(schedule.baseline, id));
+  const cost = (id: string) => {
+    const value = costOf(id);
+    return value === undefined ? {} : { cost: value };
+  };
+  const currency = costs ? costs.currency : schedule.baseline?.currency;
   return {
     saved_on: savedOn,
+    ...(currency === undefined ? {} : { currency }),
     steps: Object.fromEntries(
       steps.map((s) => [
         s.id,
-        { start_date: s.start_date, end_date: s.end_date, duration_days: s.duration_days }
+        { start_date: s.start_date, end_date: s.end_date, duration_days: s.duration_days, ...cost(s.id) }
       ])
     )
   };
@@ -63,13 +78,17 @@ export interface BaselinePatch {
 }
 
 /** The current dates as one more baseline, which becomes the active one. Null when no more fit. */
-export function addBaseline(schedule: ConstructionSchedule, savedOn: string): BaselinePatch | null {
+export function addBaseline(
+  schedule: ConstructionSchedule,
+  savedOn: string,
+  costs: PlanCosts | null = null
+): BaselinePatch | null {
   const list = baselinesOf(schedule);
   if (list.length >= MAX_BASELINES) return null;
   let n = list.length + 1;
   const nameOf = (i: number) => t('gantt.baselineName', { n: i });
   while (list.some((b) => b.name === nameOf(n))) n++;
-  const added = { ...makeBaseline(schedule, savedOn), id: freeBaselineId(list), name: nameOf(n) };
+  const added = { ...makeBaseline(schedule, savedOn, costs), id: freeBaselineId(list), name: nameOf(n) };
   return { baseline: added, baselines: [...list, added] };
 }
 
@@ -82,7 +101,7 @@ export function selectBaseline(schedule: ConstructionSchedule, id: string): Base
 /** Changes the active baseline: another name, or the current dates in place of its own. */
 export function changeActiveBaseline(
   schedule: ConstructionSchedule,
-  change: { name: string } | { savedOn: string }
+  change: { name: string } | { savedOn: string; costs?: PlanCosts | null }
 ): BaselinePatch | null {
   const list = baselinesOf(schedule);
   const active = activeBaseline(schedule);
@@ -90,7 +109,7 @@ export function changeActiveBaseline(
   const next =
     'name' in change
       ? { ...active, name: change.name.trim() || active.name }
-      : { ...makeBaseline(schedule, change.savedOn), id: active.id, name: active.name };
+      : { ...makeBaseline(schedule, change.savedOn, change.costs), id: active.id, name: active.name };
   return { baseline: next, baselines: list.map((b) => (b.id === active.id ? next : b)) };
 }
 

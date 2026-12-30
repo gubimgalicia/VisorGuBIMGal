@@ -369,6 +369,7 @@ export function pasteSteps(
       ifc_classes: undefined,
       storey: undefined,
       cost_links: undefined,
+      actual_cost: undefined,
       percent_complete: undefined,
       remaining_days: undefined,
       actual_start: undefined,

@@ -8,6 +8,8 @@ import styles from './GanttChart.module.css';
 import {
   DEFAULT_COLUMNS,
   GANTT_COLUMNS,
+  columnHasData,
+  type ColumnData,
   isFiltering,
   NO_FILTER,
   type GanttColumnId,
@@ -61,6 +63,12 @@ export function columnLabel(id: GanttColumnId): string {
       return t('gantt.colBaselineFinish');
     case 'deadline':
       return t('gantt.deadlineLabel');
+    case 'cost':
+      return t('cost.colCost');
+    case 'earned':
+      return t('cost.colEarned');
+    case 'actualCost':
+      return t('cost.colActualCost');
     default:
       return t('gantt.colElements');
   }
@@ -81,7 +89,7 @@ export interface GanttViewBarProps {
   total: number;
   columns: readonly GanttColumnId[];
   onColumns: (columns: GanttColumnId[]) => void;
-  hasBaseline: boolean;
+  data: ColumnData;
   hasResources: boolean;
   /** Something is selected that can move in the outline. */
   canMove: boolean;
@@ -248,13 +256,17 @@ export const GanttViewBar: Component<GanttViewBarProps> = (props) => {
           >
             <For each={GANTT_COLUMNS}>
               {(column) => {
-                const needsBaseline = () =>
-                  !props.hasBaseline && (column.id === 'variance' || column.id === 'baselineFinish');
+                const lacks = () => !columnHasData(column.id, props.data);
+                const reason = () => {
+                  if (!lacks()) return undefined;
+                  if (!props.data.baseline && (column.id === 'variance' || column.id === 'baselineFinish')) return t('gantt.baselineNone');
+                  return t(column.id === 'earned' ? 'cost.noFrozenCosts' : 'cost.noCosts');
+                };
                 return (
-                  <label class={styles.option} title={needsBaseline() ? t('gantt.baselineNone') : undefined}>
+                  <label class={styles.option} title={reason()}>
                     <input
                       type="checkbox"
-                      disabled={needsBaseline()}
+                      disabled={lacks()}
                       checked={props.columns.includes(column.id)}
                       data-testid={`gantt-column-${column.id}`}
                       onChange={() => toggleColumn(column.id)}

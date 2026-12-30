@@ -199,6 +199,8 @@ export interface ScheduleStep {
   assignments?: StepAssignment[];
   /** Items of the budget that it carries out, whole or in part. They change no date. */
   cost_links?: StepCostLink[];
+  /** What it has really cost so far, written by the user. Never calculated. */
+  actual_cost?: number;
   /** Ignored by tasks that have started and by `MSO` and `MFO`. Remove it with `withoutLeveling`. */
   leveling?: StepLeveling;
 }
@@ -208,6 +210,8 @@ export interface BaselineDates {
   start_date: string;
   end_date: string;
   duration_days: number;
+  /** What it cost when the baseline was saved: a new price must not change the past. */
+  cost?: number;
 }
 
 /** The approved plan, to compare the current dates with. */
@@ -216,6 +220,8 @@ export interface ScheduleBaseline {
   id?: string;
   name?: string;
   saved_on?: string;
+  /** Of the costs of its tasks: an ISO code, or empty when the budget named none. */
+  currency?: string;
   steps: Record<string, BaselineDates>;
 }
 

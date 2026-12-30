@@ -1,9 +1,11 @@
 import { createMemo, Show, type Component, type JSX } from 'solid-js';
 import type { ResourceLoad } from '../../../domain/schedule4d/resourceLoad';
+import { costMeter, earnedValue, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
 import { activeBaseline, lateStarts, trackingSummary } from '../../../domain/schedule4d/tracking';
 import type { ConstructionSchedule } from '../../../domain/schedule4d/types';
 import { formatDay, t } from '../../i18n';
 import type { DetachedSelectionSummary } from '../../../domain/schedule4d/ganttBridge';
+import { formatIndex, formatMoney } from '../cost/costFormat';
 import { AlertTriangle, Link2 } from '../icons';
 import styles from './GanttChart.module.css';
 
@@ -59,6 +61,9 @@ const ModelSelection: Component<{
 export const StatusLine: Component<{
   schedule: ConstructionSchedule;
   loads: readonly ResourceLoad[];
+  costs: PlanCosts | null;
+  /** The day on screen: the cost up to it goes along while the plan plays. */
+  activeDate: string;
   onFinish: () => void;
   onVariance: () => void;
   onTracking: () => void;
@@ -69,6 +74,15 @@ export const StatusLine: Component<{
   onLink: (stepId: string) => void;
 }> = (props) => {
   const summary = createMemo(() => trackingSummary(props.schedule));
+  const value = createMemo(() => earnedValue(props.schedule, props.costs));
+  const costOn = createMemo(() => props.costs && costMeter(props.schedule, props.costs));
+  const costNow = createMemo(() => costOn()?.(props.activeDate) ?? null);
+  const indexes = () => {
+    const { spi, actual } = value() ?? {};
+    return [spi !== undefined && `${t('cost.spi')} ${formatIndex(spi)}`, actual?.cpi !== undefined && `${t('cost.cpi')} ${formatIndex(actual.cpi)}`]
+      .filter(Boolean)
+      .join(' · ');
+  };
   const late = createMemo(() => lateStarts(props.schedule));
   /** Most overloaded first, as the histogram chooses. */
   const overloads = createMemo(() =>
@@ -125,6 +139,27 @@ export const StatusLine: Component<{
           >
             {progressText(s().actualPercent, s().plannedPercent)}
           </StatusItem>
+          <Show when={costNow() !== null}>
+            <StatusItem testid="gantt-status-cost" title={t('cost.costUntilTitle')} onClick={props.onTracking}>
+              {t('cost.costUntil', {
+                date: formatDay(props.activeDate),
+                amount: formatMoney(costNow() ?? 0, {
+                  currency: props.costs?.currency ?? '',
+                  decimals: { amount: props.costs?.decimals ?? 2 }
+                })
+              })}
+            </StatusItem>
+          </Show>
+          <Show when={indexes() !== ''}>
+            <StatusItem
+              testid="gantt-status-indexes"
+              title={`${t('cost.spiTitle')} ${t('cost.cpiTitle')}`}
+              alert={(value()?.spi ?? 1) < 1 || (value()?.actual?.cpi ?? 1) < 1}
+              onClick={props.onTracking}
+            >
+              {indexes()}
+            </StatusItem>
+          </Show>
           <Show when={late().length > 0}>
             <StatusItem
               testid="gantt-status-late"

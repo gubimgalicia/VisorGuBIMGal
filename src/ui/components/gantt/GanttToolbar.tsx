@@ -52,6 +52,8 @@ import {
   Undo2,
   Unlink2,
 } from '../icons';
+import { earnedValue, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
+import { formatIndex, formatMoney } from '../cost/costFormat';
 import styles from './GanttChart.module.css';
 import { PrintForm } from './PrintControl';
 import { MenuItem, ToolMenu } from './ToolMenu';
@@ -112,9 +114,73 @@ export interface GanttToolbarProps {
   onCommand: (msg: GanttPlannerToHostMsg) => void;
 }
 
+/** Earned value: what was planned, done and spent, always with what each figure covers. */
+const EarnedSummary: Component<{ schedule: ConstructionSchedule; costs: PlanCosts | null }> = (props) => {
+  const value = () => earnedValue(props.schedule, props.costs);
+  const money = (amount: number) =>
+    formatMoney(amount, {
+      currency: props.schedule.baseline?.currency ?? '',
+      decimals: { amount: props.costs?.decimals ?? 2 }
+    });
+  const index = (n: number | undefined) => (n === undefined ? '—' : formatIndex(n));
+  return (
+    <Show
+      when={value()}
+      fallback={
+        <Show when={props.costs && props.schedule.baseline}>
+          <div class={styles.hint} data-testid="gantt-no-frozen-costs">{t('cost.noFrozenCosts')}</div>
+        </Show>
+      }
+    >
+      {(v) => (
+        <>
+          <div class={styles.popoverHeader}>{t('cost.earnedTitle')}</div>
+          <dl class={styles.summary} data-testid="gantt-earned-value">
+            <dt>{t('cost.evBudget')}</dt>
+            <dd>{money(v().budget)}</dd>
+            <Show when={v().planned !== undefined}>
+              <dt>{t('cost.evPlanned')}</dt>
+              <dd>{money(v().planned!)}</dd>
+            </Show>
+            <dt>{t('cost.evEarned')}</dt>
+            <dd>{money(v().earned)}</dd>
+            <Show when={v().planned !== undefined}>
+              <dt title={t('cost.spiTitle')}>{t('cost.spi')}</dt>
+              <dd class={(v().spi ?? 1) < 1 ? styles.criticalText : undefined}>{index(v().spi)}</dd>
+            </Show>
+            <Show when={v().actual}>
+              {(actual) => (
+                <>
+                  <dt>{t('cost.evActual')}</dt>
+                  <dd>{money(actual().cost)}</dd>
+                  <dt title={t('cost.cpiTitle')}>{t('cost.cpi')}</dt>
+                  <dd class={(actual().cpi ?? 1) < 1 ? styles.criticalText : undefined}>{index(actual().cpi)}</dd>
+                </>
+              )}
+            </Show>
+          </dl>
+          <Show when={v().planned === undefined}>
+            <div class={styles.hint}>{t('cost.needsStatusDate')}</div>
+          </Show>
+          <div class={styles.hint}>
+            <Show when={v().actual} fallback={t('cost.noActualCosts')}>
+              {(actual) => t('cost.actualCover', { count: actual().tasks, of: actual().of })}
+            </Show>
+          </div>
+          <Show when={v().outside > 0}>
+            <div class={styles.hint}>{t('cost.outsideBaseline', { count: v().outside })}</div>
+          </Show>
+        </>
+      )}
+    </Show>
+  );
+};
+
 /** Baseline, status date and how the work stands against the plan. */
 const TrackingControl: Component<{
   schedule: ConstructionSchedule | null;
+  /** What a new baseline freezes. */
+  costs: PlanCosts | null;
   open: boolean;
   onOpen: (open: boolean) => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
@@ -233,7 +299,7 @@ const TrackingControl: Component<{
                         type="button"
                         class="btn btn-secondary btn-xs"
                         data-testid="gantt-baseline-replace"
-                        onClick={() => track(changeActiveBaseline(schedule(), { savedOn: todayIsoUtc() }))}
+                        onClick={() => track(changeActiveBaseline(schedule(), { savedOn: todayIsoUtc(), costs: props.costs }))}
                       >
                         {t('gantt.baselineReplaceBtn')}
                       </button>
@@ -254,7 +320,7 @@ const TrackingControl: Component<{
                 class="btn btn-primary btn-xs"
                 disabled={saved().length >= MAX_BASELINES}
                 data-testid="gantt-baseline-save"
-                onClick={() => track(addBaseline(schedule(), todayIsoUtc()))}
+                onClick={() => track(addBaseline(schedule(), todayIsoUtc(), props.costs))}
               >
                 {saved().length > 0 ? t('gantt.baselineAddBtn') : t('gantt.baselineSaveBtn')}
               </button>
@@ -287,6 +353,7 @@ const TrackingControl: Component<{
                   </dl>
                 )}
               </Show>
+              <EarnedSummary schedule={schedule()} costs={props.costs} />
             </div>
           );
         }}
@@ -607,6 +674,7 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           </ToolMenu>
           <TrackingControl
             schedule={snap().schedule}
+            costs={snap().costs ?? null}
             open={props.trackingOpen}
             onOpen={(open) => props.onTrackingOpen(open)}
             onCommand={(msg) => props.onCommand(msg)}

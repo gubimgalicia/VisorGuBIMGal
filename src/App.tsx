@@ -150,6 +150,7 @@ import { createSceneSession } from './ui/stores/sceneSession';
 import { titleOf, findItem } from './domain/cost/budgetRows';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
 import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
+import type { PlanCosts } from './domain/schedule4d/earnedValue';
 import type { BudgetPlan, LinkReport } from './ui/components/cost/BudgetPlanBar';
 import { createElementIndex, elementsOfItem, elementsOfSteps, itemColors, type ItemElements } from './ui/viewer/budgetElements';
 import { budgetStore } from './ui/stores/budgetStore';
@@ -499,6 +500,30 @@ export default function App() {
     }
   };
 
+  // What each task costs. Here, as the planner snapshot below reads it at once.
+  const budgetRead = useStoreSelector(budgetStore, (s) => s.read);
+  const budgetLinks = createMemo(() => {
+    const read = budgetRead();
+    return read && read.budget.kind !== 'priceBank' ? costLinks(read.budget, read.amounts) : null;
+  });
+  const planSteps = createMemo(() => schedule4dState().schedule?.steps ?? null);
+  const costAllocation = createMemo(() => {
+    const read = budgetRead();
+    const steps = planSteps();
+    return read && steps && budgetLinks() ? allocateCost(read.budget, read.amounts, steps) : null;
+  });
+  const planCosts = createMemo((): PlanCosts | null => {
+    const read = budgetRead();
+    const allocation = costAllocation();
+    if (!read || !allocation || allocation.byStep.size === 0) return null;
+    return {
+      currency: read.budget.currency,
+      decimals: Math.abs(read.budget.decimals.amount),
+      byStep: Object.fromEntries(
+        [...allocation.byStep].map(([id, costs]) => [id, costs.reduce((sum, c) => sum + c.amount, 0)])
+      )
+    };
+  });
   const [ganttNotice, setGanttNotice] = createSignal<GanttHostSnapshot['notice']>(null);
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
     const s4d = schedule4dState();
@@ -517,6 +542,7 @@ export default function App() {
       canUndo: s4d.canUndo,
       canRedo: s4d.canRedo,
       stepMatchCounts: stepMatchCounts4d(),
+      costs: planCosts(),
       issueCountsByStepId: s4d.constructabilityReport?.byStepId,
       modelSummary: ganttModelSummary(),
       selectedElement: ganttSelectedSummary(),
@@ -791,12 +817,7 @@ export default function App() {
   };
 
   // The selected item of the budget in the 3D view, and the items of the selected element.
-  const budgetRead = useStoreSelector(budgetStore, (s) => s.read);
   const budgetSelectedId = useStoreSelector(budgetStore, (s) => s.selectedId);
-  const budgetLinks = createMemo(() => {
-    const read = budgetRead();
-    return read && read.budget.kind !== 'priceBank' ? costLinks(read.budget, read.amounts) : null;
-  });
   const indexElementsOf = createElementIndex(kernel);
   const [itemElements, setItemElements] = createSignal<ItemElements | null>(null);
   let itemTicket = 0;
@@ -852,13 +873,7 @@ export default function App() {
     void handleFrameMatches(elements.matches);
   };
 
-  // The budget and the plan: what each task costs, and how items get their tasks.
-  const planSteps = createMemo(() => schedule4dState().schedule?.steps ?? null);
-  const costAllocation = createMemo(() => {
-    const read = budgetRead();
-    const steps = planSteps();
-    return read && steps && budgetLinks() ? allocateCost(read.budget, read.amounts, steps) : null;
-  });
+  // How the items of the budget get their tasks.
   const [linkReport, setLinkReport] = createSignal<(LinkReport & { after: unknown }) | null>(null);
   const [linking, setLinking] = createSignal(false);
   createEffect(on(budgetRead, () => setLinkReport(null), { defer: true }));
@@ -3236,6 +3251,7 @@ export default function App() {
                 selectedElement={ganttSelectedSummary()}
                 onOpenGantt={handleOpenGantt}
                 onOpenBudget={() => setDockView('budget')}
+                costs={planCosts()}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
                 measured={measured4d()}

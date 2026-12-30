@@ -57,6 +57,7 @@ import { ResourcesPanel } from './ResourcesPanel';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
 import { stepCodes } from './ganttView';
 import { blankStep } from './tableEdit';
+import { hasFrozenCosts } from '../../../domain/schedule4d/earnedValue';
 import { StatusLine } from './StatusLine';
 import { TaskDriversPanel } from './TaskDriversPanel';
 import { TimeLocationChart } from './TimeLocationChart';
@@ -221,6 +222,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           schedule: current,
           cpmByStepId: resolved()?.cpmByStepId,
           stepMatchCounts: props.snapshot.stepMatchCounts,
+          costs: props.snapshot.costs,
           today: todayIsoUtc(),
           overloaded: overloaded()
         }
@@ -234,7 +236,12 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const ctx = viewContext();
     return ctx ? compareSteps(sort(), ctx, getIntlLocale()) : undefined;
   });
-  const drawnColumns = createMemo(() => shownColumns(columns(), Boolean(schedule()?.baseline)));
+  const columnData = createMemo(() => ({
+    baseline: Boolean(schedule()?.baseline),
+    costs: Boolean(props.snapshot.costs),
+    frozenCosts: hasFrozenCosts(schedule()?.baseline)
+  }));
+  const drawnColumns = createMemo(() => shownColumns(columns(), columnData()));
 
   // --- Selection and bulk edits -------------------------------------------
 
@@ -845,7 +852,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           total={steps().length}
           columns={columns()}
           onColumns={changeColumns}
-          hasBaseline={Boolean(schedule()?.baseline)}
+          data={columnData()}
           hasResources={(schedule()?.resources?.length ?? 0) > 0}
           canMove={selection().size > 0}
           canReorder={canReorder()}
@@ -961,6 +968,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 overloaded={overloaded()}
                 issueCounts={props.snapshot.issueCountsByStepId}
                 cpmByStepId={resolved()?.cpmByStepId}
+                costs={props.snapshot.costs}
                 highlight={highlight()}
                 onCommand={(msg) => props.onCommand(msg)}
                 onActiveDate={setActiveDate}
@@ -1159,6 +1167,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           <StatusLine
             schedule={current()}
             loads={loads()}
+            costs={props.snapshot.costs ?? null}
+            activeDate={props.snapshot.activeDate}
             onFinish={() => toggleSide('paths')}
             onVariance={() => toggleSide('compare')}
             onTracking={openTracking}

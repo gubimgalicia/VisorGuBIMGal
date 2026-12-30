@@ -359,6 +359,7 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     ...(calendarId ? { calendar_id: calendarId } : {}),
     ...(assignments.length > 0 ? { assignments } : {}),
     ...(costLinks ? { cost_links: costLinks } : {}),
+    ...(typeof raw.actual_cost === 'number' && Number.isFinite(raw.actual_cost) ? { actual_cost: raw.actual_cost } : {}),
     ...(isValidStepLeveling(raw.leveling) ? { leveling: { ...raw.leveling } } : {})
   };
 }
@@ -595,6 +596,7 @@ function encodeMsProjectNotes(step: ScheduleStep, extra: Record<string, unknown>
   if (step.station_advance) meta.station_advance = step.station_advance;
   if (step.install && Object.keys(step.install).length > 0) meta.install = step.install;
   if (step.cost_links?.length) meta.cost_links = step.cost_links;
+  if (step.actual_cost !== undefined) meta.actual_cost = step.actual_cost;
   if (step.leveling) {
     meta.leveling = step.leveling;
     // Record the exported start date so re-import can tell if MS Project moved the task since.
@@ -740,6 +742,23 @@ function mspProgress(step: ScheduleStep, calendar?: WorkCalendar) {
 function mspBaselines(schedule: ConstructionSchedule): ScheduleBaseline[] {
   const active = activeBaseline(schedule);
   return active ? [active, ...baselinesOf(schedule).filter((b) => b.id !== active.id)] : baselinesOf(schedule);
+}
+
+/** Costs that each baseline froze for a task, with the start they belong to. MS Project would add its own to ours. */
+function frozenCostsMeta(baselines: readonly ScheduleBaseline[], stepId: string): Record<string, unknown> {
+  const costs = baselines.flatMap((b, number) => {
+    const planned = b.steps[stepId];
+    return planned?.cost === undefined ? [] : [[number, planned.start_date, planned.cost, b.currency ?? '']];
+  });
+  return costs.length > 0 ? { baseline_costs: costs } : {};
+}
+
+/** Only while the baseline is the one exported: MS Project may have saved another in its place. */
+function readFrozenCost(meta: Record<string, unknown>, number: number, start: string): { cost: number; currency: string } | null {
+  if (!Array.isArray(meta.baseline_costs)) return null;
+  const found: unknown = meta.baseline_costs.find((c: unknown) => Array.isArray(c) && c[0] === number && c[1] === start);
+  if (!Array.isArray(found) || typeof found[2] !== 'number' || !Number.isFinite(found[2])) return null;
+  return { cost: found[2], currency: typeof found[3] === 'string' ? found[3] : '' };
 }
 
 function mspBaseline(planned: BaselineDates | undefined, number: number): XmlOut[] {
@@ -1313,7 +1332,7 @@ export function exportMsProjectXml(schedule: ConstructionSchedule): string {
         ...(stepCalUid !== undefined ? [leaf('CalendarUID', stepCalUid)] : []),
         ...progress.leaves,
         ...mspConstraintLeaves(step),
-        leaf('Notes', encodeMsProjectNotes(step, progress.extra)),
+        leaf('Notes', encodeMsProjectNotes(step, { ...progress.extra, ...frozenCostsMeta(savedBaselines, step.id) })),
         ...predLinks,
         ...savedBaselines.flatMap((b, number) => mspBaseline(b.steps[step.id], number))
       ]
@@ -1615,14 +1634,20 @@ function countMspCosts(root: ReturnType<typeof parseXml>): number {
 
 /** The first one is the active one. A file with only one gives a plan with only one, unnamed. */
 function importedBaselines(
-  byNumber: ReadonlyMap<number, Record<string, BaselineDates>>
+  byNumber: ReadonlyMap<number, Record<string, BaselineDates>>,
+  currencies: ReadonlyMap<number, string>
 ): Pick<ConstructionSchedule, 'baseline' | 'baselines'> {
   const found = [...byNumber].sort(([a], [b]) => a - b);
   if (found.length === 0) return {};
-  if (found.length === 1) return { baseline: { steps: found[0][1] } };
+  const currencyOf = (number: number) => {
+    const currency = currencies.get(number);
+    return currency === undefined ? {} : { currency };
+  };
+  if (found.length === 1) return { baseline: { ...currencyOf(found[0][0]), steps: found[0][1] } };
   const baselines = found.map(([number, steps], i) => ({
     id: `B${i + 1}`,
     name: number === 0 ? t('gantt.baselineLabel') : t('gantt.baselineName', { n: number }),
+    ...currencyOf(number),
     steps
   }));
   return { baseline: baselines[0], baselines };
@@ -1700,6 +1725,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
   const summaryPreds = new Map<string, MspPredLink[]>();
   /** Dates of each baseline, by its number in the file. */
   const baselineSteps = new Map<number, Record<string, BaselineDates>>();
+  const baselineCurrency = new Map<number, string>();
 
   const readPredLinks = (tNode: (typeof taskNodes)[number]): MspPredLink[] => {
     const predUids: MspPredLink[] = [];
@@ -1842,7 +1868,10 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
       const savedLast = mspLastDay(childText(saved, 'Finish'), days === 0) || savedStart;
       let dates = baselineSteps.get(number);
       if (!dates) baselineSteps.set(number, (dates = {}));
+      const frozen = readFrozenCost(meta, number, savedStart);
+      if (frozen) baselineCurrency.set(number, frozen.currency);
       dates[stepId] = {
+        ...(frozen ? { cost: frozen.cost } : {}),
         start_date: savedStart,
         end_date: days === 0 ? savedStart : addDaysIso(savedLast < savedStart ? savedStart : savedLast, 1),
         duration_days: days
@@ -1947,7 +1976,7 @@ export function parseMsProjectXmlDetailed(xml: string): MsProjectImport {
     ...(namedCalendars.length > 0 ? { calendars: namedCalendars } : {}),
     ...(parsedResources.resources.length > 0 ? { resources: parsedResources.resources } : {}),
     ...(statusDate ? { status_date: statusDate } : {}),
-    ...importedBaselines(baselineSteps),
+    ...importedBaselines(baselineSteps, baselineCurrency),
     steps
   }).schedule;
   const movedIds: string[] = [];

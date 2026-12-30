@@ -1,4 +1,5 @@
 import type { ModelId } from '../models/ModelRecord';
+import type { PlanCosts } from './earnedValue';
 import type { GanttPrintOptions } from './ganttPrint';
 import type { ImportReport } from './importPlan';
 import type { MeasureState } from './quantityDuration';
@@ -62,6 +63,8 @@ export interface GanttHostSnapshot {
   canUndo: boolean;
   canRedo: boolean;
   stepMatchCounts: Record<string, number>;
+  /** From the budget; null until it has some item in the plan. */
+  costs?: PlanCosts | null;
   /** Optional per-step constructability issue counts from the latest 4D audit. */
   issueCountsByStepId?: Record<string, { errors: number; warnings: number }>;
   modelSummary: DetachedModelSummary;

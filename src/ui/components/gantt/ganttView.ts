@@ -3,6 +3,7 @@
  * changes the schedule. No DOM and no SolidJS (`test/t199-gantt-view-test.mjs`).
  */
 import { calendarOf } from '../../../domain/schedule4d/calendar';
+import { frozenCost, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
 import { demandOf } from '../../../domain/schedule4d/resources';
 import { addDaysIso } from '../../../domain/schedule4d/schedule';
 import { finishVariance, lastDayOf } from '../../../domain/schedule4d/tracking';
@@ -20,7 +21,8 @@ import { buildWbsTree, type WbsNode } from '../../../domain/schedule4d/wbs';
 
 export type GanttColumnId =
   | 'start' | 'finish' | 'duration' | 'percent' | 'variance' | 'float' | 'count'
-  | 'calendar' | 'resources' | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline';
+  | 'calendar' | 'resources' | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline'
+  | 'cost' | 'earned' | 'actualCost';
 
 /** Every column in the order it is drawn, with its width in pixels. */
 export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> = [
@@ -37,10 +39,13 @@ export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> 
   { id: 'actualFinish', width: 116 },
   { id: 'baselineFinish', width: 92 },
   { id: 'deadline', width: 92 },
+  { id: 'cost', width: 108 },
+  { id: 'earned', width: 108 },
+  { id: 'actualCost', width: 108 },
   { id: 'count', width: 48 }
 ];
 
-export const DEFAULT_COLUMNS: readonly GanttColumnId[] = ['start', 'duration', 'percent', 'variance', 'float', 'count'];
+export const DEFAULT_COLUMNS: readonly GanttColumnId[] = ['start', 'duration', 'percent', 'variance', 'float', 'cost', 'count'];
 
 /** The task name takes what the other columns leave, and starts at this width. */
 export const NAME_COLUMN_WIDTH = 220;
@@ -53,9 +58,32 @@ export function cleanColumns(raw: unknown): GanttColumnId[] {
   return GANTT_COLUMNS.filter((c) => raw.includes(c.id)).map((c) => c.id);
 }
 
-/** Baseline columns say nothing until there is a baseline. */
-export function shownColumns(chosen: readonly GanttColumnId[], hasBaseline: boolean): GanttColumnId[] {
-  return cleanColumns(chosen).filter((id) => hasBaseline || (id !== 'variance' && id !== 'baselineFinish'));
+/** What the plan has, besides its tasks. */
+export interface ColumnData {
+  baseline: boolean;
+  /** The budget is open, with items in the plan. */
+  costs: boolean;
+  /** The active baseline has costs. */
+  frozenCosts: boolean;
+}
+
+/** Columns of the baseline or the budget say nothing until there is one. */
+export function columnHasData(id: GanttColumnId, data: ColumnData): boolean {
+  if (id === 'variance' || id === 'baselineFinish') return data.baseline;
+  if (id === 'cost') return data.costs;
+  if (id === 'earned') return data.frozenCosts;
+  if (id === 'actualCost') return data.costs || data.frozenCosts;
+  return true;
+}
+
+export function shownColumns(chosen: readonly GanttColumnId[], data: ColumnData): GanttColumnId[] {
+  return cleanColumns(chosen).filter((id) => columnHasData(id, data));
+}
+
+/** Cost of the work done in a task, at the cost of the baseline. */
+export function earnedOf(schedule: ConstructionSchedule, step: ScheduleStep): number | undefined {
+  const cost = frozenCost(schedule.baseline, step.id);
+  return cost === undefined ? undefined : (cost * (step.percent_complete ?? 0)) / 100;
 }
 
 // ---------------------------------------------------------------------------
@@ -93,6 +121,7 @@ export interface GanttViewContext {
   schedule: ConstructionSchedule;
   cpmByStepId?: Record<string, CpmStepMetrics>;
   stepMatchCounts: Record<string, number>;
+  costs?: PlanCosts | null;
   today: string;
   /** Resources that each task lacks (`overloadedSteps`). */
   overloaded?: ReadonlyMap<string, readonly string[]>;
@@ -214,6 +243,12 @@ function sortValue(step: ScheduleStep, key: GanttSortKey, ctx: GanttViewContext)
       return planned && lastDayOf(planned);
     case 'deadline':
       return step.deadline;
+    case 'cost':
+      return ctx.costs?.byStep[step.id];
+    case 'earned':
+      return earnedOf(ctx.schedule, step);
+    case 'actualCost':
+      return step.actual_cost;
   }
 }
 
