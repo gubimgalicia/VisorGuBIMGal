@@ -9,13 +9,20 @@ const RESTORING_KEY = 'visor-gubim-restoring';
 export function holdScene(): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.locks) return Promise.resolve(true);
   const [entry] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
-  const signal = AbortSignal.timeout(entry?.type === 'reload' ? 3000 : 300);
+  const waitMs = entry?.type === 'reload' ? 3000 : 300;
   return new Promise((resolve) => {
+    const take = (): Promise<never> => {
+      resolve(true);
+      // Held until the page goes.
+      return new Promise(() => {});
+    };
+    // Claim an uncontended lock without a timeout so a busy startup cannot abort it;
+    // only wait with a timeout when another page actually holds the lock.
     navigator.locks
-      .request(LOCK_NAME, { signal }, () => {
-        resolve(true);
-        // Held until the page goes.
-        return new Promise(() => {});
+      .request(LOCK_NAME, { ifAvailable: true }, (lock) => (lock ? take() : false))
+      .then((got) => {
+        if (got !== false) return;
+        return navigator.locks.request(LOCK_NAME, { signal: AbortSignal.timeout(waitMs) }, () => take());
       })
       .catch(() => resolve(false));
   });
