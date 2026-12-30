@@ -10,8 +10,8 @@ assert.deepEqual(cleanPlace({ where: 'window', height: 400.4, maximised: true })
 
 assert.equal(clampDockHeight(300, 700), 300);
 assert.equal(clampDockHeight(900, 700), 460, 'the viewer keeps its part');
-assert.equal(clampDockHeight(50, 700), 220);
-assert.equal(clampDockHeight(300, 400), 220, 'a short window: the planner stays usable');
+assert.equal(clampDockHeight(50, 700), 245);
+assert.equal(clampDockHeight(300, 400), 245, 'a short window: the planner stays usable');
 
 // Blocked storage (no localStorage here) is not an error.
 delete globalThis.localStorage;

@@ -1,0 +1,448 @@
+import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch, type Component } from 'solid-js';
+import type { Bc3Warning } from '../../../domain/cost/bc3Read';
+import { budgetRows, findItem, firstExpanded, titleOf, type BudgetRow } from '../../../domain/cost/budgetRows';
+import type { Bc3Charset } from '../../../domain/cost/charset';
+import type { ReadBudget } from '../../../domain/cost/readBudget';
+import { conceptOf } from '../../../domain/cost/types';
+import { formatNumber, t } from '../../i18n';
+import { budgetStore } from '../../stores/budgetStore';
+import { useStore } from '../../stores/useStore';
+import type { ItemElements } from '../../viewer/budgetElements';
+import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Maximize2, Minimize2, Search, Upload, X } from '../icons';
+import { LazyRows } from '../LazyRows';
+import { BudgetItemDetail } from './BudgetItemDetail';
+import styles from './BudgetPanel.module.css';
+import { formatMoney, formatQuantity, formatShare } from './costFormat';
+
+const ROW_PX = 26;
+const CHARSETS: readonly Bc3Charset[] = ['ANSI', '850', '437', 'UTF-8'];
+
+/** Problems that change what the budget says, and not only how the file is written. */
+const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
+  'badNumber', 'missingConcept', 'repeatedChapter', 'cycle', 'tooLarge', 'noRoot', 'orphanMeasurement',
+  'quantityMismatch', 'yieldMismatch', 'chapterQuantity', 'badFormula'
+]);
+
+/** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
+export const BudgetPanel: Component<{
+  /** Those of the selected item. */
+  elements: ItemElements | null;
+  onFrame: () => void;
+  onIsolate: () => void;
+  maximised: boolean;
+  onMaximise: (maximised: boolean) => void;
+  onClose: () => void;
+}> = (props) => {
+  let fileRef!: HTMLInputElement;
+  let tableRef: HTMLDivElement | undefined;
+  const state = useStore(budgetStore);
+  const [query, setQuery] = createSignal('');
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
+  const [warningsOpen, setWarningsOpen] = createSignal(false);
+
+  const read = createMemo(() => state().read);
+  createEffect(
+    on(read, (now) => {
+      setQuery('');
+      setWarningsOpen(false);
+      setExpanded(now ? firstExpanded(now.budget.root) : new Set<string>());
+    })
+  );
+  const rows = createMemo(() => {
+    const now = read();
+    return now ? budgetRows(now.budget, expanded(), query()) : [];
+  });
+  const selected = createMemo(() => {
+    const id = state().selectedId;
+    const now = read();
+    return now && id !== null ? findItem(now.budget.root, id) : null;
+  });
+
+  // The item may come from the 3D view: its chapters open, and the table goes to it.
+  createEffect(
+    on([() => state().selectedId, read], ([id]) => {
+      if (id === null) return;
+      const chapters = id.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'));
+      if (query().trim() !== '' && !rows().some((row) => row.item.id === id)) setQuery('');
+      setExpanded((last) => (chapters.every((c) => last.has(c)) ? last : new Set([...last, ...chapters])));
+      queueMicrotask(() => {
+        const index = rows().findIndex((row) => row.item.id === id);
+        if (!tableRef || index < 0) return;
+        const top = (index + 1) * ROW_PX;
+        const { scrollTop, clientHeight } = tableRef;
+        // The titles of the columns stay on top.
+        if (top - ROW_PX < scrollTop || top + ROW_PX > scrollTop + clientHeight) {
+          tableRef.scrollTop = Math.max(0, top - clientHeight / 2);
+        }
+      });
+    })
+  );
+
+  const toggle = (id: string) =>
+    setExpanded((last) => {
+      const next = new Set(last);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  const openFile = (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) void budgetStore.open(file);
+  };
+
+  return (
+    <section
+      class={styles.panel}
+      tabIndex={-1}
+      aria-label={t('cost.title')}
+      aria-busy={state().reading !== null}
+      data-testid="budget-panel"
+      onKeyDown={(event) => {
+        // The viewer's one-letter CAD shortcuts must not fire from here.
+        if (event.key !== 'Escape') event.stopPropagation();
+      }}
+    >
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".bc3"
+        hidden
+        data-testid="budget-file"
+        onChange={(event) => openFile(event.currentTarget)}
+      />
+      <div class={styles.toolbar}>
+        <button type="button" class="btn btn-secondary btn-xs" data-testid="budget-open" onClick={() => fileRef.click()}>
+          <Upload size={12} />
+          <span>{t('cost.open')}</span>
+        </button>
+        <Show when={state().source}>
+          {(source) => (
+            <span class={styles.fileName} title={source().name}>
+              {source().name}
+            </span>
+          )}
+        </Show>
+        <Show when={read()}>
+          {(now) => (
+            <>
+              <label class={styles.search}>
+                <Search size={12} />
+                <input
+                  type="search"
+                  class="input"
+                  value={query()}
+                  placeholder={t('cost.search')}
+                  aria-label={t('cost.search')}
+                  data-testid="budget-search"
+                  onInput={(event) => setQuery(event.currentTarget.value)}
+                />
+              </label>
+              <label class={styles.field} title={t('cost.charsetTitle')}>
+                <span>{t('cost.charset')}</span>
+                <select
+                  class="select"
+                  data-testid="budget-charset"
+                  value={state().source?.charset ?? ''}
+                  disabled={state().reading !== null}
+                  onChange={(event) =>
+                    void budgetStore.setCharset((event.currentTarget.value || null) as Bc3Charset | null)
+                  }
+                >
+                  <option value="">{t('cost.charsetAuto', { name: now().charset })}</option>
+                  <For each={CHARSETS}>{(name) => <option value={name}>{name}</option>}</For>
+                </select>
+              </label>
+              <Show when={now().warnings.length > 0}>
+                <button
+                  type="button"
+                  class={`btn btn-secondary btn-xs ${now().warnings.some((w) => SERIOUS.has(w.kind)) ? styles.serious : ''}`}
+                  aria-expanded={warningsOpen()}
+                  data-testid="budget-warnings-btn"
+                  onClick={() => setWarningsOpen((open) => !open)}
+                >
+                  <AlertTriangle size={12} />
+                  <span>{t('cost.warnings', { count: now().warnings.length })}</span>
+                </button>
+              </Show>
+            </>
+          )}
+        </Show>
+        <div class={styles.windowControls}>
+          <Show when={state().source}>
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs"
+              title={t('cost.closeFileTitle')}
+              data-testid="budget-close-file"
+              onClick={() => budgetStore.close()}
+            >
+              {t('cost.closeFile')}
+            </button>
+          </Show>
+          <button
+            type="button"
+            class={styles.iconBtn}
+            title={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
+            aria-label={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
+            data-testid="budget-maximise"
+            onClick={() => props.onMaximise(!props.maximised)}
+          >
+            <Show when={props.maximised} fallback={<Maximize2 size={14} />}>
+              <Minimize2 size={14} />
+            </Show>
+          </button>
+          <button
+            type="button"
+            class={styles.iconBtn}
+            title={t('cost.closePanel')}
+            aria-label={t('cost.closePanel')}
+            data-testid="budget-close"
+            onClick={() => props.onClose()}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div role="status" class={styles.status}>
+        <Show when={state().reading}>{(name) => <p>{t('cost.reading', { name: name() })}</p>}</Show>
+        <Show when={state().notSaved}>
+          <p class={styles.notice}>
+            <AlertTriangle size={14} />
+            <span>{t('cost.notSaved')}</span>
+          </p>
+        </Show>
+        <Show when={state().error}>
+          {(error) => (
+            <p class={`${styles.notice} ${styles.failed}`} data-testid="budget-error">
+              <AlertTriangle size={14} />
+              <span>{t(error().notBc3 ? 'cost.notBc3' : 'cost.unreadable', { name: error().name })}</span>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => budgetStore.dismissError()}
+              >
+                <X size={12} />
+              </button>
+            </p>
+          )}
+        </Show>
+      </div>
+
+      <Show
+        when={read()}
+        fallback={
+          <Show when={state().reading === null}>
+            <div class={styles.empty} data-testid="budget-empty">
+              <FileSpreadsheet size={28} />
+              <p>{t('cost.empty')}</p>
+              <button type="button" class="btn btn-primary btn-sm" onClick={() => fileRef.click()}>
+                <Upload size={14} />
+                <span>{t('cost.open')}</span>
+              </button>
+            </div>
+          </Show>
+        }
+      >
+        {(now) => (
+          <>
+            <Totals read={now()} />
+            <Show when={warningsOpen()}>
+              <Warnings warnings={now().warnings} />
+            </Show>
+            <div class={styles.main}>
+              <div ref={tableRef} class={styles.table} data-lazy-scroll>
+                <div class={`${styles.row} ${styles.head}`} aria-hidden="true">
+                  <span>{t('cost.colCode')}</span>
+                  <span>{t('cost.colUnit')}</span>
+                  <span>{t('cost.colSummary')}</span>
+                  <span class={styles.num}>{t('cost.colQuantity')}</span>
+                  <span class={styles.num}>{t('cost.colPrice')}</span>
+                  <span class={styles.num}>{t('cost.colAmount')}</span>
+                  <span class={styles.num}>{t('cost.colShare')}</span>
+                </div>
+                <Show when={rows().length > 0} fallback={<p class={styles.none}>{t('cost.noMatches')}</p>}>
+                  <LazyRows items={rows()} rowPx={ROW_PX}>
+                    {(row) => (
+                      <Row
+                        row={row}
+                        read={now()}
+                        selected={state().selectedId === row.item.id}
+                        searching={query().trim() !== ''}
+                        onToggle={() => toggle(row.item.id)}
+                      />
+                    )}
+                  </LazyRows>
+                </Show>
+              </div>
+              <Show when={selected()}>
+                {(item) => (
+                  <BudgetItemDetail
+                    read={now()}
+                    item={item()}
+                    elements={props.elements}
+                    onFrame={() => props.onFrame()}
+                    onIsolate={() => props.onIsolate()}
+                    onClose={() => budgetStore.select(null)}
+                  />
+                )}
+              </Show>
+            </div>
+          </>
+        )}
+      </Show>
+    </section>
+  );
+};
+
+const Row: Component<{
+  row: BudgetRow;
+  read: ReadBudget;
+  selected: boolean;
+  searching: boolean;
+  onToggle: () => void;
+}> = (props) => {
+  const item = () => props.row.item;
+  const budget = () => props.read.budget;
+  const amount = () => props.read.amounts.items.get(item().id);
+  /** The items of a price bank have a price and nothing to multiply it by. */
+  const isBank = () => budget().kind === 'priceBank';
+  const title = () => titleOf(budget(), item().concept) || t('cost.untitled');
+  return (
+    <div
+      role="listitem"
+      class={`${styles.row} ${item().chapter ? styles.chapter : ''} ${props.selected ? styles.selected : ''}`}
+      data-testid="budget-row"
+      data-item-id={item().id}
+    >
+      <span class={styles.code} style={{ 'padding-left': `${props.row.depth * 14}px` }}>
+        <Show when={item().children.length > 0} fallback={<span class={styles.leaf} />}>
+          <button
+            type="button"
+            class={styles.iconBtn}
+            aria-expanded={props.row.expanded}
+            aria-label={t(props.row.expanded ? 'cost.collapse' : 'cost.expand', { name: title() })}
+            // A search opens every chapter that leads to a result.
+            disabled={props.searching}
+            onClick={() => props.onToggle()}
+          >
+            <Show when={props.row.expanded} fallback={<ChevronRight size={13} />}>
+              <ChevronDown size={13} />
+            </Show>
+          </button>
+        </Show>
+        <span title={item().code}>{item().code}</span>
+      </span>
+      <span>{conceptOf(budget(), item().concept)?.unit}</span>
+      <button
+        type="button"
+        class={styles.name}
+        title={title()}
+        aria-pressed={props.selected}
+        onClick={() => budgetStore.select(props.selected ? null : item().id)}
+      >
+        {title()}
+      </button>
+      <span class={styles.num}>{item().chapter || isBank() ? '' : formatQuantity(item().quantity, budget())}</span>
+      <span class={styles.num}>{item().chapter ? '' : formatMoney(amount()?.price ?? 0, budget())}</span>
+      <span class={styles.num}>{isBank() ? '' : formatMoney(amount()?.amount ?? 0, budget())}</span>
+      <span class={`${styles.num} ${styles.share}`}>
+        {isBank() ? '' : formatShare(amount()?.amount ?? 0, props.read.amounts.pem)}
+      </span>
+    </div>
+  );
+};
+
+const Totals: Component<{ read: ReadBudget }> = (props) => {
+  const budget = () => props.read.budget;
+  const amounts = () => props.read.amounts;
+  const money = (value: number) => formatMoney(value, budget());
+  const rate = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
+  return (
+    <Switch>
+      {/* The items of a price bank have no quantities: adding them up means nothing. */}
+      <Match when={budget().kind === 'priceBank'}>
+        <p class={styles.notice}>{t('cost.priceBank')}</p>
+      </Match>
+      <Match when={budget().kind !== 'priceBank'}>
+        <dl class={styles.totals} data-testid="budget-totals">
+          <div>
+            <dt title={t('cost.pemTitle')}>{t('cost.pem')}</dt>
+            <dd data-testid="budget-pem">{money(amounts().pem)}</dd>
+          </div>
+          <Show when={amounts().overhead !== 0}>
+            <div>
+              <dt>{t('cost.overhead', { rate: rate(budget().rates.overhead) })}</dt>
+              <dd>{money(amounts().overhead)}</dd>
+            </div>
+          </Show>
+          <Show when={amounts().profit !== 0}>
+            <div>
+              <dt>{t('cost.profit', { rate: rate(budget().rates.profit) })}</dt>
+              <dd>{money(amounts().profit)}</dd>
+            </div>
+          </Show>
+          <Show when={amounts().pec !== amounts().pem}>
+            <div>
+              <dt title={t('cost.pecTitle')}>{t('cost.pec')}</dt>
+              <dd>{money(amounts().pec)}</dd>
+            </div>
+          </Show>
+          <Show when={amounts().discount !== 0}>
+            <div>
+              <dt>{t('cost.discount', { rate: rate(budget().rates.discount) })}</dt>
+              <dd>{money(-amounts().discount)}</dd>
+            </div>
+          </Show>
+          <Show when={amounts().vat !== 0}>
+            <div>
+              <dt>{t('cost.vat', { rate: rate(budget().rates.vat) })}</dt>
+              <dd>{money(amounts().vat)}</dd>
+            </div>
+          </Show>
+          <Show when={amounts().total !== amounts().pem}>
+            <div class={styles.grandTotal}>
+              <dt>{t('cost.total')}</dt>
+              <dd>{money(amounts().total)}</dd>
+            </div>
+          </Show>
+        </dl>
+        <Show when={!amounts().agrees}>
+          <p class={styles.notice} role="alert" data-testid="budget-disagrees">
+            <AlertTriangle size={14} />
+            <span>{t('cost.disagrees', { stated: money(amounts().stated ?? 0), sum: money(amounts().pem) })}</span>
+          </p>
+        </Show>
+      </Match>
+    </Switch>
+  );
+};
+
+const Warnings: Component<{ warnings: readonly Bc3Warning[] }> = (props) => (
+  <ul class={styles.warnings} data-testid="budget-warnings">
+    <For each={[...props.warnings].sort((a, b) => Number(SERIOUS.has(b.kind)) - Number(SERIOUS.has(a.kind)))}>
+      {(warning) => (
+        <li>
+          <strong class={SERIOUS.has(warning.kind) ? styles.serious : ''}>
+            {t(`cost.warn.${warning.kind}`)}
+            {warning.count > 1 ? ` (${formatNumber(warning.count)})` : ''}
+          </strong>
+          <Show when={warning.samples.some((s) => s.about)}>
+            <span>
+              {' '}
+              {warning.samples
+                .filter((s) => s.about)
+                .slice(0, 5)
+                .map((s) => (s.record > 0 ? t('cost.warnSample', { about: s.about, record: s.record }) : s.about))
+                .join('; ')}
+              {warning.count > 5 ? '…' : ''}
+            </span>
+          </Show>
+        </li>
+      )}
+    </For>
+  </ul>
+);

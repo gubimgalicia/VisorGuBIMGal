@@ -73,6 +73,7 @@ interface Schedule4dPanelProps {
   modelSummary?: DetachedModelSummary;
   selectedElement?: DetachedSelectionSummary | null;
   onOpenGantt?: () => void;
+  onOpenBudget?: () => void;
   onFocusStep3d?: (stepId: string, isolate: boolean) => void;
   onLinkSelectedToStep?: (stepId: string) => void;
   measured: MeasureState | null;
@@ -371,6 +372,16 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
           <Show when={s4dState().detachedOpen}>
             <span class="s4d-detached-badge">{t('gantt.detachedBadge')}</span>
           </Show>
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs s4d-detach-btn"
+            data-testid="s4d-open-budget"
+            onClick={() => props.onOpenBudget?.()}
+            title={t('cost.openPanelTitle')}
+          >
+            <FileSpreadsheet size={12} />
+            <span>{t('cost.openPanel')}</span>
+          </button>
         </div>
       </Show>
 

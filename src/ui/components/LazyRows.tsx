@@ -29,24 +29,33 @@ export function LazyRows<T>(props: LazyRowsProps<T>): JSX.Element {
   createEffect(() => {
     const current = blocks();
     if (current.length === 0) return;
-    const indexOf = new Map<Element, number>([...list.children].map((el, i) => [el, i]));
-    const observer = new IntersectionObserver(
-      (entries) =>
-        setNear((prev) => {
-          const next = new Set(prev);
-          for (const { target, isIntersecting, boundingClientRect } of entries) {
-            const i = indexOf.get(target)!;
-            if (isIntersecting) next.add(i);
-            // A hidden panel measures nothing.
-            else if (next.delete(i) && boundingClientRect.height > 0) current[i].height = boundingClientRect.height;
-          }
-          return next;
-        }),
-      // The margin only counts from the element that scrolls.
-      { root: list.closest('.c4d-issues-list, .panel-body, [data-lazy-scroll]'), rootMargin: '400px 0px' }
-    );
-    for (const el of list.children) observer.observe(el);
-    onCleanup(() => observer.disconnect());
+    let observer: IntersectionObserver | undefined;
+    let done = false;
+    onCleanup(() => {
+      done = true;
+      observer?.disconnect();
+    });
+    // The list may not be in the page yet, and a browser that observes it then never looks again.
+    queueMicrotask(() => {
+      if (done) return;
+      const indexOf = new Map<Element, number>([...list.children].map((el, i) => [el, i]));
+      observer = new IntersectionObserver(
+        (entries) =>
+          setNear((prev) => {
+            const next = new Set(prev);
+            for (const { target, isIntersecting, boundingClientRect } of entries) {
+              const i = indexOf.get(target)!;
+              if (isIntersecting) next.add(i);
+              // A hidden panel measures nothing.
+              else if (next.delete(i) && boundingClientRect.height > 0) current[i].height = boundingClientRect.height;
+            }
+            return next;
+          }),
+        // The margin only counts from the element that scrolls.
+        { root: list.closest('.c4d-issues-list, .panel-body, [data-lazy-scroll]'), rootMargin: '400px 0px' }
+      );
+      for (const el of list.children) observer.observe(el);
+    });
   });
 
   return (

@@ -41,7 +41,8 @@ export const ColorByBar: Component<ColorByBarProps> = (props) => {
               v !== 'plugin' &&
               v !== 'selection-set' &&
               v !== 'qto-qa' &&
-              v !== 'schedule-4d'
+              v !== 'schedule-4d' &&
+              v !== 'budget-item'
             ) {
               props.onChangeMode(v as ColorByMode);
             }
@@ -70,6 +71,9 @@ export const ColorByBar: Component<ColorByBarProps> = (props) => {
           </Show>
           <Show when={activeOverride() === 'schedule-4d'}>
             <option value="schedule-4d">{t('colorBy.modeSchedule4d')}</option>
+          </Show>
+          <Show when={activeOverride() === 'budget-item'}>
+            <option value="budget-item">{t('colorBy.modeBudgetItem')}</option>
           </Show>
         </select>
       </div>

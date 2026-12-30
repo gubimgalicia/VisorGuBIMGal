@@ -30,6 +30,7 @@ interface HeaderProps {
   onOpenFile: (file: OpenedFileSource) => void;
   onOpenFiles?: (files: readonly OpenedFileSource[]) => void;
   onOpenLandXmlFiles?: (files: readonly File[]) => void;
+  onOpenBudgetFile?: (file: File) => void;
   isGisExpanded: boolean;
   onToggleGis: () => void;
   isTerrainOn: boolean;
@@ -49,6 +50,7 @@ interface HeaderProps {
 export const Header: Component<HeaderProps> = (props) => {
   let fileInputRef: HTMLInputElement | undefined;
   let landXmlInputRef: HTMLInputElement | undefined;
+  let budgetInputRef: HTMLInputElement | undefined;
   const [showAbout, setShowAbout] = createSignal(false);
 
   createEffect(() => {
@@ -134,8 +136,8 @@ export const Header: Component<HeaderProps> = (props) => {
 
       <div class="header-actions">
         {/* One open control: the main part opens an IFC (the native picker on the desktop, which
-            streams large models to the native kernel); the arrow also offers LandXML. Dropping
-            either kind of file on the viewport works too. */}
+            streams large models to the native kernel); the arrow also offers LandXML and BC3. Dropping
+            any of them on the viewport works too. */}
         <input
           ref={fileInputRef}
           type="file"
@@ -152,6 +154,18 @@ export const Header: Component<HeaderProps> = (props) => {
           data-testid="landxml-file-input"
           style={{ display: 'none' }}
           onChange={handleLandXmlChange}
+        />
+        <input
+          ref={budgetInputRef}
+          type="file"
+          accept=".bc3"
+          data-testid="bc3-file-input"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (file) props.onOpenBudgetFile?.(file);
+          }}
         />
         <div class="open-split" ref={openMenuRef}>
           <button
@@ -202,6 +216,20 @@ export const Header: Component<HeaderProps> = (props) => {
               >
                 <span class="open-split-item-label">{t('header.openLandXmlItem')}</span>
                 <span class="open-split-item-hint">.xml, .landxml</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="open-split-item"
+                data-testid="open-bc3-btn"
+                title={t('cost.openTitle')}
+                onClick={() => {
+                  setOpenMenu(false);
+                  budgetInputRef?.click();
+                }}
+              >
+                <span class="open-split-item-label">{t('header.openBc3Item')}</span>
+                <span class="open-split-item-hint">.bc3</span>
               </button>
             </div>
           </Show>

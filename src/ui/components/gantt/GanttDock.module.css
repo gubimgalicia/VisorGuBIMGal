@@ -15,6 +15,53 @@
 }
 
 .body {
+  position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+}
+
+.away {
+  visibility: hidden;
+}
+
+.views {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 0 var(--space-2);
+  background: var(--surface-rail);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.view,
+.viewActive {
+  padding: 3px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.view:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.viewActive {
+  border-bottom-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.view:focus-visible,
+.viewActive:focus-visible {
+  outline-offset: -2px;
 }

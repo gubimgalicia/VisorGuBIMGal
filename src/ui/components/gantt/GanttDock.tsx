@@ -1,6 +1,8 @@
-import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import type { GanttHostSnapshot, GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { t } from '../../i18n';
+import type { ItemElements } from '../../viewer/budgetElements';
+import { BudgetPanel } from '../cost/BudgetPanel';
 import shellStyles from '../../styles/WorkspaceShell.module.css';
 import styles from './GanttDock.module.css';
 import { clampDockHeight, MIN_DOCK_HEIGHT, MIN_VIEWER_HEIGHT, type GanttPlace } from './ganttPlace';
@@ -8,8 +10,20 @@ import { GanttWorkspace } from './GanttPlannerWindow';
 
 const KEY_STEP = 24;
 
-/** The planner under the 3D model, which can still be used. Goes right after the viewer's workspace. */
+export type DockView = 'plan' | 'budget';
+
+const VIEWS = { plan: 'cost.tabPlan', budget: 'cost.title' } as const;
+
+/** The planner and the budget under the 3D model, which can still be used. Goes right after the viewer's workspace. */
 export const GanttDock: Component<{
+  view: DockView;
+  onView: (view: DockView) => void;
+  /** The planner has been opened here. It stays, though hidden, or it would lose its zoom and selection. */
+  hasPlan: boolean;
+  /** Of the selected item of the budget. */
+  itemElements: ItemElements | null;
+  onFrameItem: () => void;
+  onIsolateItem: () => void;
   snapshot: GanttHostSnapshot;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
   place: GanttPlace;
@@ -34,7 +48,8 @@ export const GanttDock: Component<{
     measure();
     window.addEventListener('resize', measure);
     const opener = document.activeElement;
-    dockRef.querySelector<HTMLElement>('[data-testid="gantt-workspace"]')?.focus({ preventScroll: true });
+    const panel = props.view === 'budget' ? 'budget-panel' : 'gantt-workspace';
+    dockRef.querySelector<HTMLElement>(`[data-testid="${panel}"]`)?.focus({ preventScroll: true });
     onCleanup(() => {
       window.removeEventListener('resize', measure);
       // Once the viewer is no longer inert under a maximised planner.
@@ -67,7 +82,7 @@ export const GanttDock: Component<{
       ref={dockRef}
       class={props.place.maximised ? `${styles.dock} ${styles.maximised}` : styles.dock}
       style={{ height: props.place.maximised ? undefined : `${height()}px` }}
-      aria-label={t('gantt.windowTitle')}
+      aria-label={t(props.view === 'budget' ? 'cost.title' : 'gantt.windowTitle')}
       data-testid="gantt-dock"
       onKeyDown={(event) => {
         // The planner has used it: the tools of the 3D view stay as they are.
@@ -95,15 +110,47 @@ export const GanttDock: Component<{
           }}
         />
       </Show>
+      <div class={styles.views} role="group" aria-label={t('cost.dockTabs')}>
+        <For each={Object.keys(VIEWS) as DockView[]}>
+          {(view) => (
+            <button
+              type="button"
+              class={props.view === view ? styles.viewActive : styles.view}
+              aria-pressed={props.view === view}
+              data-testid={`dock-view-${view}`}
+              onClick={() => props.onView(view)}
+            >
+              {t(VIEWS[view])}
+            </button>
+          )}
+        </For>
+      </div>
       <div class={styles.body}>
-        <GanttWorkspace
-          snapshot={props.snapshot}
-          onCommand={(msg) => props.onCommand(msg)}
-          onDetach={() => props.onDetach()}
-          maximised={props.place.maximised}
-          onMaximise={(maximised) => props.onPlace({ maximised })}
-          onClose={() => props.onClose()}
-        />
+        <Show when={props.hasPlan}>
+          {/* Hidden, it keeps its size: the chart measures itself. */}
+          <div class={styles.layer} classList={{ [styles.away]: props.view !== 'plan' }}>
+            <GanttWorkspace
+              snapshot={props.snapshot}
+              onCommand={(msg) => props.onCommand(msg)}
+              onDetach={() => props.onDetach()}
+              maximised={props.place.maximised}
+              onMaximise={(maximised) => props.onPlace({ maximised })}
+              onClose={() => props.onClose()}
+            />
+          </div>
+        </Show>
+        <Show when={props.view === 'budget'}>
+          <div class={styles.layer}>
+            <BudgetPanel
+              elements={props.itemElements}
+              onFrame={() => props.onFrameItem()}
+              onIsolate={() => props.onIsolateItem()}
+              maximised={props.place.maximised}
+              onMaximise={(maximised) => props.onPlace({ maximised })}
+              onClose={() => props.onClose()}
+            />
+          </div>
+        </Show>
       </div>
     </section>
   );

@@ -94,6 +94,17 @@ test('percentages: all before, by start of the code, by name, one on another', (
   assert.deepEqual([amountOf(r, '%25PA'), r.pem], [3, 353]);
 });
 
+test('a normal resource with % in its code keeps its price, a percentage does not', () => {
+  const pem = (concept, lines) => {
+    const text = `~V|x|FIEBDC-3/2020|t||ANSI|~C|R##||r|0|~D|R##|A\\1\\1\\|~C|A|m|a|0|~D|A|${lines}|~C|B|kg|b|10|${concept}`;
+    return budgetAmounts(parseBc3(new Uint8Array(Buffer.from(text, 'latin1'))).budget).pem;
+  };
+  assert.equal(pem('~C|M%1|kg|m|5|', 'M%1\\1\\2\\B\\1\\1\\'), 20, 'a unit, a price and nothing before');
+  assert.equal(pem('~C|%CI||m|6|', '%CI\\1\\0.06\\B\\1\\1\\'), 10, 'no unit');
+  assert.equal(pem('~C|%CI|%|m|6|', '%CI\\1\\0.06\\B\\1\\1\\'), 10, 'per cent');
+  assert.equal(pem('~C|%CI|kg|m|6|', 'B\\1\\1\\%CI\\1\\0.1\\'), 11, 'there is something before');
+});
+
 test('yields: rounded as the file says, never below what it writes', () => {
   assert.equal(one('Y\\1.7\\0.035\\'), 1.2, '0.0595 is 0.060');
   assert.equal(one('Y\\1\\0.0019\\'), 0.04, 'and not 0.002, which only shows in dearer things:');

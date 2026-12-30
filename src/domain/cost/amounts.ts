@@ -14,6 +14,18 @@ export interface ItemAmount {
   amount: number;
 }
 
+/** A line of the breakdown of a price. */
+export interface BreakdownAmount {
+  line: BreakdownLine;
+  /** Factor by yield. */
+  quantity: number;
+  /** For one unit or, in a percentage, what it applies to. */
+  price: number;
+  amount: number;
+  /** `price` is what the line is a percentage of. */
+  percent: boolean;
+}
+
 export interface BudgetAmounts {
   /** By `BudgetItem.id`, chapters and root included. */
   items: Map<string, ItemAmount>;
@@ -46,7 +58,17 @@ const READINGS: readonly PriceBasis[] = [
 ];
 
 /** A percentage of other lines, and not something with a price. */
-export const isPercentCode = (code: string): boolean => /[%&]/.test(code);
+const isPercentCode = (code: string): boolean => /[%&]/.test(code);
+
+/**
+ * Some programs name a normal resource with `%`. Only one that has a real unit, a price and nothing before
+ * it to be a percentage of is taken as such: many true percentages have a price, and no unit.
+ */
+function hasOwnPrice(budget: Budget, code: string, base: number): boolean {
+  const concept = conceptOf(budget, code);
+  const unit = concept?.unit.trim() ?? '';
+  return base === 0 && unit !== '' && !unit.includes('%') && (concept?.prices[0] ?? 0) !== 0;
+}
 
 /** Decimals that a number is written with. */
 function decimalsOf(value: number): number {
@@ -124,14 +146,24 @@ class Costs {
     return this.calculated.get(key) ?? null;
   }
 
-  private sum(lines: readonly BreakdownLine[]): number {
+  /** The lines of a breakdown with their price and amount. Its own breakdowns must be calculated. */
+  amountsOf(lines: readonly BreakdownLine[]): BreakdownAmount[] {
     const { decimals } = this.budget;
     const sum = new RunningSum(lines.map((l) => l.code));
-    for (const line of lines) {
-      const price = isPercentCode(line.code) ? sum.baseOf(line.code) : this.unitPrice(line.code);
-      sum.add(line.code, roundTo(lineYield(line, this.budget) * price, decimals.breakdownAmount), line.percentCodes);
-    }
-    return roundTo(sum.total, decimals.breakdownAmount);
+    return lines.map((line) => {
+      const quantity = lineYield(line, this.budget);
+      const base = isPercentCode(line.code) ? sum.baseOf(line.code) : 0;
+      const percent = isPercentCode(line.code) && !hasOwnPrice(this.budget, line.code, base);
+      const price = percent ? roundTo(base, decimals.breakdownAmount) : this.unitPrice(line.code);
+      const amount = roundTo(quantity * price, decimals.breakdownAmount);
+      sum.add(line.code, amount, line.percentCodes);
+      return { line, quantity, price, amount, percent };
+    });
+  }
+
+  private sum(lines: readonly BreakdownLine[]): number {
+    const total = this.amountsOf(lines).reduce((sum, l) => sum + l.amount, 0);
+    return roundTo(total, this.budget.decimals.breakdownAmount);
   }
 
   /** Price of a concept inside a breakdown, where there are no indirect costs. */
@@ -156,7 +188,7 @@ function itemsWith(budget: Budget, costs: Costs, basis: PriceBasis): Map<string,
     if (item.chapter) {
       const sum = new RunningSum(item.children.map((c) => c.code));
       for (const child of item.children) {
-        if (child.chapter || !isPercentCode(child.code)) {
+        if (child.chapter || !isPercentCode(child.code) || hasOwnPrice(budget, child.concept, sum.baseOf(child.code))) {
           sum.add(child.code, visit(child));
           continue;
         }
@@ -225,4 +257,11 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
     stated,
     agrees: agrees(pem, items.size)
   };
+}
+
+/** The breakdown of a concept, line by line, and its direct cost. */
+export function breakdownAmounts(budget: Budget, key: string): { lines: BreakdownAmount[]; direct: number } {
+  const costs = new Costs(budget);
+  const direct = costs.fromBreakdown(key) ?? 0;
+  return { lines: costs.amountsOf(conceptOf(budget, key)?.breakdown ?? []), direct };
 }

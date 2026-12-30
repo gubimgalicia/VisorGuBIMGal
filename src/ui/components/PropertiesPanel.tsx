@@ -1,13 +1,25 @@
 import { For, Show, type Component } from 'solid-js';
 import { Info, Tag, Hash, FileSpreadsheet, Box } from './icons';
 import type { AttributeValue, SelectedElementDetails } from '../../domain/models/ModelRecord';
+import type { ElementShare } from '../../domain/cost/costLinks';
+import { titleOf } from '../../domain/cost/budgetRows';
+import { conceptOf, type Budget } from '../../domain/cost/types';
 import type { SelectedQuantities } from '../viewer/elementQuantities';
+import { formatMoney, formatQuantity as formatMeasured } from './cost/costFormat';
 import { formatFixed, t } from '../i18n';
 
 interface PropertiesPanelProps {
   element: SelectedElementDetails | null;
   /** Measured on the selected element's mesh; null when nothing is selected. */
   quantities?: SelectedQuantities | null;
+  /** Its items in the open budget. */
+  cost?: ElementCost | null;
+  onOpenBudgetItem?: (itemId: string) => void;
+}
+
+export interface ElementCost {
+  budget: Budget;
+  shares: readonly ElementShare[];
 }
 
 /** Enough decimals that a small part (a bar, a bolt) does not read as zero. */
@@ -134,6 +146,56 @@ function formatAttributeValue(val: AttributeValue): string {
   return `${val.type}(${formatAttributeValue(val.value)})`;
 }
 
+const CostCard: Component<{ cost: ElementCost; onOpen: (itemId: string) => void }> = (props) => {
+  const measured = () => props.cost.shares.filter((s) => s.amount !== null);
+  const total = () => measured().reduce((sum, s) => sum + (s.amount ?? 0), 0);
+  return (
+    <div class="pset-card quantities-card" data-testid="element-cost">
+      <div class="pset-header">
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+          <FileSpreadsheet size={13} />
+          <span>{t('cost.title')}</span>
+        </div>
+      </div>
+      <table class="pset-table">
+        <tbody>
+          <For each={props.cost.shares}>
+            {({ item, quantity, amount }) => (
+              <tr data-testid="element-cost-item">
+                <td>
+                  <button
+                    type="button"
+                    class="cost-item-link"
+                    title={t('cost.openItem')}
+                    onClick={() => props.onOpen(item.id)}
+                  >
+                    {item.code} {titleOf(props.cost.budget, item.concept)}
+                  </button>
+                </td>
+                <td>
+                  <Show when={amount !== null && quantity !== null} fallback={t('cost.notMeasured')}>
+                    {formatMoney(amount ?? 0, props.cost.budget)}
+                    <br />
+                    <span class="cost-item-quantity">
+                      {formatMeasured(quantity ?? 0, props.cost.budget)} {conceptOf(props.cost.budget, item.concept)?.unit}
+                    </span>
+                  </Show>
+                </td>
+              </tr>
+            )}
+          </For>
+          <Show when={measured().length > 1}>
+            <tr class="quantities-volume">
+              <td>{t('cost.total')}</td>
+              <td data-testid="element-cost-total">{formatMoney(total(), props.cost.budget)}</td>
+            </tr>
+          </Show>
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
 export const PropertiesPanel: Component<PropertiesPanelProps> = (props) => {
   return (
     <Show
@@ -185,6 +247,7 @@ export const PropertiesPanel: Component<PropertiesPanelProps> = (props) => {
           </div>
 
           <Show when={props.quantities}>{(q) => <QuantitiesCard quantities={q()} />}</Show>
+          <Show when={props.cost}>{(cost) => <CostCard cost={cost()} onOpen={(id) => props.onOpenBudgetItem?.(id)} />}</Show>
 
           {/* Property Sets */}
           <div style={{ 'margin-bottom': '8px' }}>

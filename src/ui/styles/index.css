@@ -2112,6 +2112,24 @@ canvas.bim-viewport:focus-visible {
   margin-bottom: 12px;
 }
 
+.cost-item-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cost-item-link:hover {
+  text-decoration: underline;
+}
+
+.cost-item-quantity {
+  color: var(--text-secondary);
+}
+
 .quantities-badge {
   font-size: 10px;
   font-weight: 500;
