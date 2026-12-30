@@ -231,4 +231,27 @@ await test('compareBudgetWithModel handles missing GUIDs, unmeasured elements, t
   near(byCode.get('E').modelQuantity, 2.0);
 });
 
+await test('computeElementCosts excludes unlinked measurement lines and preserves signed deductions', () => {
+  // 10 m at 10 €/m = 100 €: 4 m (g1), 4 m (g2), 2 m without GUID -> 40 € each (not 50 €).
+  // Second item: 8 m at 10 €/m = 80 €: +4 m (g1), -1 m deduction (g1), +5 m (g2) -> g1 gets 30 €, g2 gets 50 €.
+  const g1 = '2Bc35DGubim00000000011';
+  const g2 = '2Bc35DGubim00000000012';
+  const bc3Text =
+    '~V|x|FIEBDC-3/2024|t||ANSI|\r\n' +
+    '~K||0|3\\2\\\\3\\3\\\\2\\2\\2\\2\\2\\3\\3\\2\\EUR\\|\r\n' +
+    '~C|R##||Root|180|\r\n' +
+    '~D|R##|01#\\1\\1\\|\r\n' +
+    '~C|01#||Cap|180|\r\n' +
+    '~D|01#|A\\1\\10\\B\\1\\8\\|\r\n' +
+    '~C|A|m|Con parte sin GUID|10|\r\n' +
+    `~M|01#\\A|1\\1\\|10|\\Elem 1#${g1}\\1\\4\\\\\\\\Elem 2#${g2}\\1\\4\\\\\\\\Sin elem\\1\\2\\\\\\||\r\n` +
+    '~C|B|m|Con deducción|10|\r\n' +
+    `~M|01#\\B|1\\2\\|8|\\Tramo 1#${g1}\\1\\4\\\\\\\\Hueco#${g1}\\-1\\1\\\\\\\\Tramo 2#${g2}\\1\\5\\\\\\||\r\n`;
+  const { budget } = parseBc3(Uint8Array.from(Buffer.from(bc3Text, 'latin1')));
+  const amounts = budgetAmounts(budget);
+  const costs = computeElementCosts(budget, amounts);
+  near(costs.get(g1), 40 + 30, 1e-6, 'g1 cost with unlinked line and deduction');
+  near(costs.get(g2), 40 + 50, 1e-6, 'g2 cost with unlinked line and deduction');
+});
+
 console.log(`t234: ${passed} passed`);

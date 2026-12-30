@@ -1,7 +1,7 @@
 import type { BudgetAmounts } from '../../domain/cost/amounts';
 import { itemGuidsOf } from '../../domain/cost/compareQuantities';
-import { lineValue } from '../../domain/cost/measurement';
-import type { Budget, BudgetItem } from '../../domain/cost/types';
+import { costLinks, leavesOf } from '../../domain/cost/costLinks';
+import type { Budget } from '../../domain/cost/types';
 import type { ColorLegendItem, ColorSchemeResult } from '../../domain/display/displayTypes';
 import type { ModelId } from '../../domain/models/ModelRecord';
 import { hexToPackedRgba } from '../../domain/selection/selectionSets';
@@ -55,64 +55,39 @@ const CERT_LEGEND_ORDER: readonly ElementCertificationStatus[] = [
   'unlinked'
 ];
 
-function collectLeafItems(root: BudgetItem): BudgetItem[] {
-  const out: BudgetItem[] = [];
-  const stack: BudgetItem[] = [root];
-  while (stack.length > 0) {
-    const item = stack.pop()!;
-    if (item.chapter) {
-      for (let i = item.children.length - 1; i >= 0; i--) stack.push(item.children[i]);
-    } else {
-      out.push(item);
-    }
-  }
-  return out;
-}
-
 /**
- * Distributes each budget item's amount (from `budgetAmounts`) across its linked element GUIDs.
- * Measurement lines with non-zero quantities weight the distribution proportionally; otherwise
- * the amount splits equally across distinct linked GUIDs. Costs from multiple items on the same
- * element add up without double-counting any item.
+ * Distributes each budget item's amount (from `budgetAmounts`) across its linked element GUIDs
+ * using `costLinks(budget, amounts).byGuid` so 3D colors and the Properties panel report identical
+ * amounts. Lines without GUIDs stay outside element costs and deductions keep their sign.
  */
 export function computeElementCosts(
   budget: Budget,
   amounts: BudgetAmounts,
   extraGuidsByItemId?: ReadonlyMap<string, readonly string[]>
 ): Map<string, number> {
+  const links = costLinks(budget, amounts);
   const costByGuid = new Map<string, number>();
 
-  for (const item of collectLeafItems(budget.root)) {
-    const itemAmount = amounts.items.get(item.id)?.amount ?? 0;
-    if (itemAmount === 0) continue;
-
-    const weights = new Map<string, number>();
-    let weightSum = 0;
-
-    for (const line of item.lines) {
-      if (line.guids.length === 0) continue;
-      const raw = lineValue(line);
-      const w = raw !== null && Number.isFinite(raw) ? Math.abs(raw) : 0;
-      const perGuid = w / line.guids.length;
-      for (const rawGuid of line.guids) {
-        const g = rawGuid.trim();
-        if (!g) continue;
-        weights.set(g, (weights.get(g) ?? 0) + perGuid);
-        weightSum += perGuid;
-      }
+  for (const [guid, shares] of links.byGuid) {
+    let sum = 0;
+    for (const share of shares) {
+      if (share.amount !== null && Number.isFinite(share.amount)) sum += share.amount;
     }
+    if (sum !== 0) costByGuid.set(guid, sum);
+  }
 
-    const allGuids = itemGuidsOf(item, extraGuidsByItemId);
-    if (allGuids.length === 0) continue;
-
-    if (weightSum > 0) {
-      // Distribute proportionally to measured line quantities.
-      for (const [g, w] of weights) {
-        costByGuid.set(g, (costByGuid.get(g) ?? 0) + itemAmount * (w / weightSum));
-      }
-    } else {
-      const equalShare = itemAmount / allGuids.length;
-      for (const g of allGuids) {
+  // Fallback for items linked externally (e.g. via IFC `BC3` property) without `~M` GUID lines.
+  if (extraGuidsByItemId && extraGuidsByItemId.size > 0) {
+    for (const item of leavesOf(budget.root)) {
+      if (links.guids.has(item.id)) continue;
+      const extra = extraGuidsByItemId.get(item.id);
+      if (!extra || extra.length === 0) continue;
+      const guids = [...new Set(extra.map((g) => g.trim()).filter(Boolean))];
+      if (guids.length === 0) continue;
+      const itemAmount = amounts.items.get(item.id)?.amount ?? 0;
+      if (itemAmount === 0) continue;
+      const equalShare = itemAmount / guids.length;
+      for (const g of guids) {
         costByGuid.set(g, (costByGuid.get(g) ?? 0) + equalShare);
       }
     }
@@ -247,7 +222,7 @@ export function buildCertificationColorScheme(options: CertificationColorOptions
   const { elements, budget, certifiedFractionByItemId, extraGuidsByItemId } = options;
 
   const fractionsByGuid = new Map<string, number[]>();
-  for (const item of collectLeafItems(budget.root)) {
+  for (const item of leavesOf(budget.root)) {
     const guids = itemGuidsOf(item, extraGuidsByItemId);
     if (guids.length === 0) continue;
     const raw = certifiedFractionByItemId.get(item.id) ?? 0;
