@@ -57,7 +57,9 @@ import { ResourcesPanel } from './ResourcesPanel';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
 import { stepCodes } from './ganttView';
 import { blankStep } from './tableEdit';
-import { hasFrozenCosts } from '../../../domain/schedule4d/earnedValue';
+import { costCurve } from '../../../domain/cost/costSchedule';
+import { earnedValue, hasFrozenCosts } from '../../../domain/schedule4d/earnedValue';
+import { CostCurveChart } from '../cost/CostCurveChart';
 import { StatusLine } from './StatusLine';
 import { TaskDriversPanel } from './TaskDriversPanel';
 import { TimeLocationChart } from './TimeLocationChart';
@@ -455,8 +457,39 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   const toggleLoad = () => {
     const open = !loadShown();
     if (open && timeLocationOpen()) toggleTimeLocation();
+    if (open) setCurveOpen(false);
     setLoadOpen(open);
   };
+
+  // The cost curve goes in the place of the histogram: with both there would be no room for the tasks.
+  const [curveOpen, setCurveOpen] = createSignal(false);
+  const curveShown = () => curveOpen() && !timeLocationOpen() && Boolean(props.snapshot.costs);
+  const toggleCurve = () => {
+    const open = !curveShown();
+    if (open && timeLocationOpen()) toggleTimeLocation();
+    if (open) setLoadOpen(false);
+    setCurveOpen(open);
+  };
+  const curve = createMemo(() => {
+    const current = schedule();
+    const { costs } = props.snapshot;
+    if (!curveShown() || !current || !costs) return null;
+    const earned = current.status_date ? earnedValue(current, costs)?.earned : undefined;
+    return costCurve(
+      { schedule: resolved()?.schedule ?? current },
+      {
+        byStep: new Map(Object.entries(costs.byStep).map(([id, amount]) => [id, [{ amount }]])),
+        linked: costs.linked,
+        unlinked: costs.unlinked,
+        total: costs.linked + costs.unlinked
+      },
+      {
+        decimals: costs.decimals,
+        certifications: costs.certified,
+        ...(earned === undefined ? {} : { earnedByDate: [{ date: current.status_date!, amount: earned }] })
+      }
+    );
+  });
 
   const [highlight, setHighlight] = createSignal<ReadonlySet<string> | null>(null);
   const highlightPath = (ids: string[] | null) => {
@@ -793,6 +826,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onToggleSide={toggleSide}
         loadOpen={loadShown()}
         onToggleLoad={toggleLoad}
+        curveOpen={curveShown()}
+        onToggleCurve={toggleCurve}
         durationsOpen={review() !== null}
         onToggleDurations={() => (review() ? closeReview() : measureForReview(withProduction()))}
         timeLocationOpen={timeLocationOpen()}
@@ -996,6 +1031,23 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 canReorder={canReorder()}
                 onPlace={placeOutline}
                 footer={(view) => (
+                  <>
+                  <Show when={curve()}>
+                    {(shown) => (
+                      <CostCurveChart
+                        curve={shown()}
+                        scale={view.scale()}
+                        scrollLeft={view.scrollLeft()}
+                        inset={view.tableWidth()}
+                        currency={props.snapshot.costs?.currency}
+                        decimals={props.snapshot.costs?.decimals}
+                        activeDate={props.snapshot.activeDate}
+                        statusDate={current().status_date}
+                        onSelectDate={setActiveDate}
+                        onClose={() => setCurveOpen(false)}
+                      />
+                    )}
+                  </Show>
                   <Show when={loadOpen()}>
                     <ResourceHistogram
                       loads={loads()}
@@ -1009,6 +1061,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                       onClose={() => setLoadOpen(false)}
                     />
                   </Show>
+                  </>
                 )}
               />
             </Show>

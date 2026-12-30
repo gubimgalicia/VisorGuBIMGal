@@ -4,7 +4,9 @@ import {
   type CostCurveResult,
   type MonthlyCost
 } from '../../../domain/cost/costSchedule';
-import { formatFixed, t } from '../../i18n';
+import { addDaysIso } from '../../../domain/schedule4d/schedule';
+import { formatDay, formatMonth, t } from '../../i18n';
+import { formatMoney } from './costFormat';
 import { dateToPx, type GanttScale } from '../gantt/ganttLayout';
 import { AlertTriangle, X } from '../icons';
 import styles from './CostCurveChart.module.css';
@@ -28,10 +30,11 @@ const PAD_TOP = 14;
 const PAD_BOTTOM = 12;
 const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
-function formatAmount(value: number, currency: string, decimals = 2): string {
-  const text = formatFixed(value, decimals, { decimalStyle: 'locale' });
-  return currency ? `${text} ${currency}` : text;
-}
+const formatAmount = (value: number, currency: string, decimals = 2): string =>
+  formatMoney(value, { currency, decimals: { amount: decimals } });
+
+/** Amounts are those at the end of a day, which is where the next one starts. */
+const endOf = (scale: GanttScale, date: string): number => dateToPx(scale, addDaysIso(date, 1));
 
 function buildPolyline(
   points: ReadonlyArray<{ date: string; value: number }>,
@@ -41,7 +44,7 @@ function buildPolyline(
   if (points.length === 0) return '';
   let d = '';
   for (let i = 0; i < points.length; i++) {
-    const x = dateToPx(scale, points[i].date);
+    const x = endOf(scale, points[i].date);
     const y = yOf(points[i].value);
     d += `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)} `;
   }
@@ -97,6 +100,8 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
     return buildPolyline(pts, props.scale, yCum);
   });
 
+  const lastEarned = createMemo(() => props.curve.points.filter((p) => p.earned !== undefined).at(-1));
+
   const certifiedPoints = createMemo(() =>
     props.curve.points
       .filter((p) => p.certified !== undefined)
@@ -114,7 +119,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
   );
 
   const statusDateX = createMemo(() =>
-    props.statusDate ? dateToPx(props.scale, props.statusDate) : null
+    props.statusDate ? endOf(props.scale, props.statusDate) : null
   );
 
   const totalWidth = () => Math.max(1, props.scale.width);
@@ -149,7 +154,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
           <Show when={props.activeDate && activePlanned() !== null}>
             <span class={`${styles.badge} ${styles.badgeActive}`} data-testid="cost-curve-at-date">
               {t('costTools.curve.atDateLabel', {
-                date: props.activeDate!,
+                date: formatDay(props.activeDate!),
                 amount: formatAmount(activePlanned()!, currency(), decimals())
               })}
             </span>
@@ -201,7 +206,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
           <Show when={hoveredMonth()}>
             {(m) => (
               <div class={styles.hoverBox} data-testid="cost-curve-hover">
-                <div>{m().month}</div>
+                <div>{formatMonth(m().startDate)}</div>
                 <div>
                   {t('costTools.curve.hoverMonthly', {
                     amount: formatAmount(m().planned, currency(), decimals())
@@ -266,6 +271,12 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
 
               <Show when={earnedPath()}>
                 <path d={earnedPath()} class={styles.earnedPath} />
+                {/* Often the only one: what was earned before the status date is not kept. */}
+                <Show when={lastEarned()}>
+                  {(pt) => (
+                    <circle cx={endOf(props.scale, pt().date)} cy={yCum(pt().earned!)} r={3} class={styles.earnedMarker} />
+                  )}
+                </Show>
               </Show>
 
               <Show when={certifiedPath()}>
@@ -273,7 +284,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
                 <For each={certifiedPoints()}>
                   {(pt) => (
                     <circle
-                      cx={dateToPx(props.scale, pt.date)}
+                      cx={endOf(props.scale, pt.date)}
                       cy={yCum(pt.value)}
                       r={3}
                       class={styles.certMarker}

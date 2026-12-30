@@ -97,6 +97,7 @@ export function startSessionSync(
   let lastBudgetSource = stores.budget?.getState().source ?? null;
   /** What storage has, so that opening the session does not write the same file again. */
   let storedBudget: BudgetSource | null = null;
+  let lastCertifications = stores.budget?.getState().certifications ?? null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancelTimer = () => {
@@ -152,8 +153,8 @@ export function startSessionSync(
     if (pending.budget && stores.budget) {
       pending.budget = false;
       const { budget } = stores;
-      const { source } = budget.getState();
-      void persistence.saveBudget(source).then((saved) => {
+      const { source, certifications } = budget.getState();
+      void persistence.saveBudget(source && { ...source, certifications: [...certifications] }).then((saved) => {
         if (budget.getState().source === source) budget.setNotSaved(!saved);
       });
     }
@@ -191,8 +192,11 @@ export function startSessionSync(
   const unsubBudget = stores.budget?.subscribe(({ source, reading }) => {
     // A file opened while the session loads must not be replaced by the one of last time.
     if (!hydrated && reading !== null) dirty.budget = true;
-    if (source === lastBudgetSource) return;
+    const { certifications } = stores.budget!.getState();
+    const changed = certifications !== lastCertifications;
+    if (source === lastBudgetSource && !changed) return;
     lastBudgetSource = source;
+    lastCertifications = certifications;
     const stored = storedBudget;
     storedBudget = null;
     if (stored && source?.file === stored.file && source.charset === stored.charset) return;
@@ -254,7 +258,7 @@ export function startSessionSync(
     }
     if (budget && !dirty.budget) {
       storedBudget = budget;
-      void stores.budget?.hydrate(budget);
+      void stores.budget?.hydrate(budget, budget.certifications);
     }
     // Persist any edits that happened before async IndexedDB hydration finished.
     if (dirty.views) schedule('views');

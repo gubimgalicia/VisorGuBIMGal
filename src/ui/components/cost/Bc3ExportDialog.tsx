@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import type { SelectionSet, SelectionSetMatches } from '../../../domain/selection/selectionSets';
 import { formatFixed, t } from '../../i18n';
@@ -95,8 +96,12 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
   const [charset, setCharset] = createSignal<Bc3Charset>('ANSI');
   const [showExcluded, setShowExcluded] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
+  let titleRef: HTMLInputElement | undefined;
 
   onMount(() => {
+    const opener = document.activeElement;
+    titleRef?.focus();
+    onCleanup(() => opener instanceof HTMLElement && opener.focus());
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') props.onClose();
     };
@@ -151,7 +156,9 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
     }
   };
 
+  // Out of the side panel: inside it, the toolbar of the 3D view is drawn over the dialog.
   return (
+    <Portal>
     <div
       class={styles.backdrop}
       data-testid="bc3-export-dialog"
@@ -186,6 +193,7 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
               <input
                 type="text"
                 class="input"
+                ref={titleRef}
                 data-testid="bc3-export-title"
                 value={title()}
                 placeholder={t('costTools.bc3Export.titlePlaceholder')}
@@ -430,5 +438,6 @@ export const Bc3ExportDialog: Component<Bc3ExportDialogProps> = (props) => {
         </div>
       </div>
     </div>
+    </Portal>
   );
 };

@@ -1,0 +1,192 @@
+import { For, Match, Show, Switch, type Component } from 'solid-js';
+import type { ReadBudget } from '../../../domain/cost/readBudget';
+import { leavesOf } from '../../../domain/cost/costLinks';
+import { formatDay, t } from '../../i18n';
+import { budgetStore } from '../../stores/budgetStore';
+import { AlertTriangle, Plus, Trash2, Upload, X } from '../icons';
+import styles from './BudgetPanel.module.css';
+import type { BudgetTools } from './budgetTools';
+import { CertificationPanel } from './CertificationPanel';
+import { QuantityComparePanel } from './QuantityComparePanel';
+
+/** What the budget measures against what the model has. Measuring takes time, so it waits to be asked. */
+export const CompareView: Component<{ tools: BudgetTools; read: ReadBudget }> = (props) => {
+  const { tools } = props;
+  return (
+    <Switch
+      fallback={
+        <div class={styles.empty}>
+          <p>{t(tools.hasModels() ? 'cost.compareIntro' : 'cost.compareNoModels')}</p>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            disabled={!tools.hasModels()}
+            data-testid="budget-compare-run"
+            onClick={() => tools.compare()}
+          >
+            {t('cost.compareRun')}
+          </button>
+        </div>
+      }
+    >
+      <Match when={tools.comparison()?.status === 'failed'}>
+        <div class={styles.empty} role="alert">
+          <p>{t('cost.compareFailed')}</p>
+          <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.compare()}>
+            {t('cost.compareRun')}
+          </button>
+        </div>
+      </Match>
+      <Match when={asRunning(tools)}>
+        {(running) => (
+          <div class={styles.empty} role="status">
+            <p>{t('cost.comparing', { done: running().done, total: running().total })}</p>
+            <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.stopComparing()}>
+              {t('common.cancel')}
+            </button>
+          </div>
+        )}
+      </Match>
+      <Match when={asDone(tools)}>
+        {(done) => (
+          <QuantityComparePanel
+            comparison={done().result}
+            currency={props.read.budget.currency}
+            onSelectItem={(id) => {
+              tools.setColors('item');
+              budgetStore.select(id);
+            }}
+            onHighlightDiffs={(guids) => tools.showElements(guids)}
+            onClose={() => tools.stopComparing()}
+          />
+        )}
+      </Match>
+    </Switch>
+  );
+};
+
+const asRunning = (tools: BudgetTools) => {
+  const now = tools.comparison();
+  return now?.status === 'running' ? now : undefined;
+};
+const asDone = (tools: BudgetTools) => {
+  const now = tools.comparison();
+  return now?.status === 'done' ? now : undefined;
+};
+
+/** The certifications of the budget: which one is on screen, a new one, one from a file. */
+export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudget; budgetName: string }> = (props) => {
+  let fileRef!: HTMLInputElement;
+  const { tools } = props;
+  /** Written for another version of the budget: they count for nothing until they are looked at. */
+  const strange = () => {
+    const known = new Set(leavesOf(props.read.budget.root).map((item) => item.id));
+    return Object.keys(tools.certification()?.quantities ?? {}).filter((id) => !known.has(id)).length;
+  };
+  return (
+    <div class={styles.tool}>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".bc3"
+        hidden
+        data-testid="cert-file"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) tools.importCertification(file);
+        }}
+      />
+      <div class={styles.plan}>
+        <Show when={tools.certification()}>
+          {(current) => (
+            <>
+              <select
+                class="select"
+                aria-label={t('cost.certChoose')}
+                data-testid="cert-choice"
+                value={current().number}
+                onChange={(event) => budgetStore.selectCertification(Number(event.currentTarget.value))}
+              >
+                <For each={tools.certifications()}>
+                  {(c) => (
+                    <option value={c.number} selected={c.number === current().number}>
+                      {t('cost.certName', { number: c.number, date: formatDay(c.date) })}
+                    </option>
+                  )}
+                </For>
+              </select>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={t('cost.certRemove')}
+                aria-label={t('cost.certRemove')}
+                data-testid="cert-remove"
+                onClick={() => budgetStore.removeCertification(current().number)}
+              >
+                <Trash2 size={14} />
+              </button>
+            </>
+          )}
+        </Show>
+        <button type="button" class="btn btn-secondary btn-xs" data-testid="cert-add" onClick={() => tools.addCertification()}>
+          <Plus size={12} />
+          <span>{t('cost.certAdd')}</span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-xs" data-testid="cert-import" onClick={() => fileRef.click()}>
+          <Upload size={12} />
+          <span>{t('costTools.certification.importBtn')}</span>
+        </button>
+        <Show when={strange() > 0}>
+          <span class={styles.serious} data-testid="cert-strange">
+            {t('cost.certStrange', { count: strange() })}
+          </span>
+        </Show>
+        <span role="status" class={styles.report}>
+          <Show when={tools.notice()}>
+            {(notice) => (
+              <>
+                <Show when={notice().failed}>
+                  <AlertTriangle size={14} class={styles.serious} />
+                </Show>
+                <span data-testid="cert-notice">{notice().text}</span>
+                <button
+                  type="button"
+                  class={styles.iconBtn}
+                  title={t('common.close')}
+                  aria-label={t('common.close')}
+                  onClick={() => tools.dismissNotice()}
+                >
+                  <X size={12} />
+                </button>
+              </>
+            )}
+          </Show>
+        </span>
+      </div>
+      <Show
+        when={tools.certification()}
+        fallback={
+          <div class={styles.empty}>
+            <p>{t('cost.certEmpty')}</p>
+          </div>
+        }
+      >
+        {(current) => (
+          <CertificationPanel
+            budget={props.read.budget}
+            amounts={props.read.amounts}
+            certification={current()}
+            previous={tools.previous()}
+            budgetName={props.budgetName}
+            onProposeFromProgress={tools.propose() ? () => tools.propose()?.() : undefined}
+            onChange={(next) => budgetStore.putCertification(next, current().number)}
+            onExport={(file) => tools.exportCertification(file)}
+            onSelectItem={(id) => budgetStore.select(id)}
+            onColorByCertification={tools.hasModels() ? () => tools.setColors('certification') : undefined}
+          />
+        )}
+      </Show>
+    </div>
+  );
+};

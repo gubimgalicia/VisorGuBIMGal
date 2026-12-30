@@ -5,8 +5,10 @@ import {
   exportCertificationBc3,
   type Certification
 } from '../../../domain/cost/certification';
+import { leavesOf } from '../../../domain/cost/costLinks';
 import type { Budget } from '../../../domain/cost/types';
-import { formatFixed, t } from '../../i18n';
+import { formatFixed, getIntlLocale, t } from '../../i18n';
+import { formatMoney, formatPlain, parseAmount } from './costFormat';
 import { Download, Palette, Play, Upload, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import styles from './CertificationPanel.module.css';
@@ -31,10 +33,7 @@ function fmtQty(val: number, decimals: number): string {
 }
 
 function fmtMoney(val: number, currency: string, decimals: number): string {
-  const num = formatFixed(val, Math.max(0, Math.min(4, Math.abs(decimals))), {
-    decimalStyle: 'locale'
-  });
-  return currency ? `${num} ${currency}` : num;
+  return formatMoney(val, { currency, decimals: { amount: decimals } });
 }
 
 function fmtPct(fraction: number): string {
@@ -66,13 +65,25 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
     props.onChange?.({ ...props.certification, date: iso });
   };
 
-  const updateItemQty = (itemId: string, raw: string) => {
-    const parsed = Number(raw.replace(',', '.'));
-    const nextQty = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  // The rows are the items and not their figures: otherwise every change would draw the table again, and
+  // the field that the keyboard is going to would be gone.
+  const itemIds = createMemo(() => leavesOf(props.budget.root).map((item) => item.id));
+  const rowById = createMemo(() => new Map(summary().rows.map((row) => [row.itemId, row])));
+
+  const updateItemQty = (itemId: string, input: HTMLInputElement) => {
+    const saved = formatPlain(rowById().get(itemId)?.cumulativeQuantity ?? 0);
+    const typed = input.value.trim();
+    const nextQty = typed === '' ? 0 : parseAmount(typed, getIntlLocale());
+    // What is not a number changes nothing.
+    if (nextQty === null || typed === saved) {
+      input.value = saved;
+      return;
+    }
     const nextMap = { ...props.certification.quantities };
     if (nextQty === 0) delete nextMap[itemId];
     else nextMap[itemId] = nextQty;
     props.onChange?.({ ...props.certification, quantities: nextMap });
+    input.value = formatPlain(rowById().get(itemId)?.cumulativeQuantity ?? 0);
   };
 
   const handleExport = () => {
@@ -89,11 +100,34 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
   };
 
   return (
-    <div class={styles.panel} data-testid="certification-panel">
+    <section class={styles.panel} aria-label={t('costTools.certification.title')} data-testid="certification-panel">
       <div class={styles.header}>
-        <div class={styles.titleGroup}>
-          <h3 class={styles.title}>{t('costTools.certification.title')}</h3>
-        </div>
+      <div class={styles.metaRow}>
+        <label class={styles.field}>
+          <span>{t('costTools.certification.numberLabel')}</span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            class={`input ${styles.numInput}`}
+            data-testid="cert-number-input"
+            disabled={!props.onChange}
+            value={props.certification.number}
+            onChange={(e) => updateNumber(e.currentTarget.value)}
+          />
+        </label>
+        <label class={styles.field}>
+          <span>{t('costTools.certification.dateLabel')}</span>
+          <input
+            type="date"
+            class={`input ${styles.dateInput}`}
+            data-testid="cert-date-input"
+            disabled={!props.onChange}
+            value={props.certification.date}
+            onChange={(e) => updateDate(e.currentTarget.value)}
+          />
+        </label>
+      </div>
 
         <div class={styles.actions}>
           <Show when={props.onProposeFromProgress}>
@@ -160,33 +194,6 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
         </div>
       </div>
 
-      <div class={styles.metaRow}>
-        <label class={styles.field}>
-          <span>{t('costTools.certification.numberLabel')}</span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            class={`input ${styles.numInput}`}
-            data-testid="cert-number-input"
-            disabled={!props.onChange}
-            value={props.certification.number}
-            onChange={(e) => updateNumber(e.currentTarget.value)}
-          />
-        </label>
-        <label class={styles.field}>
-          <span>{t('costTools.certification.dateLabel')}</span>
-          <input
-            type="date"
-            class={`input ${styles.dateInput}`}
-            data-testid="cert-date-input"
-            disabled={!props.onChange}
-            value={props.certification.date}
-            onChange={(e) => updateDate(e.currentTarget.value)}
-          />
-        </label>
-      </div>
-
       <div class={styles.summaryBar} data-testid="certification-summary">
         <span class={styles.chip}>
           {t('costTools.certification.summaryBudget', {
@@ -234,54 +241,58 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
           fallback={<div class={styles.empty}>{t('costTools.certification.empty')}</div>}
         >
           <div class={styles.scrollArea} data-lazy-scroll>
-            <LazyRows items={summary().rows} rowPx={38}>
-              {(row) => (
+            <LazyRows items={itemIds()} rowPx={38}>
+              {(id) => {
+                const row = () => rowById().get(id)!;
+                return (
                 <div
                   class={styles.tableRow}
                   role="listitem"
-                  onClick={() => props.onSelectItem?.(row.itemId)}
+                  onClick={() => props.onSelectItem?.(row().itemId)}
                 >
-                  <span class={styles.codeCell} title={row.code}>
-                    {row.code}
+                  <span class={styles.codeCell} title={row().code}>
+                    {row().code}
                   </span>
                   <div class={styles.summaryCell}>
-                    <span class={styles.summaryMain} title={row.summary}>
-                      {row.summary}
+                    <span class={styles.summaryMain} title={row().summary}>
+                      {row().summary}
                     </span>
-                    <span class={styles.summarySub} title={row.chapterName}>
-                      {row.chapterName}
+                    <span class={styles.summarySub} title={row().chapterName}>
+                      {row().chapterName}
                     </span>
                   </div>
-                  <span>{row.unit}</span>
-                  <span class={styles.numCell}>{fmtQty(row.budgetQuantity, qtyDec())}</span>
-                  <span class={styles.numCell}>{fmtQty(row.previousQuantity, qtyDec())}</span>
+                  <span>{row().unit}</span>
+                  <span class={styles.numCell}>{fmtQty(row().budgetQuantity, qtyDec())}</span>
+                  <span class={styles.numCell}>{fmtQty(row().previousQuantity, qtyDec())}</span>
                   <span class={styles.numCell} onClick={(e) => e.stopPropagation()}>
                     <Show
                       when={props.onChange}
-                      fallback={fmtQty(row.cumulativeQuantity, qtyDec())}
+                      fallback={fmtQty(row().cumulativeQuantity, qtyDec())}
                     >
                       <input
-                        type="number"
-                        min={0}
-                        step="any"
+                        type="text"
+                        inputmode="decimal"
                         class={`input ${styles.qtyEdit}`}
-                        aria-label={t('costTools.certification.editQtyAria', { code: row.code })}
-                        value={row.cumulativeQuantity}
-                        onChange={(e) => updateItemQty(row.itemId, e.currentTarget.value)}
+                        data-testid="cert-quantity"
+                        data-item-id={id}
+                        aria-label={t('costTools.certification.editQtyAria', { code: row().code })}
+                        value={formatPlain(row().cumulativeQuantity)}
+                        onChange={(e) => updateItemQty(id, e.currentTarget)}
                       />
                     </Show>
                   </span>
-                  <span class={styles.numCell}>{fmtQty(row.periodQuantity, qtyDec())}</span>
+                  <span class={styles.numCell}>{fmtQty(row().periodQuantity, qtyDec())}</span>
                   <span class={styles.numCell}>
-                    {fmtMoney(row.cumulativeAmount, currency(), amtDec())}
+                    {fmtMoney(row().cumulativeAmount, currency(), amtDec())}
                   </span>
-                  <span class={styles.numCell}>{fmtPct(row.fraction)}</span>
+                  <span class={styles.numCell}>{fmtPct(row().fraction)}</span>
                 </div>
-              )}
+                );
+              }}
             </LazyRows>
           </div>
         </Show>
       </div>
-    </div>
+    </section>
   );
 };

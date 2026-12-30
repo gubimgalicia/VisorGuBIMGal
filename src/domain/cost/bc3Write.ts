@@ -433,7 +433,8 @@ class Writer {
   ): void {
     const { units: unitDec, dimensions: dimDec, quantity: qtyDec } = this.budget.decimals;
     const posField = positions.length > 0 ? `${positions.join('\\')}\\` : '';
-    const totalField = formatNumber(this.measuredQuantityOf(item), qtyDec);
+    // Without zeros at the end: they would claim more precision than a total that a program rounded has.
+    const totalField = formatNumber(this.measuredQuantityOf(item), -Math.abs(qtyDec));
     const lineCells: string[] = [];
     let activeFormula = '';
 

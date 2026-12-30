@@ -21,7 +21,7 @@ const step = (id, start_date, duration_days, more = {}) => ({
 });
 const plan = (steps, more = {}) =>
   resolveScheduleDates({ version: '1', project_name: 'p', start_date: '2026-03-02', calendar: WEEK, steps, ...more }).schedule;
-const costs = (byStep, currency = 'EUR') => ({ currency, decimals: 2, byStep });
+const costs = (byStep, currency = 'EUR') => ({ currency, decimals: 2, byStep, linked: 0, unlinked: 0 });
 /** The plan with a baseline of today's costs, as the button saves it. */
 const saved = (schedule, c) => ({ ...schedule, ...T.addBaseline(schedule, '2026-03-01', c) });
 const change = (schedule, id, more) => ({ ...schedule, steps: schedule.steps.map((s) => (s.id === id ? { ...s, ...more } : s)) });

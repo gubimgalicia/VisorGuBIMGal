@@ -4,6 +4,7 @@ import { t } from '../../i18n';
 import type { ItemElements } from '../../viewer/budgetElements';
 import { BudgetPanel } from '../cost/BudgetPanel';
 import type { BudgetPlan } from '../cost/BudgetPlanBar';
+import type { BudgetTools } from '../cost/budgetTools';
 import shellStyles from '../../styles/WorkspaceShell.module.css';
 import styles from './GanttDock.module.css';
 import { clampDockHeight, MIN_DOCK_HEIGHT, MIN_VIEWER_HEIGHT, type GanttPlace } from './ganttPlace';
@@ -24,6 +25,7 @@ export const GanttDock: Component<{
   /** Of the selected item of the budget. */
   itemElements: ItemElements | null;
   budgetPlan: BudgetPlan | null;
+  budgetTools: BudgetTools;
   onFrameItem: () => void;
   onIsolateItem: () => void;
   snapshot: GanttHostSnapshot;
@@ -146,6 +148,7 @@ export const GanttDock: Component<{
             <BudgetPanel
               elements={props.itemElements}
               plan={props.budgetPlan}
+              tools={props.budgetTools}
               onFrame={() => props.onFrameItem()}
               onIsolate={() => props.onIsolateItem()}
               maximised={props.place.maximised}

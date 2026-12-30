@@ -16,13 +16,6 @@
   gap: var(--space-2);
 }
 
-.title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
 .headerActions {
   display: flex;
   align-items: center;
@@ -224,4 +217,13 @@
   text-align: center;
   font-size: var(--text-sm);
   color: var(--text-secondary);
+}
+
+/* In one row when there is room: under the model, height is what is missing. */
+.bars {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
 }

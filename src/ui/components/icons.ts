@@ -83,6 +83,7 @@ export { default as Sparkles } from 'lucide-solid/icons/sparkles';
 export { default as Tag } from 'lucide-solid/icons/tag';
 export { default as Users } from 'lucide-solid/icons/users';
 export { default as Trash2 } from 'lucide-solid/icons/trash';
+export { default as TrendingUp } from 'lucide-solid/icons/trending-up';
 export { default as Undo2 } from 'lucide-solid/icons/undo-2';
 export { default as Unlink2 } from 'lucide-solid/icons/unlink-2';
 export { default as Upload } from 'lucide-solid/icons/upload';

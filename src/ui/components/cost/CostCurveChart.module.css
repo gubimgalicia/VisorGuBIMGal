@@ -212,6 +212,12 @@
   stroke-linejoin: round;
 }
 
+.earnedMarker {
+  fill: var(--status-ok);
+  stroke: var(--surface-base);
+  stroke-width: 1;
+}
+
 .certMarker {
   fill: var(--status-warn);
   stroke: var(--surface-base);

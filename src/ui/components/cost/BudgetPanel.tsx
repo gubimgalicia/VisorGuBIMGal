@@ -12,6 +12,8 @@ import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Maximize2, M
 import { LazyRows } from '../LazyRows';
 import { BudgetItemDetail } from './BudgetItemDetail';
 import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
+import { CertificationsView, CompareView } from './BudgetToolViews';
+import type { BudgetColors, BudgetTools } from './budgetTools';
 import styles from './BudgetPanel.module.css';
 import { formatMoney, formatQuantity, formatShare } from './costFormat';
 
@@ -24,6 +26,10 @@ const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
   'quantityMismatch', 'yieldMismatch', 'chapterQuantity', 'badFormula'
 ]);
 
+type BudgetView = 'items' | 'compare' | 'certify';
+const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify'];
+const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify' } as const;
+
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
 export const BudgetPanel: Component<{
   /** Those of the selected item. */
@@ -32,6 +38,7 @@ export const BudgetPanel: Component<{
   onIsolate: () => void;
   /** Null without a plan: the budget is of use on its own. */
   plan: BudgetPlan | null;
+  tools: BudgetTools;
   maximised: boolean;
   onMaximise: (maximised: boolean) => void;
   onClose: () => void;
@@ -44,6 +51,7 @@ export const BudgetPanel: Component<{
   const [warningsOpen, setWarningsOpen] = createSignal(false);
 
   const [onlyPending, setOnlyPending] = createSignal(false);
+  const [view, setView] = createSignal<BudgetView>('items');
 
   const read = createMemo(() => state().read);
   createEffect(
@@ -135,6 +143,22 @@ export const BudgetPanel: Component<{
         <Show when={read()}>
           {(now) => (
             <>
+              <div class={styles.views} role="group" aria-label={t('cost.views')}>
+                <For each={VIEWS}>
+                  {(id) => (
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-xs"
+                      aria-pressed={view() === id}
+                      data-testid={`budget-view-${id}`}
+                      onClick={() => setView(id)}
+                    >
+                      {t(VIEW_LABELS[id])}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <Show when={view() === 'items'}>
               <label class={styles.search}>
                 <Search size={12} />
                 <input
@@ -147,6 +171,24 @@ export const BudgetPanel: Component<{
                   onInput={(event) => setQuery(event.currentTarget.value)}
                 />
               </label>
+              </Show>
+              <Show when={props.tools.hasModels()}>
+                <label class={styles.field}>
+                  <span>{t('cost.colors')}</span>
+                  <select
+                    class="select"
+                    data-testid="budget-colors"
+                    value={props.tools.colors()}
+                    onChange={(event) => props.tools.setColors(event.currentTarget.value as BudgetColors)}
+                  >
+                    <option value="item">{t('cost.colorsItem')}</option>
+                    <option value="cost">{t('cost.colorsCost')}</option>
+                    <option value="certification" disabled={props.tools.certification() === null}>
+                      {t('cost.colorsCertification')}
+                    </option>
+                  </select>
+                </label>
+              </Show>
               <label class={styles.field} title={t('cost.charsetTitle')}>
                 <span>{t('cost.charset')}</span>
                 <select
@@ -222,6 +264,25 @@ export const BudgetPanel: Component<{
             <span>{t('cost.notSaved')}</span>
           </p>
         </Show>
+        <Show when={state().undo}>
+          {(undo) => (
+            <p class={styles.notice} data-testid="budget-undo">
+              <span>{t(undo().kind === 'budget' ? 'cost.budgetReplaced' : 'cost.certChanged')}</span>
+              <button type="button" class="btn btn-secondary btn-xs" onClick={() => budgetStore.undo()}>
+                {t(undo().kind === 'budget' ? 'cost.budgetBack' : 'cost.undoLink')}
+              </button>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => budgetStore.dismissUndo()}
+              >
+                <X size={12} />
+              </button>
+            </p>
+          )}
+        </Show>
         <Show when={state().error}>
           {(error) => (
             <p class={`${styles.notice} ${styles.failed}`} data-testid="budget-error">
@@ -258,6 +319,14 @@ export const BudgetPanel: Component<{
       >
         {(now) => (
           <>
+            <Show when={view() !== 'items'}>
+              <div class={styles.tool}>
+                <Show when={view() === 'compare'} fallback={<CertificationsView tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
+                  <CompareView tools={props.tools} read={now()} />
+                </Show>
+              </div>
+            </Show>
+            <Show when={view() === 'items'}>
             <Totals read={now()} />
             <Show when={warningsOpen()}>
               <Warnings warnings={now().warnings} />
@@ -315,6 +384,7 @@ export const BudgetPanel: Component<{
                 )}
               </Show>
             </div>
+            </Show>
           </>
         )}
       </Show>

@@ -20,6 +20,24 @@ export interface Certification {
   label?: string;
 }
 
+/** Certifications as the session kept them: what is not one is left out, and the rest stays. */
+export function cleanCertifications(raw: unknown): Certification[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((c: Partial<Certification> | null) => {
+    if (!c || typeof c !== 'object' || !isValidIsoDate(c.date)) return [];
+    if (typeof c.number !== 'number' || !Number.isInteger(c.number) || c.number < 1) return [];
+    const quantities = Object.entries(c.quantities ?? {}).filter(([, q]) => typeof q === 'number' && Number.isFinite(q));
+    return [
+      {
+        number: c.number,
+        date: c.date,
+        quantities: Object.fromEntries(quantities),
+        ...(typeof c.label === 'string' ? { label: c.label } : {})
+      }
+    ];
+  });
+}
+
 export interface CertificationItemRow {
   itemId: string;
   code: string;
@@ -124,6 +142,15 @@ function ownQty(map: Record<string, number> | undefined, id: string): number {
   return Number.isFinite(v) ? v : 0;
 }
 
+/**
+ * A certified quantity with the decimals of the budget. All of an item is its own quantity, which may have
+ * more decimals: rounding it would certify a little more, or less, than there is.
+ */
+function certified(quantity: number, item: BudgetItem, decimals: number): number {
+  const half = 0.5 * 10 ** -Math.abs(decimals) * (1 + 1e-6);
+  return Math.abs(quantity - item.quantity) <= half && quantity !== 0 ? item.quantity : roundTo(quantity, decimals);
+}
+
 function applyRates(
   pem: number,
   budget: Pick<Budget, 'rates' | 'decimals'>
@@ -186,8 +213,8 @@ export function evaluateCertification(
     const unitPrice = itemAmt?.price ?? 0;
     const budgetAmount = itemAmt?.amount ?? 0;
 
-    const previousQuantity = roundTo(ownQty(previous?.quantities, item.id), qtyDec);
-    const cumulativeQuantity = roundTo(ownQty(cert.quantities, item.id), qtyDec);
+    const previousQuantity = certified(ownQty(previous?.quantities, item.id), item, qtyDec);
+    const cumulativeQuantity = certified(ownQty(cert.quantities, item.id), item, qtyDec);
     const periodQuantity = roundTo(cumulativeQuantity - previousQuantity, qtyDec);
 
     const previousAmount = roundTo(previousQuantity * unitPrice, amtDec);
@@ -278,8 +305,9 @@ export function proposeCertificationFromProgress(
       progressFraction += link.share * (progressByStep.get(link.stepId) ?? 0);
     }
     const clamped = Math.max(0, Math.min(1, progressFraction));
-    let qty = roundTo(item.quantity * clamped, qtyDec);
-    if (preservePrevious && prevQty > qty) qty = roundTo(prevQty, qtyDec);
+    let qty = certified(item.quantity * clamped, item, qtyDec);
+    // Deductions have negative quantities.
+    if (preservePrevious && Math.abs(prevQty) > Math.abs(qty)) qty = certified(prevQty, item, qtyDec);
     if (qty !== 0) quantities[item.id] = qty;
   }
 
@@ -300,8 +328,15 @@ export function importCertificationBc3(
   referenceBudget: Budget,
   charset?: Bc3Charset
 ): ImportedCertification {
-  const parsed = parseBc3(bytes, charset);
-  const imported = parsed.budget;
+  const { budget, warnings } = parseBc3(bytes, charset);
+  return { ...matchCertification(budget, referenceBudget), warnings };
+}
+
+/** The certification in a budget already read, for example in the worker. */
+export function matchCertification(
+  imported: Budget,
+  referenceBudget: Budget
+): Omit<ImportedCertification, 'warnings'> {
 
   const refLeaves = leavesOf(referenceBudget.root);
   const refById = new Map<string, BudgetItem>(refLeaves.map((item) => [item.id, item]));
@@ -326,7 +361,7 @@ export function importCertificationBc3(
       continue;
     }
     if (item.quantity !== 0) {
-      quantities[target.id] = roundTo(item.quantity, referenceBudget.decimals.quantity);
+      quantities[target.id] = certified(item.quantity, target, referenceBudget.decimals.quantity);
     }
   }
 
@@ -345,7 +380,6 @@ export function importCertificationBc3(
       quantities,
       ...(imported.header.comment ? { label: imported.header.comment } : {})
     },
-    warnings: parsed.warnings,
     unmatchedItems,
     isType3: imported.kind === 'certification'
   };
@@ -372,7 +406,7 @@ export function exportCertificationBc3(
         children: item.children.map(cloneTree)
       };
     }
-    const certQty = roundTo(ownQty(cert.quantities, item.id), qtyDec);
+    const certQty = certified(ownQty(cert.quantities, item.id), item, qtyDec);
     // Keep original measurement lines + GUIDs when the item is certified at 100%;
     // omit lines at 0; emit a single cumulative line for partial certifications so ~M agrees with ~D.
     const fullMatch = Math.abs(certQty - item.quantity) <= 10 ** -Math.max(2, Math.abs(qtyDec));

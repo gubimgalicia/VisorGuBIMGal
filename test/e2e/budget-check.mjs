@@ -1,6 +1,6 @@
 // Browser E2E check for the BC3 budget panel: opening, tree, search, detail, planner tabs, session, bad files.
 // Usage: node budget-check.mjs <gpu|gl2|none> <baseUrl> <outDir>
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, connect, sleep, applyMode } from './cdp.mjs';
@@ -12,6 +12,8 @@ const BC3 = path.join(FIXTURES, 'building-5d.bc3');
 const IFC = path.join(FIXTURES, 'building-5d.ifc');
 const expected = JSON.parse(readFileSync(path.join(FIXTURES, 'building-5d.expected.json'), 'utf8'));
 
+// Saved by the viewer: those of another run would pass for them.
+for (const name of ['building-5d.bc3', 'building-5d#certificacion001.bc3']) rmSync(path.resolve(outDir, name), { force: true });
 const file = (name, text) => {
   const full = path.resolve(outDir, `budget-${mode}-${name}`);
   writeFileSync(full, text, 'latin1');
@@ -356,17 +358,121 @@ try {
       line.includes('SPI') && line.includes('CPI') && ev1.includes(euros(20000.5)) && /1 de 1/.test(ev1),
     { noCpi, refused, spent, frozen, earned, line, ev1 });
 
+  // The cost curve, under the bars of the planner.
+  await click(q('gantt-menu-analyse'));
+  await waitFor(has('gantt-cost-curve'));
+  await click(q('gantt-cost-curve'));
+  await waitFor(has('cost-curve-chart'));
+  await sleep(200);
+  const curveText = await text('cost-curve-chart');
+  const drawnCurve = await ev(`document.querySelectorAll('${q('cost-curve-chart')} svg rect').length`);
+  await shot('curve');
+  check('B18 the planner draws the cost curve with the money of the budget, and the earned value',
+    curveText.includes(euros(linkedNow)) && curveText.includes(euros(894)) && /Valor ganado/.test(curveText) && drawnCurve >= 2, { curveText, drawnCurve });
+
+  // Colours, comparison and certifications in the budget.
+  await click(q('dock-view-budget'));
+  await waitFor(has('budget-colors'));
+  const choose = (id, value) => ev(`(() => { const el = document.querySelector('${q(id)}'); el.value = '${value}'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  const legend = () => display('s.compareColorScheme?.legend.map((l) => [l.label, l.count]) ?? null');
+  await choose('budget-colors', 'cost');
+  await sleep(600);
+  const costLegend = await legend();
+  await shot('cost-colours');
+  await click(q('budget-view-compare'));
+  await waitFor(has('budget-compare-run'));
+  await click(q('budget-compare-run'));
+  await waitFor(has('quantity-compare-panel'));
+  const compared = await text('quantity-compare-panel');
+  await shot('compare');
+  await click(q('quantity-compare-highlight-diffs'));
+  await sleep(500);
+  const marked = await legend();
+  check('B19 cost colours every element, and the comparison finds the two items that differ',
+    costLegend?.length > 1 && costLegend[0][0].includes('€') &&
+      // The slab, and the plaster, which the budget measures on both faces and the model on one.
+      /2 difieren/.test(compared) && compared.includes(euros(-2324.34)) && marked?.length === 1 && marked[0][1] === 10,
+    { costLegend, compared: compared.slice(0, 400), marked });
+
+  await click(q('budget-view-certify'));
+  await click(q('cert-add'));
+  await waitFor(has('cert-propose-btn'));
+  await click(q('cert-propose-btn'));
+  await sleep(200);
+  const proposed = await text('certification-summary');
+  const field = (id) => `[data-testid="cert-quantity"][data-item-id="${id}"]`;
+  const before04 = await ev(`document.querySelector('${field('04/04.02')}').value`);
+  await ev(`(() => { window.__cell = document.querySelector('${field('04/04.02')}'); return true; })()`);
+  await setField(field('04/04.02'), 'mucho');
+  const refusedQty = await ev(`document.querySelector('${field('04/04.02')}').value`);
+  await setField(field('04/04.02'), '0,5');
+  await sleep(200);
+  const typedCert = await text('certification-summary');
+  const sameField = await ev(`window.__cell.isConnected`);
+  await click(q('cert-color-btn'));
+  await sleep(500);
+  const certLegend = await legend();
+  await shot('certification');
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: path.resolve(outDir) });
+  await click(q('cert-export-btn'));
+  await waitFor(has('cert-notice'));
+  const savedAs = path.resolve(outDir, 'building-5d#certificacion001.bc3');
+  for (let i = 0; i < 50 && !existsSync(savedAs); i++) await sleep(100);
+  await setFile(q('cert-file'), savedAs);
+  await waitFor(`/n\\.º 2/.test(document.querySelector('${q('cert-notice')}')?.textContent ?? '')`);
+  const backAgain = await text('certification-summary');
+  const total = (summary) => /A origen: ([^(]*)/.exec(summary)?.[1].trim();
+  check('B20 a certification takes the progress, is changed by hand, colours the model, and its BC3 comes back the same',
+    /A origen: [1-9]/.test(proposed) && refusedQty === before04 && sameField && total(typedCert) !== total(proposed) &&
+      total(backAgain) === total(typedCert) && certLegend?.length > 1,
+    { proposed, typedCert, backAgain, certLegend, refusedQty, before04, sameField });
+  // From the quantities of the model to a BC3 file, and that file open as a budget.
+  await click('.tab-qto');
+  await click(q('qto-calculate-btn'));
+  await waitFor(has('qto-export-bc3-btn'));
+  await click(q('qto-export-bc3-btn'));
+  await waitFor(has('bc3-export-dialog'));
+  await sleep(300);
+  await shot('qto-export');
+  const dialog = await text('bc3-export-dialog');
+  // Nothing of the viewer is drawn over it.
+  const onTop = await ev(`(() => {
+    const dialog = document.querySelector('${q('bc3-export-dialog')} [role=dialog]');
+    const { left, top, width, height } = dialog.getBoundingClientRect();
+    return [0.1, 0.3, 0.5, 0.7, 0.9].every((x) => [0.1, 0.3, 0.5, 0.6, 0.7, 0.9].every((y) =>
+      dialog.contains(document.elementFromPoint(left + width * x, top + height * y))));
+  })()`);
+  await click(q('bc3-export-confirm-btn'));
+  const qtoFile = path.resolve(outDir, 'building-5d.bc3');
+  for (let i = 0; i < 50 && !existsSync(qtoFile); i++) await sleep(100);
+  check('B22 the quantities of the model are saved as a BC3 file that names its elements',
+    onTop && existsSync(qtoFile) && (readFileSync(qtoFile, 'latin1').match(/#[0-9A-Za-z_$]{22}/g) ?? []).length >= 30, { onTop, dialog: dialog?.slice(0, 500) });
+  await sleep(900);
+  await cdp.send('Page.navigate', { url: 'about:blank' });
+  await cdp.send('Page.navigate', { url: base });
+  await waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`);
+  await click('.tab-s4d');
+  await click(q('s4d-open-budget'));
+  await waitFor(has('budget-view-certify'));
+  await click(q('budget-view-certify'));
+  await waitFor(has('cert-choice'));
+  const kept2 = await ev(`document.querySelectorAll('${q('cert-choice')} option').length`);
+  check('B21 the certifications come back in the next session', kept2 === 2 && total(await text('certification-summary')) === total(typedCert), { kept2 });
+  await click(q('budget-view-items'));
+
   // Without the budget the baseline keeps what it froze.
   await click(q('dock-view-budget'));
   await click(nameOf('01/01.01'));
   await sleep(100);
   await setFile(q('budget-file'), odd);
   await waitFor(has('budget-disagrees'));
+  const offered = await text('budget-undo');
   await click(q('dock-view-plan'));
+  await waitFor(`!!document.querySelector('${cell('T1', 'earned')}')`);
   await sleep(300);
   const after = [await plan('p.baseline.steps.T1.cost'), await cellText('T1', 'earned'), await cellText('T1', 'cost')];
   await shot('other-budget');
-  check('B17 another budget does not change what the baseline froze', after[0] === frozen && after[1].startsWith(earned.slice(0, 5)) && after[2] === null, { after });
+  check('B17 another budget does not change what the baseline froze', after[0] === frozen && after[1].startsWith(earned.slice(0, 5)) && after[2] === null && /certificaciones/.test(offered), { after, offered });
 
   check('B9 no errors in the console', errors.length === 0, errors.slice(0, 5));
 } catch (err) {

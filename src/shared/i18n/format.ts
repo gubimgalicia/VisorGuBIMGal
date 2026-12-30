@@ -194,3 +194,17 @@ export function formatBytes(
   });
   return `${num} ${units[unitIdx]}`;
 }
+
+const monthFormatters = new Map<LocaleId, Intl.DateTimeFormat>();
+
+/** Month of a date, such as "ene 2027". */
+export function formatMonth(iso: string, locale: LocaleId = getLocale()): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return iso;
+  let formatter = monthFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(getIntlLocale(locale), { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    monthFormatters.set(locale, formatter);
+  }
+  return formatter.format(time);
+}

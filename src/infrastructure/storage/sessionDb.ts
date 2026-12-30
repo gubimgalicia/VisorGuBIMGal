@@ -1,3 +1,4 @@
+import { cleanCertifications, type Certification } from '../../domain/cost/certification';
 import type { Bc3Charset } from '../../domain/cost/charset';
 import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/selectionSets';
 import {
@@ -101,6 +102,8 @@ export interface PersistedBudgetData {
   /** The BC3 file as it was opened. */
   file: Blob;
   charset: Bc3Charset | null;
+  /** Against the items of the file. Absent in sessions from before they existed. */
+  certifications?: Certification[];
 }
 
 export interface LoadedSession {
@@ -351,7 +354,8 @@ export function sanitizeBudgetPayload(raw: unknown): PersistedBudgetData | null 
   return {
     name: data.name,
     file: data.file,
-    charset: CHARSETS.has(data.charset) ? (data.charset as Bc3Charset) : null
+    charset: CHARSETS.has(data.charset) ? (data.charset as Bc3Charset) : null,
+    certifications: cleanCertifications(data.certifications)
   };
 }
 

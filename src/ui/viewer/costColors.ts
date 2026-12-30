@@ -5,7 +5,8 @@ import type { Budget } from '../../domain/cost/types';
 import type { ColorLegendItem, ColorSchemeResult } from '../../domain/display/displayTypes';
 import type { ModelId } from '../../domain/models/ModelRecord';
 import { hexToPackedRgba } from '../../domain/selection/selectionSets';
-import { formatFixed, t } from '../i18n';
+import { formatMoney } from '../components/cost/costFormat';
+import { t } from '../i18n';
 import { FALLBACK_HEX } from './colorByProperty';
 
 export interface ModelElementCostRef {
@@ -98,8 +99,7 @@ export function computeElementCosts(
 
 function formatMoneyShort(value: number, currency: string): string {
   const decimals = Math.abs(value) >= 100 ? 0 : 2;
-  const formatted = formatFixed(value, decimals, { decimalStyle: 'locale' });
-  return currency ? `${formatted} ${currency}` : formatted;
+  return formatMoney(value, { currency, decimals: { amount: decimals } });
 }
 
 /** Builds a 3D color scheme mapping each element to its cost band (and neutral grey when unlinked). */

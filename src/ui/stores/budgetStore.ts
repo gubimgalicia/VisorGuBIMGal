@@ -1,3 +1,5 @@
+import type { Certification } from '../../domain/cost/certification';
+import { leavesOf } from '../../domain/cost/costLinks';
 import type { Bc3Charset } from '../../domain/cost/charset';
 import type { BudgetReadResult, ReadBudget } from '../../domain/cost/readBudget';
 import { readBudgetInWorker } from '../../infrastructure/cost/budgetReader';
@@ -22,19 +24,48 @@ export interface BudgetState {
   selectedId: string | null;
   /** The browser could not keep the file for the next session. */
   notSaved: boolean;
+  /** In order of number. Their quantities belong to the items of the open budget. */
+  certifications: readonly Certification[];
+  /** The one on screen. */
+  certification: number | null;
+  /** What the last big change took away, until the next one. */
+  undo: BudgetUndo | null;
 }
 
-const EMPTY: BudgetState = { source: null, read: null, reading: null, error: null, selectedId: null, notSaved: false };
+/** Either the certifications before a proposal or a deletion, or the whole budget that another file replaced. */
+export interface BudgetUndo {
+  kind: 'certifications' | 'budget';
+  state: Partial<BudgetState>;
+}
+
+const EMPTY: BudgetState = { source: null, read: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null, undo: null };
 
 type Reader = (bytes: Uint8Array, charset: Bc3Charset | undefined, signal: AbortSignal) => Promise<BudgetReadResult>;
 
 /** The open budget. Kept apart from the plan: either is of use without the other. */
 export function createBudgetStore(reader: Reader = readBudgetInWorker) {
   const store = createStore<BudgetState>(() => ({ ...EMPTY }));
+
+  /** What to give back if a budget with certifications goes away: nothing else has them. */
+  const lost = (): BudgetUndo | null => {
+    const { source, read, certifications, certification } = store.getState();
+    return certifications.length > 0 && source
+      ? { kind: 'budget', state: { source, read, certifications, certification } }
+      : null;
+  };
+  /** A new version of the budget keeps its certifications; another budget has nothing to do with them. */
+  const fits = (read: ReadBudget, certifications: readonly Certification[]): boolean => {
+    const ids = new Set(leavesOf(read.budget.root).map((item) => item.id));
+    const certified = certifications.flatMap((c) => Object.keys(c.quantities));
+    return certified.some((id) => ids.has(id));
+  };
   let current: AbortController | null = null;
 
   /** The last file asked for wins, whichever ends first. */
-  const load = async (source: Pick<BudgetSource, 'name' | 'charset'> & { file: { arrayBuffer(): Promise<ArrayBuffer> } }) => {
+  const load = async (
+    source: Pick<BudgetSource, 'name' | 'charset'> & { file: { arrayBuffer(): Promise<ArrayBuffer> } },
+    kept?: readonly Certification[]
+  ) => {
     current?.abort();
     const mine = (current = new AbortController());
     store.setState({ reading: source.name, error: null });
@@ -55,10 +86,17 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       store.setState({ reading: null, error: { name: source.name, notBc3: !result.ok && result.notBc3 } });
       return;
     }
+    const now = store.getState();
+    const certifications = kept ?? now.certifications;
+    // The same file with another charset is the same budget, certified or not.
+    const keep = kept !== undefined || now.source?.file === file || fits(result.value, certifications);
     store.setState({
       ...EMPTY,
       source: { name: source.name, file, charset: source.charset },
-      read: result.value
+      read: result.value,
+      ...(keep
+        ? { certifications, certification: now.certification ?? certifications.at(-1)?.number ?? null }
+        : { undo: lost() })
     });
   };
 
@@ -69,7 +107,47 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       load({ name: file.name, file, charset: null }),
 
     /** From the session of last time. */
-    hydrate: (source: BudgetSource): Promise<void> => load(source),
+    hydrate: ({ name, file, charset }: BudgetSource, certifications: readonly Certification[] = []): Promise<void> =>
+      load({ name, file, charset }, certifications),
+
+    selectCertification(certification: number): void {
+      store.setState({ certification });
+    },
+
+    /** Changes the certification with that number, or adds it. False when its new number is taken. */
+    putCertification(next: Certification, was: number | null = null, undoable = false): boolean {
+      const { certifications, certification } = store.getState();
+      const others = certifications.filter((c) => c.number !== was);
+      if (others.some((c) => c.number === next.number)) return false;
+      store.setState({
+        certifications: [...others, next].sort((a, b) => a.number - b.number),
+        certification: next.number,
+        undo: undoable ? { kind: 'certifications', state: { certifications, certification } } : null
+      });
+      return true;
+    },
+
+    removeCertification(number: number): void {
+      const { certifications, certification } = store.getState();
+      const left = certifications.filter((c) => c.number !== number);
+      store.setState({
+        certifications: left,
+        certification: left.at(-1)?.number ?? null,
+        undo: { kind: 'certifications', state: { certifications, certification } }
+      });
+    },
+
+    undo(): void {
+      const { undo } = store.getState();
+      if (!undo) return;
+      current?.abort();
+      current = null;
+      store.setState({ ...(undo.kind === 'budget' ? EMPTY : {}), ...undo.state, undo: null });
+    },
+
+    dismissUndo(): void {
+      store.setState({ undo: null });
+    },
 
     /** Reads the open file again. Null lets the reader decide. */
     async setCharset(charset: Bc3Charset | null): Promise<void> {
@@ -92,7 +170,9 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
     close(): void {
       current?.abort();
       current = null;
+      const undo = lost();
       store.reset();
+      if (undo) store.setState({ undo });
     }
   };
 }

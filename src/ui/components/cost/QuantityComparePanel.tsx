@@ -7,6 +7,7 @@ import type {
 import { formatFixed, t } from '../../i18n';
 import { AlertTriangle, Focus, X } from '../icons';
 import { LazyRows } from '../LazyRows';
+import { formatMoney } from './costFormat';
 import styles from './QuantityComparePanel.module.css';
 
 export interface QuantityComparePanelProps {
@@ -30,8 +31,7 @@ function formatSignedQty(val: number): string {
 
 function formatSignedMoney(val: number, currency: string): string {
   const prefix = val > 0 ? '+' : '';
-  const num = `${prefix}${formatFixed(val, 2, { decimalStyle: 'locale' })}`;
-  return currency ? `${num} ${currency}` : num;
+  return `${prefix}${formatMoney(val, { currency, decimals: { amount: 2 } })}`;
 }
 
 function statusLabel(status: CompareStatus): string {
@@ -111,9 +111,9 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
   });
 
   return (
-    <div class={styles.panel} data-testid="quantity-compare-panel">
+    <section class={styles.panel} aria-label={t('costTools.compare.title')} data-testid="quantity-compare-panel">
       <div class={styles.header}>
-        <h3 class={styles.title}>{t('costTools.compare.title')}</h3>
+        <p class={styles.note}>{t('costTools.compare.readOnlyNote')}</p>
         <div class={styles.headerActions}>
           <Show when={props.onHighlightDiffs && diffGuids().length > 0}>
             <button
@@ -139,8 +139,7 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
         </div>
       </div>
 
-      <p class={styles.note}>{t('costTools.compare.readOnlyNote')}</p>
-
+      <div class={styles.bars}>
       <div class={styles.summaryBar} data-testid="quantity-compare-summary">
         <span class={`${styles.chip} ${styles.chipOk}`}>
           {t('costTools.compare.summaryMatch', { count: props.comparison.summary.matchCount })}
@@ -234,6 +233,7 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
           })}
         </button>
       </div>
+      </div>
 
       <div class={styles.tableWrap}>
         <div class={styles.tableHead}>
@@ -305,6 +305,6 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
           </div>
         </Show>
       </div>
-    </div>
+    </section>
   );
 };

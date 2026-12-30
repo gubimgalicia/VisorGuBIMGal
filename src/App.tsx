@@ -151,6 +151,8 @@ import { titleOf, findItem } from './domain/cost/budgetRows';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
 import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
 import type { PlanCosts } from './domain/schedule4d/earnedValue';
+import { certificationCurveSamples } from './domain/cost/certification';
+import { createBudgetTools } from './ui/components/cost/budgetTools';
 import type { BudgetPlan, LinkReport } from './ui/components/cost/BudgetPlanBar';
 import { createElementIndex, elementsOfItem, elementsOfSteps, itemColors, type ItemElements } from './ui/viewer/budgetElements';
 import { budgetStore } from './ui/stores/budgetStore';
@@ -506,6 +508,7 @@ export default function App() {
     const read = budgetRead();
     return read && read.budget.kind !== 'priceBank' ? costLinks(read.budget, read.amounts) : null;
   });
+  const certifications = useStoreSelector(budgetStore, (s) => s.certifications);
   const planSteps = createMemo(() => schedule4dState().schedule?.steps ?? null);
   const costAllocation = createMemo(() => {
     const read = budgetRead();
@@ -521,7 +524,10 @@ export default function App() {
       decimals: Math.abs(read.budget.decimals.amount),
       byStep: Object.fromEntries(
         [...allocation.byStep].map(([id, costs]) => [id, costs.reduce((sum, c) => sum + c.amount, 0)])
-      )
+      ),
+      linked: allocation.linked,
+      unlinked: allocation.unlinked,
+      certified: certificationCurveSamples(read.budget, read.amounts, certifications())
     };
   });
   const [ganttNotice, setGanttNotice] = createSignal<GanttHostSnapshot['notice']>(null);
@@ -932,6 +938,20 @@ export default function App() {
     };
   });
 
+  const budgetTools = createBudgetTools({
+    store: budgetStore,
+    active: () => dockView() === 'budget',
+    read: budgetRead,
+    links: budgetLinks,
+    models,
+    spatialTrees,
+    indexElements: indexElementsOf,
+    kernel,
+    schedule: () => schedule4dState().schedule,
+    allocation: costAllocation,
+    filePort
+  });
+
   const openBudgetFile = (file: File): void => {
     setDockView('budget');
     void budgetStore.open(file);
@@ -1000,7 +1020,7 @@ export default function App() {
     // An inspected issue shows its own two colours until the user leaves it.
     if (inspecting4d()) return;
     // The item that the user is looking at goes over the 4D colours, which come back after it.
-    const item = itemColorScheme();
+    const item = budgetTools.scheme() ?? (budgetTools.colors() === 'item' ? itemColorScheme() : null);
     if (item) {
       displayStore.applyColorOverride(item, 'budget-item');
     } else if (snap4d) {
@@ -3328,6 +3348,7 @@ export default function App() {
           hasPlan={ganttDocked()}
           itemElements={itemElements()}
           budgetPlan={budgetPlan()}
+          budgetTools={budgetTools}
           onFrameItem={() => void handleFrameMatches(itemElements()?.matches ?? {})}
           onIsolateItem={isolateItem}
           snapshot={ganttHostSnapshot()}

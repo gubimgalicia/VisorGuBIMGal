@@ -51,6 +51,7 @@ import {
   Users,
   Undo2,
   Unlink2,
+  TrendingUp
 } from '../icons';
 import { earnedValue, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
 import { formatIndex, formatMoney } from '../cost/costFormat';
@@ -104,6 +105,9 @@ export interface GanttToolbarProps {
   /** Resource histogram under the chart. */
   loadOpen: boolean;
   onToggleLoad: () => void;
+  /** Cost curve under the chart. */
+  curveOpen: boolean;
+  onToggleCurve: () => void;
   durationsOpen: boolean;
   onToggleDurations: () => void;
   trackingOpen: boolean;
@@ -493,7 +497,7 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
             label={t('gantt.menuAnalyse')}
             icon={<Compass size={12} />}
             testid="gantt-menu-analyse"
-            active={ANALYSIS_PANELS.includes(props.side) || props.durationsOpen || props.timeLocationOpen}
+            active={ANALYSIS_PANELS.includes(props.side) || props.durationsOpen || props.timeLocationOpen || props.curveOpen}
           >
             <MenuItem
               label={t('gantt.highlightCritical')}
@@ -558,6 +562,15 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
               checked={props.timeLocationOpen}
               testid="gantt-time-location"
               onSelect={() => props.onToggleTimeLocation()}
+            />
+            <MenuItem
+              label={t('costTools.curve.title')}
+              icon={<TrendingUp size={12} />}
+              title={snap().costs ? undefined : t('cost.noCosts')}
+              disabled={!snap().costs}
+              checked={props.curveOpen}
+              testid="gantt-cost-curve"
+              onSelect={() => props.onToggleCurve()}
             />
           </ToolMenu>
 

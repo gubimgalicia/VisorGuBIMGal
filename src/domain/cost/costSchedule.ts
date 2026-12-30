@@ -1,7 +1,6 @@
 import { calendarOf, isWorkingDay } from '../schedule4d/calendar';
-import { addDaysIso, type ResolvedScheduleResult } from '../schedule4d/schedule';
-import { isValidIsoDate } from '../schedule4d/types';
-import type { CostAllocation } from './costTasks';
+import { addDaysIso, diffDaysIso, type ResolvedScheduleResult } from '../schedule4d/schedule';
+import { isValidIsoDate, type WorkCalendar } from '../schedule4d/types';
 import { roundTo } from './measurement';
 
 export interface CostPoint {
@@ -41,6 +40,14 @@ export interface DatedCostSample {
   amount: number;
 }
 
+/** What the curve needs of a `CostAllocation`. The planner window only receives this much. */
+export interface CurveCosts {
+  byStep: ReadonlyMap<string, ReadonlyArray<{ amount: number }>>;
+  linked: number;
+  unlinked: number;
+  total: number;
+}
+
 export interface CostCurveOptions {
   /** Optional cumulative certification samples (e.g. from B10) to overlay on the S-curve. */
   certifications?: readonly DatedCostSample[];
@@ -59,7 +66,7 @@ export interface CostCurveResult {
   total: number;
 }
 
-const MAX_TASK_DAYS = 36_600;
+const MAX_PLAN_DAYS = 366_000;
 
 function monthKeyOf(isoDate: string): string {
   return isoDate.slice(0, 7);
@@ -97,6 +104,49 @@ function latestAtOrBefore(samples: readonly DatedCostSample[], isoDate: string):
   return samples[lo].amount;
 }
 
+/** Cost of each day. The working days of a calendar are looked up once, and not again for every task. */
+function dailyCosts(schedule: ResolvedScheduleResult['schedule'], allocation: CurveCosts): Map<string, number> {
+  const daily = new Map<string, number>();
+  const add = (date: string, amount: number) => daily.set(date, (daily.get(date) ?? 0) + amount);
+  const spans: { start: string; end: string; amount: number; calendar: WorkCalendar | undefined }[] = [];
+  for (const step of schedule.steps) {
+    const amount = (allocation.byStep.get(step.id) ?? []).reduce((sum, c) => sum + c.amount, 0);
+    if (amount === 0 || !Number.isFinite(amount) || !isValidIsoDate(step.start_date)) continue;
+    if (step.duration_days === 0 || !isValidIsoDate(step.end_date) || step.end_date <= step.start_date) {
+      add(step.start_date, amount);
+    } else {
+      spans.push({ start: step.start_date, end: step.end_date, amount, calendar: calendarOf(schedule, step) });
+    }
+  }
+  if (spans.length === 0) return daily;
+
+  const first = spans.reduce((min, s) => (s.start < min ? s.start : min), spans[0].start);
+  const last = spans.reduce((max, s) => (s.end > max ? s.end : max), spans[0].end);
+  const days = Math.min(diffDaysIso(first, last), MAX_PLAN_DAYS);
+  const byCalendar = new Map<WorkCalendar | undefined, typeof spans>();
+  for (const span of spans) {
+    const list = byCalendar.get(span.calendar);
+    if (list) list.push(span);
+    else byCalendar.set(span.calendar, [span]);
+  }
+  const dates = Array.from({ length: days }, (_, i) => addDaysIso(first, i));
+  for (const [calendar, list] of byCalendar) {
+    const works = dates.map((date) => isWorkingDay(date, calendar));
+    const before = new Uint32Array(days + 1);
+    for (let i = 0; i < days; i++) before[i + 1] = before[i] + (works[i] ? 1 : 0);
+    const amounts = new Float64Array(days);
+    for (const { start, end, amount } of list) {
+      const from = Math.min(diffDaysIso(first, start), days);
+      const to = Math.min(diffDaysIso(first, end), days);
+      const count = before[to] - before[from];
+      if (count === 0) add(start, amount);
+      else for (let i = from; i < to; i++) if (works[i]) amounts[i] += amount / count;
+    }
+    for (let i = 0; i < days; i++) if (amounts[i] !== 0) add(dates[i], amounts[i]);
+  }
+  return daily;
+}
+
 /**
  * Builds the cumulative S-curve (`points`) and monthly cash-flow bars (`monthly`) from a resolved
  * 4D schedule and its `CostAllocation`.
@@ -106,44 +156,12 @@ function latestAtOrBefore(samples: readonly DatedCostSample[], isoDate: string):
  * Conservation: `linked + unlinked === total` always holds.
  */
 export function costCurve(
-  resolved: ResolvedScheduleResult,
-  allocation: CostAllocation,
+  resolved: Pick<ResolvedScheduleResult, 'schedule'>,
+  allocation: CurveCosts,
   options: CostCurveOptions = {}
 ): CostCurveResult {
   const decimals = options.decimals ?? 2;
-  const dailyMap = new Map<string, number>();
-
-  for (const step of resolved.schedule.steps) {
-    const entries = allocation.byStep.get(step.id);
-    if (!entries || entries.length === 0) continue;
-    let stepAmount = 0;
-    for (const c of entries) stepAmount += c.amount;
-    if (stepAmount === 0 || !Number.isFinite(stepAmount)) continue;
-    if (!isValidIsoDate(step.start_date)) continue;
-
-    const days: string[] = [];
-    if (
-      step.duration_days === 0 ||
-      !isValidIsoDate(step.end_date) ||
-      step.end_date <= step.start_date
-    ) {
-      days.push(step.start_date);
-    } else {
-      const cal = calendarOf(resolved.schedule, step);
-      let cursor = step.start_date;
-      for (let guard = 0; guard < MAX_TASK_DAYS && cursor < step.end_date; guard++) {
-        if (isWorkingDay(cursor, cal)) days.push(cursor);
-        cursor = addDaysIso(cursor, 1);
-      }
-      if (days.length === 0) days.push(step.start_date);
-    }
-
-    const perDay = stepAmount / days.length;
-    for (const d of days) {
-      dailyMap.set(d, (dailyMap.get(d) ?? 0) + perDay);
-    }
-  }
-
+  const dailyMap = dailyCosts(resolved.schedule, allocation);
   const certs = sortDatedSamples(options.certifications);
   const earnedSamples = sortDatedSamples(options.earnedByDate);
 
@@ -165,8 +183,9 @@ export function costCurve(
       isLast && Math.abs(runningPlanned - allocation.linked) <= 0.01 + Math.abs(allocation.linked) * 1e-6;
     const planned = snapToLinked ? allocation.linked : roundTo(runningPlanned, decimals);
 
-    const earned = latestAtOrBefore(earnedSamples, date);
-    const certified = latestAtOrBefore(certs, date);
+    // After the last sample nothing is known: a flat line would say that the work has stopped.
+    const earned = date <= (earnedSamples.at(-1)?.date ?? '') ? latestAtOrBefore(earnedSamples, date) : undefined;
+    const certified = date <= (certs.at(-1)?.date ?? '') ? latestAtOrBefore(certs, date) : undefined;
     const point: CostPoint = {
       date,
       planned,

@@ -9,6 +9,11 @@ export interface PlanCosts {
   /** Decimals of its amounts. */
   decimals: number;
   byStep: Readonly<Record<string, number>>;
+  /** Money of the budget with a task, and without one. */
+  linked: number;
+  unlinked: number;
+  /** Certified up to each date, of all the certifications. */
+  certified?: ReadonlyArray<{ date: string; amount: number }>;
 }
 
 /** A file may say anything: only a number is a cost. */
