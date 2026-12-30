@@ -2040,5 +2040,74 @@ export const gl: I18nCatalogue = {
       limitFnlt: 'Fin non posterior a',
       limitLink: '«{name}» debe agardar, pero a súa data é obrigatoria'
     }
+  },
+  costTools: {
+    bc3Export: {
+      openBtn: 'BC3',
+      openTitle: 'Exportar medicións a formato BC3 (FIEBDC-3) con vista previa e GUID',
+      dialogTitle: 'Exportar medicións a BC3 (FIEBDC-3)',
+      closeLabel: 'Pechar xanela de exportación BC3',
+      titleLabel: 'Título do orzamento',
+      titlePlaceholder: 'Medicións BIM',
+      chaptersByLabel: 'Capítulos por',
+      measureLabel: 'Medición',
+      measureAuto: 'Automática por clase IFC (m³, m², m, kg, u)',
+      measureVolume: 'Volume (m³)',
+      measureArea: 'Área declarada (m²)',
+      measureLength: 'Lonxitude declarada (m)',
+      measureWeight: 'Peso declarado (kg)',
+      measureCount: 'Unidades (u)',
+      charsetLabel: 'Xogo de caracteres',
+      charsetAnsi: 'ANSI (Windows-1252, recomendado)',
+      charset850: 'MS-DOS 850',
+      charsetUtf8: 'UTF-8',
+      hiddenModelsNotice: {
+        one: 'Hai {count} modelo oculto fóra destas medicións.',
+        other: 'Hai {count} modelos ocultos fóra destas medicións.'
+      },
+      includeHiddenBtn: 'Incluír modelos ocultos',
+      loadingHiddenBtn: 'Midindo todos os modelos…',
+      summaryChapters: { one: '{count} capítulo', other: '{count} capítulos' },
+      summaryItems: { one: '{count} partida', other: '{count} partidas' },
+      summaryIncluded: { one: '{count} elemento incluído', other: '{count} elementos incluídos' },
+      summaryExcluded: { one: '{count} fóra', other: '{count} fóra' },
+      warningDoubtfulVolume: {
+        one: '{count} elemento con volume dubidoso (diverxencia ou rexeitamento respecto ao IFC).',
+        other: '{count} elementos con volume dubidoso (diverxencia ou rexeitamento respecto ao IFC).'
+      },
+      warningMissingGuid: {
+        one: '{count} elemento sen GlobalId: exportarase sen ligazón #GUID.',
+        other: '{count} elementos sen GlobalId: exportaranse sen ligazón #GUID.'
+      },
+      warningMultiSet: {
+        one: '{count} elemento pertence a varios conxuntos: inclúese unha soa vez no primeiro.',
+        other: '{count} elementos pertencen a varios conxuntos: inclúense unha soa vez no primeiro.'
+      },
+      previewHeading: 'Vista previa de partidas',
+      colCode: 'Código',
+      colSummary: 'Partida',
+      colUnit: 'Ud.',
+      colQuantity: 'Medición',
+      colElements: 'Elem.',
+      colOrigin: 'Orixe',
+      originIfc: 'IFC ({count})',
+      originMesh: 'Malla ({count})',
+      originCount: 'Ud. ({count})',
+      originMixed: 'IFC {ifc} · Malla {mesh}',
+      noItemsEmpty: 'Non hai elementos medibles cos criterios elixidos.',
+      excludedHeading: 'Elementos excluídos ({count})',
+      excludedNote: 'Estes elementos non se inclúen no BC3 para non escribir medicións inventadas nin ceros.',
+      reasonOpenMesh: 'Malla aberta sen volume fiable ({count})',
+      reasonNoGeometry: 'Sen xeometría nin volume declarado ({count})',
+      reasonNoUsableArea: 'Sen área declarada no IFC ({count})',
+      reasonNoUsableLength: 'Sen lonxitude útil declarada no IFC ({count})',
+      reasonNoWeight: 'Sen peso declarado no IFC ({count})',
+      reasonNonPositive: 'Medición nula ou non válida ({count})',
+      excludedRowMeta: '{ifcClass} · {chapter}',
+      cancelBtn: 'Cancelar',
+      exportBtn: 'Gardar BC3',
+      defaultFilename: 'medicions-bim.bc3',
+      filterName: 'BC3 (FIEBDC-3)'
+    }
   }
 };

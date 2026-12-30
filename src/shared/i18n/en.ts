@@ -2040,5 +2040,74 @@ export const en: I18nCatalogue = {
       limitFnlt: 'Finish no later than',
       limitLink: '“{name}” should wait, but its date is mandatory'
     }
+  },
+  costTools: {
+    bc3Export: {
+      openBtn: 'BC3',
+      openTitle: 'Export quantities to BC3 (FIEBDC-3) with preview and element GUIDs',
+      dialogTitle: 'Export quantities to BC3 (FIEBDC-3)',
+      closeLabel: 'Close BC3 export dialog',
+      titleLabel: 'Budget title',
+      titlePlaceholder: 'BIM Quantities',
+      chaptersByLabel: 'Chapters by',
+      measureLabel: 'Measurement',
+      measureAuto: 'Automatic by IFC class (m³, m², m, kg, u)',
+      measureVolume: 'Volume (m³)',
+      measureArea: 'Declared area (m²)',
+      measureLength: 'Declared length (m)',
+      measureWeight: 'Declared weight (kg)',
+      measureCount: 'Count (u)',
+      charsetLabel: 'Character set',
+      charsetAnsi: 'ANSI (Windows-1252, recommended)',
+      charset850: 'MS-DOS 850',
+      charsetUtf8: 'UTF-8',
+      hiddenModelsNotice: {
+        one: '{count} hidden model is left out of these quantities.',
+        other: '{count} hidden models are left out of these quantities.'
+      },
+      includeHiddenBtn: 'Include hidden models',
+      loadingHiddenBtn: 'Measuring all models…',
+      summaryChapters: { one: '{count} chapter', other: '{count} chapters' },
+      summaryItems: { one: '{count} item', other: '{count} items' },
+      summaryIncluded: { one: '{count} element included', other: '{count} elements included' },
+      summaryExcluded: { one: '{count} excluded', other: '{count} excluded' },
+      warningDoubtfulVolume: {
+        one: '{count} element has a doubtful volume (divergence or IFC volume rejected).',
+        other: '{count} elements have doubtful volumes (divergence or IFC volume rejected).'
+      },
+      warningMissingGuid: {
+        one: '{count} element lacks a GlobalId and will be exported without a #GUID link.',
+        other: '{count} elements lack a GlobalId and will be exported without #GUID links.'
+      },
+      warningMultiSet: {
+        one: '{count} element belongs to multiple sets and is placed once in its first match.',
+        other: '{count} elements belong to multiple sets and are placed once in their first match.'
+      },
+      previewHeading: 'Budget items preview',
+      colCode: 'Code',
+      colSummary: 'Item',
+      colUnit: 'Unit',
+      colQuantity: 'Quantity',
+      colElements: 'Elem.',
+      colOrigin: 'Origin',
+      originIfc: 'IFC ({count})',
+      originMesh: 'Mesh ({count})',
+      originCount: 'Count ({count})',
+      originMixed: 'IFC {ifc} · Mesh {mesh}',
+      noItemsEmpty: 'No measurable elements match the selected criteria.',
+      excludedHeading: 'Excluded elements ({count})',
+      excludedNote: 'These elements are left out of the BC3 file instead of writing unverified or zero quantities.',
+      reasonOpenMesh: 'Open mesh without reliable volume ({count})',
+      reasonNoGeometry: 'No geometry or declared volume ({count})',
+      reasonNoUsableArea: 'No declared area in IFC ({count})',
+      reasonNoUsableLength: 'No usable run length declared in IFC ({count})',
+      reasonNoWeight: 'No declared weight in IFC ({count})',
+      reasonNonPositive: 'Zero or invalid quantity ({count})',
+      excludedRowMeta: '{ifcClass} · {chapter}',
+      cancelBtn: 'Cancel',
+      exportBtn: 'Save BC3',
+      defaultFilename: 'bim-quantities.bc3',
+      filterName: 'BC3 (FIEBDC-3)'
+    }
   }
 };

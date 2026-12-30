@@ -38,6 +38,7 @@ import {
 } from '../viewer/qtoEngine';
 import { alignmentStore, selectionSetsStore, useStore } from '../stores';
 import { formatFixed, t } from '../i18n';
+import { Bc3ExportDialog } from './cost/Bc3ExportDialog';
 
 interface QtoPanelProps {
   models: ModelRecord[];
@@ -122,6 +123,9 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
   const [progress, setProgress] = createSignal<{ done: number; total: number } | null>(null);
   const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
+  const [bc3Open, setBc3Open] = createSignal(false);
+  const [bc3AllModelRows, setBc3AllModelRows] = createSignal<QtoElementRow[] | null>(null);
+  const [bc3LoadingHidden, setBc3LoadingHidden] = createSignal(false);
   let abortController: AbortController | null = null;
 
   const qaTolerancePct = createMemo(() => {
@@ -145,6 +149,8 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
         abortController?.abort();
         abortController = null;
         setRows(null);
+        setBc3AllModelRows(null);
+        setBc3Open(false);
         setEvaluatedSets([]);
         setExpandedKeys(new Set<string>());
         setStatusMessage(null);
@@ -214,6 +220,7 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
 
       setEvaluatedSets(evalSets);
       setRows(collected);
+      setBc3AllModelRows(null);
       setExpandedKeys(new Set<string>());
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -324,6 +331,57 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
         extensions: ['xlsx']
       });
       setStatusMessage(t('qto.exportedStatus', { filename }));
+    } catch (err) {
+      reportExportFailure(err);
+    }
+  };
+
+  const hiddenReadyModelsCount = createMemo(() => {
+    const ready = readyModels();
+    const visible = ready.filter((m) => m.visible);
+    return visible.length > 0 ? ready.length - visible.length : 0;
+  });
+
+  const handleIncludeHiddenForBc3 = async () => {
+    if (bc3LoadingHidden() || readyModels().length === 0) return;
+    setBc3LoadingHidden(true);
+    try {
+      let allowedByModel: Record<ModelId, number[]> | null = null;
+      const scopeId = scopeSetId();
+      if (scopeId) {
+        const scopeSet = savedSets().find((s) => s.id === scopeId);
+        if (scopeSet) {
+          const [evaluated] = await evalSelectionSetsList([scopeSet]);
+          allowedByModel = evaluated.result.matches;
+        }
+      }
+      const collected = await collectQtoRows({
+        models: readyModels(),
+        spatialTrees: props.spatialTrees,
+        kernel: props.kernel,
+        allowedByModel,
+        alignment: activeAlignment(),
+        includeHiddenModels: true,
+        qaTolerancePct: qaTolerancePct()
+      });
+      setBc3AllModelRows(collected);
+    } catch (err) {
+      reportExportFailure(err);
+    } finally {
+      setBc3LoadingHidden(false);
+    }
+  };
+
+  const handleExportBc3 = async (payload: { bytes: Uint8Array; filename: string }) => {
+    try {
+      await saveOutputWithFallback(props.filePort, {
+        defaultName: payload.filename,
+        content: payload.bytes,
+        mimeType: 'application/octet-stream',
+        filterName: t('costTools.bc3Export.filterName'),
+        extensions: ['bc3']
+      });
+      setStatusMessage(t('qto.exportedStatus', { filename: payload.filename }));
     } catch (err) {
       reportExportFailure(err);
     }
@@ -557,6 +615,16 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
                     <Download size={12} />
                     <span>{t('qto.exportCsvBtn')}</span>
                   </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    data-testid="qto-export-bc3-btn"
+                    onClick={() => setBc3Open(true)}
+                    title={t('costTools.bc3Export.openTitle')}
+                  >
+                    <Download size={12} />
+                    <span>{t('costTools.bc3Export.openBtn')}</span>
+                  </button>
                 </div>
 
                 <Show
@@ -712,6 +780,21 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
                       <span class="qto-num tabular-nums">{formatVol(agg().totals.area)}</span>
                     </div>
                   </div>
+                </Show>
+
+                <Show when={bc3Open()}>
+                  <Bc3ExportDialog
+                    rows={bc3AllModelRows() ?? rows() ?? []}
+                    defaultGroupBy={groupBy()}
+                    defaultTitle={readyModels()[0]?.fileName.replace(/\.ifc$/i, '')}
+                    pkBinSizeM={pkBinSizeM()}
+                    selectionSets={evaluatedSets()}
+                    hiddenModelsOmitted={bc3AllModelRows() ? 0 : hiddenReadyModelsCount()}
+                    onIncludeHiddenModels={() => void handleIncludeHiddenForBc3()}
+                    loadingHidden={bc3LoadingHidden()}
+                    onExport={handleExportBc3}
+                    onClose={() => setBc3Open(false)}
+                  />
                 </Show>
               </>
             );
