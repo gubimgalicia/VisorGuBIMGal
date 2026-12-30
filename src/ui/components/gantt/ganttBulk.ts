@@ -336,8 +336,8 @@ export function tasksFromClipboard(raw: string, plan: PlanReferences = {}): Sche
 
 /**
  * Adds copies after the last of `after`, or at the end. They keep the links among themselves. Links
- * to other tasks, progress and 3D elements stay behind: an element built by two tasks would have
- * two dates. So does what `plan` does not have: `incomplete` counts the tasks that lost something.
+ * to other tasks, progress, costs and 3D elements stay behind: an element built by two tasks would
+ * have two dates, and a cost would be paid twice. So does what `plan` does not have: `incomplete` counts the tasks that lost something.
  */
 export function pasteSteps(
   steps: readonly ScheduleStep[],
@@ -368,6 +368,7 @@ export function pasteSteps(
       selection_set_id: undefined,
       ifc_classes: undefined,
       storey: undefined,
+      cost_links: undefined,
       percent_complete: undefined,
       remaining_days: undefined,
       actual_start: undefined,

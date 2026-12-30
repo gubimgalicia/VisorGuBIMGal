@@ -1,6 +1,7 @@
 import type { Bc3Charset } from '../../domain/cost/charset';
 import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/selectionSets';
 import {
+  cleanCostLinks,
   isValidConstructionSchedule,
   isValidIsoDate,
   rollPlanDates,
@@ -396,6 +397,7 @@ export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData
         ...(s.constraint ? { constraint: { ...s.constraint } } : {}),
         ...(s.install ? { install: { ...s.install } } : {}),
         ...(s.assignments ? { assignments: s.assignments.map((a) => ({ ...a })) } : {}),
+        ...(s.cost_links ? { cost_links: cleanCostLinks(s.cost_links) } : {}),
         ...(s.leveling ? { leveling: { ...s.leveling } } : {}),
         ifc_guids: [...s.ifc_guids]
       }))

@@ -265,6 +265,41 @@ try {
   const opened = await ev(`document.querySelector('${q('budget-detail')}').getAttribute('aria-label')`);
   check('B12 the selected element shows its items and cost, and opens them in the budget', /€/.test(cost ?? '') && cost.includes(opened), { cost, opened });
 
+  // The plan: linked by itself, then an item by hand.
+  await ev(`(async () => { const { schedule4dStore: s } = await import('/src/ui/stores/schedule4dStore.ts');
+    const { parseScheduleJson } = await import('/src/domain/schedule4d/exchange.ts');
+    s.setSchedule(parseScheduleJson(${JSON.stringify(readFileSync(path.join(FIXTURES, 'building-5d.plan.json'), 'utf8'))})); return true; })()`);
+  await waitFor(`document.querySelector('${q('budget-autolink')}')?.disabled === false`);
+  const beforeLink = [await text('budget-linked'), await text('budget-unlinked')];
+  await click(q('budget-autolink'));
+  await waitFor(has('budget-link-report'));
+  const afterLink = [await text('budget-linked'), await text('budget-unlinked')];
+  const report = await text('budget-link-report');
+  await shot('linked');
+  await click(q('budget-link-undo'));
+  await sleep(200);
+  const undone = await text('budget-linked');
+  await click(q('budget-autolink'));
+  await waitFor(has('budget-link-report'));
+  check('B13 the budget links itself to the tasks, shows the money left and can be undone',
+    beforeLink.join() === [0, expected.pem].map(euros).join() && afterLink.join() === [expected.linked, expected.unlinked].map(euros).join() &&
+      /^7 partidas/.test(report) && undone === euros(0), { beforeLink, afterLink, report, undone });
+
+  await click(q('budget-pending'));
+  const pendingRows = await rows();
+  await click(nameOf('04/04.02'));
+  await click(q('budget-tab-tasks'));
+  await ev(`(() => { const el = document.querySelector('${q('budget-task-choice')}'); el.value = 'T1'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await click(q('budget-task-add'));
+  await waitFor(has('budget-task'));
+  const complete = await text('budget-unlinked');
+  await ev(`(() => { const el = document.querySelector('${q('budget-task')} input'); el.value = '25,5'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(200);
+  const quarter = [await text('budget-task'), await text('budget-unlinked')];
+  await shot('tasks');
+  check('B14 an item gets a task by hand, whole or in part',
+    pendingRows.join() === '04,04/04.02' && complete === euros(0) && quarter[0].includes(euros(306)) && quarter[1] === euros(894), { pendingRows, complete, quarter });
+
   check('B9 no errors in the console', errors.length === 0, errors.slice(0, 5));
 } catch (err) {
   await shot('failed').catch(() => {});

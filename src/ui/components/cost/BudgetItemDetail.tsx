@@ -9,9 +9,11 @@ import type { ItemElements } from '../../viewer/budgetElements';
 import { Eye, Focus, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import styles from './BudgetPanel.module.css';
+import type { BudgetPlan } from './BudgetPlanBar';
+import { ItemTasks } from './ItemTasks';
 import { formatMoney, formatPlain, formatQuantity } from './costFormat';
 
-type Tab = 'measurement' | 'breakdown' | 'text';
+type Tab = 'measurement' | 'breakdown' | 'text' | 'tasks';
 
 interface MeasuredLine {
   line: MeasurementLine;
@@ -43,6 +45,7 @@ export const BudgetItemDetail: Component<{
   item: BudgetItem;
   /** Null: no model is open, or they are being looked for. */
   elements: ItemElements | null;
+  plan: BudgetPlan | null;
   onFrame: () => void;
   onIsolate: () => void;
   onClose: () => void;
@@ -52,7 +55,8 @@ export const BudgetItemDetail: Component<{
   const tabs = createMemo((): Tab[] => [
     ...(props.item.chapter ? [] : (['measurement'] as const)),
     ...((concept()?.breakdown.length ?? 0) > 0 ? (['breakdown'] as const) : []),
-    ...(concept()?.text ? (['text'] as const) : [])
+    ...(concept()?.text ? (['text'] as const) : []),
+    ...(props.plan && !props.item.chapter ? (['tasks'] as const) : [])
   ]);
   const [chosen, setChosen] = createSignal<Tab>('measurement');
   /** The chosen one stays while going through items, when the next one has it. */
@@ -69,7 +73,7 @@ export const BudgetItemDetail: Component<{
   const money = (value: number) => formatMoney(value, budget());
   /** Prices of materials often have more decimals than the budget. */
   const partial = (value: number) => formatMoney(value, budget(), Math.abs(budget().decimals.breakdownAmount));
-  const label = { measurement: 'cost.tabMeasurement', breakdown: 'cost.tabBreakdown', text: 'cost.tabText' } as const;
+  const label = { measurement: 'cost.tabMeasurement', breakdown: 'cost.tabBreakdown', text: 'cost.tabText', tasks: 'cost.tabTasks' } as const;
 
   return (
     <aside class={styles.detail} data-testid="budget-detail" aria-label={titleOf(budget(), props.item.concept)}>
@@ -137,6 +141,16 @@ export const BudgetItemDetail: Component<{
           </For>
         </div>
         <div class={styles.detailBody} data-lazy-scroll>
+          <Show when={tab() === 'tasks' && props.plan}>
+            {(plan) => (
+              <ItemTasks
+                plan={plan()}
+                item={props.item}
+                budget={budget()}
+                amount={props.read.amounts.items.get(props.item.id)?.amount ?? 0}
+              />
+            )}
+          </Show>
           <Show when={tab() === 'text'}>
             <p class={styles.text}>{concept()?.text}</p>
           </Show>

@@ -5,6 +5,8 @@ import type { Budget, BudgetItem } from './types';
 /** What an element has of an item. Null: they are linked, but the budget does not say how much. */
 export interface ElementShare {
   item: BudgetItem;
+  /** Part of the item, 0 to 1 but for deductions. */
+  share: number | null;
   quantity: number | null;
   amount: number | null;
 }
@@ -57,6 +59,7 @@ export function costLinks(budget: Budget, amounts: BudgetAmounts): CostLinks {
       const part = total === 0 ? null : value / total;
       const share: ElementShare = {
         item,
+        share: part,
         quantity: part === null ? null : part * item.quantity,
         amount: part === null ? null : part * amount
       };
@@ -90,7 +93,7 @@ export function itemsOfElement(links: CostLinks, guid: string | undefined, codes
   for (const code of codes) {
     if (known.has(code)) continue;
     known.add(code);
-    for (const item of links.byCode.get(code) ?? []) shares.push({ item, quantity: null, amount: null });
+    for (const item of links.byCode.get(code) ?? []) shares.push({ item, share: null, quantity: null, amount: null });
   }
   return shares;
 }

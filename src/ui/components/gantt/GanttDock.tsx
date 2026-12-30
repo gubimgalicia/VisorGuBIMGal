@@ -3,6 +3,7 @@ import type { GanttHostSnapshot, GanttPlannerToHostMsg } from '../../../domain/s
 import { t } from '../../i18n';
 import type { ItemElements } from '../../viewer/budgetElements';
 import { BudgetPanel } from '../cost/BudgetPanel';
+import type { BudgetPlan } from '../cost/BudgetPlanBar';
 import shellStyles from '../../styles/WorkspaceShell.module.css';
 import styles from './GanttDock.module.css';
 import { clampDockHeight, MIN_DOCK_HEIGHT, MIN_VIEWER_HEIGHT, type GanttPlace } from './ganttPlace';
@@ -22,6 +23,7 @@ export const GanttDock: Component<{
   hasPlan: boolean;
   /** Of the selected item of the budget. */
   itemElements: ItemElements | null;
+  budgetPlan: BudgetPlan | null;
   onFrameItem: () => void;
   onIsolateItem: () => void;
   snapshot: GanttHostSnapshot;
@@ -143,6 +145,7 @@ export const GanttDock: Component<{
           <div class={styles.layer}>
             <BudgetPanel
               elements={props.itemElements}
+              plan={props.budgetPlan}
               onFrame={() => props.onFrameItem()}
               onIsolate={() => props.onIsolateItem()}
               maximised={props.place.maximised}

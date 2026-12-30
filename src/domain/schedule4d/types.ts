@@ -102,6 +102,14 @@ export interface StepAssignment {
   units: number;
 }
 
+/** Part of an item of the budget that a task carries out (docs/21). */
+export interface StepCostLink {
+  /** `BudgetItem.id`: the codes from the first chapter down. */
+  item_id: string;
+  /** Above 0 and up to 1. All the tasks of an item add up to 1 at most; the rest is not scheduled. */
+  share: number;
+}
+
 /** Delay given to a task by levelling. A field of its own, so that no user constraint is overwritten. */
 export interface StepLeveling {
   /** The task does not start before this date. */
@@ -189,6 +197,8 @@ export interface ScheduleStep {
   calendar_id?: string;
   /** Resources it needs every working day, besides the crews of `production` (see `demandOf`). */
   assignments?: StepAssignment[];
+  /** Items of the budget that it carries out, whole or in part. They change no date. */
+  cost_links?: StepCostLink[];
   /** Ignored by tasks that have started and by `MSO` and `MFO`. Remove it with `withoutLeveling`. */
   leveling?: StepLeveling;
 }
@@ -394,6 +404,23 @@ export function isValidStepAssignment(raw: unknown): raw is StepAssignment {
     Boolean(raw.resource_id.trim()) &&
     isValidUnits(raw.units)
   );
+}
+
+function isValidStepCostLink(raw: unknown): raw is StepCostLink {
+  return (
+    isRecord(raw) &&
+    typeof raw.item_id === 'string' &&
+    raw.item_id !== '' &&
+    typeof raw.share === 'number' &&
+    raw.share > 0 &&
+    raw.share <= 1
+  );
+}
+
+/** The good ones. A wrong link is no reason to reject the plan, so `isValidScheduleStep` does not look at them. */
+export function cleanCostLinks(raw: unknown): StepCostLink[] | undefined {
+  const links = (Array.isArray(raw) ? raw : []).filter(isValidStepCostLink);
+  return links.length > 0 ? links.map(({ item_id, share }) => ({ item_id, share })) : undefined;
 }
 
 export function isValidStepLeveling(raw: unknown): raw is StepLeveling {

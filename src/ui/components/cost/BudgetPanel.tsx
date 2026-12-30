@@ -11,6 +11,7 @@ import type { ItemElements } from '../../viewer/budgetElements';
 import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Maximize2, Minimize2, Search, Upload, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import { BudgetItemDetail } from './BudgetItemDetail';
+import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
 import styles from './BudgetPanel.module.css';
 import { formatMoney, formatQuantity, formatShare } from './costFormat';
 
@@ -29,6 +30,8 @@ export const BudgetPanel: Component<{
   elements: ItemElements | null;
   onFrame: () => void;
   onIsolate: () => void;
+  /** Null without a plan: the budget is of use on its own. */
+  plan: BudgetPlan | null;
   maximised: boolean;
   onMaximise: (maximised: boolean) => void;
   onClose: () => void;
@@ -40,17 +43,20 @@ export const BudgetPanel: Component<{
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   const [warningsOpen, setWarningsOpen] = createSignal(false);
 
+  const [onlyPending, setOnlyPending] = createSignal(false);
+
   const read = createMemo(() => state().read);
   createEffect(
     on(read, (now) => {
       setQuery('');
+      setOnlyPending(false);
       setWarningsOpen(false);
       setExpanded(now ? firstExpanded(now.budget.root) : new Set<string>());
     })
   );
   const rows = createMemo(() => {
     const now = read();
-    return now ? budgetRows(now.budget, expanded(), query()) : [];
+    return now ? budgetRows(now.budget, expanded(), query(), onlyPending() ? props.plan?.allocation.pending : undefined) : [];
   });
   const selected = createMemo(() => {
     const id = state().selectedId;
@@ -63,7 +69,10 @@ export const BudgetPanel: Component<{
     on([() => state().selectedId, read], ([id]) => {
       if (id === null) return;
       const chapters = id.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'));
-      if (query().trim() !== '' && !rows().some((row) => row.item.id === id)) setQuery('');
+      if ((query().trim() !== '' || onlyPending()) && !rows().some((row) => row.item.id === id)) {
+        setQuery('');
+        setOnlyPending(false);
+      }
       setExpanded((last) => (chapters.every((c) => last.has(c)) ? last : new Set([...last, ...chapters])));
       queueMicrotask(() => {
         const index = rows().findIndex((row) => row.item.id === id);
@@ -253,8 +262,18 @@ export const BudgetPanel: Component<{
             <Show when={warningsOpen()}>
               <Warnings warnings={now().warnings} />
             </Show>
+            <Show when={props.plan}>
+              {(plan) => (
+                <BudgetPlanBar
+                  plan={plan()}
+                  budget={now().budget}
+                  onlyPending={onlyPending()}
+                  onOnlyPending={setOnlyPending}
+                />
+              )}
+            </Show>
             <div class={styles.main}>
-              <div ref={tableRef} class={styles.table} data-lazy-scroll>
+              <div ref={tableRef} class={`${styles.table} ${props.plan ? styles.withPlan : ''}`} data-lazy-scroll>
                 <div class={`${styles.row} ${styles.head}`} aria-hidden="true">
                   <span>{t('cost.colCode')}</span>
                   <span>{t('cost.colUnit')}</span>
@@ -263,15 +282,19 @@ export const BudgetPanel: Component<{
                   <span class={styles.num}>{t('cost.colPrice')}</span>
                   <span class={styles.num}>{t('cost.colAmount')}</span>
                   <span class={styles.num}>{t('cost.colShare')}</span>
+                  <Show when={props.plan}>
+                    <span class={styles.num}>{t('cost.colScheduled')}</span>
+                  </Show>
                 </div>
-                <Show when={rows().length > 0} fallback={<p class={styles.none}>{t('cost.noMatches')}</p>}>
+                <Show when={rows().length > 0} fallback={<p class={styles.none}>{t(onlyPending() && query().trim() === '' ? 'cost.nonePending' : 'cost.noMatches')}</p>}>
                   <LazyRows items={rows()} rowPx={ROW_PX}>
                     {(row) => (
                       <Row
                         row={row}
                         read={now()}
+                        plan={props.plan}
                         selected={state().selectedId === row.item.id}
-                        searching={query().trim() !== ''}
+                        searching={query().trim() !== '' || onlyPending()}
                         onToggle={() => toggle(row.item.id)}
                       />
                     )}
@@ -284,6 +307,7 @@ export const BudgetPanel: Component<{
                     read={now()}
                     item={item()}
                     elements={props.elements}
+                    plan={props.plan}
                     onFrame={() => props.onFrame()}
                     onIsolate={() => props.onIsolate()}
                     onClose={() => budgetStore.select(null)}
@@ -301,6 +325,7 @@ export const BudgetPanel: Component<{
 const Row: Component<{
   row: BudgetRow;
   read: ReadBudget;
+  plan: BudgetPlan | null;
   selected: boolean;
   searching: boolean;
   onToggle: () => void;
@@ -311,6 +336,12 @@ const Row: Component<{
   /** The items of a price bank have a price and nothing to multiply it by. */
   const isBank = () => budget().kind === 'priceBank';
   const title = () => titleOf(budget(), item().concept) || t('cost.untitled');
+  /** An item may cost nothing yet and have its tasks. */
+  const scheduledShare = ({ allocation }: BudgetPlan): string => {
+    const tasks = allocation.byItem.get(item().id);
+    if (tasks) return formatShare(tasks.reduce((sum, c) => sum + c.share, 0), 1);
+    return formatShare(allocation.scheduled.get(item().id) ?? 0, amount()?.amount ?? 0);
+  };
   return (
     <div
       role="listitem"
@@ -352,6 +383,13 @@ const Row: Component<{
       <span class={`${styles.num} ${styles.share}`}>
         {isBank() ? '' : formatShare(amount()?.amount ?? 0, props.read.amounts.pem)}
       </span>
+      <Show when={props.plan}>
+        {(plan) => (
+          <span class={`${styles.num} ${styles.share}`} data-testid="budget-row-scheduled">
+            {scheduledShare(plan())}
+          </span>
+        )}
+      </Show>
     </div>
   );
 };

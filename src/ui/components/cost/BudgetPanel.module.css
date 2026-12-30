@@ -153,6 +153,68 @@
   color: var(--accent-text);
 }
 
+.plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-3);
+  padding: 4px var(--space-3);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+
+.plan strong {
+  color: var(--text-primary);
+  font-variant-numeric: var(--font-numeric);
+}
+
+.plan strong.serious {
+  color: var(--status-warn);
+}
+
+.report {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.task {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 72px 120px 24px;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.task > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task :global(.input) {
+  width: 100%;
+  padding: 2px 6px;
+  font-size: var(--text-sm);
+  text-align: right;
+}
+
+.addTask {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.addTask :global(.select) {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: var(--text-sm);
+  color-scheme: dark;
+}
+
 .warnings {
   flex-shrink: 0;
   max-height: 40%;
@@ -193,6 +255,11 @@
   min-height: 26px;
   padding: 0 var(--space-3) 0 var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.withPlan .row {
+  grid-template-columns: 170px 44px minmax(160px, 1fr) 100px 100px 130px 60px 80px;
+  min-width: 950px;
 }
 
 .row > span,
