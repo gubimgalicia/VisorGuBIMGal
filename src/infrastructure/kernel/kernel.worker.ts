@@ -67,7 +67,15 @@ const ready = (async () => {
 })();
 
 /** A model replayed from the cache has no `Model` until something needs one: then its bytes open it. */
-let open: { modelId: ModelId; model: Model | null; bytes: Uint8Array | null } | null = null;
+let open: {
+  modelId: ModelId;
+  model: Model | null;
+  bytes: Uint8Array | null;
+  placement: Float64Array | null;
+  summary: string;
+  /** Where its first stream would be cached. */
+  slot: CacheSlot | null;
+} | null = null;
 let sheet: Sheet | null = null;
 let clashSession: ClashSession | null = null;
 let clashBatch: ClashBatchSlicer | null = null;
@@ -76,16 +84,12 @@ let sequence = 0;
 /** The cache being replayed, until its stream ends. */
 let replay: { reader: CacheReader; handle: SyncAccessHandle; folder: FileSystemDirectoryHandle; name: string } | null =
   null;
-/**
- * The cache being written, until the spatial tree ends it. `streamed` once its one stream has
- * begun, `complete` once that stream has ended.
- */
+/** The cache being written, until the spatial tree ends it. `complete` once its stream has ended. */
 let writing: {
   writer: CacheWriter;
   handle: SyncAccessHandle;
   folder: FileSystemDirectoryHandle;
   name: string;
-  streamed: boolean;
   complete: boolean;
 } | null = null;
 /** The spatial tree's JSON, kept from the cache or from the stream's end; `undefined` until then. */
@@ -96,8 +100,13 @@ function current(): { modelId: ModelId; model: Model } {
   if (!open.model) {
     open.model = new Model(open.bytes ?? new Uint8Array());
     open.bytes = null;
+    if (open.placement) setPlacement(open.model, open.placement);
   }
   return { modelId: open.modelId, model: open.model };
+}
+
+function setPlacement(model: Model, placement: Float64Array): void {
+  if (!model.setPlacement(placement)) throw new RequestError('internal', t('infra.invalidPlacement'));
 }
 
 /** Drops a cache file this Worker holds, after a failure. Loading carries on without it. */
@@ -118,16 +127,39 @@ function abandon(cache: { handle: SyncAccessHandle; folder: FileSystemDirectoryH
 interface CacheSlot {
   folder: FileSystemDirectoryHandle;
   name: string;
+  /** The file's cache key and the kernel's identity, which `name` joins. */
+  key: Uint8Array;
+  kernel: Uint8Array;
   identity: () => Promise<CacheIdentity | null>;
+}
+
+/** The slot of the same file placed by a matrix: its geometry differs, so its cache does too. */
+async function placedSlot(slot: CacheSlot, placement: Float64Array): Promise<CacheSlot | null> {
+  const salted = (hash: Uint8Array) => {
+    const bytes = new Uint8Array(hash.length + placement.byteLength);
+    bytes.set(hash);
+    bytes.set(new Uint8Array(placement.buffer, placement.byteOffset, placement.byteLength), hash.length);
+    return sha256(bytes);
+  };
+  try {
+    const key = await salted(slot.key);
+    const identity = async () => {
+      const own = await slot.identity();
+      return own && { file: await salted(own.file), kernel: own.kernel };
+    };
+    return { ...slot, key, name: cacheName(key, slot.kernel), identity };
+  } catch {
+    return null;
+  }
 }
 
 async function cacheSlot(data: Uint8Array<ArrayBuffer>): Promise<CacheSlot | null> {
   const kernel = kernelIdentity;
   const folder = kernel && (await cacheFolder());
   if (!kernel || !folder) return null;
-  let name: string;
+  let key: Uint8Array;
   try {
-    name = cacheName(await cacheKey(data), kernel);
+    key = await cacheKey(data);
   } catch {
     return null;
   }
@@ -137,7 +169,7 @@ async function cacheSlot(data: Uint8Array<ArrayBuffer>): Promise<CacheSlot | nul
       (file) => ({ file, kernel }),
       () => null
     ));
-  return { folder, name, identity };
+  return { folder, name: cacheName(key, kernel), key, kernel, identity };
 }
 
 /** The finished cache of this file for this kernel, if there is one and it reads. */
@@ -180,7 +212,7 @@ async function startCache({ folder, name, identity: hashing }: CacheSlot, summar
     handle.truncate(0);
     const writer = new CacheWriter(handle, identity);
     writer.summary(summary);
-    return { writer, handle, folder, name, streamed: false, complete: false };
+    return { writer, handle, folder, name, complete: false };
   } catch {
     abandon({ handle, folder, name });
     return null;
@@ -227,16 +259,49 @@ async function openModel(modelId: ModelId, bytes: ArrayBuffer): Promise<ModelSum
   const hit = slot && (await cached(slot));
   if (hit) {
     replay = hit;
-    open = { modelId, model: null, bytes: data };
+    const summary = hit.reader.summary();
+    open = { modelId, model: null, bytes: data, placement: null, summary, slot };
     tree = hit.reader.tree();
-    return summaryOf(hit.reader.summary(), modelId);
+    return summaryOf(summary, modelId);
   }
   const model = new Model(data);
-  open = { modelId, model, bytes: null };
   tree = undefined;
-  const json = model.summaryJson();
-  if (slot) writing = await startCache(slot, json);
-  return summaryOf(json, modelId);
+  const summary = model.summaryJson();
+  open = { modelId, model, bytes: null, placement: null, summary, slot };
+  return summaryOf(summary, modelId);
+}
+
+/**
+ * Places the opened model, before its first stream. An unplaced cache being replayed is closed and
+ * kept: it still serves the same file on its own.
+ */
+async function placeModel(placement: Float64Array): Promise<void> {
+  if (!open) throw new RequestError('model-not-open', t('infra.modelNotOpenPlain'));
+  if (open.model) setPlacement(open.model, placement);
+  open.placement = placement;
+  tree = undefined;
+  replay?.handle.close();
+  replay = null;
+  open.slot = open.slot && (await placedSlot(open.slot, placement));
+  replay = open.slot && (await cached(open.slot));
+  if (replay) tree = replay.reader.tree();
+}
+
+/** Only the first stream of an open is cached: a second would write its batches again. */
+async function startStream(): Promise<void> {
+  sequence = 0;
+  const slot = open?.slot;
+  if (open) open.slot = null;
+  if (replay) {
+    replay.reader.rewind();
+    return;
+  }
+  if (writing) {
+    abandon(writing);
+    writing = null;
+  }
+  if (open && slot) writing = await startCache(slot, open.summary);
+  current().model.startStream();
 }
 
 /** A step of the replayed stream. The replay ends with it, so a later stream parses the file. */
@@ -449,20 +514,11 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
     }
     case 'open':
       return { value: await openModel(request.modelId, request.bytes), transfer: [] };
+    case 'place':
+      await placeModel(new Float64Array(request.placement));
+      return { value: undefined, transfer: [] };
     case 'start-stream':
-      sequence = 0;
-      if (replay) {
-        replay.reader.rewind();
-        return { value: undefined, transfer: [] };
-      }
-      // A second stream of one open would write its batches again: only the first is cached.
-      if (writing?.streamed) {
-        abandon(writing);
-        writing = null;
-      } else if (writing) {
-        writing.streamed = true;
-      }
-      current().model.startStream();
+      await startStream();
       return { value: undefined, transfer: [] };
     case 'next-batch':
       return nextBatch();
@@ -568,6 +624,9 @@ async function handle(request: WorkerRequest): Promise<{ value: unknown; transfe
       if (typeof request.includeSvg === 'boolean') {
         clashBatch.setIncludeSvg(request.includeSvg);
       }
+      return { value: undefined, transfer: [] };
+    case 'clash-batch-place':
+      currentClashBatch().setPlacement(request.modelId, new Float64Array(request.placement));
       return { value: undefined, transfer: [] };
     case 'clash-batch-add': {
       const ok = currentClashBatch().addSectionChunk(request.modelIndex, new Uint8Array(request.chunk));

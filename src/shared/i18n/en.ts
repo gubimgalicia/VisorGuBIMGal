@@ -77,6 +77,7 @@ export const en: I18nCatalogue = {
       search: 'Search',
       compare: 'Compare',
       clash: 'Clashes',
+      gis: 'GIS layers',
       properties: 'Properties',
       qto: 'QTO',
       schedule4d: '4D',
@@ -116,13 +117,25 @@ export const en: I18nCatalogue = {
     emptyHint: 'Drop an IFC file here or click "Open IFC" in the top bar.',
     federatedHeading: 'Federated models ({count})',
     hideModelTitle: 'Hide model',
+    centerModelTitle: 'Center the 3D view on the model',
     showModelTitle: 'Show model',
     removeModelTitle: 'Remove model from federation',
     schemaFallback: 'IFC',
     locateOnGisTitle: 'Center on GIS map',
     viewOnMap: '{crsId} (View on map)',
     kernelStoppedFallback: 'The model kernel has stopped.',
-    retryModelTitle: 'Retry loading the model in a new Worker'
+    retryModelTitle: 'Retry loading the model in a new Worker',
+    geoPlace: 'Place by its georeference',
+    geoPlaceTitle: "Turn this off if the file's georeference is wrong: the model stays at its own coordinates.",
+    geoAsksCrs: 'The coordinates look like UTM, but the file does not say which system. Pick it to place the model.',
+    geoCrsLabel: 'Coordinate system of the model',
+    geoCrsPick: 'Pick a coordinate system…',
+    geoCrsOption: '{id} (ETRS89, zone {zone})',
+    geoSiteElevation: 'The georeference in the file has no height, but its IfcSite says {height} m. Use that height',
+    geoCrsMismatch: 'It uses another coordinate system ({crs}): it was not placed among the others.',
+    geoUnknownCrs: 'not identified',
+    geoScaleMismatch: 'The scale of its georeference does not agree with the others: it was not placed.',
+    geoNone: 'No georeference: it may not line up with the other models.'
   },
   diagnostics: {
     severityError: {
@@ -158,11 +171,15 @@ export const en: I18nCatalogue = {
   },
   session: {
     unavailable: 'Session persistence unavailable in this browser.',
-    summary: 'Local session: {views} views, {topics} BCF issues.',
+    summary: 'Local session: {models} models, {views} views, {topics} BCF issues.',
     tooltip:
-      'Locally saves your saved views, BCF issues, clash rules, and panel preferences in IndexedDB. Nothing leaves the browser.',
-    clearTitle: 'Clear saved session (views, BCF, clash rules, and panels)',
-    clearLabel: 'Clear session'
+      'Keeps the open models, the state of the viewer, saved views, BCF issues, clash rules and panels in this browser, so a reload leaves everything as it was. Nothing leaves the browser.',
+    clearTitle:
+      'Close the models and delete the saved session (models, views, BCF, clash rules and panels)',
+    clearLabel: 'Clear session',
+    fileMissing: 'The saved file of this model cannot be found. Open it again from your computer.',
+    restoreStopped: 'The page closed while it was bringing the models back. Press Retry to open this one.',
+    notKept: '{fileName} could not be kept in this browser: after a reload you will have to open it again.'
   },
   alignments: {
     heading: 'Alignments ({count})',
@@ -609,6 +626,34 @@ export const en: I18nCatalogue = {
     saveTitle: 'Save current view (camera, visibility, section, and selection)',
     applyTitle: 'Restore {name}',
     deleteTitle: 'Delete {name}'
+  },
+  terrain: {
+    toggle: '3D GIS',
+    show: 'Show the terrain',
+    toggleTitle: 'Show the terrain in 3D under georeferenced models',
+    noModel: 'Terrain needs a visible georeferenced model',
+    loading: 'Loading terrain…',
+    failed: 'Some of the terrain could not be loaded',
+    opacityTitle: 'Terrain opacity: lower it to see what is buried',
+    unsupportedCrs: 'The model uses {crs}, a coordinate system the viewer cannot place on the map'
+  },
+  gisLayers: {
+    terrain: 'Terrain',
+    base: 'Base maps',
+    wms: 'WMS providers',
+    theme: {
+      cadastre: 'Cadastre',
+      flood: 'Flood zones',
+      geology: 'Geology',
+      territory: 'Territory'
+    },
+    worldwide: 'Worldwide',
+    credits: 'Credits',
+    creditsOf: 'Credits of {name}',
+    terms: 'Terms of use',
+    opacityOf: 'Opacity of {name}',
+    failing: 'The service does not answer',
+    onlyHere: 'Only the layers with data where the model stands are listed. Cadastre, floods and geology are drawn as you get closer.'
   },
   gis: {
     headerTitle: '2D GIS Context (Leaflet / PNOA / OSM)',
@@ -1656,6 +1701,7 @@ export const en: I18nCatalogue = {
     localFileChanged: 'The local file changed while it was being read.',
     crsMismatchOmitted: "The model's CRS differs from the common one, so it is left out of the drawing.",
     modelNotOpenPlain: 'The model is not open.',
+    invalidPlacement: "The kernel did not accept the model's placement.",
     outOfMemory: 'The model does not fit in the available memory.',
     cacheCorrupt: "This model's geometry cache was damaged and has been deleted: open it again.",
     drawingMissing: 'The drawing does not exist.',

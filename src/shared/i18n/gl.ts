@@ -77,6 +77,7 @@ export const gl: I18nCatalogue = {
       search: 'Buscar',
       compare: 'Comparar',
       clash: 'Choques',
+      gis: 'Capas GIS',
       properties: 'Propiedades',
       qto: 'QTO',
       schedule4d: '4D',
@@ -116,13 +117,25 @@ export const gl: I18nCatalogue = {
     emptyHint: 'Arrastra un ficheiro IFC ou preme "Abrir IFC" na barra superior.',
     federatedHeading: 'Modelos federados ({count})',
     hideModelTitle: 'Ocultar modelo',
+    centerModelTitle: 'Centrar a vista 3D no modelo',
     showModelTitle: 'Mostrar modelo',
     removeModelTitle: 'Retirar modelo da federación',
     schemaFallback: 'IFC',
     locateOnGisTitle: 'Centrar no mapa GIS',
     viewOnMap: '{crsId} (Ver no mapa)',
     kernelStoppedFallback: 'O núcleo do modelo detívose.',
-    retryModelTitle: 'Reintentar a carga do modelo nun novo Worker'
+    retryModelTitle: 'Reintentar a carga do modelo nun novo Worker',
+    geoPlace: 'Colocar pola súa xeorreferencia',
+    geoPlaceTitle: 'Desactívao se a xeorreferencia do ficheiro é errónea: o modelo queda nas súas propias coordenadas.',
+    geoAsksCrs: 'As coordenadas semellan UTM, pero o ficheiro non di de que sistema. Elíxeo para situar o modelo.',
+    geoCrsLabel: 'Sistema de coordenadas do modelo',
+    geoCrsPick: 'Elixir sistema de coordenadas…',
+    geoCrsOption: '{id} (ETRS89, fuso {zone})',
+    geoSiteElevation: 'O ficheiro non dá altura na súa xeorreferencia, pero o seu IfcSite indica {height} m. Usar esa altura',
+    geoCrsMismatch: 'Usa outro sistema de coordenadas ({crs}): non se colocou respecto dos demais.',
+    geoUnknownCrs: 'sen identificar',
+    geoScaleMismatch: 'A escala da súa xeorreferencia non concorda coa dos demais: non se colocou.',
+    geoNone: 'Sen xeorreferencia: pode non coincidir cos demais modelos.'
   },
   diagnostics: {
     severityError: {
@@ -158,11 +171,15 @@ export const gl: I18nCatalogue = {
   },
   session: {
     unavailable: 'Persistencia de sesión non dispoñible neste navegador.',
-    summary: 'Sesión local: {views} vistas, {topics} incidencias BCF.',
+    summary: 'Sesión local: {models} modelos, {views} vistas, {topics} incidencias BCF.',
     tooltip:
-      'Garda localmente en IndexedDB as túas vistas gardadas, incidencias BCF, regras de choques e preferencias de paneis. Nada sae do navegador.',
-    clearTitle: 'Borrar a sesión gardada (vistas, BCF, regras de choques e paneis)',
-    clearLabel: 'Limpar sesión'
+      'Garda neste navegador os modelos abertos, o estado do visor, as vistas, as incidencias BCF, as regras de choques e os paneis, para que ao recargar todo siga igual. Nada sae do navegador.',
+    clearTitle:
+      'Pechar os modelos e borrar a sesión gardada (modelos, vistas, BCF, regras de choques e paneis)',
+    clearLabel: 'Limpar sesión',
+    fileMissing: 'Non se atopa o ficheiro gardado deste modelo. Volve abrilo desde o teu equipo.',
+    restoreStopped: 'A páxina pechouse mentres recuperaba os modelos. Preme Reintentar para abrir este.',
+    notKept: 'Non se puido gardar {fileName} neste navegador: ao recargar terás que abrilo outra vez.'
   },
   alignments: {
     heading: 'Aliñacións ({count})',
@@ -609,6 +626,34 @@ export const gl: I18nCatalogue = {
     saveTitle: 'Gardar a vista actual (cámara, visibilidade, corte e selección)',
     applyTitle: 'Restaurar {name}',
     deleteTitle: 'Borrar {name}'
+  },
+  terrain: {
+    toggle: 'GIS 3D',
+    show: 'Mostrar o terreo',
+    toggleTitle: 'Mostrar o terreo en 3D baixo os modelos xeorreferenciados',
+    noModel: 'O terreo necesita un modelo visible con xeorreferencia',
+    loading: 'Cargando terreo…',
+    failed: 'Parte do terreo non se puido cargar',
+    opacityTitle: 'Opacidade do terreo: báixao para ver o que está enterrado',
+    unsupportedCrs: 'O modelo usa {crs}, un sistema de coordenadas que o visor non sabe situar no mapa'
+  },
+  gisLayers: {
+    terrain: 'Terreo',
+    base: 'Mapas base',
+    wms: 'Provedores WMS',
+    theme: {
+      cadastre: 'Catastro',
+      flood: 'Zonas inundables',
+      geology: 'Xeoloxía',
+      territory: 'Territorio'
+    },
+    worldwide: 'Mundial',
+    credits: 'Créditos',
+    creditsOf: 'Créditos de {name}',
+    terms: 'Condicións de uso',
+    opacityOf: 'Opacidade de {name}',
+    failing: 'O servizo non responde',
+    onlyHere: 'Só aparecen as capas con datos onde está o modelo. Catastro, inundacións e xeoloxía debúxanse ao achegarse.'
   },
   gis: {
     headerTitle: 'Contexto GIS 2D (Leaflet / PNOA / OSM)',
@@ -1656,6 +1701,7 @@ export const gl: I18nCatalogue = {
     localFileChanged: 'O ficheiro local cambiou mentres se lía.',
     crsMismatchOmitted: 'O CRS do modelo difire do común e omítese do plano.',
     modelNotOpenPlain: 'O modelo non está aberto.',
+    invalidPlacement: 'O núcleo non aceptou a colocación do modelo.',
     outOfMemory: 'O modelo non cabe na memoria dispoñible.',
     cacheCorrupt: 'A caché de xeometría deste modelo estaba danada e borrouse: volve abrilo.',
     drawingMissing: 'O plano non existe.',

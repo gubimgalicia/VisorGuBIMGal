@@ -154,6 +154,7 @@ export class NativeKernelAdapter implements KernelPort {
   private readonly openModels = new Set<ModelId>();
   private readonly openingModels = new Map<ModelId, { cancelled: boolean }>();
   private readonly references = new Map<ModelId, CoordinateReference>();
+  private placements = new Map<ModelId, readonly number[]>();
   private readonly crashListeners = new Set<(modelId: ModelId, error: KernelError) => void>();
   private drawings: Promise<unknown> = Promise.resolve();
 
@@ -184,6 +185,7 @@ export class NativeKernelAdapter implements KernelPort {
     if (!this.openModels.has(modelId)) return;
     this.openModels.delete(modelId);
     this.references.delete(modelId);
+    this.placements.delete(modelId);
     void this.call('kernel:closeModel', { modelId }).catch(() => undefined);
     for (const listener of this.crashListeners) {
       try {
@@ -423,6 +425,18 @@ export class NativeKernelAdapter implements KernelPort {
         this.openingModels.delete(modelId);
       }
     }
+  }
+
+  async placeModel(
+    modelId: ModelId,
+    placement: readonly number[] | null,
+    reference: CoordinateReference
+  ): Promise<void> {
+    if (placement) {
+      await this.callModel(modelId, 'kernel:placeModel', { modelId, placement: [...placement] });
+      this.placements.set(modelId, placement);
+    }
+    this.references.set(modelId, reference);
   }
 
   async *streamGeometry(modelId: ModelId): AsyncIterable<GeometryEvent> {
@@ -692,6 +706,7 @@ export class NativeKernelAdapter implements KernelPort {
     }
     this.openModels.delete(modelId);
     this.references.delete(modelId);
+    this.placements.delete(modelId);
     await this.call('kernel:closeModel', { modelId }).catch(() => undefined);
   }
 
@@ -739,7 +754,13 @@ export class NativeKernelAdapter implements KernelPort {
 
     const batchId = await this.call<string>('kernel:clashBatchNew', {
       exportTimeMs: Date.now(),
-      includeSvg: request.sections.length <= 1 || request.includeMasterGrid === false
+      includeSvg: request.sections.length <= 1 || request.includeMasterGrid === false,
+      placements: Object.fromEntries(
+        activeModelIds.flatMap((id) => {
+          const placement = this.placements.get(id);
+          return placement ? [[id, [...placement]]] : [];
+        })
+      )
     });
 
     try {

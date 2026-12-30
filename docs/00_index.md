@@ -26,8 +26,13 @@
 | [`15_sprint_2026_12_audit_log.md`](./15_sprint_2026_12_audit_log.md) | Registro detallado de auditoría del sprint 2026-12 (`E8`, `F6`, `Q1`, `G1`, `L3`, `S4D`, `C18`): archivos tocados, arquitectura, contratos, pruebas y lista de verificación para auditoría externa. | Al auditar los cambios del sprint 2026-12 o verificar trazabilidad de código y pruebas. |
 | [`16_gantt_coordination.md`](./16_gantt_coordination.md) | Reparto del planificador Gantt 4D entre Claude y Gemini: tareas, propiedad de archivos, contratos y estado. | Antes de tocar `src/domain/schedule4d/` o `src/ui/components/gantt/`. |
 | [`17_gantt_roadmap.md`](./17_gantt_roadmap.md) | Hoja de ruta del planificador Gantt: qué falta, ideas de otras herramientas, etapas y reparto actual entre Claude y Gemini. | Antes de añadir funciones al planificador. |
+| [`17_colocacion_georreferencia.md`](./17_colocacion_georreferencia.md) | Colocación de cada modelo por su georreferencia, desde el kernel: referencia de la escena, sistema de coordenadas y altura que faltan, interruptor, caché e ida y vuelta del DXF. | Antes de tocar coordenadas entre modelos, `localToMap` o el DXF de choques. |
 | [`18_gantt_resources.md`](./18_gantt_resources.md) | Etapa 3 del planificador Gantt: propuesta de recursos, varios calendarios, histograma y nivelación, con contratos y reparto entre Claude y Gemini. | Antes de tocar calendarios o recursos del planificador. |
+| [`18_sesion_del_visor.md`](./18_sesion_del_visor.md) | Qué se guarda en el navegador para que al recargar todo siga igual, dónde, y por qué así: modelos, estado del visor, varias pestañas y enlaces. | Antes de añadir estado al visor o de tocar la apertura de modelos al arrancar. |
+| [`19_capas_gis.md`](./19_capas_gis.md) | Capas del GIS 3D: terrenos, mapas base y proveedores WMS, cómo añadir una y qué fuentes se descartaron. | Antes de añadir una capa GIS o de tocar el terreno. |
 | [`plugins.md`](./plugins.md) | API pública de extensiones (*plugins*) locales y puntos de montaje en la interfaz. | Al crear o auditar extensiones del visor. |
+
+Son **históricos** (reflejan su momento y no se actualizan): 04, 07, 08, 09, 13 y 15.
 
 ---
 
@@ -36,6 +41,7 @@
 - **Despliegue web y escritorio:** GitHub Pages (SPA estática) + aplicación de escritorio Windows propia en Rust puro (`desktop/`, Win32 + WebView2 sin Tauri ni MPL-2.0) con kernel nativo `x86-64` (`rayon` + `SharedBuffer` + caché local en disco de 2 GiB LRU).
 - **Motor BIM:** Kernel soberano propio en Rust (`crates/kernel-core/` compartido entre `crates/wasm-api/` y `desktop/`) + renderizador propio `WebGpuRenderer` con respaldo automático `WebGl2Renderer` (`AutoRenderer`).
 - **Frontend e i18n:** SolidJS + TypeScript + Vite 7, persistencia local en IndexedDB (`P1`), accesibilidad WCAG 2.1 AA (`A1`) e interfaz multilingüe reactiva en vivo (`es`, `gl`, `en`, `C18`).
-- **GIS 2D:** Leaflet + Proj4js (ETRS89 / UTM `EPSG:25829`/`EPSG:25830` a WGS84 `EPSG:4326`) + PNOA IGN / OSM, con proyección real de contornos vectoriales y vista cenital GPU (`G1`).
-- **Exportación 2D y coordinación:** `cad-slicer` en Rust (plantas, secciones, corte por cara y alzado longitudinal desarrollado LandXML `L3` a DXF R12, SVG y PDF a escala), detección de choques (`clash-detector`, `F1–F5`, `K1`), conjuntos inteligentes (`F6`), mediciones QTO + QA volumétrico `f64` + Excel `.xlsx` (`Q1`), planificación 4D (`S4D`), BCF 3.0 y IDS 1.0.
+- **GIS 2D:** Leaflet + Proj4js + PNOA IGN / OSM, con proyección real de contornos vectoriales y vista cenital GPU (`G1`).
+- **GIS 3D:** terreno por teselas bajo los modelos, con mapas base y capas WMS de todo el mundo ([`19`](./19_capas_gis.md)). Admite UTM en cualquier huso y las cuadrículas nacionales más usadas.
+- **Exportación 2D y coordinación:** `cad-slicer` en Rust (plantas, secciones, corte por cara y alzado longitudinal desarrollado LandXML `L3` a DXF R12, SVG y PDF a escala), detección de choques (`clash-detector`, `F1–F5`, `K1`), conjuntos inteligentes (`F6`), mediciones QTO + QA volumétrico `f64` + Excel `.xlsx` (`Q1`), planificación 4D con Gantt y constructibilidad (`S4D`, [`16`](./16_gantt_coordination.md)), BCF 3.0 y IDS 1.0.
 - **Estructura de código:** Arquitectura hexagonal en `src/` (`domain/`, `infrastructure/`, `ui/`).

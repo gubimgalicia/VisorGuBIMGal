@@ -1,6 +1,7 @@
 import type { ElementRef, ModelBounds, ModelId } from '../../domain/models/ModelRecord';
 import { findBatchError, type GeometryBatch } from '../../domain/kernel/GeometryBatch';
 import type { Ray, Vec3 } from '../../domain/measure/geometry';
+import type { TerrainView } from '../../domain/gis/terrainStreamer';
 import type {
   CameraPose,
   CameraProjection,
@@ -10,6 +11,7 @@ import type {
   RendererEventHandlers,
   RendererPort,
   SectionPlane,
+  TerrainTile,
   ViewPreset
 } from '../../domain/kernel/RendererPort';
 import { WebGpuRenderer, type RendererDebugStats } from './WebGpuRenderer';
@@ -241,11 +243,11 @@ export class AutoRenderer implements RendererPort {
     }
   }
 
-  fitToView(): void {
+  fitToView(fly = false): void {
     if (this.activeRenderer) {
-      this.activeRenderer.fitToView();
+      this.activeRenderer.fitToView(fly);
     } else {
-      this.preInitQueue.push((r) => r.fitToView());
+      this.preInitQueue.push((r) => r.fitToView(fly));
     }
   }
 
@@ -336,6 +338,30 @@ export class AutoRenderer implements RendererPort {
     return this.activeRenderer?.captureOrthoTopDown
       ? this.activeRenderer.captureOrthoTopDown(options)
       : Promise.resolve(null);
+  }
+
+  addTerrainTile(key: string, tile: TerrainTile): void {
+    this.activeRenderer?.addTerrainTile?.(key, tile);
+  }
+
+  removeTerrainTile(key: string): void {
+    this.activeRenderer?.removeTerrainTile?.(key);
+  }
+
+  setDrawnTerrain(keys: readonly string[]): void {
+    this.activeRenderer?.setDrawnTerrain?.(keys);
+  }
+
+  setTerrainOpacity(opacity: number): void {
+    this.activeRenderer?.setTerrainOpacity?.(opacity);
+  }
+
+  getTerrainView(): TerrainView | null {
+    return this.activeRenderer?.getTerrainView?.() ?? null;
+  }
+
+  clearTerrain(): void {
+    this.activeRenderer?.clearTerrain?.();
   }
 
   destroy(): void {

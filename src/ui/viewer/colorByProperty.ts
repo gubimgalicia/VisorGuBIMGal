@@ -4,10 +4,11 @@ import type {
   ModelId,
   PropertySetItem
 } from '../../domain/models/ModelRecord';
+import type { ColorByMode } from '../../domain/display/displayTypes';
 import type { DrawingColouring } from '../../domain/drawings/DrawingTypes';
 import { getIntlLocale, t } from '../i18n';
 
-export type ColorByMode = 'none' | 'class' | 'storey' | 'material' | 'property';
+export type { ColorByMode } from '../../domain/display/displayTypes';
 
 export type {
   ColorableElement,

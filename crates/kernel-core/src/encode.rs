@@ -54,6 +54,7 @@ impl ToJson for CoordinateReference {
             .some("mapUnit", &self.map_unit)
             .some("geodeticDatum", &self.geodetic_datum)
             .some("trueNorth", &self.true_north)
+            .some("siteElevation", &self.site_elevation)
             .end();
     }
 }

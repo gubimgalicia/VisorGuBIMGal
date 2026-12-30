@@ -5,7 +5,7 @@ use cad_slicer::{
     ClashSectionSheet, Cut, DrawingMesh, GridMergeOptions, Layer, MasterGridWriter, SvgOptions,
     build_clash_section_sheet, merge_drawings_grid, to_clash_dxf, to_svg_with,
 };
-use glam::{DVec2, DVec3};
+use glam::{DAffine3, DMat4, DVec2, DVec3};
 use std::collections::BTreeMap;
 
 /// Accumulates culled 3D meshes for one clash section at a time, produces its individual DXF R12
@@ -19,6 +19,8 @@ pub struct ClashBatchStore {
     /// Whether `finish_section` should render an SVG preview (needed for single-section preview,
     /// skipped during large multi-section ZIP exports to save allocations and time).
     include_svg: bool,
+    /// Session id and placement of each model that was moved to be drawn with the others.
+    placements: BTreeMap<String, DAffine3>,
     /// The master grid being streamed out, between `begin_master_dxf` and its last chunk.
     master: Option<MasterGridWriter>,
 }
@@ -42,6 +44,7 @@ impl Default for ClashBatchStore {
             sheets: Vec::new(),
             export_time_ms: None,
             include_svg: true,
+            placements: BTreeMap::new(),
             master: None,
         }
     }
@@ -70,6 +73,14 @@ impl ClashBatchStore {
     /// Sets the export time the following sections carry (`GUBIM_META t=`).
     pub fn set_export_time_ms(&mut self, ms: f64) {
         self.export_time_ms = (ms.is_finite() && ms >= 0.0).then_some(ms);
+    }
+
+    /// Where `LoadedModel::set_placement` put the model, for the sections that follow.
+    pub fn set_placement(&mut self, model_id: String, placement: &[f64; 16]) {
+        let placement = DAffine3::from_mat4(DMat4::from_cols_array(placement));
+        if placement != DAffine3::IDENTITY {
+            self.placements.insert(model_id, placement);
+        }
     }
 
     pub fn set_include_svg(&mut self, include_svg: bool) {
@@ -132,6 +143,16 @@ impl ClashBatchStore {
             {
                 block.owner = clash_a_owners.get(i).cloned().unwrap_or_default();
             }
+        }
+
+        // Every model with elements here gets a record, moved or not, so a lost one is noticed.
+        let owners: std::collections::BTreeSet<&String> =
+            sheet.blocks_a.iter().map(|block| &block.owner).filter(|owner| !owner.is_empty()).collect();
+        if owners.iter().any(|owner| self.placements.contains_key(*owner)) {
+            sheet.meta.placements = owners
+                .into_iter()
+                .map(|owner| (owner.clone(), self.placements.get(owner).copied().unwrap_or(DAffine3::IDENTITY)))
+                .collect();
         }
 
         let dxf_bytes = to_clash_dxf(&sheet);
@@ -575,6 +596,8 @@ struct PlanInput<'a> {
     previous: &'a BTreeMap<(String, u32, String), NoteState>,
     step: Option<&'a step_parser::StepIndex<'a>>,
     inv_scale: f64,
+    /// Refuse edits of elements that are not the section model's: see `apply_clash_dxf_to_step_indexed`.
+    refuse_foreign: bool,
 }
 
 fn note_suffix(now_ms: Option<f64>, dropped: Option<&Vec<String>>) -> String {
@@ -598,6 +621,7 @@ fn plan_edits(input: &PlanInput<'_>, adjust: &Adjust) -> Plan {
         previous,
         step,
         inv_scale,
+        refuse_foreign,
     } = *input;
     let mut outcomes: Vec<Option<EditOutcome>> = (0..all.len()).map(|_| None).collect();
     // Unchanged elements are reported only when this import acts on them (a revert).
@@ -615,11 +639,17 @@ fn plan_edits(input: &PlanInput<'_>, adjust: &Adjust) -> Plan {
         })
     };
 
+    let foreign = |edit: &cad_slicer::DxfRoundTripEdit| {
+        refuse_foreign && edit.owner().is_some_and(|owner| owner != meta.model_id)
+    };
+
     for (i, edit) in all.iter().enumerate() {
         let cad_slicer::DxfRoundTripEdit::Move {
             express_id,
             global_id,
             delta_2d,
+            right,
+            up,
             ..
         } = edit
         else {
@@ -653,7 +683,7 @@ fn plan_edits(input: &PlanInput<'_>, adjust: &Adjust) -> Plan {
             .unwrap_or(DVec2::ZERO);
         let own = *delta_2d - done;
         let undo = adjust.undo.get(express_id).copied().unwrap_or(DVec3::ZERO);
-        let delta_world = meta.frame.right * own.x + meta.frame.up * own.y - undo;
+        let delta_world = *right * own.x + *up * own.y - undo;
         let dropping = adjust.drop_moves.get(express_id).is_some_and(|d| !d.is_empty());
         let restoring = adjust.restore_rep.contains_key(express_id);
         let superseded = i < changed
@@ -671,6 +701,10 @@ fn plan_edits(input: &PlanInput<'_>, adjust: &Adjust) -> Plan {
             outcomes[i] = skip("edit-conflict");
             continue;
         }
+        if foreign(edit) {
+            outcomes[i] = skip("invalid-placement");
+            continue;
+        }
         if guid_required && global_id.is_none() {
             outcomes[i] = skip("guid-missing");
             continue;
@@ -679,7 +713,7 @@ fn plan_edits(input: &PlanInput<'_>, adjust: &Adjust) -> Plan {
             outcomes[i] = skip("out-of-range");
             continue;
         }
-        let total = meta.frame.right * delta_2d.x + meta.frame.up * delta_2d.y;
+        let total = *right * delta_2d.x + *up * delta_2d.y;
         let note = format!(
             "GUBIM_F5 key={key} id={express_id} kind=move v={:.6},{:.6} w={:.6},{:.6},{:.6}{}",
             delta_2d.x,
@@ -784,6 +818,10 @@ fn plan_edits(input: &PlanInput<'_>, adjust: &Adjust) -> Plan {
         acted.insert(*express_id, key.clone());
         if adjust.blocked.contains(express_id) {
             outcomes[i] = skip("edit-conflict");
+            continue;
+        }
+        if foreign(edit) {
+            outcomes[i] = skip("invalid-placement");
             continue;
         }
         if guid_required && global_id.is_none() {
@@ -891,17 +929,20 @@ pub fn apply_clash_dxf_to_step_scoped(
     dxf_bytes: &[u8],
     scope: &ApplyScope,
 ) -> Result<(Vec<u8>, String), String> {
-    apply_clash_dxf_to_step_indexed(original_ifc, None, length_unit_scale, dxf_bytes, scope)
+    apply_clash_dxf_to_step_indexed(original_ifc, None, length_unit_scale, dxf_bytes, scope, false)
 }
 
 /// [`apply_clash_dxf_to_step_scoped`] reusing an existing [`step_parser::StepIndex`] when the
-/// caller already holds one (`LoadedModel`).
+/// caller already holds one (`LoadedModel`). `placed`: the model stands moved among the others.
+/// A file from before `GUBIM_PLACE` drew another model's elements in the section model's axes and
+/// does not say how they were turned, so such a model refuses them (`invalid-placement`).
 pub fn apply_clash_dxf_to_step_indexed(
     original_ifc: &[u8],
     preindexed: Option<&step_parser::StepIndex<'_>>,
     length_unit_scale: f64,
     dxf_bytes: &[u8],
     scope: &ApplyScope,
+    placed: bool,
 ) -> Result<(Vec<u8>, String), String> {
     let diff = cad_slicer::parse_clash_dxf_edits(dxf_bytes)?;
     let scale = if length_unit_scale.is_finite() && length_unit_scale > 0.0 {
@@ -932,6 +973,7 @@ pub fn apply_clash_dxf_to_step_indexed(
         previous: &previous,
         step: preindexed.or(owned_step.as_ref()),
         inv_scale: 1.0 / scale,
+        refuse_foreign: placed && !meta.placed,
     };
     let first = plan_edits(&input, &Adjust::default());
 

@@ -1,6 +1,7 @@
 # Mejoras del visor: optimizaciones y nuevas funciones
 
 **Estado:** lista de trabajo, revisión 1 (2026-11-02). Elaborada por Claude y Gemini a partir del código en `83b8ccb`; Claude comprobó cada afirmación contra el código.
+**Trabajo posterior a esta lista:** está en [`14_next_sprint_backlog.md`](./14_next_sprint_backlog.md).  
 **Cuándo:** se empieza cuando el visor básico esté terminado, es decir, cuando la cola de `COORDINATION.md` (T-010 a T-062 y sus pendientes) quede cerrada o bloqueada solo por el propietario del proyecto.
 
 ## Reglas para cada mejora

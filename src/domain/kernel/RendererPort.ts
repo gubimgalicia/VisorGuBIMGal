@@ -1,5 +1,7 @@
 import type { ElementRef, ModelBounds, ModelId } from '../models/ModelRecord';
 import type { GeometryBatch } from './GeometryBatch';
+import type { TerrainMesh } from '../gis/terrain';
+import type { TerrainView } from '../gis/terrainStreamer';
 import type { Ray, Vec3 } from '../measure/geometry';
 
 export type ViewPreset = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'side' | 'right' | 'left';
@@ -62,6 +64,11 @@ export interface OrthoCaptureOptions {
   height: number;
 }
 
+/** Ground in absolute model coordinates, with its orthophoto. */
+export interface TerrainTile extends TerrainMesh {
+  image: ImageBitmap;
+}
+
 /** Canvas positions are CSS pixels from the canvas's top left. */
 export interface RendererEventHandlers {
   onSelect?: (ref: ElementRef | null) => void;
@@ -114,7 +121,9 @@ export interface RendererPort {
   setSectionPlanes(planes: readonly SectionPlane[]): void;
 
   setViewPreset(preset: ViewPreset): void;
-  fitToView(): void;
+  /** `fly`: the camera travels there in plain sight, so the user keeps their bearings. */
+  fitToView(fly?: boolean): void;
+  /** With `keepAngles` it goes from what the user sees to something in it, so it flies too. */
   fitToBounds(bounds: ModelBounds, keepAngles?: boolean): void;
   getCameraPose(): CameraPose | null;
   setCameraPose(pose: CameraPose): void;
@@ -168,6 +177,16 @@ export interface RendererPort {
    * without disturbing the visible 3D viewport camera (G1 GIS zenithal overlay).
    */
   captureOrthoTopDown?(options: OrthoCaptureOptions): Promise<string | null>;
+
+  /** Ground under the models, cut by the sections and never picked. */
+  addTerrainTile?(key: string, tile: TerrainTile): void;
+  removeTerrainTile?(key: string): void;
+  /** Which of the tiles added are drawn; none until this is called. */
+  setDrawnTerrain?(keys: readonly string[]): void;
+  /** 0 to 1; below 1 what is buried shows through. */
+  setTerrainOpacity?(opacity: number): void;
+  getTerrainView?(): TerrainView | null;
+  clearTerrain?(): void;
 
   /** Releases GPU resources and removes every listener it added. */
   destroy(): void;

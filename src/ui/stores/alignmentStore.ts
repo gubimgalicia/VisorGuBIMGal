@@ -2,27 +2,10 @@ import { createStore } from './createStore';
 import type { IfcAlignmentData } from '../../domain/kernel/KernelPort';
 import type { CoordinateReference, ModelId } from '../../domain/models/ModelRecord';
 import { convertIfcAlignments } from '../../domain/alignment/ifcAlignment';
-import {
-  parseLandXml,
-  type AlignmentWarning,
-  type HorizontalAlignment
-} from '../../domain/alignment/landXml';
+import { parseLandXml, type AlignmentWarning } from '../../domain/alignment/landXml';
+import type { LoadedAlignmentEntry } from '../../domain/alignment/loadedAlignment';
 
-export type AlignmentSource = 'landxml' | 'ifc';
-
-export interface LoadedAlignmentEntry {
-  id: string;
-  fileName: string;
-  alignment: HorizontalAlignment;
-  visible: boolean;
-  warnings: AlignmentWarning[];
-  /** Origin of the alignment: external LandXML file or embedded IFC 4.3 `IfcAlignment`. */
-  source?: AlignmentSource;
-  /** Owning model ID when `source === 'ifc'`. */
-  modelId?: ModelId;
-  /** IFC `IfcAlignment` expressId when `source === 'ifc'`. */
-  expressId?: number;
-}
+export type { AlignmentSource, LoadedAlignmentEntry } from '../../domain/alignment/loadedAlignment';
 
 export interface AlignmentStoreState {
   entries: LoadedAlignmentEntry[];
@@ -131,6 +114,31 @@ export function createAlignmentStore() {
           ...prev,
           entries,
           activeId: activeStillExists ? prev.activeId : (entries[0]?.id ?? null)
+        };
+      });
+    },
+
+    /** Puts back the LandXML alignments of a saved session, before its models bring their own. */
+    restore(saved: readonly LoadedAlignmentEntry[], activeId: string | null): void {
+      store.setState((prev) => ({
+        ...prev,
+        entries: [...saved, ...prev.entries],
+        activeId: saved.some((e) => e.id === activeId) ? activeId : prev.activeId
+      }));
+    },
+
+    /** A model's own alignments get a new id each time it opens, so they go by element. */
+    restoreIfcState(
+      saved: readonly { modelId: ModelId; expressId: number; visible: boolean; active: boolean }[]
+    ): void {
+      if (saved.length === 0) return;
+      store.setState((prev) => {
+        const stateOf = (e: LoadedAlignmentEntry) =>
+          saved.find((s) => s.modelId === e.modelId && s.expressId === e.expressId);
+        return {
+          ...prev,
+          entries: prev.entries.map((e) => ({ ...e, visible: stateOf(e)?.visible ?? e.visible })),
+          activeId: prev.entries.find((e) => stateOf(e)?.active)?.id ?? prev.activeId
         };
       });
     },

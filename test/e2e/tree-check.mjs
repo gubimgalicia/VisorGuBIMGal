@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, connect, sleep, applyMode } from './cdp.mjs';
+import { launch, connect, sleep, applyMode, forgetSession } from './cdp.mjs';
 
 const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
@@ -94,6 +94,13 @@ const seen = () =>
   ev(`(() => { const p = document.querySelector('[data-testid="sidebar-left"] .panel-body').getBoundingClientRect();
     return ${ROWS}.filter((r) => { const b = r.getBoundingClientRect(); const y = b.y + b.height / 2; return y > p.top && y < p.bottom; }).map((r) => r.textContent); })()`);
 const drawn = () => ev(`${ROWS}.length`);
+/** What the user sees once `found` holds, or after a while if it never does: rows are drawn some time after a scroll. */
+async function seenWhen(found, timeout = 10_000) {
+  for (const t0 = Date.now(); ; await sleep(100)) {
+    const rows = await seen();
+    if (found(rows) || Date.now() - t0 > timeout) return rows;
+  }
+}
 
 async function setFile(selector, file) {
   const { root } = await cdp.send('DOM.getDocument');
@@ -103,6 +110,7 @@ async function setFile(selector, file) {
 async function openModel(file) {
   // Until the reload starts the old page still answers, and would take the file.
   await ev(`window.__oldPage = true`);
+  await forgetSession(cdp.send, base);
   await cdp.send('Page.navigate', { url: base });
   await waitFor(`!window.__oldPage && !!window.__gubim_dev__ && !!document.querySelector('input[type=file][accept=".ifc"]')`);
   await setFile('input[type=file][accept=".ifc"]', file);
@@ -138,9 +146,9 @@ try {
 
   await waitFor(`${ROWS}.length > 0`, 5000);
   await scrollTo(1e9);
-  await sleep(300);
-  const loose = await seen();
-  check('T1 the last element outside every storey can be reached', loose.at(-1)?.includes(`Loose wall ${LOOSE}`), loose.slice(-2));
+  const isLast = (rows) => !!rows.at(-1)?.includes(`Loose wall ${LOOSE}`);
+  const loose = await seenWhen(isLast);
+  check('T1 the last element outside every storey can be reached', isLast(loose), loose.slice(-2));
 
   // The arrow of the project hides what is in it, and only that.
   const project = async () => {
@@ -163,8 +171,8 @@ try {
   let most = 0;
   for (const n of [1, 51, 10_000, ON_STOREY]) {
     await scrollTo(top + (n - 1) * 22 - 100);
-    await sleep(300);
-    places[n] = (await seen()).some((text) => text.endsWith(`Storey wall ${n}`) || text.includes(`Storey wall ${n} `));
+    const isHere = (rows) => rows.some((text) => text.endsWith(`Storey wall ${n}`) || text.includes(`Storey wall ${n} `));
+    places[n] = isHere(await seenWhen(isHere));
     most = Math.max(most, await drawn());
   }
   check('T2 every element of a storey has its row, and few are drawn at once', Object.values(places).every(Boolean) && most < 500, { places, most });

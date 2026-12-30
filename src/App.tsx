@@ -9,10 +9,12 @@ import { bindAlignmentToModel, type HorizontalAlignment } from './domain/alignme
 import { ganttToSvgPages } from './domain/schedule4d/ganttPrint';
 import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStations';
 import type { StepStations } from './domain/schedule4d/timeLocation';
+import { LEFT_TABS } from './domain/session/workspaceTabs';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
 import { GanttDock } from './ui/components/gantt/GanttDock';
 import { loadPlace, savePlace, type GanttPlace } from './ui/components/gantt/ganttPlace';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
+import { GisLayersPanel } from './ui/components/GisLayersPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
 import { SearchPanel } from './ui/components/SearchPanel';
 import { ComparePanel } from './ui/components/ComparePanel';
@@ -54,7 +56,7 @@ import {
   type ColorSchemeResult,
   type ColorableElement
 } from './ui/viewer/colorByProperty';
-import { parseModelUrlParam } from './ui/viewer/urlModel';
+import { parseModelUrlParam, type ModelUrlTarget } from './ui/viewer/urlModel';
 import type { ModelFileSource } from './ui/viewer/modelRetry';
 import {
   buildMedicionesCsv,
@@ -144,9 +146,12 @@ import {
 } from './domain/schedule4d/ganttBridge';
 import type { MeasureState } from './domain/schedule4d/quantityDuration';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
-import { startSessionSync } from './ui/stores/sessionSync';
+import { createSceneSession } from './ui/stores/sceneSession';
+import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
+import { sessionPersistence } from './infrastructure/storage/sessionDb';
 import type {
   ElementRef,
+  GeoreferenceSettings,
   ModelBounds,
   ModelId,
   ModelRecord
@@ -155,8 +160,11 @@ import type { KernelDiagnostic, SpatialTree } from './domain/kernel/KernelPort';
 import type { ViewPreset } from './domain/kernel/RendererPort';
 import { filePort, kernel, renderer } from './infrastructure/composition';
 import { leafletService } from './infrastructure/gis/LeafletService';
+import { withPinAtModel } from './domain/coordinates/Coordinates';
+import { describeGeoreference } from './domain/coordinates/scenePlacement';
 import {
   Layers,
+  Map as MapIcon,
   FolderTree,
   Sliders,
   FileSpreadsheet,
@@ -174,7 +182,6 @@ import {
 import { formatLength, formatNumber, getIntlLocale, t } from './ui/i18n';
 import shellStyles from './ui/styles/WorkspaceShell.module.css';
 
-const LEFT_TABS: readonly LeftTabId[] = ['models', 'tree', 'search', 'compare', 'clash'];
 const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf'];
 
 /** Equality of memos that build an object: the same value in every field. */
@@ -210,8 +217,7 @@ export default function App() {
 
   let glbAbortController: AbortController | null = null;
   let bcfSeq = 0;
-  let urlModelLoaded = false;
-  let externalFilesConsumed = false;
+  let started = false;
   const snapshotWaiters: Array<() => void> = [];
 
   const models = () => modelsState().models;
@@ -963,7 +969,7 @@ export default function App() {
           void handleZoomToSelection();
           break;
         case 'fit-view':
-          renderer.fitToView();
+          renderer.fitToView(true);
           break;
         case 'hide-selection': {
           const ref = selectionStore.getState().selectedRef;
@@ -982,6 +988,13 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalKeyDown);
     const stopSessionSync = startSessionSync();
+    const stopClearHook = onClearSession(async () => {
+      for (const { id } of models()) handleRemoveModel(id);
+      alignmentStore.clearAll();
+      sectionStore.resetSection();
+      displayStore.clearAll();
+      await sceneSession.forget();
+    });
     const stopGanttBridge = ganttBridge.onMessage((msg) => {
       if (msg.kind === 'ready') {
         schedule4dStore.setDetachedOpen(true);
@@ -1017,6 +1030,8 @@ export default function App() {
       ganttBridge.dispose();
       window.removeEventListener('beforeunload', onBeforeUnloadGantt);
       stopSessionSync();
+      stopClearHook();
+      sceneSession.stop();
       stopMeasure();
       stopBackend();
       stopCrash?.();
@@ -1464,6 +1479,13 @@ export default function App() {
   };
 
   // Load IFC file handler
+  const [quietStatus, setQuietStatus] = createSignal('');
+  /** For screen readers only: the models panel already shows it. */
+  const announce = (text: string) => {
+    workspaceStore.setStatusText('');
+    setQuietStatus(text);
+  };
+
   const loadIfcFile = async (
     fileInput: ModelFileSource,
     existingModelId?: ModelId
@@ -1471,6 +1493,11 @@ export default function App() {
     const modelId: ModelId =
       existingModelId ?? `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     modelsStore.setSource(modelId, fileInput);
+    const previous = modelsStore.getState().models.find((m) => m.id === modelId);
+    const settings = previous?.georeference?.settings ?? { enabled: true };
+    /** The user closed the model while it loaded: it must not come back when the load ends. */
+    const closedMeanwhile = () =>
+      previous !== undefined && !modelsStore.getState().models.some((m) => m.id === modelId);
     let opened = false;
     workspaceStore.setIsWorking(true);
     workspaceStore.setStatusText(t('app.statusLoadingFile', { fileName: fileInput.name }));
@@ -1493,6 +1520,8 @@ export default function App() {
           ? await kernel.openModelFromPath(modelId, fileInput.nativeToken, onOpenProgress)
           : await kernel.openModel(modelId, await fileInput.arrayBuffer(), onOpenProgress);
       opened = true;
+      const placed = modelsStore.placeModel(modelId, summary.coordinateReference, settings);
+      await kernel.placeModel(modelId, placed.placement, placed.reference);
 
       workspaceStore.setStatusText(
         t('app.statusProcessingGeometry', {
@@ -1532,8 +1561,14 @@ export default function App() {
       modelsStore.setBatchMeta(modelId, batchMetaMap);
       modelsStore.setElementBoxes(modelId, elementBoxes);
       renderer.finishModel(modelId, modelBounds);
-
       const tree = await kernel.getSpatialTree(modelId);
+      if (closedMeanwhile()) {
+        handleRemoveModel(modelId);
+        return null;
+      }
+      const listed = modelsStore.getState().models.find((m) => m.id === modelId);
+      const visible = !listed || listed.status === 'error' || listed.visible;
+      if (!visible) renderer.setModelVisibility(modelId, false);
       if (tree) {
         modelsStore.setSpatialTree(modelId, tree);
       }
@@ -1545,11 +1580,12 @@ export default function App() {
         fileSize: fileInput.size,
         schema: summary.schemaIdentifier || summary.schema,
         status: 'ready',
-        visible: true,
+        visible,
         units,
         elementCount: summary.elementCount,
         meshCount,
-        coordinateReference: summary.coordinateReference,
+        coordinateReference: withPinAtModel(placed, modelBounds),
+        georeference: describeGeoreference(summary.coordinateReference, settings, placed, modelBounds),
         bounds: modelBounds,
         diagnostics: [...summary.diagnostics, ...streamDiagnostics],
         errorMessage: undefined
@@ -1561,14 +1597,14 @@ export default function App() {
           modelId,
           fileInput.name,
           summary.alignments,
-          summary.coordinateReference
+          placed.ownReference
         );
       } else if (existingModelId) {
         alignmentStore.forgetModel(modelId);
       }
       selectionSetsStore.clearCachedMatches();
       schedule4dStore.clearMatches();
-      workspaceStore.setStatusText(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
+      announce(t('app.statusModelLoaded', { fileName: fileInput.name, count: meshCount }));
       return { model: newModel, tree };
     } catch (err) {
       if (opened) {
@@ -1578,6 +1614,10 @@ export default function App() {
         } catch {
           // ignore close error
         }
+      }
+      if (closedMeanwhile()) {
+        modelsStore.removeModel(modelId);
+        return null;
       }
       const message = err instanceof Error ? err.message : t('common.error');
       console.error('Error loading IFC:', err);
@@ -1634,33 +1674,59 @@ export default function App() {
     void loadIfcFile(source, modelId);
   };
 
-  // Load public model from ?model= or ?ifc= URL parameter once renderer is ready
-  createEffect(() => {
-    if (!activeBackend() || urlModelLoaded || typeof window === 'undefined') return;
-    const target = parseModelUrlParam(window.location.search, window.location.href);
-    if (!target) return;
-    urlModelLoaded = true;
-    void (async () => {
-      try {
-        workspaceStore.setIsWorking(true);
-        workspaceStore.setStatusText(t('app.statusDownloadingFile', { fileName: target.fileName }));
-        const resp = await fetch(target.url);
-        if (!resp.ok) throw new Error(t('app.httpStatusError', { status: resp.status }));
-        const blob = await resp.blob();
-        const file = new File([blob], target.fileName, { type: 'application/octet-stream' });
-        await loadIfcFile(file);
-      } catch (err) {
-        console.error(err);
-        workspaceStore.setStatusText(
-          t('app.statusDownloadFileError', {
-            fileName: target.fileName,
-            message: err instanceof Error ? err.message : t('common.error')
-          })
-        );
-        workspaceStore.setIsWorking(false);
-      }
-    })();
-  });
+  /** Loads the model again where its new settings put it, and the others too if it was their reference. */
+  const handleGeoreferenceChange = async (id: ModelId, settings: GeoreferenceSettings) => {
+    const before = models().find((m) => m.id === id)?.georeference;
+    if (!before || workspaceStore.getState().isWorking) return;
+    const wasReference = before.status === 'reference';
+    const others = wasReference
+      ? models()
+          .filter((m) => m.id !== id && m.status === 'ready' && m.georeference && m.georeference.status !== 'none')
+          .map((m) => m.id)
+      : [];
+    if (wasReference) modelsStore.forgetScene();
+    modelsStore.setGeoreferenceSettings(id, settings);
+    // Taken where the models were before.
+    measure.clear();
+    // Switched off, a model takes the scene of the others, so they go first.
+    for (const modelId of settings.enabled ? [id, ...others] : [...others, id]) {
+      measure.forgetModel(modelId);
+      const source = modelsStore.getSource(modelId);
+      if (source) await loadIfcFile(source, modelId);
+    }
+    const bounds = models().find((m) => m.id === id)?.bounds;
+    if (bounds) renderer.fitToBounds(bounds, true);
+  };
+
+  const loadModelLink = async (target: ModelUrlTarget) => {
+    try {
+      workspaceStore.setIsWorking(true);
+      workspaceStore.setStatusText(t('app.statusDownloadingFile', { fileName: target.fileName }));
+      const resp = await fetch(target.url);
+      if (!resp.ok) throw new Error(t('app.httpStatusError', { status: resp.status }));
+      const blob = await resp.blob();
+      const file = new File([blob], target.fileName, { type: 'application/octet-stream' });
+      await loadIfcFile(file);
+    } catch (err) {
+      console.error(err);
+      workspaceStore.setStatusText(
+        t('app.statusDownloadFileError', {
+          fileName: target.fileName,
+          message: err instanceof Error ? err.message : t('common.error')
+        })
+      );
+      workspaceStore.setIsWorking(false);
+    }
+  };
+
+  /** Opens what the page starts with: files from the OS, a ?model= or ?ifc= link, or the saved session. */
+  const openInitialModels = async () => {
+    const files = await filePort.consumeInitialFiles();
+    const link = parseModelUrlParam(window.location.search, window.location.href);
+    const restored = await sceneSession.start(link?.url ?? null, files.length > 0);
+    if (link && !restored) await loadModelLink(link);
+    for (const file of files) await loadIfcFile(file);
+  };
 
   // Initialize external / local plugin registry with viewer context
   onMount(() => {
@@ -1715,15 +1781,31 @@ export default function App() {
     const stop = filePort.onExternalOpen((source) => {
       void loadIfcFile(source);
     });
-    if (!externalFilesConsumed) {
-      externalFilesConsumed = true;
-      void filePort.consumeInitialFiles().then(async (initial) => {
-        for (const source of initial) {
-          await loadIfcFile(source);
-        }
-      });
+    if (!started) {
+      started = true;
+      void openInitialModels();
     }
     onCleanup(stop);
+  });
+
+  const sceneSession = createSceneSession({
+    persistence: sessionPersistence,
+    models: modelsStore,
+    display: displayStore,
+    section: sectionStore,
+    selection: selectionStore,
+    alignments: alignmentStore,
+    schedule4d: schedule4dStore,
+    measure,
+    getCamera: () => renderer.getCameraPose(),
+    setCamera: (pose) => renderer.setCameraPose(pose),
+    load: loadIfcFile,
+    select: (ref) => handleSelectElement(ref, true),
+    keepFile: filePort.keepFile && ((source) => filePort.keepFile!(source)),
+    openKept:
+      filePort.fetchExternalFile &&
+      ((grantId) => filePort.fetchExternalFile!(grantId, { allowedExtensions: ['ifc'] })),
+    onNotKept: (fileName) => workspaceStore.setStatusText(t('session.notKept', { fileName }))
   });
 
   // Selection handler keyed by ElementRef
@@ -1763,11 +1845,8 @@ export default function App() {
     renderer.removeModel(id);
     void kernel.closeModel(id);
     modelsStore.removeModel(id);
-    workspaceStore.setStatusText(
-      modelsStore.getState().models.length > 0
-        ? t('app.statusModelRemoved', { fileName })
-        : t('app.statusReady')
-    );
+    announce(t('app.statusModelRemoved', { fileName }));
+    if (modelsStore.getState().models.length === 0) workspaceStore.setStatusText(t('app.statusReady'));
     alignmentStore.forgetModel(id);
     if (selectionStore.forgetModel(id)) {
       renderer.setSelection(null);
@@ -1953,6 +2032,7 @@ export default function App() {
   const handleViewportFrame = () => {
     measure.frame();
     minimapFrames.notify();
+    sceneSession.changed();
     if (snapshotWaiters.length > 0) {
       const waiters = snapshotWaiters.splice(0);
       for (const w of waiters) w();
@@ -2440,11 +2520,20 @@ export default function App() {
         return t('app.tabs.compare');
       case 'clash':
         return t('app.tabs.clash');
+      case 'gis':
+        return t('app.tabs.gis');
     }
   };
 
   const leftTabClick = (tab: LeftTabId) => {
     workspaceStore.toggleLeftRailTab(tab);
+  };
+
+  /** Turning it on opens its layers: what goes wrong and the IGN's credit show there. */
+  const handleToggleTerrain = () => {
+    const on = !workspaceState().terrain;
+    workspaceStore.setTerrain(on);
+    if (on) workspaceStore.setLeftTab('gis');
   };
 
   const handleLeftRailKeyDown = (event: KeyboardEvent) => {
@@ -2495,6 +2584,8 @@ export default function App() {
         onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
         isGisExpanded={workspaceState().isGisExpanded}
         onToggleGis={workspaceStore.toggleGis}
+        isTerrainOn={workspaceState().terrain}
+        onToggleTerrain={handleToggleTerrain}
         isWorking={workspaceState().isWorking}
         activeBackend={workspaceState().activeBackend}
         isWebGpuAvailable={workspaceState().activeBackend === 'webgpu'}
@@ -2580,6 +2671,18 @@ export default function App() {
             <AlertTriangle size={16} />
             <span class={shellStyles.srOnly}>{t('app.tabs.clash')}</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceState().leftTab === 'gis' && workspaceState().leftDrawerOpen}
+            class={`tab-btn ${shellStyles.railBtn} ${workspaceState().leftTab === 'gis' && workspaceState().leftDrawerOpen ? `active ${shellStyles.railBtnActive}` : ''}`}
+            data-testid="tab-gis"
+            onClick={() => leftTabClick('gis')}
+            title={t('app.tabs.gis')}
+          >
+            <MapIcon size={16} />
+            <span class={shellStyles.srOnly}>{t('app.tabs.gis')}</span>
+          </button>
           <div class={shellStyles.railSpacer} />
           <button
             type="button"
@@ -2610,11 +2713,14 @@ export default function App() {
             <Show when={workspaceState().leftTab === 'models'}>
               <ModelsPanel
                 models={models()}
+                onCenterModel={(model) => model.bounds && renderer.fitToBounds(model.bounds, true)}
                 onToggleVisibility={handleToggleVisibility}
                 onRemoveModel={handleRemoveModel}
                 onLocateOnGis={handleLocateOnGis}
                 onSelectElement={(ref) => void handleSelectElement(ref)}
                 onRetryModel={handleRetryModel}
+                onGeoreferenceChange={(id, settings) => void handleGeoreferenceChange(id, settings)}
+                isWorking={workspaceState().isWorking}
                 alignments={alignmentState().entries}
                 activeAlignmentId={alignmentState().activeId}
                 onSelectAlignment={alignmentStore.setActiveId}
@@ -2669,6 +2775,13 @@ export default function App() {
                 onReloadPatchedModel={handleReloadPatchedModel}
               />
             </div>
+            <div style={{ display: workspaceState().leftTab === 'gis' ? 'block' : 'none' }}>
+              <GisLayersPanel
+                models={models()}
+                renderer={renderer}
+                subscribeFrame={minimapFrames.subscribe}
+              />
+            </div>
           </div>
         </aside>
 
@@ -2709,6 +2822,7 @@ export default function App() {
             onRequestOpenLandXml={() => openers?.landXml()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
+            <div role="status" class={shellStyles.srOnly} data-testid="quiet-status">{quietStatus()}</div>
             <AlignmentOverlay
               entries={alignmentState().entries}
               activeId={alignmentState().activeId}

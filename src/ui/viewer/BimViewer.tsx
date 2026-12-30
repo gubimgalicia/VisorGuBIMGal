@@ -186,7 +186,7 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
         {/* View presets are on the view cube; this bar keeps framing, camera and display settings. */}
         <button
           class="btn btn-ghost btn-icon"
-          onClick={() => props.renderer.fitToView()}
+          onClick={() => props.renderer.fitToView(true)}
           title={t('viewer.fitTitle')}
           aria-label={t('viewer.fitTitle')}
         >

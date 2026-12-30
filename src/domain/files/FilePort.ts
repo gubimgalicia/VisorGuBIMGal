@@ -60,6 +60,11 @@ export interface FilePort {
   onExternalOpen(listener: (source: OpenedFileSource) => void): () => void;
   /** Drains any files passed when the application launched (e.g. `.ifc` double-click). */
   consumeInitialFiles(): Promise<OpenedFileSource[]>;
+  /**
+   * Desktop: remembers a file across sessions. Returns the `grantId` that `fetchExternalFile`
+   * opens it by, or null when it cannot.
+   */
+  keepFile?(source: OpenedFileSource): Promise<string | null>;
   /** Picks a local file with custom filter via native OS dialog (desktop only; null on web). */
   pickFile?(options?: PickFileOptions): Promise<ExternalFileSource | null>;
   /**

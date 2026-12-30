@@ -1201,6 +1201,110 @@ canvas.bim-viewport:focus-visible {
   height: 100%;
 }
 
+/* GIS layers tab */
+.gis-layers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-main);
+}
+
+.gis-layers-switch {
+  font-weight: 600;
+}
+
+.gis-layer-group {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background-color: var(--bg-tertiary);
+}
+
+.gis-layer-group summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* The arrow in line with the credits buttons */
+  padding: 8px 17px 8px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.gis-layer-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.gis-layer-group summary:focus-visible {
+  outline: 2px solid var(--border-focus);
+}
+
+.gis-layer-group:not([open]) summary svg {
+  transform: rotate(-90deg);
+}
+
+.gis-layer-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 10px 10px;
+}
+
+.gis-layer-group h4 {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.gis-layer-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gis-layer-name input {
+  flex: none;
+  margin: 0;
+}
+
+.gis-layer-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.gis-layer-name small,
+.gis-layer-credit {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.gis-layer-credit {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.gis-layer-credit a {
+  color: inherit;
+}
+
+.gis-layer-failing {
+  color: var(--status-warn);
+}
+
+.gis-layers [role='status']:empty {
+  display: none;
+}
+
+.gis-layers .gis-opacity-slider {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Floor-plan minimap in the bottom right corner of the 3D view; it only shows, never takes a click */
 .minimap-widget {
   position: absolute;
@@ -1331,6 +1435,45 @@ canvas.bim-viewport:focus-visible {
   padding: 2px 6px;
   border-radius: 4px;
   font-family: var(--font-mono);
+}
+
+/* Where a model's georeference puts it, in its card */
+.model-georeference {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.model-georeference:empty {
+  display: none;
+}
+
+.model-georeference label {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.model-georeference input {
+  margin: 1px 0 0;
+}
+
+.model-georeference select {
+  padding: 3px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background-color: var(--bg-tertiary);
+  color: var(--text-main);
+  font-size: 11px;
+}
+
+.model-georeference-warning {
+  margin: 0;
+  color: var(--status-warn);
 }
 
 /* Load diagnostics in a model card */

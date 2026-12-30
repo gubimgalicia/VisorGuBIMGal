@@ -1,19 +1,24 @@
 import { For, Show, type Component } from 'solid-js';
-import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, RotateCcw, Navigation } from './icons';
-import type { ElementRef, ModelRecord, ModelId } from '../../domain/models/ModelRecord';
+import { Eye, EyeOff, Trash2, Globe, Layers, AlertCircle, LocateFixed, RotateCcw, Navigation } from './icons';
+import type { ElementRef, GeoreferenceSettings, ModelRecord, ModelId } from '../../domain/models/ModelRecord';
 import { formatStationPk } from '../../domain/alignment/landXml';
 import type { LoadedAlignmentEntry } from '../stores/alignmentStore';
 import { canRetryModel } from '../viewer/modelRetry';
 import { ModelDiagnostics } from './ModelDiagnostics';
+import { ModelGeoreferenceControls } from './ModelGeoreferenceControls';
 import { formatBytes, formatFixed, formatLength, t } from '../i18n';
 
 interface ModelsPanelProps {
   models: ModelRecord[];
+  /** Frames the model in the 3D view. */
+  onCenterModel: (model: ModelRecord) => void;
   onToggleVisibility: (id: ModelId) => void;
   onRemoveModel: (id: ModelId) => void;
   onLocateOnGis: (model: ModelRecord) => void;
   onSelectElement: (ref: ElementRef) => void;
   onRetryModel?: (id: ModelId) => void;
+  onGeoreferenceChange: (id: ModelId, settings: GeoreferenceSettings) => void;
+  isWorking: boolean;
   retryableModelIds?: ReadonlySet<ModelId>;
   alignments?: LoadedAlignmentEntry[];
   activeAlignmentId?: string | null;
@@ -62,6 +67,16 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
                   </span>
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button
+                      type="button"
+                      class="btn btn-ghost btn-icon model-center-btn"
+                      disabled={!model.visible || !model.bounds}
+                      onClick={() => props.onCenterModel(model)}
+                      title={t('models.centerModelTitle')}
+                      aria-label={t('models.centerModelTitle')}
+                    >
+                      <LocateFixed size={14} />
+                    </button>
+                    <button
                       class="btn btn-ghost btn-icon"
                       onClick={() => props.onToggleVisibility(model.id)}
                       title={model.visible ? t('models.hideModelTitle') : t('models.showModelTitle')}
@@ -104,6 +119,13 @@ export const ModelsPanel: Component<ModelsPanelProps> = (props) => {
                     <span>{t('models.viewOnMap', { crsId: model.coordinateReference!.crsId! })}</span>
                   </div>
                 </Show>
+
+                <ModelGeoreferenceControls
+                  model={model}
+                  hasOthers={props.models.some((m) => m.id !== model.id && m.coordinateReference?.localToMap)}
+                  disabled={props.isWorking}
+                  onChange={(settings) => props.onGeoreferenceChange(model.id, settings)}
+                />
 
                 <Show when={model.errorMessage || model.status === 'error'}>
                   <div

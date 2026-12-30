@@ -187,3 +187,7 @@ export { sleep };
  * image a little, so a screenshot compared with a reference must wait for this.
  */
 export const AA_SETTLED = `(() => { const r = window.__gubim_dev__ && window.__gubim_dev__.activeRenderer; if (!r) return true; if (r.viewMoving) return false; if (!r.getAntialias || !r.getAntialias()) return true; return r.getDebugStats().antialiasSamples >= 16; })()`;
+
+/** The next page starts empty: without this it brings back the models of the one before (docs/18). */
+export const forgetSession = (send, base) =>
+  send('Storage.clearDataForOrigin', { origin: new URL(base).origin, storageTypes: 'indexeddb' });

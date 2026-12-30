@@ -6,7 +6,7 @@ import { t } from '../i18n';
 
 /**
  * Displays what local IndexedDB session data is stored in this browser
- * (saved views, BCF topics, clash rules, UI layout) and allows clearing it.
+ * (open models, saved views, BCF topics, clash rules, UI layout) and allows clearing it.
  */
 export const SessionStorageControl: Component = () => {
   const [summary, setSummary] = createSignal<SessionSummary | null>(null);
@@ -36,14 +36,14 @@ export const SessionStorageControl: Component = () => {
     return (
       s !== null &&
       s.available &&
-      (s.viewsCount > 0 || s.bcfTopicsCount > 0 || s.hasClashPrefs || s.hasUiPrefs)
+      (s.modelsCount > 0 || s.viewsCount > 0 || s.bcfTopicsCount > 0 || s.hasClashPrefs || s.hasUiPrefs)
     );
   };
 
   const label = () => {
     const s = summary();
     if (s === null || !s.available) return t('session.unavailable');
-    return t('session.summary', { views: s.viewsCount, topics: s.bcfTopicsCount });
+    return t('session.summary', { models: s.modelsCount, views: s.viewsCount, topics: s.bcfTopicsCount });
   };
 
   return (
