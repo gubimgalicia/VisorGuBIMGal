@@ -20,6 +20,7 @@ export type ColorOverrideKind =
   | 'selection-set'
   | 'qto-qa'
   | 'schedule-4d'
+  | 'budget-item'
   | null;
 
 export interface DisplayState {

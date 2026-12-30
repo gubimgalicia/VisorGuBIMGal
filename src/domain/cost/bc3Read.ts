@@ -738,7 +738,7 @@ class TreeBuilder {
   }
 
   private quantityOf(m: Measurement | undefined, inChapter: number, factor: number, code: string): number {
-    if (!m) return inChapter;
+    if (!m) return factor === 1 ? inChapter : roundTo(inChapter, this.decimals.quantity);
     // Only a total, or only text: nothing to add up.
     const measured = m.lines.some((l) => l.kind === 'formula' || l.dims.some((d) => d !== null))
       ? this.sumOf(m, code)

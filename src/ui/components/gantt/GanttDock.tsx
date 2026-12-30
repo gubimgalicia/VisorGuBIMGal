@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import type { GanttHostSnapshot, GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { t } from '../../i18n';
+import type { ItemElements } from '../../viewer/budgetElements';
 import { BudgetPanel } from '../cost/BudgetPanel';
 import shellStyles from '../../styles/WorkspaceShell.module.css';
 import styles from './GanttDock.module.css';
@@ -19,6 +20,10 @@ export const GanttDock: Component<{
   onView: (view: DockView) => void;
   /** The planner has been opened here. It stays, though hidden, or it would lose its zoom and selection. */
   hasPlan: boolean;
+  /** Of the selected item of the budget. */
+  itemElements: ItemElements | null;
+  onFrameItem: () => void;
+  onIsolateItem: () => void;
   snapshot: GanttHostSnapshot;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
   place: GanttPlace;
@@ -137,6 +142,9 @@ export const GanttDock: Component<{
         <Show when={props.view === 'budget'}>
           <div class={styles.layer}>
             <BudgetPanel
+              elements={props.itemElements}
+              onFrame={() => props.onFrameItem()}
+              onIsolate={() => props.onIsolateItem()}
               maximised={props.place.maximised}
               onMaximise={(maximised) => props.onPlace({ maximised })}
               onClose={() => props.onClose()}

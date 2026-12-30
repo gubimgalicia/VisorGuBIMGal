@@ -218,6 +218,12 @@ test('chapters: repeated codes, without a mark, measurements only, no root', () 
   assert.equal(new Set(ids).size, ids.length, ids.join(' '));
 });
 
+test('factor without a measurement: rounded as with one', () => {
+  const quantity = (more) => parse(`~C|R##||r|0|~D|R##|A\\1.02\\94.7332\\|~C|A|m3|a|61.26|${more}`).budget.root.children[0].quantity;
+  const measured = quantity('~M|R##\\A|1\\|94.7332|\\\\1\\94.7332\\\\\\|');
+  assert.equal(quantity(''), measured);
+});
+
 test('what the file is, when it does not say', () => {
   const kind = (quantity, more = '') => parse(`~C|R##||r|0|~D|R##|A\\1\\${quantity}\\|~C|A|m|a|2|${more}`).budget.kind;
   assert.deepEqual([kind(1), kind(3), kind(1, '~M|R##\\A|1\\|1||')], ['priceBank', 'budget', 'budget']);

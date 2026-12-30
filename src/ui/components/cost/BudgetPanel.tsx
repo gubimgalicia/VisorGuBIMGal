@@ -7,6 +7,7 @@ import { conceptOf } from '../../../domain/cost/types';
 import { formatNumber, t } from '../../i18n';
 import { budgetStore } from '../../stores/budgetStore';
 import { useStore } from '../../stores/useStore';
+import type { ItemElements } from '../../viewer/budgetElements';
 import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Maximize2, Minimize2, Search, Upload, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import { BudgetItemDetail } from './BudgetItemDetail';
@@ -24,11 +25,16 @@ const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
 
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
 export const BudgetPanel: Component<{
+  /** Those of the selected item. */
+  elements: ItemElements | null;
+  onFrame: () => void;
+  onIsolate: () => void;
   maximised: boolean;
   onMaximise: (maximised: boolean) => void;
   onClose: () => void;
 }> = (props) => {
   let fileRef!: HTMLInputElement;
+  let tableRef: HTMLDivElement | undefined;
   const state = useStore(budgetStore);
   const [query, setQuery] = createSignal('');
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
@@ -51,6 +57,26 @@ export const BudgetPanel: Component<{
     const now = read();
     return now && id !== null ? findItem(now.budget.root, id) : null;
   });
+
+  // The item may come from the 3D view: its chapters open, and the table goes to it.
+  createEffect(
+    on([() => state().selectedId, read], ([id]) => {
+      if (id === null) return;
+      const chapters = id.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'));
+      if (query().trim() !== '' && !rows().some((row) => row.item.id === id)) setQuery('');
+      setExpanded((last) => (chapters.every((c) => last.has(c)) ? last : new Set([...last, ...chapters])));
+      queueMicrotask(() => {
+        const index = rows().findIndex((row) => row.item.id === id);
+        if (!tableRef || index < 0) return;
+        const top = (index + 1) * ROW_PX;
+        const { scrollTop, clientHeight } = tableRef;
+        // The titles of the columns stay on top.
+        if (top - ROW_PX < scrollTop || top + ROW_PX > scrollTop + clientHeight) {
+          tableRef.scrollTop = Math.max(0, top - clientHeight / 2);
+        }
+      });
+    })
+  );
 
   const toggle = (id: string) =>
     setExpanded((last) => {
@@ -228,7 +254,7 @@ export const BudgetPanel: Component<{
               <Warnings warnings={now().warnings} />
             </Show>
             <div class={styles.main}>
-              <div class={styles.table} data-lazy-scroll>
+              <div ref={tableRef} class={styles.table} data-lazy-scroll>
                 <div class={`${styles.row} ${styles.head}`} aria-hidden="true">
                   <span>{t('cost.colCode')}</span>
                   <span>{t('cost.colUnit')}</span>
@@ -253,7 +279,16 @@ export const BudgetPanel: Component<{
                 </Show>
               </div>
               <Show when={selected()}>
-                {(item) => <BudgetItemDetail read={now()} item={item()} onClose={() => budgetStore.select(null)} />}
+                {(item) => (
+                  <BudgetItemDetail
+                    read={now()}
+                    item={item()}
+                    elements={props.elements}
+                    onFrame={() => props.onFrame()}
+                    onIsolate={() => props.onIsolate()}
+                    onClose={() => budgetStore.select(null)}
+                  />
+                )}
               </Show>
             </div>
           </>

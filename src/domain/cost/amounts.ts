@@ -22,6 +22,8 @@ export interface BreakdownAmount {
   /** For one unit or, in a percentage, what it applies to. */
   price: number;
   amount: number;
+  /** `price` is what the line is a percentage of. */
+  percent: boolean;
 }
 
 export interface BudgetAmounts {
@@ -56,7 +58,17 @@ const READINGS: readonly PriceBasis[] = [
 ];
 
 /** A percentage of other lines, and not something with a price. */
-export const isPercentCode = (code: string): boolean => /[%&]/.test(code);
+const isPercentCode = (code: string): boolean => /[%&]/.test(code);
+
+/**
+ * Some programs name a normal resource with `%`. Only one that has a real unit, a price and nothing before
+ * it to be a percentage of is taken as such: many true percentages have a price, and no unit.
+ */
+function hasOwnPrice(budget: Budget, code: string, base: number): boolean {
+  const concept = conceptOf(budget, code);
+  const unit = concept?.unit.trim() ?? '';
+  return base === 0 && unit !== '' && !unit.includes('%') && (concept?.prices[0] ?? 0) !== 0;
+}
 
 /** Decimals that a number is written with. */
 function decimalsOf(value: number): number {
@@ -140,12 +152,12 @@ class Costs {
     const sum = new RunningSum(lines.map((l) => l.code));
     return lines.map((line) => {
       const quantity = lineYield(line, this.budget);
-      const price = isPercentCode(line.code)
-        ? roundTo(sum.baseOf(line.code), decimals.breakdownAmount)
-        : this.unitPrice(line.code);
+      const base = isPercentCode(line.code) ? sum.baseOf(line.code) : 0;
+      const percent = isPercentCode(line.code) && !hasOwnPrice(this.budget, line.code, base);
+      const price = percent ? roundTo(base, decimals.breakdownAmount) : this.unitPrice(line.code);
       const amount = roundTo(quantity * price, decimals.breakdownAmount);
       sum.add(line.code, amount, line.percentCodes);
-      return { line, quantity, price, amount };
+      return { line, quantity, price, amount, percent };
     });
   }
 
@@ -176,7 +188,7 @@ function itemsWith(budget: Budget, costs: Costs, basis: PriceBasis): Map<string,
     if (item.chapter) {
       const sum = new RunningSum(item.children.map((c) => c.code));
       for (const child of item.children) {
-        if (child.chapter || !isPercentCode(child.code)) {
+        if (child.chapter || !isPercentCode(child.code) || hasOwnPrice(budget, child.concept, sum.baseOf(child.code))) {
           sum.add(child.code, visit(child));
           continue;
         }

@@ -147,6 +147,9 @@ import {
 import type { MeasureState } from './domain/schedule4d/quantityDuration';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { createSceneSession } from './ui/stores/sceneSession';
+import { titleOf, findItem } from './domain/cost/budgetRows';
+import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
+import { createElementIndex, elementsOfItem, itemColors, type ItemElements } from './ui/viewer/budgetElements';
 import { budgetStore } from './ui/stores/budgetStore';
 import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
 import { sessionPersistence } from './infrastructure/storage/sessionDb';
@@ -785,6 +788,68 @@ export default function App() {
     setDockView(null);
   };
 
+  // The selected item of the budget in the 3D view, and the items of the selected element.
+  const budgetRead = useStoreSelector(budgetStore, (s) => s.read);
+  const budgetSelectedId = useStoreSelector(budgetStore, (s) => s.selectedId);
+  const budgetLinks = createMemo(() => {
+    const read = budgetRead();
+    return read && read.budget.kind !== 'priceBank' ? costLinks(read.budget, read.amounts) : null;
+  });
+  const indexElementsOf = createElementIndex(kernel);
+  const [itemElements, setItemElements] = createSignal<ItemElements | null>(null);
+  let itemTicket = 0;
+  createEffect(() => {
+    const ticket = ++itemTicket;
+    const id = budgetSelectedId();
+    const links = budgetLinks();
+    const read = budgetRead();
+    const trees = spatialTrees();
+    const ready = models().filter((m) => m.status === 'ready');
+    const item = dockView() === 'budget' && read && id !== null ? findItem(read.budget.root, id) : null;
+    if (!item || !links || ready.length === 0) {
+      setItemElements(null);
+      return;
+    }
+    void indexElementsOf(ready.map((m) => ({ id: m.id, tree: trees[m.id] ?? null })))
+      .then((index) => {
+        if (ticket === itemTicket) setItemElements(elementsOfItem(item, links, index));
+      })
+      .catch((err: unknown) => {
+        // A model closed meanwhile starts this again.
+        if (ticket !== itemTicket) return;
+        setItemElements(null);
+        console.error('Budget elements:', err);
+      });
+  });
+  const itemTitle = (id: string): string => {
+    const read = budgetRead();
+    const item = read && findItem(read.budget.root, id);
+    return item ? `${item.code} ${titleOf(read.budget, item.concept)}`.trim() : id;
+  };
+  const itemColorScheme = createMemo(() => {
+    const elements = itemElements();
+    return elements && elements.found > 0 ? itemColors(elements, itemTitle(elements.itemId)) : null;
+  });
+  const elementCost = createMemo(() => {
+    const element = displaySelectedElement();
+    const links = budgetLinks();
+    const read = budgetRead();
+    if (!element || !links || !read) return null;
+    const codes = element.propertySets.flatMap((set) =>
+      set.properties.filter((p) => isCodeProperty(p.name)).flatMap((p) => codesOf(String(p.value ?? '')))
+    );
+    const shares = itemsOfElement(links, element.globalId, codes);
+    return shares.length > 0 ? { budget: read.budget, shares } : null;
+  });
+  const isolateItem = (): void => {
+    const elements = itemElements();
+    if (!elements) return;
+    // The 4D view decides what is seen while it is on.
+    schedule4dStore.setEnabled(false);
+    handleIsolate({ by: 'search', label: itemTitle(elements.itemId), matches: elements.matches });
+    void handleFrameMatches(elements.matches);
+  };
+
   const openBudgetFile = (file: File): void => {
     setDockView('budget');
     void budgetStore.open(file);
@@ -852,12 +917,16 @@ export default function App() {
     const snap4d = visual4dSnapshot();
     // An inspected issue shows its own two colours until the user leaves it.
     if (inspecting4d()) return;
-    if (snap4d) {
+    // The item that the user is looking at goes over the 4D colours, which come back after it.
+    const item = itemColorScheme();
+    if (item) {
+      displayStore.applyColorOverride(item, 'budget-item');
+    } else if (snap4d) {
       displayStore.applyColorOverride(
         { colorsByModel: snap4d.colorsByModel, legend: snap4d.legend },
         'schedule-4d'
       );
-    } else if (displayStore.getState().colorOverrideMode === 'schedule-4d') {
+    } else if (['schedule-4d', 'budget-item'].includes(displayStore.getState().colorOverrideMode ?? '')) {
       displayStore.clearColorOverride();
     }
   });
@@ -3063,7 +3132,15 @@ export default function App() {
 
           <div class="panel-body">
             <Show when={workspaceState().rightTab === 'props'}>
-              <PropertiesPanel element={displaySelectedElement()} quantities={selectedQuantities()} />
+              <PropertiesPanel
+                element={displaySelectedElement()}
+                quantities={selectedQuantities()}
+                cost={elementCost()}
+                onOpenBudgetItem={(id) => {
+                  setDockView('budget');
+                  budgetStore.select(id);
+                }}
+              />
             </Show>
             <div style={{ display: workspaceState().rightTab === 'qto' ? 'block' : 'none' }}>
               <QtoPanel
@@ -3166,6 +3243,9 @@ export default function App() {
           view={dockView() ?? 'budget'}
           onView={(view) => (view === 'plan' ? handleOpenGantt() : setDockView('budget'))}
           hasPlan={ganttDocked()}
+          itemElements={itemElements()}
+          onFrameItem={() => void handleFrameMatches(itemElements()?.matches ?? {})}
+          onIsolateItem={isolateItem}
           snapshot={ganttHostSnapshot()}
           onCommand={dispatchGanttCommand}
           place={ganttPlace()}

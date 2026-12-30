@@ -1,11 +1,12 @@
 import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
-import { breakdownAmounts, isPercentCode } from '../../../domain/cost/amounts';
+import { breakdownAmounts } from '../../../domain/cost/amounts';
 import { titleOf } from '../../../domain/cost/budgetRows';
 import { lineValue, roundTo } from '../../../domain/cost/measurement';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf, type BudgetItem, type MeasurementLine } from '../../../domain/cost/types';
 import { t } from '../../i18n';
-import { X } from '../icons';
+import type { ItemElements } from '../../viewer/budgetElements';
+import { Eye, Focus, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import styles from './BudgetPanel.module.css';
 import { formatMoney, formatPlain, formatQuantity } from './costFormat';
@@ -37,7 +38,15 @@ function measuredLines(lines: readonly MeasurementLine[], decimals: number): Mea
 }
 
 /** Where the quantity and the price of an item come from, and its full text. */
-export const BudgetItemDetail: Component<{ read: ReadBudget; item: BudgetItem; onClose: () => void }> = (props) => {
+export const BudgetItemDetail: Component<{
+  read: ReadBudget;
+  item: BudgetItem;
+  /** Null: no model is open, or they are being looked for. */
+  elements: ItemElements | null;
+  onFrame: () => void;
+  onIsolate: () => void;
+  onClose: () => void;
+}> = (props) => {
   const budget = () => props.read.budget;
   const concept = () => conceptOf(budget(), props.item.concept);
   const tabs = createMemo((): Tab[] => [
@@ -78,6 +87,39 @@ export const BudgetItemDetail: Component<{ read: ReadBudget; item: BudgetItem; o
           <X size={14} />
         </button>
       </header>
+      <Show when={props.elements}>
+        {(elements) => (
+          <div class={styles.elements} data-testid="budget-elements">
+            <span>
+              {elements().found > 0
+                ? t('cost.elements', { count: elements().found })
+                : elements().missing > 0
+                  ? ''
+                  : t('cost.elementsNone')}
+              {elements().found > 0 && elements().missing > 0 ? ' · ' : ''}
+              <Show when={elements().missing > 0}>
+                <strong class={styles.serious}>{t('cost.elementsMissing', { count: elements().missing })}</strong>
+              </Show>
+              <Show when={elements().byProperty}>
+                <br />
+                {t('cost.elementsByProperty')}
+              </Show>
+            </span>
+            <Show when={elements().found > 0}>
+              <span class={styles.elementActions}>
+                <button type="button" class="btn btn-secondary btn-xs" data-testid="budget-frame" onClick={() => props.onFrame()}>
+                  <Focus size={12} />
+                  <span>{t('cost.frame')}</span>
+                </button>
+                <button type="button" class="btn btn-secondary btn-xs" data-testid="budget-isolate" onClick={() => props.onIsolate()}>
+                  <Eye size={12} />
+                  <span>{t('cost.isolate')}</span>
+                </button>
+              </span>
+            </Show>
+          </div>
+        )}
+      </Show>
       <Show when={tabs().length > 0} fallback={<p class={styles.none}>{t('cost.noDetail')}</p>}>
         <div class={styles.tabs} role="group" aria-label={t('cost.detail')}>
           <For each={tabs()}>
@@ -154,7 +196,7 @@ export const BudgetItemDetail: Component<{ read: ReadBudget; item: BudgetItem; o
                       <span title={part.line.code}>{part.line.code}</span>
                       <span title={titleOf(budget(), part.line.code)}>{titleOf(budget(), part.line.code)}</span>
                       <span class={styles.num}>
-                        {isPercentCode(part.line.code)
+                        {part.percent
                           ? `${formatPlain(part.quantity * 100)} %`
                           : `${formatPlain(part.quantity)} ${conceptOf(budget(), part.line.code)?.unit ?? ''}`}
                       </span>

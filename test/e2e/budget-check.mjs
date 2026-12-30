@@ -9,6 +9,7 @@ const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = proces
 mkdirSync(outDir, { recursive: true });
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/generated');
 const BC3 = path.join(FIXTURES, 'building-5d.bc3');
+const IFC = path.join(FIXTURES, 'building-5d.ifc');
 const expected = JSON.parse(readFileSync(path.join(FIXTURES, 'building-5d.expected.json'), 'utf8'));
 
 const file = (name, text) => {
@@ -218,6 +219,51 @@ try {
   const worst = await ev('Math.round(window.__worst)');
   await shot('big');
   check('B8 60000 items open without freezing the page, and only the visible rows are drawn', drawn < 400 && worst < 1500, { took, worst, drawn });
+
+  // With the model: from the item to its elements, and from an element to its items.
+  await setFile(q('budget-file'), BC3);
+  await waitFor(`document.querySelector('${q('budget-panel')}').textContent.includes('building-5d.bc3')`);
+  await setFile('input[type=file][accept=".ifc"]', IFC);
+  await waitFor(`${has('budget-panel')} && document.querySelector('.tab-s4d') && document.body.textContent.includes('36 elem')`, 40000);
+  const display = (expr) => ev(`(async () => { const { displayStore: d } = await import('/src/ui/stores/displayStore.ts'); const s = d.getState(); return ${expr}; })()`);
+  await click(nameOf('01/01.01'));
+  await waitFor(has('budget-frame'));
+  await click(q('budget-frame'));
+  await sleep(1200);
+  await shot('item-3d');
+  const painted = await display(`[s.colorOverrideMode, [...s.compareColorScheme.colorsByModel.values()].reduce((n, m) => n + m.size, 0)]`);
+  const said = await text('budget-elements');
+  await click(nameOf('04/04.02'));
+  await waitFor(`!${has('budget-frame')}`);
+  const unlinked = [await text('budget-elements'), await display('s.colorOverrideMode')];
+  await click(nameOf('03'));
+  await waitFor(`document.querySelector('${q('budget-elements')}')?.textContent.startsWith('8 ')`);
+  await click(q('budget-isolate'));
+  await sleep(900);
+  await shot('isolated');
+  const isolated = await display('!!s.displayRule.isolate');
+  await ev(`import('/src/ui/stores/displayStore.ts').then(({ displayStore: d }) => { d.showAll(); return true; })`);
+  await click(q('budget-close'));
+  await sleep(200);
+  check('B11 an item paints its elements, frames and isolates them, and closing the panel takes the colour away',
+    painted.join() === 'budget-item,6' && said.startsWith('6 elementos') && unlinked[1] === null && /no dice/.test(unlinked[0]) && isolated &&
+      (await display('s.colorOverrideMode')) === null,
+    { painted, said, unlinked, isolated });
+
+  const canvas = await ev(`(() => { const r = document.querySelector('canvas.bim-viewport').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  for (const [dx, dy] of [[0, 0], [0, 60], [-80, 30], [80, 30], [0, -60]]) {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.send('Input.dispatchMouseEvent', { type, x: canvas[0] + dx, y: canvas[1] + dy, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+    }
+    await sleep(500);
+    if (await ev(has('element-cost'))) break;
+  }
+  const cost = await text('element-cost');
+  await shot('element-cost');
+  await click(`${q('element-cost-item')} button`);
+  await waitFor(has('budget-detail'));
+  const opened = await ev(`document.querySelector('${q('budget-detail')}').getAttribute('aria-label')`);
+  check('B12 the selected element shows its items and cost, and opens them in the budget', /€/.test(cost ?? '') && cost.includes(opened), { cost, opened });
 
   check('B9 no errors in the console', errors.length === 0, errors.slice(0, 5));
 } catch (err) {
