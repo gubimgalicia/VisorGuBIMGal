@@ -2,6 +2,8 @@
 
 **Propósito:** Organización de tareas, propiedad de código y gobernanza técnica para desarrollo simultáneo sin bloqueos.
 
+> **Histórico.** Es el reparto con el que empezó el proyecto; menciona React, Vercel y rutas `ifclite/` que ya no existen. La estructura actual está en [`01_architecture_viewer.md`](./01_architecture_viewer.md).
+
 ---
 
 ## 1. Principio Fundamental: Desarrollo Basado en Contratos (API-First)

@@ -2,6 +2,8 @@
 
 **Propósito:** Especificación para el desarrollo de un kernel nativo propio en Rust compilado a WebAssembly, como alternativa soberana 100% permisiva (MIT / Apache-2.0) sin dependencia de `@ifc-lite`.
 
+> **Especificación inicial, ya implementada.** Los crates actuales están en [`crates/`](../crates/) y sus límites en [`05_kernel_contract.md`](./05_kernel_contract.md). Respecto a este plan se añadieron `clash-detector` y `kernel-core`.
+
 ---
 
 ## 1. Reglas de Diseño e Independencia
