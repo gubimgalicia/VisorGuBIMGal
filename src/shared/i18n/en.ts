@@ -2259,6 +2259,21 @@ export const en: I18nCatalogue = {
       statusUnsupported: 'Non-3D unit',
       noValue: '—',
       empty: 'No items in this filter.'
+    },
+    curve: {
+      title: 'S-curve and monthly cost',
+      closeLabel: 'Close cost S-curve',
+      totalLabel: 'Budget (PEM)',
+      linkedLabel: 'Scheduled: {amount}',
+      unlinkedLabel: 'Unscheduled: {amount}',
+      atDateLabel: '{date}: {amount}',
+      legendMonthly: 'Monthly cost',
+      legendPlanned: 'Planned cumulative',
+      legendEarned: 'Earned value (EV)',
+      legendCertified: 'Certified',
+      hoverMonthly: 'Month: {amount}',
+      hoverCumulative: 'Cum.: {amount}',
+      empty: 'Link budget items to schedule tasks to view the S-curve and monthly cost.'
     }
   }
 };

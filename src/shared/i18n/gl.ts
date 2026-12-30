@@ -2259,6 +2259,21 @@ export const gl: I18nCatalogue = {
       statusUnsupported: 'Ud. non 3D',
       noValue: '—',
       empty: 'Non hai partidas neste filtro.'
+    },
+    curve: {
+      title: 'Curva S e custo mensual',
+      closeLabel: 'Pechar curva S de custos',
+      totalLabel: 'Orzamento (PEM)',
+      linkedLabel: 'Programado: {amount}',
+      unlinkedLabel: 'Sen programar: {amount}',
+      atDateLabel: '{date}: {amount}',
+      legendMonthly: 'Custo mensual',
+      legendPlanned: 'Acumulado previsto',
+      legendEarned: 'Valor gañado (EV)',
+      legendCertified: 'Certificado',
+      hoverMonthly: 'Mes: {amount}',
+      hoverCumulative: 'Acum.: {amount}',
+      empty: 'Liga partidas a tarefas do plan para ver a curva S e o custo mensual.'
     }
   }
 };

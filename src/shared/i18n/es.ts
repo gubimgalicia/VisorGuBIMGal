@@ -2259,6 +2259,21 @@ export const es = {
       statusUnsupported: 'Ud. no 3D',
       noValue: '—',
       empty: 'No hay partidas en este filtro.'
+    },
+    curve: {
+      title: 'Curva S y coste mensual',
+      closeLabel: 'Cerrar curva S de costes',
+      totalLabel: 'Presupuesto (PEM)',
+      linkedLabel: 'Programado: {amount}',
+      unlinkedLabel: 'Sin programar: {amount}',
+      atDateLabel: '{date}: {amount}',
+      legendMonthly: 'Coste mensual',
+      legendPlanned: 'Acumulado previsto',
+      legendEarned: 'Valor ganado (EV)',
+      legendCertified: 'Certificado',
+      hoverMonthly: 'Mes: {amount}',
+      hoverCumulative: 'Acum.: {amount}',
+      empty: 'Enlaza partidas a tareas del plan para ver la curva S y el coste mensual.'
     }
   }
 } as const;
