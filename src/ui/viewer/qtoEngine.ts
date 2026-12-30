@@ -46,6 +46,10 @@ export interface QtoGroupRow {
   length: number;
   area: number;
   volume: number;
+  /** Sum of trustworthy declared weights in kg across elements that declare one. */
+  weight: number;
+  /** Elements in this group with a trustworthy declared weight (0 means unmeasured, not 0 kg). */
+  weightCount: number;
   declaredVolume: number;
   meshVolume: number;
   qaOkCount: number;
@@ -64,6 +68,10 @@ export interface QtoTotals {
   length: number;
   area: number;
   volume: number;
+  /** Sum of trustworthy declared weights in kg across elements that declare one. */
+  weight: number;
+  /** Elements with a trustworthy declared weight (0 means unmeasured, not 0 kg). */
+  weightCount: number;
   declaredVolume: number;
   meshVolume: number;
   qaOkCount: number;
@@ -90,6 +98,8 @@ export interface CollectQtoOptions {
   allowedByModel?: Readonly<Record<ModelId, readonly number[]>> | null;
   /** Optional active LandXML alignment for PK station projection. */
   alignment?: HorizontalAlignment | null;
+  /** Measure hidden models alongside visible ones (needed for budgets and 5D links). */
+  includeHiddenModels?: boolean;
   qaTolerancePct?: number;
   noMaterialLabel?: string;
   onProgress?: (done: number, total: number) => void;
@@ -171,6 +181,7 @@ export async function collectQtoRows(options: CollectQtoOptions): Promise<QtoEle
     kernel,
     allowedByModel,
     alignment,
+    includeHiddenModels = false,
     qaTolerancePct = DEFAULT_QA_TOLERANCE_PCT,
     noMaterialLabel = t('colorBy.noMaterial'),
     onProgress,
@@ -179,7 +190,7 @@ export async function collectQtoRows(options: CollectQtoOptions): Promise<QtoEle
 
   const readyModels = models.filter((m) => m.status === 'ready');
   const visibleModels = readyModels.filter((m) => m.visible);
-  const targetModels = visibleModels.length > 0 ? visibleModels : readyModels;
+  const targetModels = includeHiddenModels || visibleModels.length === 0 ? readyModels : visibleModels;
 
   const boundByModel = new Map<ModelId, BoundAlignment>();
   if (alignment) {
@@ -255,6 +266,8 @@ function emptyTotals(): QtoTotals {
     length: 0,
     area: 0,
     volume: 0,
+    weight: 0,
+    weightCount: 0,
     declaredVolume: 0,
     meshVolume: 0,
     qaOkCount: 0,
@@ -272,6 +285,10 @@ function addRowToAccumulator(acc: QtoTotals, row: QtoElementRow, status: QtoQaSt
   acc.length += row.length;
   acc.area += row.area;
   acc.volume += row.volume;
+  if (row.usableWeight !== undefined) {
+    acc.weight += row.usableWeight;
+    acc.weightCount += 1;
+  }
   acc.declaredVolume += row.declaredVolume ?? 0;
   acc.meshVolume += row.meshClosed ? row.meshVolume : 0;
   switch (status) {
