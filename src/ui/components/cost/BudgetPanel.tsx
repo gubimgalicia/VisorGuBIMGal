@@ -265,11 +265,10 @@ export const BudgetPanel: Component<{
           </p>
         </Show>
         <Show when={state().undo}>
-          {(undo) => (
             <p class={styles.notice} data-testid="budget-undo">
-              <span>{t(undo().kind === 'budget' ? 'cost.budgetReplaced' : 'cost.certChanged')}</span>
+              <span>{t('cost.budgetReplaced')}</span>
               <button type="button" class="btn btn-secondary btn-xs" onClick={() => budgetStore.undo()}>
-                {t(undo().kind === 'budget' ? 'cost.budgetBack' : 'cost.undoLink')}
+                {t('cost.budgetBack')}
               </button>
               <button
                 type="button"
@@ -281,7 +280,6 @@ export const BudgetPanel: Component<{
                 <X size={12} />
               </button>
             </p>
-          )}
         </Show>
         <Show when={state().error}>
           {(error) => (

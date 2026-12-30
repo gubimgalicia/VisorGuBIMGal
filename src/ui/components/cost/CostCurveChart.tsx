@@ -122,6 +122,22 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
     props.statusDate ? endOf(props.scale, props.statusDate) : null
   );
 
+  // One stop for the Tab key, and the arrows go from month to month.
+  const [reached, setReached] = createSignal(0);
+  const moveTo = (event: KeyboardEvent & { currentTarget: SVGElement }, index: number, month: MonthlyCost) => {
+    const last = props.curve.monthly.length - 1;
+    const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: last }[event.key];
+    if (event.key === 'Enter' || event.key === ' ') props.onSelectDate?.(month.startDate);
+    else if (to === undefined) return;
+    else {
+      const bars = event.currentTarget.parentElement!.querySelectorAll<SVGElement>('[data-month]');
+      // The chart moves with the plan, and the browser must not scroll it on its own.
+      bars[Math.max(0, Math.min(last, to))]?.focus({ preventScroll: true });
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   const totalWidth = () => Math.max(1, props.scale.width);
 
   return (
@@ -222,7 +238,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
           </Show>
         </div>
 
-        <div class={styles.plotViewport}>
+        <div class={styles.plotViewport} onScroll={(event) => (event.currentTarget.scrollLeft = 0)}>
           <Show
             when={props.curve.points.length > 0}
             fallback={<div class={styles.empty}>{t('costTools.curve.empty')}</div>}
@@ -244,7 +260,7 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
               <line x1={0} y1={yZero} x2={totalWidth()} y2={yZero} class={styles.axisZero} />
 
               <For each={props.curve.monthly}>
-                {(m) => {
+                {(m, i) => {
                   const x1 = () => dateToPx(props.scale, m.startDate);
                   const x2 = () => dateToPx(props.scale, m.endDate);
                   const width = () => Math.max(2, x2() - x1() - 2);
@@ -257,6 +273,22 @@ export const CostCurveChart: Component<CostCurveChartProps> = (props) => {
                       width={width()}
                       height={barH()}
                       class={styles.monthBar}
+                      data-month
+                      role="button"
+                      tabindex={i() === Math.min(reached(), props.curve.monthly.length - 1) ? 0 : -1}
+                      aria-label={[
+                        formatMonth(m.startDate),
+                        t('costTools.curve.hoverMonthly', { amount: formatAmount(m.planned, currency(), decimals()) }),
+                        t('costTools.curve.hoverCumulative', {
+                          amount: formatAmount(m.cumulativePlanned, currency(), decimals())
+                        })
+                      ].join('. ')}
+                      onFocus={() => {
+                        setReached(i());
+                        setHoveredMonth(m);
+                      }}
+                      onBlur={() => setHoveredMonth(null)}
+                      onKeyDown={(event) => moveTo(event, i(), m)}
                       onMouseEnter={() => setHoveredMonth(m)}
                       onMouseLeave={() => setHoveredMonth(null)}
                       onClick={() => props.onSelectDate?.(m.startDate)}

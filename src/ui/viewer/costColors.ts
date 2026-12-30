@@ -1,6 +1,7 @@
 import type { BudgetAmounts } from '../../domain/cost/amounts';
 import { itemGuidsOf } from '../../domain/cost/compareQuantities';
 import { costLinks, leavesOf } from '../../domain/cost/costLinks';
+import { roundTo } from '../../domain/cost/measurement';
 import type { Budget } from '../../domain/cost/types';
 import type { ColorLegendItem, ColorSchemeResult } from '../../domain/display/displayTypes';
 import type { ModelId } from '../../domain/models/ModelRecord';
@@ -97,9 +98,44 @@ export function computeElementCosts(
   return costByGuid;
 }
 
-function formatMoneyShort(value: number, currency: string): string {
-  const decimals = Math.abs(value) >= 100 ? 0 : 2;
-  return formatMoney(value, { currency, decimals: { amount: decimals } });
+/** Not one of the bands: what is taken off is not cheap, it is of another kind. */
+const NEGATIVE_HEX = '#c084fc';
+
+interface CostBand {
+  from: number;
+  to: number;
+  hex: string;
+}
+
+/**
+ * Up to five bands with about the same number of elements each. With bands of the same width in money, one
+ * expensive element would leave all the rest in the first. Equal costs are never split.
+ */
+export function costBands(costs: readonly number[]): CostBand[] {
+  const counts = new Map<number, number>();
+  for (const c of costs) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const values = [...counts.keys()].sort((a, b) => a - b);
+  const max = COST_BAND_HEX.length;
+  const bands: Omit<CostBand, 'hex'>[] = [];
+  let left = costs.length;
+  let filled = 0;
+  let from = 0;
+  values.forEach((value, i) => {
+    filled += counts.get(value)!;
+    const bandsAfter = max - bands.length - 1;
+    const valuesAfter = values.length - i - 1;
+    const full = filled >= left / (bandsAfter + 1);
+    if (valuesAfter > 0 && valuesAfter > bandsAfter && (!full || bandsAfter === 0)) return;
+    bands.push({ from: values[from], to: value });
+    left -= filled;
+    filled = 0;
+    from = i + 1;
+  });
+  // With fewer bands, the cheapest and the dearest keep the ends of the ramp.
+  return bands.map((band, i) => ({
+    ...band,
+    hex: COST_BAND_HEX[bands.length === 1 ? 0 : Math.round((i * (max - 1)) / (bands.length - 1))]
+  }));
 }
 
 /** Builds a 3D color scheme mapping each element to its cost band (and neutral grey when unlinked). */
@@ -107,101 +143,29 @@ export function buildCostColorScheme(options: CostColorOptions): ColorSchemeResu
   const { elements, budget, amounts, extraGuidsByItemId } = options;
   const currency = (options.currency ?? budget.currency ?? '').trim();
   const costByGuid = computeElementCosts(budget, amounts, extraGuidsByItemId);
+  // In cents: shares of one amount may differ in the last digit of the computer.
+  const decimals = Math.abs(budget.decimals.amount);
+  const costOf = (el: ModelElementCostRef) => roundTo(costByGuid.get(el.globalId.trim()) ?? 0, decimals);
+  const bands = costBands(elements.map(costOf).filter((c) => c > 0));
 
-  const positiveCosts: number[] = [];
-  for (const el of elements) {
-    const g = el.globalId.trim();
-    const c = g ? (costByGuid.get(g) ?? 0) : 0;
-    if (c > 0) positiveCosts.push(c);
-  }
+  const money = (value: number) => formatMoney(value, { currency, decimals: { amount: decimals } });
+  const bandLabel = ({ from, to }: CostBand) =>
+    from === to ? money(from) : t('costTools.colors.costBandRange', { from: money(from), to: money(to) });
+  const entry = (label: string, hex: string): ColorLegendItem => ({ label, hex, rgba: hexToPackedRgba(hex), count: 0 });
+  const legend = bands.map((band) => entry(bandLabel(band), band.hex));
+  const negative = entry(t('costTools.colors.negativeCost'), NEGATIVE_HEX);
+  const none = entry(t('costTools.colors.noCost'), FALLBACK_HEX);
 
   const colorsByModel = new Map<ModelId, Map<number, number>>();
-  const assign = (el: ModelElementCostRef, rgba: number) => {
-    let modelMap = colorsByModel.get(el.modelId);
-    if (!modelMap) {
-      modelMap = new Map<number, number>();
-      colorsByModel.set(el.modelId, modelMap);
-    }
-    modelMap.set(el.expressId, rgba);
-  };
-
-  const fallbackRgba = hexToPackedRgba(FALLBACK_HEX);
-
-  if (positiveCosts.length === 0) {
-    for (const el of elements) assign(el, fallbackRgba);
-    const legend: ColorLegendItem[] =
-      elements.length > 0
-        ? [{ label: t('costTools.colors.noCost'), hex: FALLBACK_HEX, rgba: fallbackRgba, count: elements.length }]
-        : [];
-    return { legend, colorsByModel };
-  }
-
-  let minCost = Infinity;
-  let maxCost = -Infinity;
-  for (const c of positiveCosts) {
-    if (c < minCost) minCost = c;
-    if (c > maxCost) maxCost = c;
-  }
-
-  const singleBand = maxCost - minCost <= 1e-6;
-  const bandCount = singleBand ? 1 : COST_BAND_HEX.length;
-  const bandCounts = new Array<number>(bandCount).fill(0);
-  let unlinkedCount = 0;
-
   for (const el of elements) {
-    const g = el.globalId.trim();
-    const c = g ? (costByGuid.get(g) ?? 0) : 0;
-    if (c <= 0) {
-      assign(el, fallbackRgba);
-      unlinkedCount++;
-      continue;
-    }
-    const bandIndex = singleBand
-      ? 0
-      : Math.min(bandCount - 1, Math.floor(((c - minCost) / (maxCost - minCost)) * bandCount));
-    const hex = COST_BAND_HEX[bandIndex];
-    assign(el, hexToPackedRgba(hex));
-    bandCounts[bandIndex]++;
+    const cost = costOf(el);
+    const item = cost > 0 ? legend[bands.findIndex((band) => cost <= band.to)] : cost < 0 ? negative : none;
+    item.count = (item.count ?? 0) + 1;
+    let modelMap = colorsByModel.get(el.modelId);
+    if (!modelMap) colorsByModel.set(el.modelId, (modelMap = new Map<number, number>()));
+    modelMap.set(el.expressId, item.rgba);
   }
-
-  const legend: ColorLegendItem[] = [];
-  if (singleBand) {
-    const hex = COST_BAND_HEX[0];
-    legend.push({
-      label: formatMoneyShort(minCost, currency),
-      hex,
-      rgba: hexToPackedRgba(hex),
-      count: bandCounts[0]
-    });
-  } else {
-    const step = (maxCost - minCost) / bandCount;
-    for (let i = 0; i < bandCount; i++) {
-      if (bandCounts[i] === 0) continue;
-      const lo = minCost + i * step;
-      const hi = i === bandCount - 1 ? maxCost : minCost + (i + 1) * step;
-      const hex = COST_BAND_HEX[i];
-      legend.push({
-        label: t('costTools.colors.costBandRange', {
-          from: formatMoneyShort(lo, currency),
-          to: formatMoneyShort(hi, currency)
-        }),
-        hex,
-        rgba: hexToPackedRgba(hex),
-        count: bandCounts[i]
-      });
-    }
-  }
-
-  if (unlinkedCount > 0) {
-    legend.push({
-      label: t('costTools.colors.noCost'),
-      hex: FALLBACK_HEX,
-      rgba: fallbackRgba,
-      count: unlinkedCount
-    });
-  }
-
-  return { legend, colorsByModel };
+  return { legend: [...legend, negative, none].filter((item) => item.count), colorsByModel };
 }
 
 function certStatusLabel(status: ElementCertificationStatus): string {

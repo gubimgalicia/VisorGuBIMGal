@@ -3,7 +3,8 @@ import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import { formatDay, t } from '../../i18n';
 import { budgetStore } from '../../stores/budgetStore';
-import { AlertTriangle, Plus, Trash2, Upload, X } from '../icons';
+import { useStoreSelector } from '../../stores/useStore';
+import { AlertTriangle, Plus, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
@@ -83,21 +84,9 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
     const known = new Set(leavesOf(props.read.budget.root).map((item) => item.id));
     return Object.keys(tools.certification()?.quantities ?? {}).filter((id) => !known.has(id)).length;
   };
-  return (
-    <div class={styles.tool}>
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".bc3"
-        hidden
-        data-testid="cert-file"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) tools.importCertification(file);
-        }}
-      />
-      <div class={styles.plan}>
+  const canUndo = useStoreSelector(budgetStore, (s) => s.history.length > 0);
+  const Choice = () => (
+    <div class={styles.certChoice}>
         <Show when={tools.certification()}>
           {(current) => (
             <>
@@ -129,6 +118,17 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
             </>
           )}
         </Show>
+        <button
+          type="button"
+          class={styles.iconBtn}
+          title={t('cost.certUndo')}
+          aria-label={t('cost.certUndo')}
+          disabled={!canUndo()}
+          data-testid="cert-undo"
+          onClick={() => budgetStore.undoCertification()}
+        >
+          <Undo2 size={14} />
+        </button>
         <button type="button" class="btn btn-secondary btn-xs" data-testid="cert-add" onClick={() => tools.addCertification()}>
           <Plus size={12} />
           <span>{t('cost.certAdd')}</span>
@@ -137,6 +137,24 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
           <Upload size={12} />
           <span>{t('costTools.certification.importBtn')}</span>
         </button>
+    </div>
+  );
+  return (
+    <div class={styles.tool}>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".bc3"
+        hidden
+        data-testid="cert-file"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) tools.importCertification(file);
+        }}
+      />
+      <Show when={strange() > 0 || tools.notice()}>
+        <div class={styles.plan}>
         <Show when={strange() > 0}>
           <span class={styles.serious} data-testid="cert-strange">
             {t('cost.certStrange', { count: strange() })}
@@ -163,17 +181,20 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
             )}
           </Show>
         </span>
-      </div>
+        </div>
+      </Show>
       <Show
         when={tools.certification()}
         fallback={
           <div class={styles.empty}>
+            <Choice />
             <p>{t('cost.certEmpty')}</p>
           </div>
         }
       >
         {(current) => (
           <CertificationPanel
+            lead={<Choice />}
             budget={props.read.budget}
             amounts={props.read.amounts}
             certification={current()}

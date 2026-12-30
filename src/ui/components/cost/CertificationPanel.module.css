@@ -6,7 +6,7 @@
   min-height: 0;
   background: var(--surface-panel);
   color: var(--text-primary);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
 }
 
 .header {
@@ -94,7 +94,7 @@
   grid-template-columns: 70px minmax(140px, 1fr) 38px 76px 76px 90px 76px 88px 54px;
   gap: var(--space-2);
   align-items: center;
-  padding: 6px var(--space-2);
+  padding: 3px var(--space-2);
   font-size: var(--text-xs);
 }
 
@@ -134,7 +134,8 @@
 
 .summaryCell {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -144,7 +145,9 @@
   white-space: nowrap;
 }
 
+/* Beside the name and not under it: twice the rows fit. */
 .summarySub {
+  flex: 0 1 auto;
   font-size: 10px;
   color: var(--text-secondary);
   overflow: hidden;

@@ -28,17 +28,17 @@ export interface BudgetState {
   certifications: readonly Certification[];
   /** The one on screen. */
   certification: number | null;
-  /** What the last big change took away, until the next one. */
-  undo: BudgetUndo | null;
+  /** What the certifications were before each change, the last one at the end. Not kept between sessions. */
+  history: readonly CertificationMoment[];
+  /** The budget that another file, or closing it, took away with its certifications. */
+  undo: Partial<BudgetState> | null;
 }
 
-/** Either the certifications before a proposal or a deletion, or the whole budget that another file replaced. */
-export interface BudgetUndo {
-  kind: 'certifications' | 'budget';
-  state: Partial<BudgetState>;
-}
+type CertificationMoment = Pick<BudgetState, 'certifications' | 'certification'>;
 
-const EMPTY: BudgetState = { source: null, read: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null, undo: null };
+const MAX_HISTORY = 50;
+
+const EMPTY: BudgetState = { source: null, read: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null, history: [], undo: null };
 
 type Reader = (bytes: Uint8Array, charset: Bc3Charset | undefined, signal: AbortSignal) => Promise<BudgetReadResult>;
 
@@ -47,11 +47,13 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
   const store = createStore<BudgetState>(() => ({ ...EMPTY }));
 
   /** What to give back if a budget with certifications goes away: nothing else has them. */
-  const lost = (): BudgetUndo | null => {
-    const { source, read, certifications, certification } = store.getState();
-    return certifications.length > 0 && source
-      ? { kind: 'budget', state: { source, read, certifications, certification } }
-      : null;
+  const lost = (): Partial<BudgetState> | null => {
+    const { source, read, certifications, certification, history, undo } = store.getState();
+    return certifications.length > 0 && source ? { source, read, certifications, certification, history } : undo;
+  };
+  const remembered = (): CertificationMoment[] => {
+    const { certifications, certification, history } = store.getState();
+    return [...history, { certifications, certification }].slice(-MAX_HISTORY);
   };
   /** A new version of the budget keeps its certifications; another budget has nothing to do with them. */
   const fits = (read: ReadBudget, certifications: readonly Certification[]): boolean => {
@@ -95,7 +97,12 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       source: { name: source.name, file, charset: source.charset },
       read: result.value,
       ...(keep
-        ? { certifications, certification: now.certification ?? certifications.at(-1)?.number ?? null }
+        ? {
+            certifications,
+            certification: now.certification ?? certifications.at(-1)?.number ?? null,
+            history: now.history,
+            undo: now.undo
+          }
         : { undo: lost() })
     });
   };
@@ -115,34 +122,42 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
     },
 
     /** Changes the certification with that number, or adds it. False when its new number is taken. */
-    putCertification(next: Certification, was: number | null = null, undoable = false): boolean {
-      const { certifications, certification } = store.getState();
+    putCertification(next: Certification, was: number | null = null): boolean {
+      const { certifications } = store.getState();
       const others = certifications.filter((c) => c.number !== was);
       if (others.some((c) => c.number === next.number)) return false;
       store.setState({
         certifications: [...others, next].sort((a, b) => a.number - b.number),
         certification: next.number,
-        undo: undoable ? { kind: 'certifications', state: { certifications, certification } } : null
+        history: remembered()
       });
       return true;
     },
 
     removeCertification(number: number): void {
-      const { certifications, certification } = store.getState();
+      const { certifications } = store.getState();
       const left = certifications.filter((c) => c.number !== number);
       store.setState({
         certifications: left,
         certification: left.at(-1)?.number ?? null,
-        undo: { kind: 'certifications', state: { certifications, certification } }
+        history: remembered()
       });
     },
 
+    undoCertification(): void {
+      const { history } = store.getState();
+      const last = history.at(-1);
+      if (last) store.setState({ ...last, history: history.slice(0, -1) });
+    },
+
+    /** Back to the budget that went away. The one that is open waits in its place, if it has certifications. */
     undo(): void {
       const { undo } = store.getState();
       if (!undo) return;
       current?.abort();
       current = null;
-      store.setState({ ...(undo.kind === 'budget' ? EMPTY : {}), ...undo.state, undo: null });
+      const other = lost();
+      store.setState({ ...EMPTY, ...undo, undo: other === undo ? null : other });
     },
 
     dismissUndo(): void {

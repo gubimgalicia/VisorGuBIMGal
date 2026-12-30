@@ -40,6 +40,8 @@ function statusLabel(status: CompareStatus): string {
       return t('costTools.compare.statusMatch');
     case 'differs':
       return t('costTools.compare.statusDiffers');
+    case 'both-faces':
+      return t('costTools.compare.statusBothFaces');
     case 'unlinked':
       return t('costTools.compare.statusUnlinked');
     case 'missing-in-model':
@@ -57,6 +59,8 @@ function statusClass(status: CompareStatus): string {
       return styles.badgeMatch;
     case 'differs':
       return styles.badgeDiffers;
+    case 'both-faces':
+      return styles.badgeMuted;
     case 'missing-in-model':
       return styles.badgeMissing;
     case 'unmeasured':
@@ -76,6 +80,7 @@ function matchesFilter(row: ItemQuantityComparison, filter: CompareFilter): bool
     case 'issues':
       return (
         row.status === 'differs' ||
+        row.status === 'both-faces' ||
         row.status === 'missing-in-model' ||
         row.status === 'unmeasured'
       );
@@ -107,38 +112,11 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
 
   const issueCount = createMemo(() => {
     const s = props.comparison.summary;
-    return s.differsCount + s.missingInModelCount + s.unmeasuredCount;
+    return s.differsCount + s.bothFacesCount + s.missingInModelCount + s.unmeasuredCount;
   });
 
   return (
     <section class={styles.panel} aria-label={t('costTools.compare.title')} data-testid="quantity-compare-panel">
-      <div class={styles.header}>
-        <p class={styles.note}>{t('costTools.compare.readOnlyNote')}</p>
-        <div class={styles.headerActions}>
-          <Show when={props.onHighlightDiffs && diffGuids().length > 0}>
-            <button
-              type="button"
-              class="btn btn-secondary btn-xs"
-              data-testid="quantity-compare-highlight-diffs"
-              onClick={() => props.onHighlightDiffs?.(diffGuids())}
-            >
-              <Focus size={12} />
-              <span>{t('costTools.compare.highlightDiffsBtn')}</span>
-            </button>
-          </Show>
-          <Show when={props.onClose}>
-            <button
-              type="button"
-              class="btn btn-ghost btn-icon"
-              aria-label={t('costTools.compare.closeLabel')}
-              onClick={() => props.onClose?.()}
-            >
-              <X size={14} />
-            </button>
-          </Show>
-        </div>
-      </div>
-
       <div class={styles.bars}>
       <div class={styles.summaryBar} data-testid="quantity-compare-summary">
         <span class={`${styles.chip} ${styles.chipOk}`}>
@@ -152,6 +130,13 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
                 count: props.comparison.summary.differsCount
               })}
             </span>
+          </span>
+        </Show>
+        <Show when={props.comparison.summary.bothFacesCount > 0}>
+          <span class={styles.chip} title={t('costTools.compare.bothFacesNote')}>
+            {t('costTools.compare.summaryBothFaces', {
+              count: props.comparison.summary.bothFacesCount
+            })}
           </span>
         </Show>
         <Show when={props.comparison.summary.missingInModelCount > 0}>
@@ -233,6 +218,29 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
           })}
         </button>
       </div>
+        <div class={styles.headerActions}>
+          <Show when={props.onHighlightDiffs && diffGuids().length > 0}>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              data-testid="quantity-compare-highlight-diffs"
+              onClick={() => props.onHighlightDiffs?.(diffGuids())}
+            >
+              <Focus size={12} />
+              <span>{t('costTools.compare.highlightDiffsBtn')}</span>
+            </button>
+          </Show>
+          <Show when={props.onClose}>
+            <button
+              type="button"
+              class="btn btn-ghost btn-icon"
+              aria-label={t('costTools.compare.closeLabel')}
+              onClick={() => props.onClose?.()}
+            >
+              <X size={14} />
+            </button>
+          </Show>
+        </div>
       </div>
 
       <div class={styles.tableWrap}>
@@ -251,7 +259,7 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
           fallback={<div class={styles.empty}>{t('costTools.compare.empty')}</div>}
         >
           <div class={styles.scrollArea} data-lazy-scroll>
-            <LazyRows items={filteredRows()} rowPx={38}>
+            <LazyRows items={filteredRows()} rowPx={27}>
               {(row) => (
                 <div
                   class={styles.tableRow}
@@ -295,7 +303,10 @@ export const QuantityComparePanel: Component<QuantityComparePanelProps> = (props
                       : t('costTools.compare.noValue')}
                   </span>
                   <span>
-                    <span class={`${styles.badge} ${statusClass(row.status)}`}>
+                    <span
+                      class={`${styles.badge} ${statusClass(row.status)}`}
+                      title={row.status === 'both-faces' ? t('costTools.compare.bothFacesNote') : undefined}
+                    >
                       {statusLabel(row.status)}
                     </span>
                   </span>

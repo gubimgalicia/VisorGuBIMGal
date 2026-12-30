@@ -1,5 +1,5 @@
 import { isValidIsoDate, type ScheduleStep } from '../schedule4d/types';
-import { budgetAmounts, type BudgetAmounts } from './amounts';
+import { amountsOfQuantities, budgetAmounts, type BudgetAmounts } from './amounts';
 import { parseBc3, type Bc3Warning } from './bc3Read';
 import { writeBc3, type Bc3WriteWarning } from './bc3Write';
 import type { Bc3Charset } from './charset';
@@ -54,7 +54,7 @@ export interface CertificationItemRow {
   cumulativeAmount: number;
   periodQuantity: number;
   periodAmount: number;
-  /** Certified ratio (`cumulativeQuantity / budgetQuantity`), 0 when budgetQuantity === 0. */
+  /** Certified ratio of the quantity or, in a percentage of other items, of the amount. */
   fraction: number;
 }
 
@@ -81,6 +81,8 @@ export interface ProposeCertificationOptions {
   previous?: Certification | null;
   /** When true (default), never propose less than the previous cumulative certification. */
   preservePrevious?: boolean;
+  /** Percentages of other items. They follow those, so they go whole: a part of them would count twice. */
+  percentItems?: ReadonlySet<string>;
   label?: string;
 }
 
@@ -179,8 +181,12 @@ export function evaluateCertification(
   const rows: CertificationItemRow[] = [];
   const fractionByItemId = new Map<string, number>();
 
-  let previousPem = 0;
-  let cumulativePem = 0;
+  const quantityIn = (of: Certification | null | undefined) => (item: BudgetItem) =>
+    certified(ownQty(of?.quantities, item.id), item, qtyDec);
+  const now = amountsOfQuantities(budget, amounts, quantityIn(cert));
+  const before = amountsOfQuantities(budget, amounts, quantityIn(previous));
+  const previousPem = before.get(budget.root.id)!.amount;
+  const cumulativePem = now.get(budget.root.id)!.amount;
 
   interface Frame {
     item: BudgetItem;
@@ -210,21 +216,20 @@ export function evaluateCertification(
 
     const concept = conceptOf(budget, item.concept);
     const itemAmt = amounts.items.get(item.id);
-    const unitPrice = itemAmt?.price ?? 0;
     const budgetAmount = itemAmt?.amount ?? 0;
 
-    const previousQuantity = certified(ownQty(previous?.quantities, item.id), item, qtyDec);
-    const cumulativeQuantity = certified(ownQty(cert.quantities, item.id), item, qtyDec);
+    const previousQuantity = quantityIn(previous)(item);
+    const cumulativeQuantity = quantityIn(cert)(item);
     const periodQuantity = roundTo(cumulativeQuantity - previousQuantity, qtyDec);
 
-    const previousAmount = roundTo(previousQuantity * unitPrice, amtDec);
-    const cumulativeAmount = roundTo(cumulativeQuantity * unitPrice, amtDec);
+    const previousAmount = before.get(item.id)!.amount;
+    const { price: unitPrice, amount: cumulativeAmount } = now.get(item.id)!;
     const periodAmount = roundTo(cumulativeAmount - previousAmount, amtDec);
 
-    previousPem = roundTo(previousPem + previousAmount, amtDec);
-    cumulativePem = roundTo(cumulativePem + cumulativeAmount, amtDec);
-
-    const rawFraction = item.quantity !== 0 ? cumulativeQuantity / item.quantity : 0;
+    const [part, whole] = amounts.percentItems.has(item.id)
+      ? [cumulativeAmount, budgetAmount]
+      : [cumulativeQuantity, item.quantity];
+    const rawFraction = whole !== 0 ? part / whole : 0;
     const clamped = Math.max(0, Math.min(1, Number.isFinite(rawFraction) ? rawFraction : 0));
     fractionByItemId.set(item.id, clamped);
 
@@ -289,7 +294,7 @@ export function proposeCertificationFromProgress(
   steps: readonly Pick<ScheduleStep, 'id' | 'percent_complete' | 'actual_finish'>[],
   options: ProposeCertificationOptions
 ): Certification {
-  const { number, date, previous, preservePrevious = true, label } = options;
+  const { number, date, previous, preservePrevious = true, percentItems, label } = options;
   const qtyDec = budget.decimals.quantity;
   const progressByStep = new Map<string, number>();
   for (const step of steps) {
@@ -304,7 +309,7 @@ export function proposeCertificationFromProgress(
     for (const link of links) {
       progressFraction += link.share * (progressByStep.get(link.stepId) ?? 0);
     }
-    const clamped = Math.max(0, Math.min(1, progressFraction));
+    const clamped = percentItems?.has(item.id) ? 1 : Math.max(0, Math.min(1, progressFraction));
     let qty = certified(item.quantity * clamped, item, qtyDec);
     // Deductions have negative quantities.
     if (preservePrevious && Math.abs(prevQty) > Math.abs(qty)) qty = certified(prevQty, item, qtyDec);
@@ -409,7 +414,7 @@ export function exportCertificationBc3(
     const certQty = certified(ownQty(cert.quantities, item.id), item, qtyDec);
     // Keep original measurement lines + GUIDs when the item is certified at 100%;
     // omit lines at 0; emit a single cumulative line for partial certifications so ~M agrees with ~D.
-    const fullMatch = Math.abs(certQty - item.quantity) <= 10 ** -Math.max(2, Math.abs(qtyDec));
+    const fullMatch = certQty === item.quantity;
     let lines = item.lines;
     let factor = item.factor;
     if (certQty === 0) {

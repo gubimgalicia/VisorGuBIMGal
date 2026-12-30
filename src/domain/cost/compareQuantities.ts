@@ -22,6 +22,8 @@ export interface ModelElementQuantities {
 export type CompareStatus =
   | 'match'
   | 'differs'
+  /** The budget has twice the area of the model: most likely the two faces of a wall. */
+  | 'both-faces'
   | 'unlinked'
   | 'missing-in-model'
   | 'unmeasured'
@@ -56,6 +58,7 @@ export interface QuantityComparisonSummary {
   totalItems: number;
   matchCount: number;
   differsCount: number;
+  bothFacesCount: number;
   unlinkedCount: number;
   missingInModelCount: number;
   unmeasuredCount: number;
@@ -175,6 +178,7 @@ export function compareBudgetWithModel(
     totalItems: 0,
     matchCount: 0,
     differsCount: 0,
+    bothFacesCount: 0,
     unlinkedCount: 0,
     missingInModelCount: 0,
     unmeasuredCount: 0,
@@ -270,9 +274,14 @@ export function compareBudgetWithModel(
         } else if (unmeasuredGuidCount > 0) {
           status = 'unmeasured';
         } else {
-          const withinAbs = Math.abs(delta) <= toleranceAbs;
-          const withinPct = deltaPct !== null && Math.abs(deltaPct) <= tolerancePct;
-          status = withinAbs || withinPct ? 'match' : 'differs';
+          const agrees = (model: number) => {
+            const gap = Math.abs(model - item.quantity);
+            return gap <= toleranceAbs || (item.quantity !== 0 && (gap / Math.abs(item.quantity)) * 100 <= tolerancePct);
+          };
+          if (agrees(modelQuantity)) status = 'match';
+          // The model gives one face of a wall, and plaster or paint is measured on both.
+          else if (parsedUnit.kind === 'area' && agrees(modelQuantity * 2)) status = 'both-faces';
+          else status = 'differs';
         }
       }
     }
@@ -284,6 +293,9 @@ export function compareBudgetWithModel(
         break;
       case 'differs':
         summary.differsCount++;
+        break;
+      case 'both-faces':
+        summary.bothFacesCount++;
         break;
       case 'unlinked':
         summary.unlinkedCount++;

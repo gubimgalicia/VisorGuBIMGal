@@ -188,6 +188,13 @@
   fill: var(--surface-active);
 }
 
+.monthBar:focus-visible {
+  fill: var(--surface-active);
+  stroke: var(--text-primary);
+  stroke-width: 2;
+  outline: none;
+}
+
 .plannedPath {
   fill: none;
   stroke: var(--accent-text);

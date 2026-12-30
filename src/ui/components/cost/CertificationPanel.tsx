@@ -1,4 +1,4 @@
-import { createMemo, Show, type Component } from 'solid-js';
+import { createMemo, Show, type Component, type JSX } from 'solid-js';
 import type { BudgetAmounts } from '../../../domain/cost/amounts';
 import {
   evaluateCertification,
@@ -26,6 +26,8 @@ export interface CertificationPanelProps {
   onSelectItem?: (itemId: string) => void;
   onColorByCertification?: (fractionByItemId: ReadonlyMap<string, number>) => void;
   onClose?: () => void;
+  /** Goes first in the header: height is what is missing under the model. */
+  lead?: JSX.Element;
 }
 
 function fmtQty(val: number, decimals: number): string {
@@ -103,6 +105,7 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
     <section class={styles.panel} aria-label={t('costTools.certification.title')} data-testid="certification-panel">
       <div class={styles.header}>
       <div class={styles.metaRow}>
+        {props.lead}
         <label class={styles.field}>
           <span>{t('costTools.certification.numberLabel')}</span>
           <input
@@ -241,7 +244,7 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
           fallback={<div class={styles.empty}>{t('costTools.certification.empty')}</div>}
         >
           <div class={styles.scrollArea} data-lazy-scroll>
-            <LazyRows items={itemIds()} rowPx={38}>
+            <LazyRows items={itemIds()} rowPx={29}>
               {(id) => {
                 const row = () => rowById().get(id)!;
                 return (

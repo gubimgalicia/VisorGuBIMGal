@@ -133,7 +133,8 @@ await test('building-5d.* via WASM: compareBudgetWithModel detects the planted 7
 
     assert.equal(byCode.get('03.01').status, 'match');
     // 03.02 is 2-face plaster (394.24 m²) vs single-face NetSideArea (197.12 m²).
-    assert.equal(byCode.get('03.02').status, 'differs');
+    assert.equal(byCode.get('03.02').status, 'both-faces');
+    assert.deepEqual([cmp.summary.differsCount, cmp.summary.bothFacesCount, cmp.summary.netAmountDelta], [1, 1, 129.8]);
     near(byCode.get('03.02').delta, -197.12);
 
     assert.equal(byCode.get('04.01').status, 'match');

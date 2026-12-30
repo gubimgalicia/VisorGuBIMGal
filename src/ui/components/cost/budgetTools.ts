@@ -99,7 +99,8 @@ export function proposal(
 ): Certification {
   const proposed = proposeCertificationFromProgress(read.budget, allocation, schedule.steps, {
     ...certification,
-    previous
+    previous,
+    percentItems: read.amounts.percentItems
   });
   const unplanned = Object.entries(certification.quantities).filter(([id]) => !allocation.byItem.has(id));
   return { ...certification, quantities: { ...proposed.quantities, ...Object.fromEntries(unplanned) } };
@@ -248,7 +249,7 @@ export function createBudgetTools(host: {
     if (!now || !allocation || !schedule || !current || allocation.byItem.size === 0) return null;
     return () => {
       const next = proposal(now, allocation, schedule, current, previous());
-      store.putCertification(next, current.number, true);
+      store.putCertification(next, current.number);
     };
   });
   const importCertification = async (file: File): Promise<void> => {

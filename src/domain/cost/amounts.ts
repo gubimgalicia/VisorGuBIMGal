@@ -29,6 +29,8 @@ export interface BreakdownAmount {
 export interface BudgetAmounts {
   /** By `BudgetItem.id`, chapters and root included. */
   items: Map<string, ItemAmount>;
+  /** Items that are a percentage of those before them in their chapter: their price is what it applies to. */
+  percentItems: ReadonlySet<string>;
   /** Presupuesto de ejecución material: the sum of all items. */
   pem: number;
   overhead: number;
@@ -174,41 +176,74 @@ class Costs {
   }
 }
 
-function itemsWith(budget: Budget, costs: Costs, basis: PriceBasis): Map<string, ItemAmount> {
-  const { decimals, rates } = budget;
+interface TreeReading {
+  priceOf(item: BudgetItem): number;
+  /** `base` is the sum of what it would be a percentage of. */
+  isPercent(item: BudgetItem, base: number): boolean;
+  quantityOf(item: BudgetItem): number;
+}
+
+function amountsOfTree(budget: Budget, reading: TreeReading): Pick<BudgetAmounts, 'items' | 'percentItems'> {
+  const { decimals } = budget;
   const items = new Map<string, ItemAmount>();
-  const priceOf = (key: string): number => {
-    const direct = costs.ofItem(key, basis.from);
-    const indirect = basis.addIndirect ? roundTo((direct * rates.indirect) / 100, decimals.breakdownAmount) : 0;
-    return roundTo(direct + indirect, decimals.itemPrice);
-  };
+  const percentItems = new Set<string>();
   const visit = (item: BudgetItem): number => {
     let amount: number;
     let price: number;
     if (item.chapter) {
       const sum = new RunningSum(item.children.map((c) => c.code));
       for (const child of item.children) {
-        if (child.chapter || !isPercentCode(child.code) || hasOwnPrice(budget, child.concept, sum.baseOf(child.code))) {
+        if (child.chapter || !isPercentCode(child.code) || !reading.isPercent(child, sum.baseOf(child.code))) {
           sum.add(child.code, visit(child));
           continue;
         }
         // A percentage of the items before it, such as 1 % for quality control.
         const base = roundTo(sum.baseOf(child.code), decimals.amount);
-        const part = roundTo(base * child.quantity, decimals.amount);
+        const part = roundTo(base * reading.quantityOf(child), decimals.amount);
         items.set(child.id, { price: base, amount: part });
+        percentItems.add(child.id);
         sum.add(child.code, part);
       }
       amount = roundTo(sum.total, decimals.amount);
       price = amount;
     } else {
-      price = priceOf(item.concept);
-      amount = roundTo(item.quantity * price, decimals.amount);
+      price = reading.priceOf(item);
+      amount = roundTo(reading.quantityOf(item) * price, decimals.amount);
     }
     items.set(item.id, { price, amount });
     return amount;
   };
   visit(budget.root);
-  return items;
+  return { items, percentItems };
+}
+
+function itemsWith(budget: Budget, costs: Costs, basis: PriceBasis): Pick<BudgetAmounts, 'items' | 'percentItems'> {
+  const { decimals, rates } = budget;
+  return amountsOfTree(budget, {
+    priceOf: ({ concept }) => {
+      const direct = costs.ofItem(concept, basis.from);
+      const indirect = basis.addIndirect ? roundTo((direct * rates.indirect) / 100, decimals.breakdownAmount) : 0;
+      return roundTo(direct + indirect, decimals.itemPrice);
+    },
+    isPercent: (item, base) => !hasOwnPrice(budget, item.concept, base),
+    quantityOf: (item) => item.quantity
+  });
+}
+
+/**
+ * The same budget with other quantities, such as those certified: a percentage applies to what the items
+ * before it amount to with them, and not to the whole of the budget.
+ */
+export function amountsOfQuantities(
+  budget: Budget,
+  amounts: Pick<BudgetAmounts, 'items' | 'percentItems'>,
+  quantityOf: (item: BudgetItem) => number
+): Map<string, ItemAmount> {
+  return amountsOfTree(budget, {
+    priceOf: (item) => amounts.items.get(item.id)?.price ?? 0,
+    isPercent: (item) => amounts.percentItems.has(item.id),
+    quantityOf
+  }).items;
 }
 
 /**
@@ -220,8 +255,8 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
   const { root, rates, decimals } = budget;
   const stated = costs.written(root.concept) || null;
   const calculate = (reading: PriceBasis) => {
-    const items = itemsWith(budget, costs, reading);
-    return { reading, items, pem: items.get(root.id)!.amount };
+    const { items, percentItems } = itemsWith(budget, costs, reading);
+    return { reading, items, percentItems, pem: items.get(root.id)!.amount };
   };
   const agrees = (pem: number, count: number) =>
     // Older programs keep more decimals than they write: up to a cent in each item, or a hundred-thousandth.
@@ -236,7 +271,7 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
     }
   }
 
-  const { items, pem } = chosen;
+  const { items, percentItems, pem } = chosen;
   const part = (amount: number, percent: number) => roundTo((amount * percent) / 100, decimals.amount);
   const overhead = part(pem, rates.overhead);
   const profit = part(pem, rates.profit);
@@ -246,6 +281,7 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
   const vat = part(net, rates.vat);
   return {
     items,
+    percentItems,
     pem,
     overhead,
     profit,

@@ -367,6 +367,17 @@ try {
   const curveText = await text('cost-curve-chart');
   const drawnCurve = await ev(`document.querySelectorAll('${q('cost-curve-chart')} svg rect').length`);
   await shot('curve');
+  // The months, with the keyboard.
+  const month = () => ev(`[document.activeElement?.getAttribute('aria-label') ?? '', document.querySelector('${q('cost-curve-hover')}')?.textContent ?? '']`);
+  await ev(`(() => { document.querySelector('${q('cost-curve-chart')} [data-month][tabindex="0"]').focus({ preventScroll: true }); return true; })()`);
+  const months = [await month()];
+  for (const key of ['ArrowRight', 'Home', 'End']) {
+    await ev(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true }))`);
+    months.push(await month());
+  }
+  const stops = await ev(`document.querySelectorAll('${q('cost-curve-chart')} [data-month][tabindex="0"]').length`);
+  check('B23 the months of the curve are read with the keyboard', stops === 1 && months.every(([label, shown]) => /€/.test(label) && /€/.test(shown)) &&
+    months[0][0] !== months[1][0] && months[2][0] === months[0][0] && months[3][0] !== months[0][0], { stops, months });
   check('B18 the planner draws the cost curve with the money of the budget, and the earned value',
     curveText.includes(euros(linkedNow)) && curveText.includes(euros(894)) && /Valor ganado/.test(curveText) && drawnCurve >= 2, { curveText, drawnCurve });
 
@@ -388,10 +399,10 @@ try {
   await click(q('quantity-compare-highlight-diffs'));
   await sleep(500);
   const marked = await legend();
-  check('B19 cost colours every element, and the comparison finds the two items that differ',
+  check('B19 cost colours every element, and the comparison tells the item that differs from the one with both faces',
     costLegend?.length > 1 && costLegend[0][0].includes('€') &&
-      // The slab, and the plaster, which the budget measures on both faces and the model on one.
-      /2 difieren/.test(compared) && compared.includes(euros(-2324.34)) && marked?.length === 1 && marked[0][1] === 10,
+      // The slab. The plaster is measured on both faces, and the model gives one.
+      /1 difiere/.test(compared) && /1 con dos caras/.test(compared) && compared.includes(euros(129.8)) && marked?.length === 1 && marked[0][1] === 2,
     { costLegend, compared: compared.slice(0, 400), marked });
 
   await click(q('budget-view-certify'));
@@ -409,6 +420,18 @@ try {
   await sleep(200);
   const typedCert = await text('certification-summary');
   const sameField = await ev(`window.__cell.isConnected`);
+  // Back through more than one change, and the same again by hand.
+  await click(q('cert-undo'));
+  await sleep(100);
+  const steppedBack = [await text('certification-summary')];
+  await click(q('cert-undo'));
+  await sleep(100);
+  steppedBack.push(await text('certification-summary'));
+  await click(q('cert-propose-btn'));
+  await sleep(100);
+  await setField(field('04/04.02'), '0,5');
+  await sleep(200);
+  const rowsSeen = await ev(`(() => { const area = document.querySelector('${q('certification-panel')} [data-lazy-scroll]'); return area.clientHeight / area.querySelector('[role=listitem]').offsetHeight; })()`);
   await click(q('cert-color-btn'));
   await sleep(500);
   const certLegend = await legend();
@@ -423,9 +446,9 @@ try {
   const backAgain = await text('certification-summary');
   const total = (summary) => /A origen: ([^(]*)/.exec(summary)?.[1].trim();
   check('B20 a certification takes the progress, is changed by hand, colours the model, and its BC3 comes back the same',
-    /A origen: [1-9]/.test(proposed) && refusedQty === before04 && sameField && total(typedCert) !== total(proposed) &&
+    /A origen: [1-9]/.test(proposed) && refusedQty === before04 && sameField && total(steppedBack[0]) === total(proposed) && /^0,00/.test(total(steppedBack[1])) && rowsSeen >= 4 && total(typedCert) !== total(proposed) &&
       total(backAgain) === total(typedCert) && certLegend?.length > 1,
-    { proposed, typedCert, backAgain, certLegend, refusedQty, before04, sameField });
+    { proposed, typedCert, backAgain, certLegend, refusedQty, before04, sameField, steppedBack, rowsSeen });
   // From the quantities of the model to a BC3 file, and that file open as a budget.
   await click('.tab-qto');
   await click(q('qto-calculate-btn'));
@@ -459,6 +482,27 @@ try {
   const kept2 = await ev(`document.querySelectorAll('${q('cert-choice')} option').length`);
   check('B21 the certifications come back in the next session', kept2 === 2 && total(await text('certification-summary')) === total(typedCert), { kept2 });
   await click(q('budget-view-items'));
+
+  // The planner in a window of its own has the money too.
+  await click(q('dock-view-plan'));
+  await waitFor(has('gantt-detach'));
+  await ev(`(() => { const open = window.open.bind(window); window.open = (...args) => (window.__popup = open(...args)); return true; })()`);
+  // Chrome opens a window only for what it takes as an action of the user.
+  await cdp.send('Runtime.evaluate', { expression: `document.querySelector('${q('gantt-detach')}').click()`, userGesture: true });
+  const inPopup = (expr) => `(() => { const doc = window.__popup?.document; return doc ? (${expr}) : null; })()`;
+  const there = (id) => inPopup(`!!doc.querySelector('${q(id)}')`);
+  const clickThere = (id) => ev(inPopup(`(doc.querySelector('${q(id)}').click(), true)`));
+  await waitFor(there('gantt-menu-analyse'));
+  await waitFor(inPopup(`!!doc.querySelector('${cell('T1', 'cost')}')`));
+  const costThere = await ev(inPopup(`doc.querySelector('${cell('T1', 'cost')}').textContent`));
+  await clickThere('gantt-menu-analyse');
+  await waitFor(there('gantt-cost-curve'));
+  await clickThere('gantt-cost-curve');
+  await waitFor(there('cost-curve-chart'));
+  const curveThere = await ev(inPopup(`doc.querySelector('${q('cost-curve-chart')}').textContent`));
+  check('B24 the planner in its own window has the costs, the curve and the certifications', /€/.test(costThere) && curveThere.includes(euros(894)) && /Certificado/.test(curveThere), { costThere, curveThere });
+  await clickThere('gantt-dock-btn');
+  await waitFor(has('gantt-dock'));
 
   // Without the budget the baseline keeps what it froze.
   await click(q('dock-view-budget'));
