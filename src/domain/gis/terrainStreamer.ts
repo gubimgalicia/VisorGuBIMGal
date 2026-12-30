@@ -16,11 +16,18 @@ export interface TerrainStatus {
   failed: number;
 }
 
-export interface TerrainStreamerOptions<T> {
-  roots: readonly TerrainTileId[];
+/** Where the tiles come from. */
+export interface TerrainFeed<T> {
   maxZoom: number;
   load(id: TerrainTileId, signal: AbortSignal): Promise<T>;
-  /** Must lead to another `update`: the new tile may be what the view was waiting for. */
+}
+
+export interface TerrainStreamerOptions<T> extends TerrainFeed<T> {
+  roots: readonly TerrainTileId[];
+  /**
+   * Takes the place of the tile with that key, if any. Must lead to another `update`: the new tile
+   * may be what the view was waiting for.
+   */
   add(key: string, tile: T): void;
   remove(key: string): void;
   /** The tiles to draw, given only when they change. Together they cover the roots once. */
@@ -42,6 +49,8 @@ interface LoadedTile {
   min: Vec3;
   max: Vec3;
   lastUsed: number;
+  /** Which feed it came from: see `refresh`. */
+  feed: TerrainFeed<unknown>;
 }
 
 export function terrainTileKey({ z, x, y }: TerrainTileId): string {
@@ -71,11 +80,13 @@ export class TerrainStreamer<T extends { min: Vec3; max: Vec3 }> {
   private readonly retryAt = new Map<string, number>();
   private readonly abort = new AbortController();
   private queue: { id: TerrainTileId; priority: number }[] = [];
-  private drawn = '';
+  private drawn: readonly string[] = [];
+  private feed: TerrainFeed<T>;
   private updates = 0;
 
   constructor(options: TerrainStreamerOptions<T>) {
     this.options = options;
+    this.feed = options;
   }
 
   /** Call after every frame: it only acts on what changed. */
@@ -88,12 +99,17 @@ export class TerrainStreamer<T extends { min: Vec3; max: Vec3 }> {
     this.queue.sort((a, b) => b.priority - a.priority);
     this.pump();
 
-    const joined = draw.join();
-    if (joined !== this.drawn) {
-      this.drawn = joined;
+    if (draw.join() !== this.drawn.join()) {
+      this.drawn = draw;
       this.options.draw(draw);
     }
     this.evict();
+  }
+
+  /** Loads everything again from another feed. What is on screen stays until its new tile is here. */
+  refresh(feed: TerrainFeed<T>): void {
+    this.feed = feed;
+    this.retryAt.clear();
   }
 
   /** Stops loading. The caller frees what it was given. */
@@ -111,7 +127,7 @@ export class TerrainStreamer<T extends { min: Vec3; max: Vec3 }> {
     }
     tile.lastUsed = this.updates;
     const pixels = texelPixels(id.z, tile, view);
-    if (id.z < this.options.maxZoom && pixels > MAX_TEXEL_PX && view.mayShow(tile.min, tile.max)) {
+    if (id.z < this.feed.maxZoom && pixels > MAX_TEXEL_PX && view.mayShow(tile.min, tile.max)) {
       const children = childrenOf(id);
       const missing = children.filter((child) => !this.tiles.has(terrainTileKey(child)));
       if (missing.length === 0) {
@@ -125,6 +141,7 @@ export class TerrainStreamer<T extends { min: Vec3; max: Vec3 }> {
         if (loaded) loaded.lastUsed = this.updates;
       }
     }
+    if (tile.feed !== this.feed) this.want(id, pixels);
     draw.push(key);
   }
 
@@ -146,16 +163,19 @@ export class TerrainStreamer<T extends { min: Vec3; max: Vec3 }> {
   private async loadOne(id: TerrainTileId): Promise<void> {
     const key = terrainTileKey(id);
     const { signal } = this.abort;
+    const { feed } = this;
     this.loading.add(key);
     try {
-      const tile = await this.options.load(id, signal);
+      const tile = await feed.load(id, signal);
       if (signal.aborted) return;
       this.retryAt.delete(key);
-      this.tiles.set(key, { min: tile.min, max: tile.max, lastUsed: this.updates });
+      const replaced = this.tiles.has(key);
+      this.tiles.set(key, { min: tile.min, max: tile.max, lastUsed: this.updates, feed });
       this.options.add(key, tile);
+      if (replaced && this.drawn.includes(key)) this.options.draw(this.drawn);
     } catch (err) {
       if (signal.aborted) return;
-      this.retryAt.set(key, this.now() + RETRY_MS);
+      if (feed === this.feed) this.retryAt.set(key, this.now() + RETRY_MS);
       console.warn(`Terrain tile ${key} failed:`, err);
     } finally {
       this.loading.delete(key);

@@ -6,6 +6,9 @@ import type { DockToolId, LeftTabId, RightTabId } from '../../domain/session/wor
 
 export type ActiveBackend = 'webgpu' | 'webgl2' | null;
 
+/** The groups of the GIS layers tab. */
+export type GisGroup = 'terrain' | 'base' | 'wms';
+
 export interface WorkspaceState {
   leftTab: LeftTabId;
   leftDrawerOpen: boolean;
@@ -27,10 +30,17 @@ export interface WorkspaceState {
   edges: boolean;
   /** C25 antialiasing; on by default, remembered between sessions. */
   antialias: boolean;
-  /** The IGN's ground in 3D under a georeferenced model; off by default. */
+  /** The ground in 3D under a georeferenced model; off by default. */
   terrain: boolean;
   /** Per cent. */
   terrainOpacity: number;
+  /** Ids in the GIS catalogue; null takes the best one where the model is. */
+  gisTerrain: string | null;
+  gisBase: string | null;
+  /** Opacity, per cent, of the overlays that are on, by id. */
+  gisOverlays: Readonly<Record<string, number>>;
+  /** Groups of layers folded in the panel. */
+  gisFolded: readonly string[];
 }
 
 const DEFAULT_DRAWER_WIDTH = 300;
@@ -95,7 +105,11 @@ function initialWorkspaceState(): WorkspaceState {
     edges: true,
     antialias: true,
     terrain: false,
-    terrainOpacity: 100
+    terrainOpacity: 100,
+    gisTerrain: null,
+    gisBase: null,
+    gisOverlays: {},
+    gisFolded: []
   };
 }
 
@@ -210,6 +224,27 @@ export function createWorkspaceStore() {
       store.setState({ terrainOpacity: clampTerrainOpacity(terrainOpacity) });
     },
 
+    setGisTerrain(gisTerrain: string): void {
+      store.setState({ gisTerrain });
+    },
+
+    setGisBase(gisBase: string): void {
+      store.setState({ gisBase });
+    },
+
+    /** `opacity` null turns it off. */
+    setGisOverlay(id: string, opacity: number | null): void {
+      const { [id]: _, ...rest } = store.getState().gisOverlays;
+      store.setState({ gisOverlays: opacity === null ? rest : { ...rest, [id]: clampTerrainOpacity(opacity) } });
+    },
+
+    toggleGisGroup(group: GisGroup): void {
+      const { gisFolded } = store.getState();
+      store.setState({
+        gisFolded: gisFolded.includes(group) ? gisFolded.filter((id) => id !== group) : [...gisFolded, group]
+      });
+    },
+
     setLocale(locale: LocaleId): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -237,6 +272,10 @@ export function createWorkspaceStore() {
       activeDockTool?: DockToolId;
       terrain?: boolean;
       terrainOpacity?: number;
+      gisTerrain?: string | null;
+      gisBase?: string | null;
+      gisOverlays?: Readonly<Record<string, number>>;
+      gisFolded?: readonly string[];
     }): void {
       const prevReady = t('app.statusReady');
       const wasReady = store.getState().statusText === prevReady;
@@ -259,6 +298,16 @@ export function createWorkspaceStore() {
         ...(prefs.terrainOpacity !== undefined
           ? { terrainOpacity: clampTerrainOpacity(prefs.terrainOpacity) }
           : {}),
+        ...(prefs.gisTerrain !== undefined ? { gisTerrain: prefs.gisTerrain } : {}),
+        ...(prefs.gisBase !== undefined ? { gisBase: prefs.gisBase } : {}),
+        ...(prefs.gisFolded !== undefined ? { gisFolded: prefs.gisFolded } : {}),
+        ...(prefs.gisOverlays !== undefined
+          ? {
+              gisOverlays: Object.fromEntries(
+                Object.entries(prefs.gisOverlays).map(([id, opacity]) => [id, clampTerrainOpacity(opacity)])
+              )
+            }
+          : {}),
         ...(wasReady ? { statusText: t('app.statusReady') } : {})
       });
     },
@@ -278,7 +327,11 @@ export function createWorkspaceStore() {
         edges: true,
         antialias: true,
         terrain: false,
-        terrainOpacity: 100
+        terrainOpacity: 100,
+        gisTerrain: null,
+        gisBase: null,
+        gisOverlays: {},
+        gisFolded: []
       });
     }
   };

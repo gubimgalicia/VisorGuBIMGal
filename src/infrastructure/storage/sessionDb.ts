@@ -11,7 +11,7 @@ import type { BcfProject, BcfTopic, BcfViewpoint } from '../../domain/bcf/bcfTyp
 import type { ClashPresetId } from '../../domain/clash/ClashTypes';
 import type { SavedView } from '../../domain/views/savedViewTypes';
 import { sanitizeScene, type PersistedScene } from '../../domain/session/persistedScene';
-import type { DockToolId, LeftTabId, RightTabId } from '../../domain/session/workspaceTabs';
+import { LEFT_TABS, type DockToolId, type LeftTabId, type RightTabId } from '../../domain/session/workspaceTabs';
 import type { LocaleId } from '../../shared/i18n';
 
 /**
@@ -78,6 +78,10 @@ export interface PersistedUiPrefs {
   activeDockTool?: DockToolId;
   terrain?: boolean;
   terrainOpacity?: number;
+  gisTerrain?: string | null;
+  gisBase?: string | null;
+  gisOverlays?: Readonly<Record<string, number>>;
+  gisFolded?: readonly string[];
 }
 
 export interface PersistedSelectionSetsData {
@@ -120,7 +124,7 @@ export interface SessionBackend {
 }
 
 const VALID_PRESETS = new Set<ClashPresetId>(['all-vs-all', 'pipes-vs-structure', 'custom']);
-const VALID_LEFT_TABS = new Set<LeftTabId>(['models', 'tree', 'search', 'compare', 'clash']);
+const VALID_LEFT_TABS = new Set<LeftTabId>(LEFT_TABS);
 const VALID_RIGHT_TABS = new Set<RightTabId>(['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf']);
 const VALID_DOCK_TOOLS = new Set<unknown>(['display', 'section', 'measure', 'color', 'views', null]);
 const VALID_LOCALES = new Set<LocaleId>(['es', 'gl', 'en']);
@@ -401,7 +405,19 @@ export function sanitizeUiPrefsPayload(raw: unknown): PersistedUiPrefs | null {
     ...(typeof data.showMinimap === 'boolean' ? { showMinimap: data.showMinimap } : {}),
     ...(VALID_DOCK_TOOLS.has(data.activeDockTool) ? { activeDockTool: data.activeDockTool as DockToolId } : {}),
     ...(typeof data.terrain === 'boolean' ? { terrain: data.terrain } : {}),
-    ...(typeof data.terrainOpacity === 'number' ? { terrainOpacity: data.terrainOpacity } : {})
+    ...(typeof data.terrainOpacity === 'number' ? { terrainOpacity: data.terrainOpacity } : {}),
+    ...(typeof data.gisTerrain === 'string' ? { gisTerrain: data.gisTerrain } : {}),
+    ...(typeof data.gisBase === 'string' ? { gisBase: data.gisBase } : {}),
+    ...(Array.isArray(data.gisFolded)
+      ? { gisFolded: data.gisFolded.filter((id): id is string => typeof id === 'string') }
+      : {}),
+    ...(isRecord(data.gisOverlays)
+      ? {
+          gisOverlays: Object.fromEntries(
+            Object.entries(data.gisOverlays).filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+          )
+        }
+      : {})
   };
 }
 

@@ -27,6 +27,7 @@
 | [`16_gantt_coordination.md`](./16_gantt_coordination.md) | Reparto del planificador Gantt 4D entre Claude y Gemini: tareas, propiedad de archivos, contratos y estado. | Antes de tocar `src/domain/schedule4d/` o `src/ui/components/gantt/`. |
 | [`17_colocacion_georreferencia.md`](./17_colocacion_georreferencia.md) | Colocación de cada modelo por su georreferencia, desde el kernel: referencia de la escena, sistema de coordenadas y altura que faltan, interruptor, caché e ida y vuelta del DXF. | Antes de tocar coordenadas entre modelos, `localToMap` o el DXF de choques. |
 | [`18_sesion_del_visor.md`](./18_sesion_del_visor.md) | Qué se guarda en el navegador para que al recargar todo siga igual, dónde, y por qué así: modelos, estado del visor, varias pestañas y enlaces. | Antes de añadir estado al visor o de tocar la apertura de modelos al arrancar. |
+| [`19_capas_gis.md`](./19_capas_gis.md) | Capas del GIS 3D: terrenos, mapas base y proveedores WMS, cómo añadir una y qué fuentes se descartaron. | Antes de añadir una capa GIS o de tocar el terreno. |
 | [`plugins.md`](./plugins.md) | API pública de extensiones (*plugins*) locales y puntos de montaje en la interfaz. | Al crear o auditar extensiones del visor. |
 
 ---

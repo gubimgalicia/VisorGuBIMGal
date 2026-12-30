@@ -55,7 +55,11 @@ function extractUiPrefs(ws: WorkspaceStore): PersistedUiPrefs {
     showMinimap: s.showMinimap,
     activeDockTool: s.activeDockTool,
     terrain: s.terrain,
-    terrainOpacity: s.terrainOpacity
+    terrainOpacity: s.terrainOpacity,
+    gisTerrain: s.gisTerrain,
+    gisBase: s.gisBase,
+    gisOverlays: s.gisOverlays,
+    gisFolded: s.gisFolded
   };
 }
 

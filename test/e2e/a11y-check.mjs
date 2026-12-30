@@ -227,6 +227,7 @@ try {
   check('A7 property values are not cut off', cut.length === 0, cut);
 
   // A8: in a narrow window the dock stays inside the viewport and nothing covers the status message
+  await ev(`import('/src/ui/stores/index.ts').then(({ workspaceStore }) => { workspaceStore.setStatusText('ifc4x3-building-structural.ifc '.repeat(3)); return true; })`);
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
   await frames(5);
   const narrow = await ev(`(() => {
@@ -245,16 +246,17 @@ try {
   await cdp.send('Emulation.clearDeviceMetricsOverride');
   await frames(3);
   check('A8 narrow window keeps the dock and the status message clear', Object.values(narrow).every(Boolean), narrow);
+  await ev(`import('/src/ui/stores/index.ts').then(({ workspaceStore }) => { workspaceStore.setStatusText(''); return true; })`);
 
-  // A9: removing a model replaces its «loaded» message
-  const status = () => ev(`document.querySelector('[data-testid="status-pill"]')?.textContent ?? ''`);
+  // A9: loading and removing a model is told to screen readers, not over the 3D view
+  const status = () => ev(`['quiet-status', 'status-pill'].map((id) => document.querySelector('[data-testid="' + id + '"]')?.textContent ?? '')`);
   const messages = [await status()];
   for (let i = 0; i < 2; i++) {
     await ev(`[...document.querySelectorAll('.model-card button')].filter((b) => /Retirar/.test(b.title)).pop().click(); true`);
     await frames(3);
     messages.push(await status());
   }
-  check('A9 removing a model updates the status message', messages[0].startsWith('ifc4x3-building-structural.ifc cargado') && messages[1] === 'ifc4x3-building-structural.ifc retirado.' && messages[2].startsWith('Listo'), messages);
+  check('A9 screen readers hear of models loaded and removed', messages[0][0].startsWith('ifc4x3-building-structural.ifc cargado') && messages[0][1] === '' && messages[1][0] === 'ifc4x3-building-structural.ifc retirado.' && messages[1][1] === '' && messages[2][1].startsWith('Listo'), messages);
 
   // A10: the page declares an icon that exists
   const icon = await ev(`(async () => { const l = document.querySelector('link[rel="icon"]'); if (!l) return null; const r = await fetch(l.href); return { ok: r.ok, type: r.headers.get('content-type') }; })()`);

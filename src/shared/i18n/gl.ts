@@ -77,6 +77,7 @@ export const gl: I18nCatalogue = {
       search: 'Buscar',
       compare: 'Comparar',
       clash: 'Choques',
+      gis: 'Capas GIS',
       properties: 'Propiedades',
       qto: 'QTO',
       schedule4d: '4D',
@@ -628,13 +629,31 @@ export const gl: I18nCatalogue = {
   },
   terrain: {
     toggle: 'GIS 3D',
-    toggleTitle: 'Mostrar o terreo do IGN en 3D baixo os modelos xeorreferenciados',
+    show: 'Mostrar o terreo',
+    toggleTitle: 'Mostrar o terreo en 3D baixo os modelos xeorreferenciados',
     noModel: 'O terreo necesita un modelo visible con xeorreferencia',
     loading: 'Cargando terreo…',
     failed: 'Parte do terreo non se puido cargar',
     opacityTitle: 'Opacidade do terreo: báixao para ver o que está enterrado',
-    unsupportedCrs: 'O modelo usa {crs}. O terreo só admite España, con EPSG:25829 ou EPSG:25830',
-    credit: 'Terreo e ortofoto PNOA: CC BY 4.0 scne.es (IGN)'
+    unsupportedCrs: 'O modelo usa {crs}, un sistema de coordenadas que o visor non sabe situar no mapa'
+  },
+  gisLayers: {
+    terrain: 'Terreo',
+    base: 'Mapas base',
+    wms: 'Provedores WMS',
+    theme: {
+      cadastre: 'Catastro',
+      flood: 'Zonas inundables',
+      geology: 'Xeoloxía',
+      territory: 'Territorio'
+    },
+    worldwide: 'Mundial',
+    credits: 'Créditos',
+    creditsOf: 'Créditos de {name}',
+    terms: 'Condicións de uso',
+    opacityOf: 'Opacidade de {name}',
+    failing: 'O servizo non responde',
+    onlyHere: 'Só aparecen as capas con datos onde está o modelo. Catastro, inundacións e xeoloxía debúxanse ao achegarse.'
   },
   gis: {
     headerTitle: 'Contexto GIS 2D (Leaflet / PNOA / OSM)',

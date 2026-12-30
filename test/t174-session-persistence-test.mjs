@@ -235,6 +235,31 @@ await test('workspaceStore persists and hydrates drawer state, widths, tabs, and
   ws2.setLocale('es');
 });
 
+await test('the GIS layers survive a reload; damaged ones are dropped', async () => {
+  const persistence = createSessionPersistence(createMemorySessionBackend());
+  const ws = createWorkspaceStore();
+  const stop = startSessionSync(persistence, { views: createViewsStore(), bcf: createBcfStore(), clash: createClashStore(), workspace: ws }, 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  ws.setGisBase('world-osm');
+  ws.setGisOverlay('es-catastro', 100);
+  ws.setGisOverlay('es-snczi-100', 45);
+  ws.setGisOverlay('es-catastro', null);
+  ws.toggleGisGroup('base');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  stop();
+  const again = createWorkspaceStore();
+  again.hydratePrefs((await persistence.loadAll()).ui);
+  const { gisTerrain, gisBase, gisOverlays } = again.getState();
+  assert.deepEqual({ gisTerrain, gisBase, gisOverlays }, { gisTerrain: null, gisBase: 'world-osm', gisOverlays: { 'es-snczi-100': 45 } });
+
+  assert.deepEqual(again.getState().gisFolded, ['base']);
+
+  const damaged = sanitizeUiPrefsPayload({ version: SESSION_SCHEMA_VERSION, data: { gisBase: 3, gisOverlays: { a: 'x', b: 900 } } });
+  assert.equal(damaged.gisBase, undefined);
+  again.hydratePrefs(damaged);
+  assert.deepEqual(again.getState().gisOverlays, { b: 100 });
+});
+
 await test('corrupt, outdated-version, and out-of-range persisted envelopes degrade safely (R8)', () => {
   assert.equal(sanitizeViewsPayload(null), null);
   assert.equal(sanitizeViewsPayload({ version: SESSION_SCHEMA_VERSION + 99, data: { savedViews: [] } }), null);
