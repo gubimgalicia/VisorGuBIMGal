@@ -7,9 +7,12 @@ import { X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { formatMoney } from './costFormat';
 
+/** What the budget needs to know of a task. */
+export type BudgetStep = Pick<ScheduleStep, 'id' | 'name' | 'kind' | 'cost_links'>;
+
 /** What the budget and the plan have in common, and how to change it. */
 export interface BudgetPlan {
-  steps: readonly ScheduleStep[];
+  steps: readonly BudgetStep[];
   allocation: CostAllocation;
   /** The elements of the tasks are still being looked for. */
   busy: boolean;

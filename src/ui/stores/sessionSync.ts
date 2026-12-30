@@ -131,7 +131,15 @@ export function startSessionSync(
   tabs: TabChannel | null = openTabChannel()
 ): () => void {
   if (!persistence.available) {
-    return () => {};
+    // Nothing will be kept, and the plan and the budget are work of hours.
+    const { schedule4d, budget } = stores;
+    const tell = () => {
+      schedule4d?.setNotSaved(schedule4d.getState().schedule !== null);
+      budget?.setNotSaved(budget.getState().source !== null);
+    };
+    const stops = [schedule4d?.subscribe(tell), budget?.subscribe(tell)];
+    tell();
+    return () => stops.forEach((stop) => stop?.());
   }
 
   let disposed = false;
@@ -170,6 +178,14 @@ export function startSessionSync(
   };
   cancelHooks.add(cancelTimer);
 
+  let planSaves = 0;
+  const savePlan = async (plan: Schedule4dStore): Promise<void> => {
+    const mine = ++planSaves;
+    const { schedule, activeDate, visualPreset } = plan.getState();
+    const saved = await persistence.saveSchedule4d({ schedule, activeDate, visualPreset });
+    // Only the last one tells how the plan of now is.
+    if (mine === planSaves && !clearing && !disposed) plan.setNotSaved(!saved);
+  };
   let saves: Promise<unknown> = Promise.resolve();
   /** With `now`, the page is closing: there is no time to look at what another tab may have stored. */
   const saveBudget = async (now: boolean): Promise<void> => {
@@ -240,12 +256,7 @@ export function startSessionSync(
     }
     if (pending.schedule4d && stores.schedule4d) {
       pending.schedule4d = false;
-      const st = stores.schedule4d.getState();
-      void persistence.saveSchedule4d({
-        schedule: st.schedule,
-        activeDate: st.activeDate,
-        visualPreset: st.visualPreset
-      });
+      void savePlan(stores.schedule4d);
     }
     if (pending.budget && stores.budget) {
       pending.budget = false;
@@ -448,6 +459,7 @@ export async function clearSessionAndReset(
     stores.workspace.resetLayoutPrefs();
     stores.selectionSets?.clearAll();
     stores.schedule4d?.clearAll();
+    stores.schedule4d?.setNotSaved(false);
     stores.budget?.forget();
   } finally {
     clearing = false;

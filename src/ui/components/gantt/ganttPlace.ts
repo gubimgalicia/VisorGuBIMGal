@@ -8,6 +8,8 @@ export interface GanttPlace {
   height: number | null;
   /** The docked planner covers the model. */
   maximised: boolean;
+  /** Where the budget opens. */
+  budget: 'docked' | 'window';
 }
 
 /** Under this only the tabs and the bars of the planner are left. */
@@ -23,7 +25,8 @@ export function cleanPlace(raw: unknown): GanttPlace {
   return {
     where: saved.where === 'window' ? 'window' : 'docked',
     height: typeof height === 'number' && height >= MIN_DOCK_HEIGHT ? Math.round(height) : null,
-    maximised: saved.maximised === true
+    maximised: saved.maximised === true,
+    budget: saved.budget === 'window' ? 'window' : 'docked'
   };
 }
 

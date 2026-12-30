@@ -1,4 +1,5 @@
 import type { ModelId } from '../models/ModelRecord';
+import { buildWindowUrl, createBridge, type BridgeTransport, type ChannelFactory } from '../windowBridge';
 import type { PlanCosts } from './earnedValue';
 import type { GanttPrintOptions } from './ganttPrint';
 import type { ImportReport } from './importPlan';
@@ -60,6 +61,8 @@ export interface GanttHostSnapshot {
   unscheduledMode: Unscheduled4dMode;
   showCriticalPath: boolean;
   selectedStepId: string | null;
+  /** The browser could not keep the plan as it is now for the next session. */
+  notSaved?: boolean;
   canUndo: boolean;
   canRedo: boolean;
   stepMatchCounts: Record<string, number>;
@@ -157,6 +160,8 @@ export type GanttPlannerToHostMsg =
   | { kind: 'choose-import-project'; projectId: string }
   | { kind: 'close-import-report' };
 
+export { createMemoryBroadcastHub, type BroadcastChannelLike, type ChannelFactory } from '../windowBridge';
+
 export type GanttBridgeEnvelope =
   | { source: 'host'; msg: GanttHostToPlannerMsg }
   | { source: 'planner'; msg: GanttPlannerToHostMsg };
@@ -170,73 +175,11 @@ export function ganttChannelName(channelId: string): string {
 }
 
 /** Builds the URL to open the detached Gantt planner window for a given channel ID. */
-export function buildDetachedGanttUrl(baseHref: string, channelId: string): string {
-  const url = new URL(baseHref);
-  url.searchParams.set('view', 'gantt');
-  url.searchParams.set('channel', channelId);
-  return url.toString();
-}
+export const buildDetachedGanttUrl = (baseHref: string, channelId: string): string => buildWindowUrl(baseHref, 'gantt', channelId);
 
-/** Minimal BroadcastChannel-compatible interface so tests can inject an in-memory bus. */
-export interface BroadcastChannelLike {
-  postMessage(data: unknown): void;
-  close(): void;
-  onmessage: ((ev: { data: unknown }) => void) | null;
-}
+export type GanttBridgeTransport<TOut, TIn> = BridgeTransport<TOut, TIn>;
 
-export type ChannelFactory = (name: string) => BroadcastChannelLike;
-
-export interface GanttBridgeTransport<TOut, TIn> {
-  send(msg: TOut): void;
-  onMessage(listener: (msg: TIn) => void): () => void;
-  dispose(): void;
-}
-
-function isEnvelope(raw: unknown): raw is GanttBridgeEnvelope {
-  if (!raw || typeof raw !== 'object') return false;
-  const obj = raw as Record<string, unknown>;
-  return (
-    (obj.source === 'host' || obj.source === 'planner') &&
-    typeof obj.msg === 'object' &&
-    obj.msg !== null &&
-    typeof (obj.msg as Record<string, unknown>).kind === 'string'
-  );
-}
-
-function defaultChannelFactory(name: string): BroadcastChannelLike {
-  if (typeof BroadcastChannel !== 'undefined') {
-    const native = new BroadcastChannel(name);
-    let currentHandler: ((ev: { data: unknown }) => void) | null = null;
-    return {
-      postMessage(data: unknown) {
-        native.postMessage(data);
-      },
-      close() {
-        currentHandler = null;
-        native.onmessage = null;
-        native.close();
-      },
-      get onmessage() {
-        return currentHandler;
-      },
-      set onmessage(handler: ((ev: { data: unknown }) => void) | null) {
-        currentHandler = handler;
-        native.onmessage = handler ? (ev) => handler({ data: ev.data }) : null;
-      }
-    };
-  }
-  // Safe no-op fallback for non-browser environments without an injected test bus.
-  return {
-    postMessage() {},
-    close() {},
-    onmessage: null
-  };
-}
-
-/**
- * Creates a typed one-sided bridge transport ('host' or 'planner') over BroadcastChannel.
- * Ignores messages originating from the same role so loopback never triggers self-handling.
- */
+/** Creates a typed one-sided bridge transport ('host' or 'planner') over BroadcastChannel. */
 export function createGanttBridgeTransport(
   channelId: string,
   role: 'host',
@@ -250,65 +193,7 @@ export function createGanttBridgeTransport(
 export function createGanttBridgeTransport(
   channelId: string,
   role: 'host' | 'planner',
-  factory: ChannelFactory = defaultChannelFactory
+  factory?: ChannelFactory
 ): GanttBridgeTransport<GanttHostToPlannerMsg | GanttPlannerToHostMsg, GanttHostToPlannerMsg | GanttPlannerToHostMsg> {
-  const channel = factory(ganttChannelName(channelId));
-  const listeners = new Set<(msg: GanttHostToPlannerMsg | GanttPlannerToHostMsg) => void>();
-  let disposed = false;
-
-  channel.onmessage = (ev) => {
-    if (disposed || !isEnvelope(ev.data)) return;
-    if (ev.data.source === role) return;
-    for (const listener of listeners) {
-      listener(ev.data.msg);
-    }
-  };
-
-  return {
-    send(msg) {
-      if (disposed) return;
-      const envelope = { source: role, msg } as GanttBridgeEnvelope;
-      channel.postMessage(envelope);
-    },
-    onMessage(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      listeners.clear();
-      channel.onmessage = null;
-      channel.close();
-    }
-  };
-}
-
-/** In-memory BroadcastChannel hub for Node unit tests (zero browser globals required). */
-export function createMemoryBroadcastHub(): ChannelFactory {
-  const rooms = new Map<string, Set<BroadcastChannelLike>>();
-  return (name: string): BroadcastChannelLike => {
-    let peers = rooms.get(name);
-    if (!peers) {
-      peers = new Set();
-      rooms.set(name, peers);
-    }
-    const ch: BroadcastChannelLike = {
-      onmessage: null,
-      postMessage(data: unknown) {
-        const cloned = structuredClone(data);
-        for (const peer of peers!) {
-          if (peer === ch) continue;
-          peer.onmessage?.({ data: cloned });
-        }
-      },
-      close() {
-        peers!.delete(ch);
-      }
-    };
-    peers.add(ch);
-    return ch;
-  };
+  return createBridge(ganttChannelName(channelId), role, role === 'host' ? 'planner' : 'host', factory);
 }

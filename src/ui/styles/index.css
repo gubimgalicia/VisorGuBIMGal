@@ -3035,6 +3035,18 @@ canvas.bim-viewport:focus-visible {
   gap: 4px;
 }
 
+.s4d-not-saved {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--status-warn);
+  border-radius: var(--radius-md);
+  color: var(--status-warn);
+  font-size: 12px;
+}
+
 .s4d-detach-btn {
   width: 100%;
   justify-content: center;

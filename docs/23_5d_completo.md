@@ -52,7 +52,12 @@ Si hace falta tocar un archivo del otro, se hace lo mínimo y se anota en §6. G
 - **Reglas (G2).** Producen un `Budget` normal, con un GUID por línea, que se abre con `budgetStore.open` a partir de `writeBc3`, como en B4. Actualizar enseña antes qué va a cambiar.
 - **Certificación cerrada (G3).** Campo opcional `closed` en `Certification`. Una cerrada no cambia por ningún camino: ni a mano, ni al proponer, ni al importar, ni desde otra pestaña.
 - **Dinero.** Nadie escribe otro redondeo ni otro cálculo: `roundTo`, `lineValue`, `budgetAmounts`, `amountsOfQuantities`, `certifiedPem`. Lo escrito a mano, con `parseAmount`; en pantalla, con `costFormat.ts`.
-- **Ventana propia (C1).** La ventana principal es la única que guarda y la única que tiene el modelo. La otra enseña y pide cambios.
+- **Ventana propia (C1).** La ventana principal es la única que guarda y la única que tiene el modelo. La otra enseña y pide cambios. Está en `budgetBridge.ts`:
+  - El panel no usa `budgetStore` directamente, sino `props.store` (`BudgetPanelStore`) y `props.tools`: así vale en los dos sitios. Lo que se añada al panel tiene que ir por ahí.
+  - Un dato nuevo del panel va en `BudgetHostState` y se rellena en `collectBudget` (`App.tsx`). Un botón nuevo, en `BudgetRequest` y en `actOnBudget`. Lo que no cambia tiene que ser el mismo objeto, o se envía cada vez.
+  - El presupuesto no viaja: viaja su archivo, y la ventana lo lee en su propio Worker. **Para C2:** lo editado no está en el archivo, así que la ventana necesitará también los cambios.
+  - Cada petición lleva la clave del presupuesto al que se refiere. Si ya es otro, no se hace.
+  - De una certificación viaja solo lo que cambia, para no deshacer lo que haya cambiado otra pestaña.
 
 ## 5. Una tarea está hecha cuando
 
@@ -67,3 +72,12 @@ Si hace falta tocar un archivo del otro, se hace lo mínimo y se anota en §6. G
 ## 6. Estado, cambios de contrato y avisos
 
 Formato: `fecha — id — commit — qué, y qué queda sin probar`.
+
+- **2026-12-31 — C1 — el de este cambio** — Hecho.
+  - Aviso en el panel 4D y en el planificador, también en su ventana, si el navegador no puede guardar el plan. Se quita cuando se guarda.
+  - Presupuesto en su propia ventana. Transporte y conexión comunes con el planificador (`windowBridge.ts`, `windowLink.ts`). Al recargar el visor, las dos ventanas lo vuelven a encontrar.
+  - Pulsar un elemento del modelo marca sus partidas en la tabla, en la ventana y bajo el modelo.
+  - Escritorio: `?view=budget` se abre en una ventana de la aplicación; antes solo se admitía `?view=gantt` (`desktop/src/logic.rs`).
+  - Tests: `t241`, `t242`; navegador: `budget-window-check` (`window`).
+  - Sin probar: la ventana en la aplicación de escritorio (`desktop-check` cierra las ventanas abiertas) y dos pantallas reales.
+  - Siguen fallando sin avisar al guardar: vistas, BCF, reglas de colisiones, conjuntos de selección, preferencias de pantalla y la escena 3D (esta, solo en la consola). Pendiente de lo que decida Nick.

@@ -70,6 +70,17 @@ export function sameProject(a: Budget, b: Budget): boolean {
   return codeA === codeB && titleA === titleB && titleA !== '';
 }
 
+/** The list with that certification in the place of number `was`, or added. Null when its new number is taken. */
+export function withCertification(
+  list: readonly Certification[],
+  next: Certification,
+  was: number | null
+): readonly Certification[] | null {
+  const others = list.filter((c) => c.number !== was);
+  if (others.some((c) => c.number === next.number)) return null;
+  return [...others, next].sort((a, b) => a.number - b.number);
+}
+
 type Before = Pick<BudgetState, 'source' | 'read' | 'certifications' | 'certification' | 'history'>;
 
 /** The open budget. Kept apart from the plan: either is of use without the other. */
@@ -214,8 +225,8 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
     /** Changes the certification with that number, or adds it. False when its new number is taken. */
     putCertification(next: Certification, was: number | null = null): boolean {
       const { certifications } = store.getState();
-      const others = certifications.filter((c) => c.number !== was);
-      if (others.some((c) => c.number === next.number)) return false;
+      const list = withCertification(certifications, next, was);
+      if (!list) return false;
       const { history } = store.getState();
       // A date is typed digit by digit, and each one is a date: they are undone together.
       const now = certifications.find((c) => c.number === was);
@@ -223,7 +234,7 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       const onlyDate = (c: Certification | undefined) => c !== undefined && c.date !== next.date && c.quantities === next.quantities && c.number === next.number;
       const typing = onlyDate(now) && earlier?.quantities === next.quantities && earlier !== now && earlier?.date !== now?.date;
       store.setState({
-        certifications: [...others, next].sort((a, b) => a.number - b.number),
+        certifications: list,
         certification: next.number,
         history: typing ? history : remembered()
       });

@@ -666,11 +666,13 @@ export function createSessionPersistence(backend: SessionBackend) {
       }
     },
 
-    async saveSchedule4d(data: PersistedSchedule4dData): Promise<void> {
+    /** Whether it was stored. */
+    async saveSchedule4d(data: PersistedSchedule4dData): Promise<boolean> {
       try {
         await backend.put('schedule4d', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 

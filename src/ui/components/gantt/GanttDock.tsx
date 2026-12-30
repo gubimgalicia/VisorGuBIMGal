@@ -4,6 +4,7 @@ import { t } from '../../i18n';
 import type { ItemElements } from '../../viewer/budgetElements';
 import { BudgetPanel } from '../cost/BudgetPanel';
 import type { BudgetPlan } from '../cost/BudgetPlanBar';
+import type { BudgetPanelStore } from '../cost/budgetBridge';
 import type { BudgetTools } from '../cost/budgetTools';
 import shellStyles from '../../styles/WorkspaceShell.module.css';
 import styles from './GanttDock.module.css';
@@ -24,8 +25,14 @@ export const GanttDock: Component<{
   hasPlan: boolean;
   /** Of the selected item of the budget. */
   itemElements: ItemElements | null;
+  budgetStore: BudgetPanelStore;
   budgetPlan: BudgetPlan | null;
   budgetTools: BudgetTools;
+  /** Items of the element selected in the 3D view. */
+  markedItems: readonly string[];
+  budgetNotice: string | null;
+  onDismissBudgetNotice: () => void;
+  onDetachBudget: () => void;
   onFrameItem: () => void;
   onIsolateItem: () => void;
   snapshot: GanttHostSnapshot;
@@ -146,6 +153,11 @@ export const GanttDock: Component<{
         <Show when={props.view === 'budget'}>
           <div class={styles.layer}>
             <BudgetPanel
+              store={props.budgetStore}
+              marked={props.markedItems}
+              notice={props.budgetNotice}
+              onDismissNotice={() => props.onDismissBudgetNotice()}
+              onDetach={() => props.onDetachBudget()}
               elements={props.itemElements}
               plan={props.budgetPlan}
               tools={props.budgetTools}

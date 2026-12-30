@@ -1,18 +1,18 @@
-import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack, type Component } from 'solid-js';
 import type { Bc3Warning } from '../../../domain/cost/bc3Read';
 import { budgetRows, findItem, firstExpanded, titleOf, type BudgetRow } from '../../../domain/cost/budgetRows';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf } from '../../../domain/cost/types';
 import { formatNumber, t } from '../../i18n';
-import { budgetStore } from '../../stores/budgetStore';
 import { useStore } from '../../stores/useStore';
 import type { ItemElements } from '../../viewer/budgetElements';
-import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Maximize2, Minimize2, Search, Upload, X } from '../icons';
+import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet, Maximize2, Minimize2, PanelBottom, Search, Upload, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import { BudgetItemDetail } from './BudgetItemDetail';
 import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
 import { CertificationsView, CompareView } from './BudgetToolViews';
+import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetColors, BudgetTools } from './budgetTools';
 import styles from './BudgetPanel.module.css';
 import { formatMoney, formatQuantity, formatShare } from './costFormat';
@@ -32,6 +32,7 @@ const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', cert
 
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
 export const BudgetPanel: Component<{
+  store: BudgetPanelStore;
   /** Those of the selected item. */
   elements: ItemElements | null;
   onFrame: () => void;
@@ -39,13 +40,22 @@ export const BudgetPanel: Component<{
   /** Null without a plan: the budget is of use on its own. */
   plan: BudgetPlan | null;
   tools: BudgetTools;
-  maximised: boolean;
-  onMaximise: (maximised: boolean) => void;
-  onClose: () => void;
+  /** Items of the element selected in the 3D view, the most expensive first. */
+  marked: readonly string[];
+  /** Something about the panel itself, such as a window that the browser did not open. */
+  notice?: string | null;
+  onDismissNotice?: () => void;
+  /** Under the model: to a window of its own, and the size of the panel. */
+  onDetach?: () => void;
+  maximised?: boolean;
+  onMaximise?: (maximised: boolean) => void;
+  onClose?: () => void;
+  /** In its own window: back under the model. */
+  onDock?: () => void;
 }> = (props) => {
   let fileRef!: HTMLInputElement;
   let tableRef: HTMLDivElement | undefined;
-  const state = useStore(budgetStore);
+  const state = useStore(props.store);
   const [query, setQuery] = createSignal('');
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   const [warningsOpen, setWarningsOpen] = createSignal(false);
@@ -74,12 +84,10 @@ export const BudgetPanel: Component<{
     return now && id !== null ? findItem(now.budget.root, id) : null;
   });
 
-  // The item may come from the 3D view: its chapters open, and the table goes to it.
-  createEffect(
-    on([() => state().selectedId, read], ([id]) => {
-      if (id === null) return;
+  /** Its chapters open, and the table goes to it. */
+  const reveal = (id: string, keepSearch = false): void => {
       const chapters = id.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'));
-      if ((query().trim() !== '' || onlyPending()) && !rows().some((row) => row.item.id === id)) {
+      if (!keepSearch && (query().trim() !== '' || onlyPending()) && !rows().some((row) => row.item.id === id)) {
         setQuery('');
         setOnlyPending(false);
       }
@@ -94,8 +102,13 @@ export const BudgetPanel: Component<{
           tableRef.scrollTop = Math.max(0, top - clientHeight / 2);
         }
       });
-    })
-  );
+  };
+  // The item may come from the 3D view.
+  createEffect(on([() => state().selectedId, read], ([id]) => id !== null && reveal(id)));
+  const marked = createMemo(() => new Set(props.marked));
+  const firstMarked = createMemo(() => props.marked[0]);
+  // Looking at an element is no reason to lose what was being searched for.
+  createEffect(on(firstMarked, (id) => id !== undefined && untrack(read) && reveal(id, true)));
 
   const toggle = (id: string) =>
     setExpanded((last) => {
@@ -115,7 +128,7 @@ export const BudgetPanel: Component<{
   const openFile = (input: HTMLInputElement) => {
     const file = input.files?.[0];
     input.value = '';
-    if (file) void budgetStore.open(file);
+    if (file) void props.store.open(file);
   };
 
   return (
@@ -207,7 +220,7 @@ export const BudgetPanel: Component<{
                   value={state().source?.charset ?? ''}
                   disabled={state().reading !== null}
                   onChange={(event) =>
-                    void budgetStore.setCharset((event.currentTarget.value || null) as Bc3Charset | null)
+                    void props.store.setCharset((event.currentTarget.value || null) as Bc3Charset | null)
                   }
                 >
                   <option value="">{t('cost.charsetAuto', { name: now().charset })}</option>
@@ -236,40 +249,85 @@ export const BudgetPanel: Component<{
               class="btn btn-ghost btn-xs"
               title={t('cost.closeFileTitle')}
               data-testid="budget-close-file"
-              onClick={() => budgetStore.close()}
+              onClick={() => props.store.close()}
             >
               {t('cost.closeFile')}
             </button>
           </Show>
+          <Show when={props.onDock}>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              title={t('cost.dockTitle')}
+              data-testid="budget-dock-btn"
+              onClick={() => props.onDock?.()}
+            >
+              <PanelBottom size={12} />
+              <span>{t('gantt.dockBtn')}</span>
+            </button>
+          </Show>
+          <Show when={props.onDetach}>
+            <button
+              type="button"
+              class={styles.iconBtn}
+              title={t('cost.detachTitle')}
+              aria-label={t('cost.detachTitle')}
+              data-testid="budget-detach"
+              onClick={() => props.onDetach?.()}
+            >
+              <ExternalLink size={14} />
+            </button>
+          </Show>
+          <Show when={props.onMaximise}>
           <button
             type="button"
             class={styles.iconBtn}
             title={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
             aria-label={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
             data-testid="budget-maximise"
-            onClick={() => props.onMaximise(!props.maximised)}
+            onClick={() => props.onMaximise?.(!props.maximised)}
           >
             <Show when={props.maximised} fallback={<Maximize2 size={14} />}>
               <Minimize2 size={14} />
             </Show>
           </button>
+          </Show>
+          <Show when={props.onClose}>
           <button
             type="button"
             class={styles.iconBtn}
             title={t('cost.closePanel')}
             aria-label={t('cost.closePanel')}
             data-testid="budget-close"
-            onClick={() => props.onClose()}
+            onClick={() => props.onClose?.()}
           >
             <X size={14} />
           </button>
+          </Show>
         </div>
       </div>
 
       <div role="status" class={styles.status}>
         <Show when={state().reading}>{(name) => <p>{t('cost.reading', { name: name() })}</p>}</Show>
+        <Show when={props.notice}>
+          {(text) => (
+            <p class={styles.notice} data-testid="budget-place-notice">
+              <AlertTriangle size={14} />
+              <span>{text()}</span>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => props.onDismissNotice?.()}
+              >
+                <X size={12} />
+              </button>
+            </p>
+          )}
+        </Show>
         <Show when={state().notSaved}>
-          <p class={styles.notice}>
+          <p class={styles.notice} data-testid="budget-not-saved">
             <AlertTriangle size={14} />
             <span>{t(state().certifications.length > 0 ? 'cost.certsNotKept' : 'cost.notSaved')}</span>
           </p>
@@ -290,12 +348,12 @@ export const BudgetPanel: Component<{
                   type="button"
                   class="btn btn-secondary btn-xs"
                   data-testid="budget-adopt"
-                  onClick={() => budgetStore.adoptCertifications()}
+                  onClick={() => props.store.adoptCertifications()}
                 >
                   {t('cost.certAdopt')}
                 </button>
               </Show>
-              <button type="button" class="btn btn-secondary btn-xs" onClick={() => budgetStore.undo()}>
+              <button type="button" class="btn btn-secondary btn-xs" onClick={() => props.store.undo()}>
                 {t('cost.budgetBack')}
               </button>
               <button
@@ -303,7 +361,7 @@ export const BudgetPanel: Component<{
                 class={styles.iconBtn}
                 title={t('common.close')}
                 aria-label={t('common.close')}
-                onClick={() => budgetStore.dismissUndo()}
+                onClick={() => props.store.dismissUndo()}
               >
                 <X size={12} />
               </button>
@@ -319,7 +377,7 @@ export const BudgetPanel: Component<{
                 class={styles.iconBtn}
                 title={t('common.close')}
                 aria-label={t('common.close')}
-                onClick={() => budgetStore.dismissError()}
+                onClick={() => props.store.dismissError()}
               >
                 <X size={12} />
               </button>
@@ -350,8 +408,8 @@ export const BudgetPanel: Component<{
             </Show>
             <Show when={view() !== 'items'}>
               <div class={styles.tool}>
-                <Show when={view() === 'compare'} fallback={<CertificationsView tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
-                  <CompareView tools={props.tools} read={now()} />
+                <Show when={view() === 'compare'} fallback={<CertificationsView store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
+                  <CompareView store={props.store} tools={props.tools} read={now()} />
                 </Show>
               </div>
             </Show>
@@ -389,6 +447,8 @@ export const BudgetPanel: Component<{
                         read={now()}
                         plan={props.plan}
                         selected={state().selectedId === row.item.id}
+                        marked={marked().has(row.item.id)}
+                        onSelect={(id) => props.store.select(id)}
                         searching={query().trim() !== '' || onlyPending()}
                         onToggle={() => toggle(row.item.id)}
                       />
@@ -405,7 +465,7 @@ export const BudgetPanel: Component<{
                     plan={props.plan}
                     onFrame={() => props.onFrame()}
                     onIsolate={() => props.onIsolate()}
-                    onClose={() => budgetStore.select(null)}
+                    onClose={() => props.store.select(null)}
                   />
                 )}
               </Show>
@@ -423,6 +483,9 @@ const Row: Component<{
   read: ReadBudget;
   plan: BudgetPlan | null;
   selected: boolean;
+  /** It measures the element selected in the 3D view. */
+  marked: boolean;
+  onSelect: (id: string | null) => void;
   searching: boolean;
   onToggle: () => void;
 }> = (props) => {
@@ -441,7 +504,8 @@ const Row: Component<{
   return (
     <div
       role="listitem"
-      class={`${styles.row} ${item().chapter ? styles.chapter : ''} ${props.selected ? styles.selected : ''}`}
+      class={`${styles.row} ${item().chapter ? styles.chapter : ''} ${props.selected ? styles.selected : ''} ${props.marked ? styles.marked : ''}`}
+      data-marked={props.marked || undefined}
       data-testid="budget-row"
       data-item-id={item().id}
     >
@@ -469,7 +533,7 @@ const Row: Component<{
         class={styles.name}
         title={title()}
         aria-pressed={props.selected}
-        onClick={() => budgetStore.select(props.selected ? null : item().id)}
+        onClick={() => props.onSelect(props.selected ? null : item().id)}
       >
         {title()}
       </button>

@@ -27,6 +27,7 @@ import {
 } from '../../../domain/schedule4d/wbsMove';
 import { getIntlLocale, setLocale, t } from '../../i18n';
 import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, Maximize2, Minimize2, PanelBottom, Plus, Sparkles, X, XCircle } from '../icons';
+import { createWindowLink } from '../windowLink';
 import styles from './GanttChart.module.css';
 import { GanttBulkBar } from './GanttBulkBar';
 import {
@@ -872,6 +873,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         </Show>
       </div>
 
+      <Show when={props.snapshot.notSaved}>
+        <div class={styles.warning} role="status" data-testid="gantt-not-saved">
+          <AlertTriangle size={14} />
+          <span>{t('schedule4d.notSaved')}</span>
+        </div>
+      </Show>
+
       <Show when={importReport()}>
         {(report) => (
           <ImportReportView
@@ -1244,10 +1252,6 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   );
 };
 
-const PING_INTERVAL_MS = 2000;
-/** Unanswered pings before the viewer counts as gone: loading a large IFC can block it for a while. */
-const MAX_UNANSWERED_PINGS = 5;
-
 export interface GanttPlannerWindowProps {
   /** Defaults to the `channel` parameter of the page URL. */
   channelId?: string;
@@ -1257,46 +1261,20 @@ export interface GanttPlannerWindowProps {
 export const GanttPlannerWindow: Component<GanttPlannerWindowProps> = (props) => {
   const channelId = props.channelId ?? new URLSearchParams(window.location.search).get('channel') ?? '';
   const [snapshot, setSnapshot] = createSignal<GanttHostSnapshot | null>(null);
-  const [connected, setConnected] = createSignal(true);
 
   const transport = createGanttBridgeTransport(channelId, 'planner');
-  // Counting pings rather than time: browsers slow the timers of a hidden window down.
-  let unanswered = 0;
-
+  const { connected, heard } = createWindowLink({
+    ready: () => transport.send({ kind: 'ready' }),
+    ping: () => transport.send({ kind: 'ping', ts: Date.now() }),
+    closing: () => transport.send({ kind: 'planner-closing' }),
+    has: () => snapshot() !== null
+  });
   transport.onMessage((msg) => {
-    if (msg.kind === 'host-closing') {
-      setConnected(false);
-      return;
-    }
-    unanswered = 0;
     if (msg.kind === 'snapshot') setSnapshot((previous) => keepUnchanged(previous, msg.payload));
-    // Back after an interruption: what is on screen may be out of date.
-    else if (!connected()) transport.send({ kind: 'ready' });
-    setConnected(true);
+    heard(msg.kind, msg.kind === 'snapshot');
   });
-
-  onMount(() => {
-    transport.send({ kind: 'ready' });
-    const timer = window.setInterval(() => {
-      if (unanswered >= MAX_UNANSWERED_PINGS) setConnected(false);
-      unanswered++;
-      transport.send(snapshot() ? { kind: 'ping', ts: Date.now() } : { kind: 'ready' });
-    }, PING_INTERVAL_MS);
-    const onPageHide = () => transport.send({ kind: 'planner-closing' });
-    // A page restored from the back/forward cache has already said goodbye.
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) transport.send({ kind: 'ready' });
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
-    onCleanup(() => {
-      window.clearInterval(timer);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
-      transport.send({ kind: 'planner-closing' });
-      transport.dispose();
-    });
-  });
+  // After the link has said goodbye.
+  onCleanup(() => queueMicrotask(() => transport.dispose()));
 
   const locale = createMemo(() => snapshot()?.locale);
   createEffect(() => {

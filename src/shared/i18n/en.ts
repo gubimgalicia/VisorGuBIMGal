@@ -1048,6 +1048,12 @@ export const en: I18nCatalogue = {
     errSheetUnreadable: 'Could not read the sheet «{name}».'
   },
   cost: {
+    windowTitle: '5D Budget — VisorGuBIMGal',
+    detachTitle: 'Move the budget to its own window (ideal for two monitors)',
+    dockTitle: 'Put the budget back under the 3D model',
+    focusWindow: 'Bring budget to front',
+    popupBlocked: 'The browser blocked the budget window: it is shown under the model.',
+    disconnected: 'The main window of the 3D viewer has been closed or is loading again. Nothing can be changed until it is back.',
     title: 'Budget',
     dockTabs: 'Panels under the model',
     tabPlan: 'Schedule',
@@ -1302,6 +1308,7 @@ export const en: I18nCatalogue = {
     errorFallback: 'Error calculating QTO quantities.'
   },
   schedule4d: {
+    notSaved: 'The browser could not keep the plan: export it so as not to lose the changes.',
     defaultProjectName: '4D schedule',
     defaultPhase: 'General',
     defaultStepName: 'Step {n}',

@@ -1048,6 +1048,12 @@ export const gl: I18nCatalogue = {
     errSheetUnreadable: 'Non se puido ler a folla «{name}».'
   },
   cost: {
+    windowTitle: 'Orzamento 5D — VisorGuBIMGal',
+    detachTitle: 'Pasar o orzamento á súa propia xanela (ideal para dous monitores)',
+    dockTitle: 'Volver poñer o orzamento baixo o modelo 3D',
+    focusWindow: 'Traer orzamento á fronte',
+    popupBlocked: 'O navegador bloqueou a xanela do orzamento: móstrase baixo o modelo.',
+    disconnected: 'A xanela principal do visor 3D pechouse ou estase a recargar. Ata que volva non se pode cambiar nada.',
     title: 'Orzamento',
     dockTabs: 'Paneis baixo o modelo',
     tabPlan: 'Planificación',
@@ -1302,6 +1308,7 @@ export const gl: I18nCatalogue = {
     errorFallback: 'Erro ao calcular as medicións QTO.'
   },
   schedule4d: {
+    notSaved: 'O navegador non puido gardar o plan: expórtao para non perder os cambios.',
     defaultProjectName: 'Planificación 4D',
     defaultPhase: 'Xeral',
     defaultStepName: 'Paso {n}',

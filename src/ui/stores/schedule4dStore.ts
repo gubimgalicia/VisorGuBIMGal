@@ -48,6 +48,8 @@ export interface Schedule4dState {
   showCriticalPath: boolean;
   selectedStepId: string | null;
   detachedOpen: boolean;
+  /** The browser could not keep the plan as it is now for the next session. */
+  notSaved: boolean;
   /** Who plays the simulation. Not saved. */
   playback: 'planner' | 'panel' | null;
   canUndo: boolean;
@@ -114,6 +116,7 @@ function initialSchedule4dState(): Schedule4dState {
     showCriticalPath: true,
     selectedStepId: null,
     detachedOpen: false,
+    notSaved: false,
     playback: null,
     canUndo: false,
     canRedo: false,
@@ -181,6 +184,8 @@ export function createSchedule4dStore() {
     store.setState((cur) => ({
       ...initialSchedule4dState(),
       detachedOpen: cur.detachedOpen,
+      // Only a save that works says otherwise: what is stored is still the plan of before.
+      notSaved: cur.notSaved,
       matchesVersion: cur.matchesVersion + 1,
       matchesResetCount: cur.matchesResetCount + 1
     }));
@@ -651,6 +656,10 @@ export function createSchedule4dStore() {
     setDetachedOpen(detachedOpen: boolean): void {
       if (store.getState().detachedOpen === detachedOpen) return;
       store.setState({ detachedOpen });
+    },
+
+    setNotSaved(notSaved: boolean): void {
+      store.setState({ notSaved });
     },
 
     /** The last one to start plays; stopping does nothing to the other. */

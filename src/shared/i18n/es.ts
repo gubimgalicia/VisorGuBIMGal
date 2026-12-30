@@ -1048,6 +1048,12 @@ export const es = {
     errSheetUnreadable: 'No se pudo leer la hoja «{name}».'
   },
   cost: {
+    windowTitle: 'Presupuesto 5D — VisorGuBIMGal',
+    detachTitle: 'Pasar el presupuesto a su propia ventana (ideal para dos monitores)',
+    dockTitle: 'Volver a poner el presupuesto bajo el modelo 3D',
+    focusWindow: 'Traer presupuesto al frente',
+    popupBlocked: 'El navegador bloqueó la ventana del presupuesto: se muestra bajo el modelo.',
+    disconnected: 'La ventana principal del visor 3D se ha cerrado o se está recargando. Hasta que vuelva no se puede cambiar nada.',
     title: 'Presupuesto',
     dockTabs: 'Paneles bajo el modelo',
     tabPlan: 'Planificación',
@@ -1302,6 +1308,7 @@ export const es = {
     errorFallback: 'Error al calcular las mediciones QTO.'
   },
   schedule4d: {
+    notSaved: 'El navegador no ha podido guardar el plan: expórtalo para no perder los cambios.',
     defaultProjectName: 'Planificación 4D',
     defaultPhase: 'General',
     defaultStepName: 'Paso {n}',
