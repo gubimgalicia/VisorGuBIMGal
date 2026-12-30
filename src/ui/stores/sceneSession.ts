@@ -136,9 +136,18 @@ export function createSceneSession(deps: SceneSessionDeps) {
   };
 
   const save = async (): Promise<void> => {
-    for (const { id } of models.getState().models) {
-      const source = models.getSource(id);
-      if (source) await keep(id, source);
+    // Re-check after each async file write so a model opened mid-save is kept before capture() and lastSaved.
+    while (true) {
+      const pending = models.getState().models.filter(({ id }) => {
+        const source = models.getSource(id);
+        return source !== undefined && kept.get(id)?.source !== source && !refused.has(source);
+      });
+      if (pending.length === 0) break;
+      for (const { id } of pending) {
+        const source = models.getSource(id);
+        if (source) await keep(id, source);
+      }
+      if (!active) return;
     }
     if (!active) return;
     lastSaved = parts();

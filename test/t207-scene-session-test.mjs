@@ -268,4 +268,36 @@ await test('forgetting closes the door until something is opened again', async (
   a.session.stop();
 });
 
+await test('a second model opened while the first file is still being stored is not lost', async () => {
+  const inner = memoryBackend();
+  let releaseFirst;
+  let firstStarted;
+  const firstWriting = new Promise((resolve) => { firstStarted = resolve; });
+  const backend = {
+    ...inner,
+    put: async (key, value) => {
+      if (key === 'file:uno.ifc') {
+        firstStarted();
+        await new Promise((resolve) => { releaseFirst = resolve; });
+      }
+      await inner.put(key, value);
+    }
+  };
+  const a = page(backend);
+  await a.session.start(null, false);
+  await a.open('uno.ifc', 1000);
+  // Wait for save() to start storing uno.ifc, then open dos.ifc before the write completes.
+  await firstWriting;
+  await a.open('dos.ifc', 1250);
+  releaseFirst();
+  await settled();
+  await settled();
+  a.session.stop();
+
+  const b = page(backend);
+  assert.equal(await b.session.start(null, false), true);
+  assert.deepEqual(names(b), ['uno.ifc', 'dos.ifc']);
+  b.session.stop();
+});
+
 console.log(`${passed} passed`);
