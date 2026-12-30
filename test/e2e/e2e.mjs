@@ -325,9 +325,11 @@ try {
   {
     const box = await evaluate(`(async () => __t.bbox(await __t.K().elementMesh(${JSON.stringify(ref.modelId)}, ${ref.expressId})))()`);
     const d0 = (await pose()).distance;
-    await evaluate(`document.querySelector('.nav-zoom-sel-btn').click(), __t.frames(4)`);
-    const p = await pose();
     const centre = box.min.map((v, k) => (v + box.max[k]) / 2);
+    await evaluate(`document.querySelector('.nav-zoom-sel-btn').click(), true`);
+    // The camera flies there: it has arrived when three frames leave it in place.
+    await waitFor(`(async () => { const at = () => JSON.stringify(__t.R().getCameraPose()); const before = at(); await __t.frames(3); return before === at(); })()`, 20000, 'the flight to end');
+    const p = await pose();
     const size = Math.hypot(...box.max.map((v, k) => v - box.min[k]));
     const inside = await evaluate(`(() => { const b = ${JSON.stringify(box)}; const r = __t.rect(); let ok = true; for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) { const s = __t.R().project([x, y, z]); if (!s || s.x < 0 || s.y < 0 || s.x > r.width || s.y > r.height) ok = false; } return ok; })()`);
     check('N5 zoom to selection', vnear(p.target, centre, 1e-6 * Math.max(1, size)) && p.distance < d0 && inside, { d0: d0.toFixed(2), d1: p.distance.toFixed(2), inside });

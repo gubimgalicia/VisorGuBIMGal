@@ -13,6 +13,8 @@ export const PICKER_CURSOR =
 const CLICK_SLOP = 3;
 
 export interface CanvasInputHandlers {
+  /** A pointer went down: the user takes the camera. */
+  onPress?(): void;
   /** The camera moved and the view needs a frame. */
   onViewChange(): void;
   /** A press and release that did not move, in CSS pixels from the canvas's top left. */
@@ -119,6 +121,7 @@ export function attachCanvasInput(
   };
 
   const onPointerDown = (e: PointerEvent) => {
+    handlers.onPress?.();
     if (pointers.size === 0) {
       moved = false;
       multi = false;

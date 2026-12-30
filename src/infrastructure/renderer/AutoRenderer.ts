@@ -243,11 +243,11 @@ export class AutoRenderer implements RendererPort {
     }
   }
 
-  fitToView(): void {
+  fitToView(fly = false): void {
     if (this.activeRenderer) {
-      this.activeRenderer.fitToView();
+      this.activeRenderer.fitToView(fly);
     } else {
-      this.preInitQueue.push((r) => r.fitToView());
+      this.preInitQueue.push((r) => r.fitToView(fly));
     }
   }
 
