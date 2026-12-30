@@ -1,9 +1,11 @@
 import type { ElementSnapshot } from '../../domain/compare/modelDiff';
 import { codesOf, isCodeProperty, leavesOf, type CostLinks } from '../../domain/cost/costLinks';
+import type { OpenElements } from '../../domain/cost/costTasks';
 import type { BudgetItem } from '../../domain/cost/types';
 import type { ColorSchemeResult } from '../../domain/display/displayTypes';
 import type { KernelPort, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ModelId } from '../../domain/models/ModelRecord';
+import type { ScheduleStep, StepMatchesMap } from '../../domain/schedule4d/types';
 import { hexToPackedRgba } from '../../domain/selection/selectionSets';
 
 /** How to find the elements of a model from what a budget says of them. */
@@ -110,6 +112,39 @@ export function elementsOfItem(
     missing: missing.size,
     byProperty
   };
+}
+
+/** The GUIDs of the elements of each task: those it names, and those found by its set, class or property. */
+export function elementsOfSteps(
+  steps: readonly Pick<ScheduleStep, 'id' | 'ifc_guids'>[],
+  stepMatches: StepMatchesMap,
+  models: ReadonlyMap<ModelId, ModelElements>
+): { byStep: Map<string, Set<string>>; open: OpenElements } {
+  const guidOf = new Map<ModelId, Map<number, string>>();
+  const guids = new Set<string>();
+  const byCode = new Map<string, string[]>();
+  for (const [id, elements] of models) {
+    const names = new Map([...elements.byGuid].map(([guid, expressId]) => [expressId, guid]));
+    guidOf.set(id, names);
+    for (const guid of names.values()) guids.add(guid);
+    for (const [code, ids] of elements.byCode) {
+      const named = ids.flatMap((expressId) => names.get(expressId) ?? []);
+      byCode.set(code, [...(byCode.get(code) ?? []), ...named]);
+    }
+  }
+  const byStep = new Map(
+    steps.map((step) => {
+      const own = new Set(step.ifc_guids.map((g) => g.trim()));
+      for (const [modelId, ids] of Object.entries(stepMatches[step.id] ?? {})) {
+        for (const expressId of ids) {
+          const guid = guidOf.get(modelId)?.get(expressId);
+          if (guid) own.add(guid);
+        }
+      }
+      return [step.id, own] as const;
+    })
+  );
+  return { byStep, open: { guids, byCode } };
 }
 
 const ITEM_HEX = '#f59e0b';

@@ -26,6 +26,7 @@ import {
   type PlanResource,
   type ScheduleBaseline,
   type ScheduleStep,
+  type StepCostLink,
   type StepDependency,
   type StepMatchesMap,
   type Visual4dPreset,
@@ -399,6 +400,19 @@ export function createSchedule4dStore() {
       });
       if (!changed) return;
       commitSchedule({ ...prev.schedule, steps: nextSteps });
+    },
+
+    /** New `cost_links` of some tasks, as one step to undo. */
+    setCostLinks(changes: ReadonlyMap<string, readonly StepCostLink[]>): void {
+      const prev = store.getState();
+      if (!prev.schedule || changes.size === 0) return;
+      commitSchedule({
+        ...prev.schedule,
+        steps: prev.schedule.steps.map((s) => {
+          const links = changes.get(s.id);
+          return links ? { ...s, cost_links: links.length > 0 ? links.map((l) => ({ ...l })) : undefined } : s;
+        })
+      });
     },
 
     setCalendar(calendar: WorkCalendar): void {

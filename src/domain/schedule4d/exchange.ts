@@ -57,7 +57,8 @@ import {
   type StepPsetFilter,
   type WorkCalendar,
   MAX_BASELINES,
-  type ScheduleBaseline
+  type ScheduleBaseline,
+  cleanCostLinks
 } from './types';
 
 /**
@@ -320,6 +321,7 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
 
   const calendarId = idText(raw.calendar_id);
   const assignments = coerceAssignments(raw.assignments);
+  const costLinks = cleanCostLinks(raw.cost_links);
 
   const ifc_classes = Array.isArray(raw.ifc_classes)
     ? raw.ifc_classes.map((c) => String(c).trim()).filter(Boolean)
@@ -356,6 +358,7 @@ function coerceRawStep(raw: Record<string, unknown>, idx: number, baseDate: stri
     ...(isValidStepProduction(raw.production) ? { production: { ...raw.production } } : {}),
     ...(calendarId ? { calendar_id: calendarId } : {}),
     ...(assignments.length > 0 ? { assignments } : {}),
+    ...(costLinks ? { cost_links: costLinks } : {}),
     ...(isValidStepLeveling(raw.leveling) ? { leveling: { ...raw.leveling } } : {})
   };
 }
@@ -591,6 +594,7 @@ function encodeMsProjectNotes(step: ScheduleStep, extra: Record<string, unknown>
   if (step.storey) meta.storey = step.storey;
   if (step.station_advance) meta.station_advance = step.station_advance;
   if (step.install && Object.keys(step.install).length > 0) meta.install = step.install;
+  if (step.cost_links?.length) meta.cost_links = step.cost_links;
   if (step.leveling) {
     meta.leveling = step.leveling;
     // Record the exported start date so re-import can tell if MS Project moved the task since.

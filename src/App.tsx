@@ -149,7 +149,9 @@ import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { createSceneSession } from './ui/stores/sceneSession';
 import { titleOf, findItem } from './domain/cost/budgetRows';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
-import { createElementIndex, elementsOfItem, itemColors, type ItemElements } from './ui/viewer/budgetElements';
+import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
+import type { BudgetPlan, LinkReport } from './ui/components/cost/BudgetPlanBar';
+import { createElementIndex, elementsOfItem, elementsOfSteps, itemColors, type ItemElements } from './ui/viewer/budgetElements';
 import { budgetStore } from './ui/stores/budgetStore';
 import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
 import { sessionPersistence } from './infrastructure/storage/sessionDb';
@@ -849,6 +851,71 @@ export default function App() {
     handleIsolate({ by: 'search', label: itemTitle(elements.itemId), matches: elements.matches });
     void handleFrameMatches(elements.matches);
   };
+
+  // The budget and the plan: what each task costs, and how items get their tasks.
+  const planSteps = createMemo(() => schedule4dState().schedule?.steps ?? null);
+  const costAllocation = createMemo(() => {
+    const read = budgetRead();
+    const steps = planSteps();
+    return read && steps && budgetLinks() ? allocateCost(read.budget, read.amounts, steps) : null;
+  });
+  const [linkReport, setLinkReport] = createSignal<(LinkReport & { after: unknown }) | null>(null);
+  const [linking, setLinking] = createSignal(false);
+  createEffect(on(budgetRead, () => setLinkReport(null), { defer: true }));
+  const autoLinkCosts = async (): Promise<void> => {
+    const read = budgetRead();
+    const links = budgetLinks();
+    if (!read || !links || linking()) return;
+    setLinking(true);
+    try {
+      const trees = spatialTrees();
+      const ready = models().filter((m) => m.status === 'ready');
+      const index = await indexElementsOf(ready.map((m) => ({ id: m.id, tree: trees[m.id] ?? null })));
+      const { schedule, stepMatches } = schedule4dStore.getState();
+      // The budget or the plan may have been closed meanwhile.
+      if (!schedule || budgetRead() !== read) return;
+      const { byStep, open } = elementsOfSteps(schedule.steps, stepMatches, index);
+      const proposal = proposeCostLinks(read.budget, links, schedule.steps, byStep, open);
+      schedule4dStore.setCostLinks(proposal.changes);
+      setLinkReport({
+        linked: proposal.linked.length,
+        doubtful: proposal.doubtful.map((id) => findItem(read.budget.root, id)?.code ?? id),
+        after: schedule4dStore.getState().schedule
+      });
+    } catch (err) {
+      console.error('Budget links:', err);
+      workspaceStore.setStatusText(t('cost.linkFailed'));
+    } finally {
+      setLinking(false);
+    }
+  };
+  const budgetPlan = createMemo((): BudgetPlan | null => {
+    const steps = planSteps();
+    const allocation = costAllocation();
+    if (!steps || !allocation) return null;
+    const report = linkReport();
+    const { matchesStale } = schedule4dState();
+    return {
+      steps,
+      allocation,
+      busy: linking() || (matchesStale && models().some((m) => m.status === 'ready')),
+      report,
+      onAutoLink: () => void autoLinkCosts(),
+      onRemoveStale: () => {
+        const read = budgetRead();
+        if (read) schedule4dStore.setCostLinks(withoutStale(read.budget, steps));
+      },
+      onSetShare: (itemId, stepId, share) => schedule4dStore.setCostLinks(withShare(steps, itemId, stepId, share)),
+      onUndo:
+        report && report.after === schedule4dState().schedule
+          ? () => {
+              setLinkReport(null);
+              schedule4dStore.undo();
+            }
+          : null,
+      onDismiss: () => setLinkReport(null)
+    };
+  });
 
   const openBudgetFile = (file: File): void => {
     setDockView('budget');
@@ -3244,6 +3311,7 @@ export default function App() {
           onView={(view) => (view === 'plan' ? handleOpenGantt() : setDockView('budget'))}
           hasPlan={ganttDocked()}
           itemElements={itemElements()}
+          budgetPlan={budgetPlan()}
           onFrameItem={() => void handleFrameMatches(itemElements()?.matches ?? {})}
           onIsolateItem={isolateItem}
           snapshot={ganttHostSnapshot()}

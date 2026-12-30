@@ -43,9 +43,10 @@ export function firstExpanded(root: BudgetItem, limit = 150): Set<string> {
 
 /**
  * The lines to show, from top to bottom, without the root. A search shows what matches with the
- * chapters that lead to it, open or not, and the whole content of a chapter that matches.
+ * chapters that lead to it, open or not, and the whole content of a chapter that matches. With `only`,
+ * no other items are shown.
  */
-export function budgetRows(budget: Budget, expanded: ReadonlySet<string>, query = ''): BudgetRow[] {
+export function budgetRows(budget: Budget, expanded: ReadonlySet<string>, query = '', only?: ReadonlySet<string>): BudgetRow[] {
   const words = searchable(query).split(/\s+/).filter(Boolean);
   const rows: BudgetRow[] = [];
   const matches = (item: BudgetItem) => {
@@ -55,11 +56,11 @@ export function budgetRows(budget: Budget, expanded: ReadonlySet<string>, query 
   const visit = (item: BudgetItem, depth: number, inside: boolean): boolean => {
     const at = rows.length;
     const found = inside || matches(item);
-    const open = item.children.length > 0 && (words.length > 0 || expanded.has(item.id));
+    const open = item.children.length > 0 && (words.length > 0 || only !== undefined || expanded.has(item.id));
     rows.push({ item, depth, expanded: open });
     let below = false;
     if (open) for (const child of item.children) below = visit(child, depth + 1, found) || below;
-    if (found || below) return true;
+    if (only ? below || (found && only.has(item.id)) : found || below) return true;
     rows.length = at;
     return false;
   };
