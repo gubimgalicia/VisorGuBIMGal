@@ -1,4 +1,5 @@
 import { ansiByte, decodeBc3, type Bc3Charset } from './charset';
+import { lineValue, roundTo } from './measurement';
 import {
   conceptOf,
   type BreakdownLine,
@@ -352,6 +353,20 @@ class Writer {
     return this.formatCode(raw, target?.chapter ? '#' : '');
   }
 
+  /** Returns the unfactored measured quantity (`~M` total / `~D` yield) of an item. */
+  private measuredQuantityOf(item: BudgetItem): number {
+    const factor = item.factor;
+    if (factor === undefined || factor === 1) return item.quantity;
+    if (item.lines.some((l) => l.kind === 'formula' || l.dims.some((d) => d !== null))) {
+      const sum = item.lines.reduce(
+        (acc, l) => acc + roundTo(lineValue(l) ?? 0, this.budget.decimals.lineQuantity),
+        0
+      );
+      return roundTo(sum, this.budget.decimals.quantity);
+    }
+    return factor !== 0 ? roundTo(item.quantity / factor, this.budget.decimals.quantity) : 0;
+  }
+
   /**
    * Emits the budget tree in depth-first order without recursion. Each chapter emits its own
    * `~C`, `~T`, `~D` and direct children's `~M` before moving to the next sibling chapter so
@@ -383,10 +398,14 @@ class Writer {
           const cells: string[] = [];
           for (const child of item.children) {
             const childCode = this.writtenCodeOfKey(child.concept, false, child.chapter);
+            const factor =
+              child.chapter || child.factor === undefined
+                ? '1'
+                : formatNumber(child.factor, this.budget.decimals.factor);
             const qty = child.chapter
               ? formatNumber(1, this.budget.decimals.chapterYield)
-              : formatNumber(child.quantity, this.budget.decimals.quantity);
-            cells.push(childCode, '1', qty);
+              : formatNumber(this.measuredQuantityOf(child), this.budget.decimals.quantity);
+            cells.push(childCode, factor, qty);
           }
           this.push(`~D|${writtenCode}|${cells.join('\\')}\\|`);
         }
@@ -414,7 +433,7 @@ class Writer {
   ): void {
     const { units: unitDec, dimensions: dimDec, quantity: qtyDec } = this.budget.decimals;
     const posField = positions.length > 0 ? `${positions.join('\\')}\\` : '';
-    const totalField = formatNumber(item.quantity, qtyDec);
+    const totalField = formatNumber(this.measuredQuantityOf(item), qtyDec);
     const lineCells: string[] = [];
     let activeFormula = '';
 

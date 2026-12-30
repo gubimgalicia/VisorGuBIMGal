@@ -12,6 +12,7 @@ registerTsResolve();
 
 const { ansiByte } = await import('../src/domain/cost/charset.ts');
 const { parseBc3 } = await import('../src/domain/cost/bc3Read.ts');
+const { budgetAmounts } = await import('../src/domain/cost/amounts.ts');
 const { writeBc3 } = await import('../src/domain/cost/bc3Write.ts');
 const { conceptOf, DEFAULT_DECIMALS } = await import('../src/domain/cost/types.ts');
 
@@ -275,6 +276,31 @@ test('repeated chapter codes, prototype-named codes, no-currency budgets and mis
   const loose2 = parseBc3(looseOut.bytes);
   assert.deepEqual(loose2.budget, loose1.budget);
   assert.deepEqual(loose2.warnings, []);
+});
+
+test('items with non-unit factor (e.g. RegistroK_ejemplo 1.02 waste factor) round-trip with identical amounts', () => {
+  const strips = [3.255, 4.75, 6.25, 4.555, 1.75];
+  const line = (v, height = '') => `\\\\${v}\\1.1\\.9\\${height}\\`;
+  const lines = [...strips.map((v) => line(v)), ...strips.map((v, i) => line(v, [4, 5, 3, 2, 6][i]))].join('');
+  const src =
+    '~V|x|FIEBDC-3/2024|t||ANSI|\r\n' +
+    '~K||4.5\\6\\13\\12\\0|3\\2\\\\2\\3\\\\2\\4\\5\\3\\3\\4\\4\\3\\EUR\\|\r\n' +
+    '~C|01##||Root|5919.43|\r\n' +
+    '~D|01##|01.02#\\\\1.000\\|\r\n' +
+    '~C|01.02#||Est|5919.43|\r\n' +
+    '~D|01.02#|E305I020\\1.02\\94.7332\\|\r\n' +
+    `~M|01.02#\\E305I020|1\\1\\|94.7332|${lines}||\r\n` +
+    '~C|E305I020|M3|Hormigón|58.6179|\r\n';
+  const first = parseBc3(latin(src));
+  assert.deepEqual(first.warnings, []);
+  const amt1 = budgetAmounts(first.budget);
+
+  const written = writeBc3(first.budget);
+  assert.deepEqual(written.warnings, []);
+  const second = parseBc3(written.bytes);
+  assert.deepEqual(second.warnings, []);
+  assert.deepEqual(second.budget, first.budget);
+  assert.deepEqual(budgetAmounts(second.budget), amt1);
 });
 
 test('sanitization replaces reserved delimiters (~, |, \\, # in comments) and warns on codes > 20 chars', () => {
