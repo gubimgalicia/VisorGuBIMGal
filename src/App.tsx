@@ -149,6 +149,7 @@ import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { createSceneSession } from './ui/stores/sceneSession';
 import { buildWindowUrl, openWindowChannelId } from './domain/windowBridge';
 import { titleOf, findItem } from './domain/cost/budgetRows';
+import { isExtrasFile } from './domain/cost/extrasFile';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
 import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
 import { earnedValue, linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
@@ -1005,7 +1006,8 @@ export default function App() {
   const openBudgetFile = (file: File): void => {
     if (budgetDetached()) budgetPopupRef?.focus();
     else setDockView('budget');
-    void budgetStore.open(file);
+    if (isExtrasFile(file.name)) budgetFiles.openData(file);
+    else void budgetStore.open(file);
   };
 
   const dockBudget = (): void => {
@@ -1075,6 +1077,7 @@ export default function App() {
       certificationSteps: state.history.length,
       revision: state.revision,
       saved: state.saved,
+      dataSaved: state.dataSaved,
       move: state.move,
       effect: state.effect,
       editsLost: state.editsLost,
@@ -1127,6 +1130,10 @@ export default function App() {
         return budgetStore.dismissEffect();
       case 'save':
         return budgetFiles.save();
+      case 'save-data':
+        return budgetFiles.saveData();
+      case 'open-data':
+        return budgetFiles.openData(request.file);
       case 'create':
         return budgetFiles.create(request.title);
       case 'dismiss-file-notice':

@@ -1,3 +1,5 @@
+import type { BudgetExtras } from './budgetExtras';
+
 /** What a FIEBDC-3 file holds (`~V`): a price bank, a budget, a certification or new prices. */
 export type BudgetKind = 'priceBank' | 'budget' | 'certification' | 'priceUpdate';
 
@@ -148,6 +150,8 @@ export interface Budget {
   bimFiles: string[];
   /** Records that the viewer does not use, without the `~`. They go back into the file on saving. */
   rawRecords: string[];
+  /** What the file has no place for: costs, for example. It is not written in a BC3. See `budgetExtras.ts`. */
+  extras?: BudgetExtras;
 }
 
 /** A concept by key. A code may be the name of something that every object has, such as `constructor`. */

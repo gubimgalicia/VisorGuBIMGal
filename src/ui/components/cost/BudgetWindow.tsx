@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js';
 import { allocateCost } from '../../../domain/cost/costTasks';
+import { isExtrasFile } from '../../../domain/cost/extrasFile';
 import { readBudgetInWorker } from '../../../infrastructure/cost/budgetReader';
 import { setLocale, t } from '../../i18n';
 import { useStore } from '../../stores/useStore';
@@ -118,6 +119,8 @@ export const BudgetWindow: Component = () => {
   const files: BudgetFiles = {
     saving: createMemo(() => state().saving),
     save: () => ask({ do: 'save' }),
+    saveData: () => ask({ do: 'save-data' }),
+    openData: (file) => ask({ do: 'open-data', file }),
     create: (title) => ask({ do: 'create', title }),
     notice: createMemo(() => state().fileNotice),
     dismissNotice: () => ask({ do: 'dismiss-file-notice' }),
@@ -127,8 +130,10 @@ export const BudgetWindow: Component = () => {
   /** Without this, a file dropped here would take the place of the page. */
   const drop = (event: DragEvent) => {
     event.preventDefault();
-    const file = [...(event.dataTransfer?.files ?? [])].find((f) => /\.bc3$/i.test(f.name));
-    if (file && connected()) panel.open(file);
+    const file = [...(event.dataTransfer?.files ?? [])].find((f) => /\.bc3$/i.test(f.name) || isExtrasFile(f.name));
+    if (!file || !connected()) return;
+    if (isExtrasFile(file.name)) files.openData(file);
+    else panel.open(file);
   };
 
   return (

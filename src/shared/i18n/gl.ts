@@ -1052,6 +1052,24 @@ export const gl: I18nCatalogue = {
     errSheetUnreadable: 'Non se puido ler a folla «{name}».'
   },
   cost: {
+    extras: {
+      save: 'Gardar datos',
+      saveUnsaved: 'Gardar datos · sen gardar',
+      saveTitle: 'Gardar nun ficheiro á parte o que o BC3 non pode levar',
+      unsavedTitle: 'Hai datos que o BC3 non pode levar e que non están en ningún ficheiro. O navegador consérvaos para a próxima sesión.',
+      filterName: 'Datos do orzamento 5D',
+      savedIn: 'Gardado en {name}: {what}. Para recuperalo, abre primeiro o BC3 e despois este ficheiro.',
+      notInBc3: 'O BC3 non leva: {what}. Gárdao á parte con «Gardar datos».',
+      needsBudget: '«{name}» acompaña a un orzamento: abre antes o seu BC3.',
+      refused: { notExtras: '«{name}» non é un ficheiro de datos do orzamento.', newer: '«{name}» é dunha versión máis nova do visor e non se abriu.' },
+      nothing: '«{name}» non di nada das partidas deste orzamento. Non se cambiou nada.',
+      opened: 'Aberto {name}. Agora o orzamento ten: {what}.',
+      other: 'O ficheiro gardouse con outra obra, «{title}»: comproba que é o que querías. Pódese desfacer.',
+      left: { one: '{count} dato era de algo que non está neste orzamento e quedou fóra.', other: '{count} datos eran de algo que non está neste orzamento e quedaron fóra.' },
+      unread: { one: '{count} dato do ficheiro non se puido ler.', other: '{count} datos do ficheiro non se puideron ler.' },
+      kept: 'O que o BC3 non leva, como os custos, segue con esta versión do orzamento.',
+      tables: { costs: { one: '{count} prezo de custo', other: '{count} prezos de custo' }, files: { one: '{count} ficheiro', other: '{count} ficheiros' } }
+    },
     edit: {
       new: 'Novo',
       newTitle: 'Orzamento novo',

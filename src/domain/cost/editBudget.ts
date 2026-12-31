@@ -1,5 +1,6 @@
 import { directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
 import { encodeId, isElementId } from './bc3Read';
+import { extraOf, extrasAfter, isExtraTable, TABLES, withRows, type ExtraRow } from './budgetExtras';
 import { put, type IdChange } from './budgetPatch';
 import { carryIndex, directUsers, isNamed, keysWithCode, usersOf } from './conceptIndex';
 import { lineValue, roundTo } from './measurement';
@@ -18,6 +19,8 @@ import {
 export interface BudgetClip {
   items: BudgetItem[];
   concepts: Record<string, Concept>;
+  /** What the BC3 has no place for, of those concepts, when a copy has it too. */
+  extras?: readonly ExtraRow[];
 }
 
 /** How to resolve a concept conflict when inserting a clip from another budget or price bank. */
@@ -55,7 +58,9 @@ export type BudgetChange =
   | { do: 'insert'; parent: string; at: number; clip: BudgetClip; conflict?: InsertConflict | Readonly<Record<string, InsertConflict>>; price?: number }
   | { do: 'move'; ids: readonly string[]; parent: string; at: number }
   | { do: 'duplicate' | 'delete'; ids: readonly string[] }
-  | { do: 'general'; rates?: Partial<BudgetRates>; currency?: string };
+  | { do: 'general'; rates?: Partial<BudgetRates>; currency?: string }
+  /** What a BC3 has no place for. See `budgetExtras.ts`. */
+  | { do: 'extras'; rows: readonly ExtraRow[] };
 
 export type EditRefusal =
   | 'notFound'
@@ -436,7 +441,15 @@ export function clipOf(budget: Budget, ids: Iterable<string>): BudgetClip {
     item.children.forEach(visit);
   };
   items.forEach(visit);
-  return { items, concepts: pick(budget, ...keys) };
+  const concepts = pick(budget, ...keys);
+  const extras = Object.keys(budget.extras ?? {}).flatMap((table) => {
+    if (!isExtraTable(table) || !TABLES[table].copied) return [];
+    return Object.keys(concepts).flatMap((key) => {
+      const value = extraOf(budget, table, key);
+      return value === undefined ? [] : [[table, key, value] as unknown as ExtraRow];
+    });
+  });
+  return { items, concepts, ...(extras.length > 0 ? { extras } : {}) };
 }
 
 const sameConcept = (a: Concept, b: Concept): boolean => {
@@ -457,8 +470,12 @@ export function conflictsOf(budget: Budget, clip: BudgetClip): string[] {
 export function editBudget({ budget, amounts }: { budget: Budget; amounts: BudgetAmounts }, change: BudgetChange): EditResult {
   const concepts = new Concepts(budget);
   const { basis } = amounts;
+  /** The concepts that have another key now. */
+  const keys = new Map<string, string>();
   const done = (rest: Partial<Budget> = {}, ids = NO_IDS, select?: string): EditResult => {
     const next: Budget = { ...budget, ...rest, concepts: concepts.all };
+    if (budget.extras && next.extras === budget.extras && (ids !== NO_IDS || concepts.changed.size > 0)) next.extras = extrasAfter(budget, next, ids, keys);
+    if (!next.extras) delete next.extras;
     carryIndex(budget, next, concepts.changed);
     return { budget: next, ids, changed: concepts.changed, ...(select !== undefined ? { select } : {}) };
   };
@@ -526,6 +543,7 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
         concepts.set(k, { ...c, breakdown: c.breakdown.map((l) => percents(l.code === key ? { ...l, code } : l)) });
       }
       concepts.set(key, null);
+      keys.set(key, code);
       concepts.set(code, { ...renamed, breakdown: concept.breakdown.map(percents) });
       const root = mapTree(budget.root, (item) => {
         const next = percents(item);
@@ -700,13 +718,18 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       const inside = (item: BudgetItem): boolean => above.includes(item.concept) || item.children.some(inside);
       if (items.some(inside)) refuse('cycle');
       if (replacedKeys.size > 0) followed();
+      // Of what is new here. What was here has its own.
+      const brought = (change.clip.extras ?? []).flatMap(([table, key, value]) =>
+        names.has(key) && !replacedKeys.has(key) ? [[table, names.get(key)!, value] as unknown as ExtraRow] : []
+      );
+      const extras = brought.length > 0 ? { extras: withRows(budget.extras, brought) } : {};
       if (items.length === 0) {
         const first = change.clip.items[0];
         const existingId = first ? parent.children.find((c) => c.concept === first.concept)?.id : undefined;
         return done({}, NO_IDS, existingId);
       }
       const root = childrenOf(parent.concept, (all) => inserted(all, change.at, ...items));
-      return withTree(root, ({ added }) => added.find((id) => (change.parent ? id.startsWith(`${change.parent}/`) : true)));
+      return withTree(root, ({ added }) => added.find((id) => (change.parent ? id.startsWith(`${change.parent}/`) : true)), extras);
     }
 
     case 'duplicate': {
@@ -787,6 +810,19 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       const { currency } = change;
       if (currency !== undefined && !/^[A-Z]{3}$/.test(currency)) refuse('badCode');
       return done({ rates: saysTheSame(rates, budget.rates) ? budget.rates : rates, ...(currency !== undefined ? { currency } : {}) });
+    }
+
+    case 'extras': {
+      const rows = change.rows.map(([table, key, value]) => {
+        if (!isExtraTable(table)) return refuse('notFound');
+        const clean = value === null ? null : (TABLES[table].clean(value) ?? refuse('badNumber'));
+        // Of something that is not here nobody would see it, nor take it away.
+        if (clean !== null && TABLES[table].by === 'concept' && !conceptOf(budget, key)) refuse('notFound');
+        if (clean !== null && TABLES[table].by === 'item') itemAt(budget, key);
+        return [table, key, clean] as unknown as ExtraRow;
+      });
+      const extras = withRows(budget.extras, rows);
+      return extras === budget.extras ? { budget, ids: NO_IDS, changed: concepts.changed } : done({ extras });
     }
   }
 }

@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch, u
 import type { Bc3Warning } from '../../../domain/cost/bc3Read';
 import { budgetRows, findItem, firstExpanded, titleOf, type BudgetRow } from '../../../domain/cost/budgetRows';
 import type { Bc3Charset } from '../../../domain/cost/charset';
+import { isExtrasFile } from '../../../domain/cost/extrasFile';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf, type BudgetItem } from '../../../domain/cost/types';
 import { formatNumber, t } from '../../i18n';
@@ -175,6 +176,7 @@ export const BudgetPanel: Component<{
     return `${item.code}, ${t(COLUMN_LABELS[column])}: ${said}`;
   };
   const isUnsaved = () => state().revision !== state().saved;
+  const isDataUnsaved = () => state().revision !== state().dataSaved;
   /** The commands of the whole panel. The table and the inputs have had their turn. */
   const onKeyDown = (event: KeyboardEvent): void => {
     if (!read() || !(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -196,15 +198,19 @@ export const BudgetPanel: Component<{
   const replacedText = () => {
     const { replaced, read: now } = state();
     if (!replaced?.kept) return t(replaced?.adoptable ? 'cost.certAsk' : 'cost.edit.replaced');
-    const { before, now: after } = replaced;
-    if (!now || before === undefined || after === undefined || before === after) return t('cost.certKept');
-    return t('cost.certKeptOther', { before: formatMoney(before, now.budget), now: formatMoney(after, now.budget) });
+    const { before, now: after, dataLeft } = replaced;
+    const data = dataLeft === undefined ? [] : [t('cost.extras.kept'), ...(dataLeft > 0 ? [t('cost.extras.left', { count: dataLeft })] : [])];
+    if (state().certifications.length === 0 && data.length > 0) return data.join(' ');
+    if (!now || before === undefined || after === undefined || before === after) return [t('cost.certKept'), ...data].join(' ');
+    return [t('cost.certKeptOther', { before: formatMoney(before, now.budget), now: formatMoney(after, now.budget) }), ...data].join(' ');
   };
 
   const openFile = (input: HTMLInputElement) => {
     const file = input.files?.[0];
     input.value = '';
-    if (file) void props.store.open(file);
+    if (!file) return;
+    if (isExtrasFile(file.name)) props.files.openData(file);
+    else void props.store.open(file);
   };
 
   return (
@@ -223,7 +229,7 @@ export const BudgetPanel: Component<{
       <input
         ref={fileRef}
         type="file"
-        accept=".bc3"
+        accept=".bc3,.datos5d"
         hidden
         data-testid="budget-file"
         onChange={(event) => openFile(event.currentTarget)}
@@ -266,6 +272,20 @@ export const BudgetPanel: Component<{
             <Save size={12} />
             <span>{t(props.files.saving() ? 'cost.edit.saving' : isUnsaved() ? 'cost.edit.saveUnsaved' : 'cost.edit.save')}</span>
           </button>
+          <Show when={read()?.budget.extras}>
+            <button
+              type="button"
+              class={`btn btn-secondary btn-xs ${isDataUnsaved() ? edit.unsaved : ''}`}
+              title={t(isDataUnsaved() ? 'cost.extras.unsavedTitle' : 'cost.extras.saveTitle')}
+              disabled={props.files.saving()}
+              data-testid="budget-save-data"
+              data-unsaved={isDataUnsaved() || undefined}
+              onClick={() => table.grid.commit() && props.files.saveData()}
+            >
+              <Save size={12} />
+              <span>{t(isDataUnsaved() ? 'cost.extras.saveUnsaved' : 'cost.extras.save')}</span>
+            </button>
+          </Show>
         </Show>
         <Show when={state().source}>
           {(source) => (

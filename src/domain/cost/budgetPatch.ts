@@ -1,3 +1,4 @@
+import { diffExtras, withRows, type ExtraRow } from './budgetExtras';
 import { conceptOf, type Budget, type BudgetItem, type Concept } from './types';
 
 /** How the names of the items change: what they were called and what they are called now. */
@@ -40,23 +41,30 @@ type TreePatch = { same: string } | { item: Omit<BudgetItem, 'children'>; childr
  * budget window and to the session, where the file itself is never changed.
  */
 export interface BudgetPatch {
-  fields: Partial<Omit<Budget, 'root' | 'concepts'>>;
+  fields: Partial<Omit<Budget, 'root' | 'concepts' | 'extras'>>;
   /** Only the fields that change, with null for those that go. A whole concept that goes is null. */
   concepts: Array<[key: string, change: Record<string, unknown> | null]>;
   /** Null when the tree is the same. */
   tree: TreePatch | null;
+  /** What the file has no place for. Absent when it is the same. */
+  extras?: ExtraRow[];
 }
+
+/** The budget says the same as before, as far as its file goes. */
+export const isOnlyExtras = ({ fields, concepts, tree }: BudgetPatch): boolean =>
+  tree === null && concepts.length === 0 && Object.keys(fields).length === 0;
 
 /** `changed`: the keys of the only concepts that may differ, when they are known. */
 export function diffBudgets(before: Budget, after: Budget, changed?: Iterable<string>): BudgetPatch {
   const { root, concepts, ...rest } = after;
   const fields = Object.fromEntries(
     [...new Set([...Object.keys(rest), ...Object.keys(before)])]
-      .filter((key) => key !== 'root' && key !== 'concepts')
+      .filter((key) => key !== 'root' && key !== 'concepts' && key !== 'extras')
       .filter((key) => before[key as keyof Budget] !== after[key as keyof Budget])
       .map((key) => [key, after[key as keyof Budget]])
   );
-  const patch: BudgetPatch = { fields, concepts: [], tree: null };
+  const extras = diffExtras(before.extras, after.extras);
+  const patch: BudgetPatch = { fields, concepts: [], tree: null, ...(extras.length > 0 ? { extras } : {}) };
   if (concepts !== before.concepts) {
     for (const key of new Set(changed ?? [...Object.keys(before.concepts), ...Object.keys(concepts)])) {
       const was = conceptOf(before, key);
@@ -94,6 +102,11 @@ export function diffBudgets(before: Budget, after: Budget, changed?: Iterable<st
 export function applyPatch(before: Budget, patch: BudgetPatch): Budget | null {
   const after: Budget = { ...before, ...patch.fields };
   for (const key of Object.keys(patch.fields) as Array<keyof Budget>) if (after[key] === undefined) delete after[key];
+  if (patch.extras) {
+    const extras = withRows(before.extras, patch.extras);
+    if (extras) after.extras = extras;
+    else delete after.extras;
+  }
   if (patch.concepts.length > 0) {
     const concepts = { ...before.concepts };
     for (const [key, change] of patch.concepts) {

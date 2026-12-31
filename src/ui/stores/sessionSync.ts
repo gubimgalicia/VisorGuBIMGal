@@ -182,6 +182,7 @@ export function startSessionSync(
   let lastBudgetSource = stores.budget?.getState().source ?? null;
   let lastRevision = stores.budget?.getState().revision ?? null;
   let lastSaved = stores.budget?.getState().saved ?? null;
+  let lastDataSaved = stores.budget?.getState().dataSaved ?? null;
   /** What storage has, so that opening the session does not write the same file again. */
   let storedBudget: PersistedBudgetData | null = null;
   let lastCertifications = stores.budget?.getState().certifications ?? null;
@@ -370,17 +371,18 @@ export function startSessionSync(
     lastSchedulePreset = st.visualPreset;
     schedule('schedule4d');
   });
-  const unsubBudget = stores.budget?.subscribe(({ source, reading, revision, saved, move }) => {
+  const unsubBudget = stores.budget?.subscribe(({ source, reading, revision, saved, dataSaved, move }) => {
     // A file opened while the session loads must not be replaced by the one of last time.
     if (!hydrated && reading !== null) dirty.budget = true;
     const { certifications } = stores.budget!.getState();
     const changed = certifications !== lastCertifications;
     const wasRevision = lastRevision;
     const isEdit = source === lastBudgetSource && revision !== wasRevision;
-    const wasSaved = saved !== lastSaved;
+    const wasSaved = saved !== lastSaved || dataSaved !== lastDataSaved;
     if (source === lastBudgetSource && !changed && !isEdit && !wasSaved) return;
     lastRevision = revision;
     lastSaved = saved;
+    lastDataSaved = dataSaved;
     const before = lastCertifications ?? [];
     const sameFile = source?.file === lastBudgetSource?.file;
     lastBudgetSource = source;
