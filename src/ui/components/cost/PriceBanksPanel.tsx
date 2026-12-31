@@ -8,6 +8,7 @@ import {
   conceptPriceInfo,
   currencyMismatchOf,
   decimalsMismatchOf,
+  indirectOf,
   prepareBankCopy,
   previewBankPriceUpdate,
   searchBankRows,
@@ -69,6 +70,7 @@ function formatUnpricedPreview(codes: readonly string[]): string {
 
 interface PendingCopy {
   prepared: PreparedBankCopy;
+  bankItemId: string;
   targetChapterId: string;
   resolutions: Record<string, BankConflictAction>;
 }
@@ -85,6 +87,8 @@ export const PriceBanksPanel: Component<{
 }> = (props) => {
   let dialogRef!: HTMLDivElement;
   let fileInputRef!: HTMLInputElement;
+  let conflictRef!: HTMLDivElement;
+  let treeRef: HTMLDivElement | undefined;
 
   const bankState = useStore(priceBankStore);
   const [mode, setMode] = createSignal<'browse' | 'compare'>('browse');
@@ -103,10 +107,26 @@ export const PriceBanksPanel: Component<{
   const [onlyDiffers, setOnlyDiffers] = createSignal(true);
   const [selectedPriceKeys, setSelectedPriceKeys] = createSignal<ReadonlySet<string>>(new Set());
 
+  /** The focus goes round inside the dialog on top. */
+  const keepFocusInside = (event: KeyboardEvent) => {
+    const top = pendingCopy() ? conflictRef : dialogRef;
+    const stops = [...top.querySelectorAll<HTMLElement>('button, input, select, [tabindex="0"]')].filter(
+      (el) => !el.hasAttribute('disabled') && el.tabIndex >= 0 && el.offsetParent !== null
+    );
+    const end = event.shiftKey ? stops[0] : stops.at(-1);
+    const at = document.activeElement;
+    if (at !== end && at !== top && top.contains(at)) return;
+    event.preventDefault();
+    (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
+  };
+
   onMount(() => {
     void priceBankStore.restore();
+    const opener = document.activeElement;
+    onCleanup(() => opener instanceof HTMLElement && opener.isConnected && opener.focus({ preventScroll: true }));
     dialogRef?.focus();
     const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') return keepFocusInside(event);
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
@@ -171,6 +191,13 @@ export const PriceBanksPanel: Component<{
     return b ? decimalsMismatchOf(b.decimals, props.read.budget.decimals) : false;
   });
 
+  /** Our indirect costs, when those of the bank are others: what is copied gets ours. */
+  const otherIndirect = createMemo(() => {
+    const bank = activeRead();
+    const ours = indirectOf(props.read);
+    return bank && indirectOf(bank) !== ours ? formatPlain(ours) : null;
+  });
+
   const searchResult = createMemo(() => {
     const b = activeRead()?.budget;
     if (!b) return { rows: [], totalMatches: 0, truncated: false };
@@ -233,7 +260,7 @@ export const PriceBanksPanel: Component<{
     }
     const refusal = props.store.edit(change);
     if (refusal) {
-      setNotice({ kind: 'error', text: t('costTools.banks.copyError', { reason: refusal }) });
+      setNotice({ kind: 'error', text: t('costTools.banks.copyError', { reason: t(`cost.edit.no.${refusal}`) }) });
       return;
     }
     setPendingCopy(null);
@@ -267,11 +294,26 @@ export const PriceBanksPanel: Component<{
     if (prepared.conflicts.length > 0) {
       const initial: Record<string, BankConflictAction> = {};
       for (const c of prepared.conflicts) initial[c.key] = 'rename';
-      setPendingCopy({ prepared, targetChapterId: destChapterId, resolutions: initial });
+      setPendingCopy({ prepared, bankItemId, targetChapterId: destChapterId, resolutions: initial });
+      conflictRef.focus();
       return;
     }
     executePreparedCopy(prepared, destChapterId, 'rename');
   };
+
+  // The budget changed while the question was open, in another tab for example: ask about what it is now.
+  createEffect(
+    on(
+      () => props.read.budget,
+      () => {
+        const asked = pendingCopy();
+        if (!asked) return;
+        setPendingCopy(null);
+        if (findItem(props.read.budget.root, asked.targetChapterId)) startCopy(asked.bankItemId, asked.targetChapterId);
+      },
+      { defer: true }
+    )
+  );
 
   const applyAllConflicts = (action: BankConflictAction) => {
     const cur = pendingCopy();
@@ -287,6 +329,14 @@ export const PriceBanksPanel: Component<{
     setPendingCopy({ ...cur, resolutions: { ...cur.resolutions, [key]: action } });
   };
 
+  const goTo = (id: string, row: number) => {
+    setSelectedBankItemId(id);
+    if (!treeRef) return;
+    const top = row * ROW_PX;
+    if (top < treeRef.scrollTop) treeRef.scrollTop = top;
+    else if (top + ROW_PX > treeRef.scrollTop + treeRef.clientHeight) treeRef.scrollTop = top + ROW_PX - treeRef.clientHeight;
+  };
+
   const handleTreeKeyDown = (event: KeyboardEvent) => {
     const rows = searchResult().rows;
     if (rows.length === 0) return;
@@ -295,11 +345,11 @@ export const PriceBanksPanel: Component<{
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       const next = rows[Math.min(rows.length - 1, idx + 1)];
-      if (next) setSelectedBankItemId(next.item.id);
+      if (next) goTo(next.item.id, Math.min(rows.length - 1, idx + 1));
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       const prev = rows[Math.max(0, idx <= 0 ? 0 : idx - 1)];
-      if (prev) setSelectedBankItemId(prev.item.id);
+      if (prev) goTo(prev.item.id, Math.max(0, idx - 1));
     } else if (event.key === 'ArrowRight' && idx >= 0) {
       const row = rows[idx];
       if (row.item.children.length > 0 && !row.expanded) {
@@ -331,14 +381,15 @@ export const PriceBanksPanel: Component<{
   // Pre-select differing rows whenever the comparison changes
   createEffect(
     on(
-      () => [activeBank()?.id, mode(), props.read.budget] as const,
+      () => [activeRead()?.budget, mode(), props.read.budget] as const,
       () => {
         const cmp = comparison();
         if (!cmp) {
           setSelectedPriceKeys(new Set<string>());
           return;
         }
-        setSelectedPriceKeys(new Set(cmp.rows.filter((r) => r.differs && r.bankHasPrice).map((r) => r.targetKey)));
+        // Prices in another currency are only taken one by one.
+        setSelectedPriceKeys(new Set(cmp.currencyMismatch ? [] : cmp.rows.filter((r) => r.differs).map((r) => r.targetKey)));
       }
     )
   );
@@ -346,7 +397,7 @@ export const PriceBanksPanel: Component<{
   const visibleCompareRows = createMemo(() => {
     const cmp = comparison();
     if (!cmp) return [];
-    return onlyDiffers() ? cmp.rows.filter((r) => r.differs || !r.bankHasPrice) : cmp.rows;
+    return onlyDiffers() ? cmp.rows.filter((r) => r.differs || r.otherUnit !== null || !r.bankHasPrice) : cmp.rows;
   });
 
   const pricePreview = createMemo(() => {
@@ -369,7 +420,7 @@ export const PriceBanksPanel: Component<{
     if (!preview) return;
     const refusal = props.store.edit(preview.change);
     if (refusal) {
-      setNotice({ kind: 'error', text: t('costTools.banks.copyError', { reason: refusal }) });
+      setNotice({ kind: 'error', text: t('costTools.banks.copyError', { reason: t(`cost.edit.no.${refusal}`) }) });
       return;
     }
     setNotice({
@@ -529,6 +580,7 @@ export const PriceBanksPanel: Component<{
             (activeBank()?.status === 'ready' && !activeBank()?.savedInSession) ||
             currencyMismatch() ||
             decimalsMismatch() ||
+            otherIndirect() !== null ||
             notice()
           }
         >
@@ -558,6 +610,11 @@ export const PriceBanksPanel: Component<{
               <div class={styles.warningBanner} role="status" data-testid="bank-decimals-warning">
                 <AlertTriangle size={14} />
                 <span>{t('costTools.banks.warnDecimalsMismatch')}</span>
+              </div>
+            </Show>
+            <Show when={otherIndirect() !== null}>
+              <div class={styles.statusBanner} role="status" data-testid="bank-indirect-note">
+                <span>{t('costTools.banks.warnIndirect', { percent: otherIndirect()! })}</span>
               </div>
             </Show>
             <Show when={notice()}>
@@ -649,7 +706,7 @@ export const PriceBanksPanel: Component<{
                                 class="btn btn-secondary btn-xs"
                                 onClick={() =>
                                   setSelectedPriceKeys(
-                                    new Set(cmp().rows.filter((r) => r.differs && r.bankHasPrice).map((r) => r.targetKey))
+                                    new Set(cmp().rows.filter((r) => r.differs).map((r) => r.targetKey))
                                   )
                                 }
                               >
@@ -666,27 +723,24 @@ export const PriceBanksPanel: Component<{
                             <div class={styles.compareScroll}>
                               <Show
                                 when={visibleCompareRows().length > 0}
-                                fallback={<div class={styles.emptyState}>{t('costTools.banks.compareEmpty')}</div>}
+                                fallback={<div class={styles.emptyState}>{t(cmp().matchedCount > 0 ? 'costTools.banks.compareSame' : 'costTools.banks.compareEmpty')}</div>}
                               >
-                                <table class={styles.compareTable}>
-                                  <thead>
-                                    <tr>
-                                      <th />
-                                      <th>{t('costTools.banks.colCode')}</th>
-                                      <th>{t('costTools.banks.colUnit')}</th>
-                                      <th>{t('costTools.banks.colSummary')}</th>
-                                      <th class={styles.num}>{t('costTools.banks.colQuantity')}</th>
-                                      <th class={styles.num}>{t('costTools.banks.colCurrentPrice')}</th>
-                                      <th class={styles.num}>{t('costTools.banks.colBankPrice')}</th>
-                                      <th class={styles.num}>{t('costTools.banks.colDelta')}</th>
-                                      <th class={styles.num}>{t('costTools.banks.colImpact')}</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    <For each={visibleCompareRows()}>
+                                <>
+                                  <div class={`${styles.compareRow} ${styles.compareHead}`}>
+                                      <span />
+                                      <span>{t('costTools.banks.colCode')}</span>
+                                      <span>{t('costTools.banks.colUnit')}</span>
+                                      <span>{t('costTools.banks.colSummary')}</span>
+                                      <span class={styles.num}>{t('costTools.banks.colQuantity')}</span>
+                                      <span class={styles.num}>{t('costTools.banks.colCurrentPrice')}</span>
+                                      <span class={styles.num}>{t('costTools.banks.colBankPrice')}</span>
+                                      <span class={styles.num}>{t('costTools.banks.colDelta')}</span>
+                                      <span class={styles.num}>{t('costTools.banks.colImpact')}</span>
+                                  </div>
+                                    <LazyRows items={visibleCompareRows()} rowPx={ROW_PX}>
                                       {(row) => (
-                                        <tr data-testid={`bank-compare-row-${row.targetCode}`}>
-                                          <td>
+                                        <div role="listitem" class={styles.compareRow} data-testid={`bank-compare-row-${row.targetCode}`}>
+                                          <span>
                                             <input
                                               type="checkbox"
                                               disabled={!row.bankHasPrice}
@@ -694,48 +748,52 @@ export const PriceBanksPanel: Component<{
                                               aria-label={row.targetCode}
                                               onChange={() => togglePriceKey(row.targetKey)}
                                             />
-                                          </td>
-                                          <td class={styles.codeCell}>
+                                          </span>
+                                          <span class={styles.codeCell}>
                                             <span>{row.targetCode}</span>
                                             <Show when={row.matchedByAlias}>
                                               <span class={styles.aliasPill}>
                                                 {t('costTools.banks.aliasBadge', { code: row.bankCode })}
                                               </span>
                                             </Show>
-                                          </td>
-                                          <td class={styles.unitCell}>{row.unit}</td>
-                                          <td>{row.summary}</td>
-                                          <td class={styles.num}>{formatQuantity(row.quantity, props.read.budget)}</td>
-                                          <td class={styles.num}>
+                                          </span>
+                                          <span class={styles.unitCell} title={row.otherUnit !== null ? t('costTools.banks.otherUnit', { unit: row.otherUnit }) : undefined}>
+                                            {row.unit}
+                                            <Show when={row.otherUnit !== null}>
+                                              <span class={styles.diffPill}>{row.otherUnit}</span>
+                                            </Show>
+                                          </span>
+                                          <span title={row.summary}>{row.summary}</span>
+                                          <span class={styles.num}>{formatQuantity(row.quantity, props.read.budget)}</span>
+                                          <span class={styles.num}>
                                             {formatMoney(row.currentPrice, props.read.budget, Math.abs(props.read.budget.decimals.itemPrice))}
-                                          </td>
-                                          <td class={styles.num}>
+                                          </span>
+                                          <span class={styles.num}>
                                             <Show
                                               when={row.bankHasPrice && row.bankPrice !== null}
                                               fallback={<span class={styles.noPriceTag}>{t('costTools.banks.detailNoPrice')}</span>}
                                             >
                                               {formatMoney(row.bankPrice!, props.read.budget, Math.abs(props.read.budget.decimals.itemPrice))}
                                             </Show>
-                                          </td>
-                                          <td
+                                          </span>
+                                          <span
                                             class={`${styles.num} ${row.priceDelta > 0 ? styles.deltaUp : row.priceDelta < 0 ? styles.deltaDown : ''}`}
                                           >
                                             <Show when={row.bankHasPrice}>
                                               {formatSignedMoney(row.priceDelta, props.read.budget)}
                                             </Show>
-                                          </td>
-                                          <td
+                                          </span>
+                                          <span
                                             class={`${styles.num} ${row.amountDelta > 0 ? styles.deltaUp : row.amountDelta < 0 ? styles.deltaDown : ''}`}
                                           >
                                             <Show when={row.bankHasPrice}>
                                               {formatSignedMoney(row.amountDelta, props.read.budget)}
                                             </Show>
-                                          </td>
-                                        </tr>
+                                          </span>
+                                        </div>
                                       )}
-                                    </For>
-                                  </tbody>
-                                </table>
+                                    </LazyRows>
+                                </>
                               </Show>
                             </div>
                             <div class={styles.compareFooter} data-testid="bank-compare-preview">
@@ -844,6 +902,7 @@ export const PriceBanksPanel: Component<{
                           </div>
                         </Show>
                         <div
+                          ref={treeRef}
                           class={styles.treeScroll}
                           data-lazy-scroll=""
                           tabIndex={0}
@@ -1070,7 +1129,7 @@ export const PriceBanksPanel: Component<{
         <Show when={pendingCopy()}>
           {(pending) => (
             <div class={styles.conflictBackdrop} data-testid="bank-conflict-dialog">
-              <div class={styles.conflictDialog} role="dialog" aria-modal="true" aria-label={t('costTools.banks.conflictTitle')}>
+              <div ref={conflictRef} tabIndex={-1} class={styles.conflictDialog} role="dialog" aria-modal="true" aria-label={t('costTools.banks.conflictTitle')}>
                 <div class={styles.conflictHeader}>
                   <h3 class={styles.conflictTitle}>{t('costTools.banks.conflictTitle')}</h3>
                   <span class={styles.detailMeta}>{t('costTools.banks.conflictIntro')}</span>

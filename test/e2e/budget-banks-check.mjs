@@ -191,6 +191,27 @@ try {
     { previewBefore: previewBefore.slice(0, 60), compareNotice }
   );
 
+  // The dialog has the colours of the viewer, keeps the focus inside, and the arrows never leave the row out of sight.
+  const shot = async (name) => writeFileSync(path.join(outDir, `banks-${mode}-${name}.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await click('[data-testid="bank-compare-view"] input[type=checkbox]');
+  await waitFor(has('bank-compare-row-01.02'));
+  await shot('compare');
+  await click(q('price-bank-tab-browse'));
+  await waitFor(has('bank-tree'));
+  await shot('browse');
+  const looks = await ev(`(() => {
+    const light = (c) => { const [r, g, b] = c.match(/[\\d.]+/g).map(Number); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; };
+    const s = getComputedStyle(document.querySelector('${q('price-banks-dialog')}'));
+    return Math.abs(light(s.color) - light(s.backgroundColor));
+  })()`);
+  let outside = 0;
+  for (let i = 0; i < 60; i++) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    if (!(await ev(`document.querySelector('${q('price-banks-dialog')}').contains(document.activeElement)`))) outside++;
+  }
+  check('G4-7 it can be read, and the focus stays inside', looks > 0.5 && outside === 0, { looks, outside });
+
   // Session persistence: reload page, reopen budget dock, and confirm synthetic bank is restored automatically
   await ev(`window.__reloading_g4 = true; true`);
   await cdp.send('Page.reload');

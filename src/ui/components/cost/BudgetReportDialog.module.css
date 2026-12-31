@@ -199,7 +199,7 @@
 }
 
 .bannerErr {
-  color: var(--status-err, #f87171);
+  color: var(--status-danger);
 }
 
 .sheetStage {

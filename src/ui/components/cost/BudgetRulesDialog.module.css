@@ -246,7 +246,7 @@
 }
 
 .badgeRemoved {
-  color: var(--status-err, #f87171);
+  color: var(--status-danger);
   font-weight: 600;
 }
 

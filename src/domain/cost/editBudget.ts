@@ -305,7 +305,7 @@ function recordWith(raw: string, from: string, to: string): string {
 
 // --- Prices ----------------------------------------------------------------------
 
-const isAdjustment = (line: BreakdownLine) => line.code === ADJUSTMENT;
+export const isAdjustment = (line: BreakdownLine) => line.code === ADJUSTMENT;
 
 /** The direct cost that gives this price, with as few decimals as possible. */
 export function directFor(price: number, budget: Budget, basis: PriceBasis, finest: number): number {
@@ -327,7 +327,7 @@ export function directFor(price: number, budget: Budget, basis: PriceBasis, fine
  * The concept with that price. One with a breakdown gets a last line that makes up the difference, so the
  * price goes on being the sum of what it has. Any other gets the price written.
  */
-function withPrice(budget: Budget, basis: PriceBasis, key: string, price: number, direct: number | null): Concept {
+export function withPrice(budget: Budget, basis: PriceBasis, key: string, price: number, direct: number | null): Concept {
   const concept = conceptOf(budget, key) ?? refuse('notFound');
   if (basis.from === 'written' || !direct) {
     const { missing: _, ...known } = concept;
@@ -366,7 +366,7 @@ function pick(budget: Pick<Budget, 'concepts'>, ...keys: string[]): Record<strin
   return found;
 }
 
-const adjustmentConcept = (): Concept => ({ code: ADJUSTMENT, unit: '%', summary: 'Ajuste de precio', prices: [0], breakdown: [] });
+export const adjustmentConcept = (): Concept => ({ code: ADJUSTMENT, unit: '%', summary: 'Ajuste de precio', prices: [0], breakdown: [] });
 
 /** Items with a price of their own: what is written, or what the breakdown gives. */
 const isPriced = (item: BudgetItem, amounts: BudgetAmounts) => !item.chapter && !amounts.percentItems.has(item.id);
@@ -644,7 +644,7 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
     case 'insert': {
       const parent = chapterAt(change.parent);
       const conflict = change.conflict ?? 'rename';
-      const actionOf = (key: string): InsertConflict => (typeof conflict === 'string' ? conflict : (conflict[key] ?? 'rename'));
+      const actionOf = (key: string): InsertConflict => (typeof conflict === 'string' ? conflict : Object.hasOwn(conflict, key) ? conflict[key] : 'rename');
       const here = new Set(parent.children.map((c) => c.concept));
       const { names, replacedKeys } = bring(budget, concepts, change.clip, parent, actionOf);
       for (const key of replacedKeys) {
@@ -840,14 +840,31 @@ function bring(
   const taken = new Codes(budget);
   const here = new Set(parent.children.map((c) => c.concept));
   const top = new Set(clip.items.map((i) => i.concept));
-  const keys = Object.keys(clip.concepts);
   const clash = new Set(conflictsOf(budget, clip));
+  /** Ours stays, with its own breakdown: nothing of the other one is needed for it. */
+  const stays = (key: string): boolean =>
+    clash.has(key) && !clip.concepts[key].chapter && !conceptOf(budget, key)?.chapter && !(top.has(key) && here.has(key)) && actionOf(key) === 'keep';
+  const needed = new Set<string>();
+  const waiting: string[] = [];
+  const visit = (item: BudgetItem) => {
+    waiting.push(item.concept);
+    item.children.forEach(visit);
+  };
+  clip.items.forEach(visit);
+  while (waiting.length > 0) {
+    const key = waiting.pop()!;
+    if (needed.has(key) || !Object.hasOwn(clip.concepts, key)) continue;
+    needed.add(key);
+    if (!stays(key)) for (const line of clip.concepts[key].breakdown) waiting.push(line.code);
+  }
+  const keys = Object.keys(clip.concepts).filter((key) => needed.has(key) || clash.has(key) && actionOf(key) === 'replace');
   const another = new Set<string>();
   for (const key of keys) {
     const { chapter, code } = clip.concepts[key];
     const known = conceptOf(budget, key);
     const isPercent = PERCENT.test(code);
-    const action = actionOf(key);
+    // One of our chapters is never what an item of theirs is.
+    const action = known?.chapter && !chapter ? 'rename' : actionOf(key);
     if (chapter) {
       if (taken.has(code)) {
         another.add(key);
@@ -876,7 +893,7 @@ function bring(
   for (let before = -1; before !== another.size; ) {
     before = another.size;
     for (const key of keys) {
-      if (another.has(key) || !clip.concepts[key].breakdown.some((l) => names.has(l.code) && names.get(l.code) !== l.code)) continue;
+      if (another.has(key) || stays(key) || !clip.concepts[key].breakdown.some((l) => names.has(l.code) && names.get(l.code) !== l.code)) continue;
       another.add(key);
       names.set(key, freeCode(taken, clip.concepts[key].code, false));
       taken.add(names.get(key)!);

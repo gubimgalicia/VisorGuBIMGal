@@ -1,10 +1,15 @@
-import { budgetAmounts, directCosts, type BudgetAmounts } from './amounts';
+import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
 import { budgetRows, findItem, searchable, titleOf, type BudgetRow } from './budgetRows';
+import { parseMeasureUnit } from './compareQuantities';
 import { leavesOf } from './costLinks';
 import {
+  ADJUSTMENT,
+  adjustmentConcept,
   clipOf,
   conflictsOf,
   editBudget,
+  isAdjustment,
+  withPrice,
   type BudgetChange,
   type BudgetClip,
   type InsertConflict
@@ -83,20 +88,22 @@ export interface BankPriceComparisonRow {
   bankCode: string;
   matchedByAlias: boolean;
   unit: string;
+  /** The unit of the bank when it is another one: its price is then for something else. */
+  otherUnit: string | null;
   summary: string;
   /** Total quantity across all occurrences of this concept in the target budget. */
   quantity: number;
   /** Current unit price in the target budget (with indirect costs, as shown in the table). */
   currentPrice: number;
-  /** Bank unit price rounded to target `itemPrice` decimals, or null when unpriced in the bank. */
+  /** What the one of the bank costs in this budget, with its indirect costs, or null when the bank has no price. */
   bankPrice: number | null;
-  /** False when the bank concept has neither a written price nor a priced breakdown. */
+  /** False when the bank gives no price, or a zero. */
   bankHasPrice: boolean;
   /** `bankPrice - currentPrice`, or 0 when unpriced. */
   priceDelta: number;
   /** Direct amount impact (`quantity * priceDelta`), rounded to target `amount` decimals. */
   amountDelta: number;
-  /** True when `bankHasPrice && bankPrice !== currentPrice`. */
+  /** Another price for the same unit. */
   differs: boolean;
 }
 
@@ -238,53 +245,51 @@ function matchConceptIn(
   return null;
 }
 
-/** Map from concept key -> first tree item id for fast lookup in `BudgetAmounts.items`. */
-function firstItemIdByConcept(root: BudgetItem): Map<string, string> {
-  const map = new Map<string, string>();
-  const visit = (item: BudgetItem) => {
-    if (!item.chapter && !map.has(item.concept)) map.set(item.concept, item.id);
-    for (const child of item.children) visit(child);
-  };
-  visit(root);
-  return map;
+/** What one unit costs before the indirect costs, as the budget itself reads it. Null: it has no price. */
+function directIn(budget: Budget, { basis }: Pick<BudgetAmounts, 'basis'>, key: string, direct: (key: string) => number | null): number | null {
+  const concept = conceptOf(budget, key);
+  if (!concept || concept.missing || concept.chapter || PERCENT_MARK.test(concept.code)) return null;
+  const written = concept.prices[0] || 0;
+  const calculated = direct(key) || 0;
+  return (basis.from === 'written' ? written || calculated : calculated || written) || null;
 }
 
-/** Effective unit price of a concept and whether the budget/bank actually defines a price for it. */
+/** The unit price of a concept in its own budget or bank, as its table shows it. */
 export function conceptPriceInfo(
   budget: Budget,
-  amounts: BudgetAmounts,
+  amounts: Pick<BudgetAmounts, 'basis'>,
   key: string,
-  firstIds?: ReadonlyMap<string, string>,
-  directFn?: (k: string) => number | null
+  direct = directCosts(budget)
 ): { price: number | null; hasPrice: boolean } {
-  const concept = conceptOf(budget, key);
-  if (!concept || concept.missing || concept.chapter || PERCENT_MARK.test(concept.code)) {
-    return { price: null, hasPrice: false };
-  }
-  const hasWritten = concept.prices.length > 0 && Number.isFinite(concept.prices[0]);
-  const direct = (directFn ?? directCosts(budget))(key);
-  const hasBreakdownPrice = concept.breakdown.length > 0 && direct !== null;
-  if (!hasWritten && !hasBreakdownPrice) {
-    return { price: null, hasPrice: false };
-  }
-  const itemId = firstIds?.get(key);
-  if (itemId !== undefined && !amounts.percentItems.has(itemId)) {
-    const amt = amounts.items.get(itemId);
-    if (amt && Number.isFinite(amt.price)) {
-      return { price: amt.price, hasPrice: true };
-    }
-  }
-  if (hasBreakdownPrice && amounts.basis.from === 'breakdown') {
-    const factor = amounts.basis.addIndirect ? 1 + budget.rates.indirect / 100 : 1;
-    return { price: roundTo(direct! * factor, budget.decimals.itemPrice), hasPrice: true };
-  }
-  if (hasWritten) {
-    return { price: concept.prices[0], hasPrice: true };
-  }
-  if (hasBreakdownPrice) {
-    return { price: roundTo(direct!, budget.decimals.itemPrice), hasPrice: true };
-  }
-  return { price: null, hasPrice: false };
+  const cost = directIn(budget, amounts, key, direct);
+  return cost === null ? { price: null, hasPrice: false } : { price: priceWithIndirect(cost, budget, amounts.basis), hasPrice: true };
+}
+
+/**
+ * What something of the bank costs here: its direct cost with our indirect costs, and not with those of the
+ * bank. A copy, the comparison and an update all give this same price.
+ */
+function priceHere(
+  bank: { budget: Budget; amounts: Pick<BudgetAmounts, 'basis'>; direct: (key: string) => number | null },
+  key: string,
+  target: Budget,
+  basis: PriceBasis
+): number | null {
+  const cost = directIn(bank.budget, bank.amounts, key, bank.direct);
+  if (cost === null) return null;
+  return priceWithIndirect(conceptOf(bank.budget, key)!.breakdown.length > 0 ? cost : roundTo(cost, target.decimals.itemPrice), target, basis);
+}
+
+/** The indirect costs that the prices of this budget get on top. */
+export const indirectOf = ({ budget, amounts }: { budget: Budget; amounts: Pick<BudgetAmounts, 'basis'> }): number =>
+  amounts.basis.addIndirect ? budget.rates.indirect : 0;
+
+/** The unit of the bank when it measures something else, in any of the ways to write a unit. */
+function otherUnitOf(ours: string, theirs: string): string | null {
+  const clean = (unit: string) => unit.trim().toLowerCase();
+  if (!clean(ours) || !clean(theirs) || clean(ours) === clean(theirs)) return null;
+  const [a, b] = [parseMeasureUnit(ours), parseMeasureUnit(theirs)];
+  return a && b && a.kind === b.kind && a.unitScale === b.unitScale ? null : theirs;
 }
 
 /** Cleans a copied bank item so it carries no measurement lines, GUIDs or labels from another building. */
@@ -373,9 +378,8 @@ function diffConcepts(
   bankPrice: number | null
 ): ConflictDifference[] {
   const diffs: ConflictDifference[] = [];
-  if (targetPrice !== bankPrice || JSON.stringify(target.prices) !== JSON.stringify(bank.prices)) {
-    diffs.push('price');
-  }
+  // Without a price: a percentage, whose figure is in the lines that use it.
+  if (targetPrice !== bankPrice) diffs.push('price');
   if (target.summary !== bank.summary) diffs.push('summary');
   if ((target.text ?? '') !== (bank.text ?? '')) diffs.push('text');
   if (target.unit !== bank.unit) diffs.push('unit');
@@ -399,9 +403,8 @@ export function prepareBankCopy(
   const currencyMismatch = currencyMismatchOf(bankBudget, targetBudget);
   const decimalsMismatch = decimalsMismatchOf(bankBudget.decimals, targetBudget.decimals);
 
-  const bankFirstIds = firstItemIdByConcept(bankBudget.root);
-  const targetFirstIds = firstItemIdByConcept(targetBudget.root);
-  const bankDirect = directCosts(bankBudget);
+  const bank = { budget: bankBudget, amounts: bankAmounts, direct: directCosts(bankBudget) };
+  const { basis } = targetAmounts;
   const targetDirect = directCosts(targetBudget);
   const targetLookup = buildCodeLookup(targetBudget);
 
@@ -434,8 +437,7 @@ export function prepareBankCopy(
     const targetCode = aliasRemap.has(oldKey)
       ? (conceptOf(targetBudget, newKey)?.code ?? rawConcept.code)
       : rawConcept.code;
-    const info = conceptPriceInfo(bankBudget, bankAmounts, oldKey, bankFirstIds, bankDirect);
-    if (!rawConcept.chapter && !rawConcept.missing && !PERCENT_MARK.test(rawConcept.code) && !info.hasPrice) {
+    if (!rawConcept.chapter && !rawConcept.missing && !PERCENT_MARK.test(rawConcept.code) && directIn(bankBudget, bankAmounts, oldKey, bank.direct) === null) {
       unpricedCodes.push(rawConcept.code);
     }
     const rounded = roundConceptPrices(rawConcept, usedInBreakdown.has(oldKey), targetBudget.decimals);
@@ -457,6 +459,25 @@ export function prepareBankCopy(
     .map((item) => cleanBankItem(item, bankAmounts))
     .map((item) => remapItemKeys(item, aliasRemap, preparedConcepts));
 
+  const itemKeys = new Map<string, string>();
+  const collect = (item: BudgetItem) => {
+    if (!item.chapter) itemKeys.set(aliasRemap.get(item.concept) ?? item.concept, item.concept);
+    item.children.forEach(collect);
+  };
+  rawClip.items.forEach(collect);
+  // One of the two counts the written price and the other the breakdown: the item goes on costing the same.
+  if (bankAmounts.basis.from === 'written' || basis.from === 'written') {
+    const asHere: Budget = { ...targetBudget, concepts: preparedConcepts };
+    const direct = directCosts(asHere);
+    for (const [key, bankKey] of itemKeys) {
+      const price = priceHere(bank, bankKey, targetBudget, basis);
+      const cost = directIn(asHere, targetAmounts, key, direct);
+      if (price === null || (cost !== null && priceWithIndirect(cost, targetBudget, basis) === price)) continue;
+      preparedConcepts[key] = withPrice(asHere, basis, key, price, direct(key));
+      if (preparedConcepts[key].breakdown.some(isAdjustment)) preparedConcepts[ADJUSTMENT] ??= conceptOf(targetBudget, ADJUSTMENT) ?? adjustmentConcept();
+    }
+  }
+
   const clip: BudgetClip = {
     items: cleanedItems,
     concepts: preparedConcepts
@@ -471,18 +492,20 @@ export function prepareBankCopy(
     if (!targetConcept || !bankConcept || targetConcept.chapter || bankConcept.chapter) continue;
     // Find original key in bank to query exact bank price
     const origKey = [...aliasRemap.entries()].find(([, to]) => to === key)?.[0] ?? key;
-    const tInfo = conceptPriceInfo(targetBudget, targetAmounts, key, targetFirstIds, targetDirect);
-    const bInfo = conceptPriceInfo(bankBudget, bankAmounts, origKey, bankFirstIds, bankDirect);
-    const roundedBankPrice =
-      bInfo.price !== null ? roundTo(bInfo.price, targetBudget.decimals.itemPrice) : null;
-    const differences = diffConcepts(targetConcept, bankConcept, tInfo.price, roundedBankPrice);
+    // A resource has no indirect costs on top: those are of the items.
+    const shown: PriceBasis = itemKeys.has(key) ? basis : { ...basis, addIndirect: false };
+    const targetPrice = conceptPriceInfo(targetBudget, { basis: shown }, key, targetDirect).price;
+    const roundedBankPrice = priceHere(bank, origKey, targetBudget, shown);
+    const differences = diffConcepts(targetConcept, bankConcept, targetPrice, roundedBankPrice);
+    // Nothing that anyone could choose by.
+    if (differences.length === 0) continue;
     conflicts.push({
       key,
       bankCode: originalBankCode.get(key) ?? bankConcept.code,
       targetKey: key,
       targetCode: targetConcept.code,
       matchedByAlias: matchedByAliasKeys.has(key),
-      targetPrice: tInfo.price,
+      targetPrice,
       bankPrice: roundedBankPrice,
       targetSummary: targetConcept.summary,
       bankSummary: bankConcept.summary,
@@ -499,16 +522,20 @@ export function prepareBankCopy(
   ): BudgetChange | null => {
     const parent = findItem(targetBudget.root, parentId);
     const here = new Set((parent?.children ?? []).map((c) => c.concept));
-    const actionOf = (key: string): BankConflictAction =>
-      typeof resolutions === 'string' ? resolutions : (resolutions[key] ?? 'rename');
+    const asked = new Set(conflicts.map((c) => c.key));
+    const chosen = new Map<string, BankConflictAction>();
+    for (const key of conflictKeys) {
+      if (conceptOf(targetBudget, key)?.chapter) chosen.set(key, 'rename');
+      else if (!asked.has(key)) chosen.set(key, 'keep');
+      else chosen.set(key, typeof resolutions === 'string' ? resolutions : Object.hasOwn(resolutions, key) ? resolutions[key] : 'rename');
+    }
 
-    // If a top-level non-chapter item is already present in `parent` and the user chose 'keep',
-    // omit that item instead of creating a renamed duplicate with the bank's content.
+    // An item that is already in `parent`, the same or to be kept, is not put there twice.
     const filteredItems = clip.items.filter(
-      (item) => !(!item.chapter && here.has(item.concept) && actionOf(item.concept) === 'keep')
+      (item) => !(!item.chapter && here.has(item.concept) && (chosen.get(item.concept) ?? 'keep') === 'keep')
     );
 
-    const anyReplace = conflicts.some((c) => actionOf(c.key) === 'replace');
+    const anyReplace = conflicts.some((c) => chosen.get(c.key) === 'replace');
     if (filteredItems.length === 0 && !anyReplace) return null;
 
     return {
@@ -516,7 +543,7 @@ export function prepareBankCopy(
       parent: parentId,
       at,
       clip: filteredItems.length === clip.items.length ? clip : { ...clip, items: filteredItems },
-      conflict: resolutions
+      conflict: Object.fromEntries(chosen)
     };
   };
 
@@ -544,8 +571,7 @@ export function compareBudgetWithBank(
   const decimalsMismatch = decimalsMismatchOf(bankBudget.decimals, targetBudget.decimals);
 
   const bankLookup = buildCodeLookup(bankBudget);
-  const bankFirstIds = firstItemIdByConcept(bankBudget.root);
-  const bankDirect = directCosts(bankBudget);
+  const bank = { budget: bankBudget, amounts: bankAmounts, direct: directCosts(bankBudget) };
 
   // Aggregate target leaf items by concept (skipping percentage items)
   const byConcept = new Map<string, { quantity: number; price: number }>();
@@ -580,18 +606,13 @@ export function compareBudgetWithBank(
       unmatchedCount++;
       continue;
     }
-    const bInfo = conceptPriceInfo(bankBudget, bankAmounts, match.targetKey, bankFirstIds, bankDirect);
-    const bankPrice =
-      bInfo.hasPrice && bInfo.price !== null
-        ? roundTo(bInfo.price, targetBudget.decimals.itemPrice)
-        : null;
-    if (!bInfo.hasPrice || bankPrice === null) {
-      unpricedInBankCount++;
-    }
+    const bankPrice = priceHere(bank, match.targetKey, targetBudget, targetAmounts.basis);
+    if (bankPrice === null) unpricedInBankCount++;
+    const otherUnit = otherUnitOf(targetConcept.unit, bankConcept.unit);
     const priceDelta = bankPrice !== null ? roundTo(bankPrice - currentPrice, targetBudget.decimals.itemPrice) : 0;
-    const differs = bInfo.hasPrice && bankPrice !== null && priceDelta !== 0;
+    const differs = priceDelta !== 0 && otherUnit === null;
     if (differs) differingCount++;
-    const amountDelta = bankPrice !== null ? roundTo(quantity * priceDelta, targetBudget.decimals.amount) : 0;
+    const amountDelta = roundTo(quantity * priceDelta, targetBudget.decimals.amount);
 
     rows.push({
       targetKey,
@@ -600,11 +621,12 @@ export function compareBudgetWithBank(
       bankCode: bankConcept.code,
       matchedByAlias: match.matchedByAlias,
       unit: targetConcept.unit || bankConcept.unit,
+      otherUnit,
       summary: targetConcept.summary || bankConcept.summary,
       quantity: roundTo(quantity, targetBudget.decimals.quantity),
       currentPrice,
       bankPrice,
-      bankHasPrice: bInfo.hasPrice && bankPrice !== null,
+      bankHasPrice: bankPrice !== null,
       priceDelta,
       amountDelta,
       differs
