@@ -28,6 +28,28 @@ export interface ContractorOffer {
  * A new table is one line in `ExtraTables`, its rules in `TABLES` and its name in `cost.extras.tables`. It is changed
  * with `budgetStore.edit({ do: 'extras', rows })`. A row is plain data, or has `Blob`s: it must survive a copy.
  */
+/** An image or document attached to a concept in `Budget.extras.attachments`, referencing `extras.files` (A7). */
+export interface ItemAttachment {
+  /** Unique ID within the concept's attachment list. */
+  id: string;
+  /** Key in `Budget.extras.files` holding `{ name, data: Blob }`. */
+  fileKey: string;
+  /** Display filename. */
+  name: string;
+  /** MIME type (e.g. 'image/jpeg', 'application/pdf'). */
+  mimeType: string;
+  /** Original file size in bytes. */
+  size: number;
+  /** Visual image vs general document/CAD attachment. */
+  kind: 'image' | 'file';
+  /** Optional caption shown in detail view and printed under images in PDF reports. */
+  caption?: string;
+  /** Whether to include this attachment in PDF/Excel reports. */
+  includeInReport: boolean;
+  /** Original filename referenced by a BC3 `~G` or `~F` record when linked from disk. */
+  bc3Ref?: string;
+}
+
 export interface ExtraTables {
   /** What one unit costs the builder, by concept: one item in two chapters is the same work with the same price. */
   costs: number;
@@ -35,6 +57,8 @@ export interface ExtraTables {
   files: { name: string; data: Blob };
   /** Contractor bids compared against the base budget (A2). */
   offers: ContractorOffer;
+  /** Images and files attached to a concept, pointing to `files` by `fileKey` (A7). */
+  attachments: readonly ItemAttachment[];
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -78,6 +102,46 @@ function cleanOffer(raw: unknown): ContractorOffer | null {
   return offer;
 }
 
+function cleanAttachments(raw: unknown): readonly ItemAttachment[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: ItemAttachment[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!isRecord(entry)) return null;
+    if (
+      typeof entry.id !== 'string' ||
+      entry.id.trim() === '' ||
+      seen.has(entry.id) ||
+      typeof entry.fileKey !== 'string' ||
+      entry.fileKey.trim() === '' ||
+      typeof entry.name !== 'string' ||
+      entry.name.trim() === '' ||
+      typeof entry.mimeType !== 'string' ||
+      typeof entry.size !== 'number' ||
+      !Number.isFinite(entry.size) ||
+      entry.size < 0 ||
+      (entry.kind !== 'image' && entry.kind !== 'file') ||
+      typeof entry.includeInReport !== 'boolean'
+    ) {
+      return null;
+    }
+    seen.add(entry.id);
+    const clean: ItemAttachment = {
+      id: entry.id,
+      fileKey: entry.fileKey,
+      name: entry.name.trim(),
+      mimeType: entry.mimeType,
+      size: entry.size,
+      kind: entry.kind,
+      includeInReport: entry.includeInReport
+    };
+    if (typeof entry.caption === 'string' && entry.caption.trim() !== '') clean.caption = entry.caption;
+    if (typeof entry.bc3Ref === 'string' && entry.bc3Ref.trim() !== '') clean.bc3Ref = entry.bc3Ref;
+    out.push(clean);
+  }
+  return out;
+}
+
 export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } = {
   costs: {
     by: 'concept',
@@ -91,6 +155,11 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   offers: {
     by: 'own',
     clean: cleanOffer
+  },
+  attachments: {
+    by: 'concept',
+    clean: cleanAttachments,
+    copied: true
   }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
@@ -178,6 +247,22 @@ export function followedExtras(extras: BudgetExtras | undefined, names: Followed
     });
     if (kept.length > 0) next[table] = touched ? Object.fromEntries(kept) : rows;
     changed ||= touched;
+  }
+  // Prune `files` keys that were referenced by deleted/unmatched `attachments` rows and have no remaining references.
+  if (extras.attachments && next.files) {
+    const beforeRefs = new Set<string>();
+    for (const list of Object.values(extras.attachments)) for (const a of list) beforeRefs.add(a.fileKey);
+    const afterRefs = new Set<string>();
+    const afterAtts = next.attachments as Record<string, readonly ItemAttachment[]> | undefined;
+    if (afterAtts) for (const list of Object.values(afterAtts)) for (const a of list) afterRefs.add(a.fileKey);
+    const dropped = [...beforeRefs].filter((k) => !afterRefs.has(k));
+    if (dropped.length > 0) {
+      const droppedSet = new Set(dropped);
+      const filesEntries = Object.entries(next.files as Record<string, unknown>).filter(([k]) => !droppedSet.has(k));
+      if (filesEntries.length > 0) next.files = Object.fromEntries(filesEntries);
+      else delete next.files;
+      changed = true;
+    }
   }
   if (!changed) return extras;
   return Object.keys(next).length > 0 ? (next as BudgetExtras) : undefined;

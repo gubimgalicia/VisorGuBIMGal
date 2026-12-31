@@ -13,12 +13,17 @@ import {
   type BudgetReportHeader
 } from './budgetReport';
 import { titleOf } from './budgetRows';
+import { parseBc3Attachments, normalizedRefFileName } from './bc3Attachments';
 import {
   evaluateCertification,
   originalId,
   type Certification,
   type CertificationItemRow
 } from './certification';
+import { linesOf } from './certifiedLines';
+import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
+import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
+import { leavesOf } from './costLinks';
 import { lineValue, roundTo } from './measurement';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type MeasurementLine } from './types';
 
@@ -1162,6 +1167,294 @@ export function buildBudgetExcelSheets(
       colWidths: [14, 8, 38, 12, 13, 15, 12, 15, 12, 15, 12, 15, 10],
       freezeRow: 1
     });
+
+    // Optional sheet: Certified lines detail (A4) when certification carries line-level breakdown
+    const hasCertifiedLines =
+      (cert.lines && Object.keys(cert.lines).length > 0) ||
+      (options.previousCertification?.lines && Object.keys(options.previousCertification.lines).length > 0);
+    if (hasCertifiedLines) {
+      const lineRows: XlsxCellInput[][] = [];
+      const lineKey = (l: MeasurementLine) => JSON.stringify([l.comment, l.kind, l.dims, l.formula ?? '', l.guids]);
+      const selectedLeaves = selectedChapters.flatMap((ch) => (ch.chapter ? leavesOf(ch) : [ch]));
+      for (const item of selectedLeaves) {
+        const hasOwn =
+          (cert.lines && Object.hasOwn(cert.lines, item.id)) ||
+          (options.previousCertification?.lines && Object.hasOwn(options.previousCertification.lines, item.id));
+        if (!hasOwn) continue;
+        const curDetail = linesOf(budget, item, cert);
+        const prevDetail = linesOf(budget, item, options.previousCertification);
+        const prevByAt = new Map<number, number>();
+        const prevGone: Array<{ key: string; qty: number; used: boolean }> = [];
+        for (const pr of prevDetail.rows) {
+          if (pr.at !== null) prevByAt.set(pr.at, pr.quantity);
+          else prevGone.push({ key: lineKey(pr.line), qty: pr.quantity, used: false });
+        }
+        const factorVal = item.factor ?? '';
+        for (const lr of curDetail.rows) {
+          let prevQ = 0;
+          if (lr.at !== null) prevQ = prevByAt.get(lr.at) ?? 0;
+          else {
+            const k = lineKey(lr.line);
+            const hit = prevGone.find((pg) => !pg.used && pg.key === k);
+            if (hit) {
+              hit.used = true;
+              prevQ = hit.qty;
+            }
+          }
+          if (prevQ === 0 && lr.quantity === 0) continue;
+          const periodQ = roundTo(lr.quantity - prevQ, budget.decimals.lineQuantity);
+          lineRows.push([
+            item.code,
+            titleOf(budget, item.concept) || item.code,
+            lr.line.comment,
+            lr.at === null ? doc.statusGone : doc.statusActive,
+            { value: lr.whole, style: 'quantity' },
+            { value: prevQ, style: 'quantity' },
+            { value: periodQ, style: 'quantity' },
+            { value: lr.quantity, style: 'quantity' },
+            factorVal
+          ]);
+        }
+        for (const pg of prevGone) {
+          if (pg.used || pg.qty === 0) continue;
+          const match = prevDetail.rows.find((pr) => pr.at === null && lineKey(pr.line) === pg.key);
+          lineRows.push([
+            item.code,
+            titleOf(budget, item.concept) || item.code,
+            match?.line.comment || doc.certLineGone,
+            doc.statusGone,
+            { value: pg.qty, style: 'quantity' },
+            { value: pg.qty, style: 'quantity' },
+            { value: roundTo(-pg.qty, budget.decimals.lineQuantity), style: 'quantity' },
+            { value: 0, style: 'quantity' },
+            factorVal
+          ]);
+        }
+        if (curDetail.rest !== 0 || prevDetail.rest !== 0) {
+          lineRows.push([
+            item.code,
+            titleOf(budget, item.concept) || item.code,
+            doc.certLineRest,
+            doc.statusRest,
+            '',
+            { value: prevDetail.rest, style: 'quantity' },
+            { value: roundTo(curDetail.rest - prevDetail.rest, budget.decimals.quantity), style: 'quantity' },
+            { value: curDetail.rest, style: 'quantity' },
+            ''
+          ]);
+        }
+      }
+      if (lineRows.length > 0) {
+        sheets.push({
+          name: doc.sheetCertLines.slice(0, 31),
+          headers: [
+            doc.colCode,
+            doc.colDescription,
+            doc.colComment,
+            doc.colLineStatus,
+            doc.colMeasured,
+            doc.colPrevQty,
+            doc.colPeriodQty,
+            doc.colCumQty,
+            doc.colFactor
+          ],
+          rows: lineRows,
+          colWidths: [14, 34, 32, 12, 12, 12, 12, 12, 10],
+          freezeRow: 1
+        });
+      }
+    }
+  }
+
+  // Optional sheet: Costs & margins (A3) when the budget has item costs
+  const margins = budgetMargins({ budget, amounts });
+  if (margins) {
+    const costRows: XlsxCellInput[][] = [];
+    const selectedLeafSet = new Set<string>();
+    const walkCosts = (node: BudgetItem, depth: number) => {
+      const fig = margins.items.get(node.id) ?? { cost: 0, sale: 0, missing: 0 };
+      if (node.chapter) {
+        const chMgn = marginOf(fig, budget);
+        const chK = kOf(fig.sale, fig.cost);
+        const st = depth === 0 ? 'chapter' : 'subtotal';
+        const mSt = depth === 0 ? 'chapterMoney' : 'subtotalMoney';
+        costRows.push([
+          { value: node.code, style: st },
+          { value: '', style: st },
+          { value: titleOf(budget, node.concept) || node.code, style: st },
+          { value: '', style: st },
+          { value: '', style: st },
+          chK !== null ? { value: roundTo(chK, 4), style: st } : { value: '', style: st },
+          { value: '', style: st },
+          { value: fig.cost, style: mSt },
+          { value: fig.sale, style: mSt },
+          { value: chMgn, style: mSt },
+          fig.sale !== 0 ? { value: chMgn / fig.sale, style: 'chapterPercent' } : { value: '', style: st }
+        ]);
+        for (const child of node.children) walkCosts(child, depth + 1);
+      } else {
+        selectedLeafSet.add(node.id);
+        const concept = conceptOf(budget, node.concept);
+        const isPercent = amounts.percentItems.has(node.id);
+        const unitCost = isPercent ? undefined : costOf(budget, node);
+        const hasCost = fig.missing === 0 && (unitCost !== undefined || isPercent || node.quantity === 0);
+        const salePrice = amounts.items.get(node.id)?.price ?? 0;
+        const mgn = marginOf(fig, budget);
+        const kVal = kOf(fig.sale, fig.cost);
+        costRows.push([
+          node.code,
+          concept?.unit ?? '',
+          titleOf(budget, node.concept) || node.code,
+          { value: node.quantity, style: isPercent ? 'percent' : 'quantity' },
+          unitCost !== undefined ? { value: unitCost, style: 'price' } : hasCost ? '' : doc.costsWithoutCost,
+          kVal !== null ? roundTo(kVal, 4) : '',
+          { value: salePrice, style: 'price' },
+          hasCost ? { value: fig.cost, style: 'money' } : '',
+          hasCost ? { value: fig.sale, style: 'money' } : '',
+          hasCost ? { value: mgn, style: 'money' } : '',
+          hasCost && fig.sale !== 0 ? { value: mgn / fig.sale, style: 'percent' } : ''
+        ]);
+      }
+    };
+    for (const ch of selectedChapters) walkCosts(ch, 0);
+
+    const isFull = selectedChapters.length === budget.root.children.length;
+    const rootFig = margins.items.get(budget.root.id) ?? { cost: 0, sale: 0, missing: 0 };
+    const totCost = isFull
+      ? rootFig.cost
+      : roundTo(selectedChapters.reduce((s, ch) => s + (margins.items.get(ch.id)?.cost ?? 0), 0), amtDec);
+    const totSale = isFull
+      ? rootFig.sale
+      : roundTo(selectedChapters.reduce((s, ch) => s + (margins.items.get(ch.id)?.sale ?? 0), 0), amtDec);
+    const directMgn = roundTo(totSale - totCost, amtDec);
+    const totK = kOf(totSale, totCost);
+    const contractSale = isFull
+      ? margins.contract
+      : (() => {
+          const ov = roundTo((totSale * budget.rates.overhead) / 100, amtDec);
+          const pr = roundTo((totSale * budget.rates.profit) / 100, amtDec);
+          const pec = roundTo(totSale + ov + pr, amtDec);
+          const disc = roundTo((pec * budget.rates.discount) / 100, amtDec);
+          return roundTo(pec - disc, amtDec);
+        })();
+    const contractMgn = roundTo(contractSale - totCost, amtDec);
+
+    costRows.push(['', '', '', '', '', '', '', '', '', '', '']);
+    costRows.push([
+      '',
+      '',
+      { value: doc.costsDirectMargin, style: 'subtotal' },
+      '',
+      '',
+      totK !== null ? { value: roundTo(totK, 4), style: 'subtotal' } : '',
+      '',
+      { value: totCost, style: 'subtotalMoney' },
+      { value: totSale, style: 'subtotalMoney' },
+      { value: directMgn, style: 'subtotalMoney' },
+      totSale !== 0 ? { value: directMgn / totSale, style: 'percent' } : ''
+    ]);
+    costRows.push([
+      '',
+      '',
+      { value: doc.costsContractMargin, style: 'total' },
+      '',
+      '',
+      '',
+      '',
+      { value: totCost, style: 'totalMoney' },
+      { value: contractSale, style: 'totalMoney' },
+      { value: contractMgn, style: 'totalMoney' },
+      contractSale !== 0 ? { value: contractMgn / contractSale, style: 'totalPercent' } : ''
+    ]);
+
+    const missingInScope = margins.missing.filter((id) => selectedLeafSet.has(id));
+    if (missingInScope.length > 0) {
+      costRows.push(['', '', doc.costsMissingWarn.replace('{count}', String(missingInScope.length)), '', '', '', '', '', '', '', '']);
+    }
+
+    sheets.push({
+      name: doc.sheetCosts.slice(0, 31),
+      headers: [
+        doc.colCode,
+        doc.colUnit,
+        doc.colDescription,
+        doc.colQuantity,
+        doc.colUnitCost,
+        doc.colK,
+        doc.colPrice,
+        doc.colCostAmt,
+        doc.colSaleAmt,
+        doc.colMargin,
+        doc.colMarginPct
+      ],
+      rows: costRows,
+      colWidths: [14, 8, 36, 12, 13, 9, 13, 15, 15, 15, 10],
+      freezeRow: 1
+    });
+  }
+
+  // Optional sheet: Item attachments & BC3 external file references (A7)
+  const parsedBc3Refs =
+    budget.rawRecords.length > 0 ? parseBc3Attachments(budget.rawRecords, budget.header.baseUrl) : new Map();
+  if (totalAttachmentsCount(budget) > 0 || parsedBc3Refs.size > 0) {
+    const attRows: XlsxCellInput[][] = [];
+    const seenConcepts = new Set<string>();
+    const visitAtt = (node: BudgetItem) => {
+      if (!seenConcepts.has(node.concept)) {
+        seenConcepts.add(node.concept);
+        const summary = titleOf(budget, node.concept) || node.code;
+        const local = attachmentsOf(budget, node.concept);
+        for (const att of local) {
+          attRows.push([
+            node.code,
+            summary,
+            att.name,
+            att.kind === 'image' ? doc.kindImage : doc.kindFile,
+            att.caption ?? '',
+            att.size,
+            att.includeInReport ? doc.yesLabel : doc.noLabel
+          ]);
+        }
+        const concept = conceptOf(budget, node.concept);
+        const codes = [concept?.code ?? node.code, ...(concept?.aliases ?? [])].map((c) => c.trim().replace(/#+$/, ''));
+        for (const code of codes) {
+          for (const ref of parsedBc3Refs.get(code) ?? []) {
+            const refBase = normalizedRefFileName(ref.fileName);
+            const already = local.some((a) => a.bc3Ref === ref.fileName || normalizedRefFileName(a.name) === refBase);
+            if (!already) {
+              attRows.push([
+                node.code,
+                summary,
+                ref.fileName,
+                doc.kindBc3Ref,
+                ref.description ?? '',
+                '',
+                doc.yesLabel
+              ]);
+            }
+          }
+        }
+      }
+      for (const child of node.children) visitAtt(child);
+    };
+    for (const ch of selectedChapters) visitAtt(ch);
+    if (attRows.length > 0) {
+      sheets.push({
+        name: doc.sheetAttachments.slice(0, 31),
+        headers: [
+          doc.colCode,
+          doc.colDescription,
+          doc.colAttFile,
+          doc.colAttKind,
+          doc.colAttCaption,
+          doc.colAttSize,
+          doc.colAttInReport
+        ],
+        rows: attRows,
+        colWidths: [14, 34, 28, 16, 30, 12, 12],
+        freezeRow: 1
+      });
+    }
   }
 
   return {

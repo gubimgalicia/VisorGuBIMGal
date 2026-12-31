@@ -1,3 +1,4 @@
+import { isBc3AttachmentRecord } from './bc3Attachments';
 import { decodeBc3, type Bc3Charset } from './charset';
 import { lineValue, roundTo } from './measurement';
 import {
@@ -286,7 +287,9 @@ class Reader {
       }
       default:
         this.raw.push(`${fields.join('|')}|`);
-        this.warnings.add('unusedRecords', this.record, `~${fields[0].trim()} ${(fields[1] ?? '').trim()}`);
+        if (!isBc3AttachmentRecord(fields[0])) {
+          this.warnings.add('unusedRecords', this.record, `~${fields[0].trim()} ${(fields[1] ?? '').trim()}`);
+        }
     }
   }
 

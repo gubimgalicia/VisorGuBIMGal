@@ -12,8 +12,11 @@ import {
   type CertificationItemRow,
   type CertificationSummary
 } from './certification';
+import { linesOf } from './certifiedLines';
+import { budgetMargins, costOf, kOf, marginOf, type BudgetMargins } from './itemCosts';
+import type { ReportConceptAttachments } from './itemAttachments';
 import { lineValue, roundTo } from './measurement';
-import { titleOf } from './budgetRows';
+import { findItem, titleOf } from './budgetRows';
 import {
   DEFAULT_ACCENT_COLOR,
   hasCustomFooter,
@@ -30,7 +33,8 @@ export type BudgetReportKind =
   | 'priceTable2'
   | 'priceJustification'
   | 'resources'
-  | 'certification';
+  | 'certification'
+  | 'costs';
 
 export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'measurements',
@@ -40,7 +44,8 @@ export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'priceTable2',
   'priceJustification',
   'resources',
-  'certification'
+  'certification',
+  'costs'
 ];
 
 export type ReportPaper = 'A4' | 'A3';
@@ -62,8 +67,12 @@ export interface BudgetReportOptions {
   chapterIds?: readonly string[];
   /** Include long concept texts (`concept.text`) in measurements, budget and price table 1. Default true. */
   includeLongText?: boolean;
-  /** Include individual measurement lines in `budget` report. Default true. */
+  /** Include individual measurement lines in `budget` and `certification` reports. Default true. */
   includeMeasurementLines?: boolean;
+  /** Include attached item images and file references (A7) in PDF reports. Default true. */
+  includeAttachments?: boolean;
+  /** Pre-prepared images/files/BC3 refs keyed by `conceptKey` (from `prepareReportAttachments`). */
+  reportAttachments?: Readonly<Record<string, ReportConceptAttachments>>;
   /** Required for `kind === 'certification'`. */
   certification?: Certification | null;
   /** Optional previous certification for period deltas. */
@@ -115,6 +124,8 @@ export interface BudgetReportResult {
   resourcesSummary?: BudgetResourcesSummary;
   /** Non-null for `kind === 'certification'` when a certification is provided. */
   certificationSummary?: CertificationSummary;
+  /** Non-null for `kind === 'costs'` when the budget has item costs (A3). */
+  marginsSummary?: BudgetMargins;
 }
 
 const PRINTABLE_MM: Readonly<Record<ReportPaper, Readonly<Record<ReportOrientation, { widthMm: number; heightMm: number }>>>> = {
@@ -1127,6 +1138,82 @@ function reportKindTitle(kind: BudgetReportKind, strings: ReportStrings): string
     case 'priceJustification': return strings.reportPriceJustification;
     case 'resources': return strings.reportResources;
     case 'certification': return strings.reportCertification;
+    case 'costs': return strings.reportCosts;
+  }
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Emits attached images (2-up thumbnails with captions) and file/BC3 reference notes for a concept (A7). */
+function emitConceptAttachments(
+  doc: ReportPaginator,
+  conceptKey: string,
+  options: BudgetReportOptions,
+  strings: ReportStrings,
+  startX: number
+): void {
+  if (options.includeAttachments === false || !doc.canContinue) return;
+  const bucket = options.reportAttachments?.[conceptKey];
+  if (!bucket) return;
+  const { images, files, externalRefs } = bucket;
+  if (images.length === 0 && files.length === 0 && externalRefs.length === 0) return;
+
+  const availW = Math.max(40, doc.widthMm - doc.pad - startX);
+
+  // 2-up image grid with aspect-ratio preservation
+  if (images.length > 0) {
+    const gap = 3.0;
+    const slotW = images.length === 1 ? Math.min(72, availW) : Math.min(62, (availW - gap) / 2);
+    const maxImgH = 34;
+    for (let i = 0; i < images.length && doc.canContinue; i += 2) {
+      const pair = images.slice(i, i + 2);
+      const dims = pair.map((img) => {
+        const ratio = img.widthPx > 0 && img.heightPx > 0 ? img.widthPx / img.heightPx : 4 / 3;
+        let w = slotW;
+        let h = w / ratio;
+        if (h > maxImgH) {
+          h = maxImgH;
+          w = h * ratio;
+        }
+        return { img, w, h };
+      });
+      const maxH = Math.max(...dims.map((d) => d.h));
+      const rowH = maxH + 4.4;
+      if (!doc.ensureSpace(rowH + 1.0)) break;
+
+      const topY = doc.y + 0.6;
+      dims.forEach((d, idx) => {
+        const x = startX + idx * (slotW + gap);
+        doc.push(boxPoly(x, topY, d.w, d.h, PALETTE.bg, PALETTE.grid, 0.16));
+        doc.push(
+          `<image x="${fmtCoord(x)}" y="${fmtCoord(topY)}" width="${fmtCoord(d.w)}" height="${fmtCoord(d.h)}" href="${escapeXml(d.img.dataUrl)}"/>`
+        );
+        const cap = (d.img.caption || d.img.name).trim();
+        doc.push(
+          textEl(x, topY + d.h + 2.8, truncateText(cap, Math.max(d.w, slotW - 1), 1.85), 1.85, PALETTE.inkMuted, {
+            italic: true
+          })
+        );
+      });
+      doc.advance(rowH + 0.6);
+    }
+  }
+
+  // Attached non-image files and unlinked BC3 (~G/~F) references
+  const fileLabels: string[] = [
+    ...files.map((f) => `${f.name}${f.caption ? ` - ${f.caption}` : ''} (${formatByteSize(f.size)})`),
+    ...externalRefs.map((r) => `${r.fileName}${r.description ? ` - ${r.description}` : ''} (${strings.doc.bc3ExternalTag})`)
+  ];
+  if (fileLabels.length > 0 && doc.canContinue) {
+    const note = strings.doc.attachmentsPrefix.replace('{list}', fileLabels.join(', '));
+    emitPaginatedLines(doc, wrapText(note, availW, 1.9), startX, 1.9, 2.7, PALETTE.inkMuted, {
+      italic: true,
+      bottomGap: 0.8
+    });
   }
 }
 
@@ -1588,6 +1675,8 @@ export function budgetReportToSvgPages(
           doc.advance(fRowH);
         }
       }
+
+      emitConceptAttachments(doc, item.concept, options, strings, descCol.x + 0.8);
     }
 
     closeChaptersToDepth(0);
@@ -1669,6 +1758,7 @@ export function budgetReportToSvgPages(
       if (showPriceInWords) {
         emitPaginatedLines(doc, wordsLines, cols[2].x + 0.8, 2.15, 3.2, accent, { bold: true, bottomGap: 1.4 });
       }
+      emitConceptAttachments(doc, item.concept, options, strings, cols[2].x + 0.8);
     }
 
     const pages = doc.finish();
@@ -1911,6 +2001,7 @@ export function budgetReportToSvgPages(
             doc.advance(3.6);
           }
         }
+        emitConceptAttachments(doc, item.concept, options, strings, cols[2].x + 1.2);
         doc.advance(1.2);
       }
     }
@@ -2021,7 +2112,203 @@ export function budgetReportToSvgPages(
     };
   }
 
-  // --- 8. CERTIFICATION (PREVIOUS, PERIOD, TO DATE) ------------------------
+  // --- 8. COSTS & MARGINS ANALYSIS (A3) ------------------------------------
+  if (options.kind === 'costs') {
+    const margins = budgetMargins({ budget, amounts });
+    if (!margins) {
+      doc.setColumns([]);
+      doc.startFirstPage();
+      doc.push(textEl(doc.pad + 2, doc.y + 8, strings.noCosts, 2.8, PALETTE.inkMuted));
+      doc.advance(12);
+      const pages = doc.finish();
+      return { pages, pageCount: pages.length, truncated: false, itemCount: 0, totals };
+    }
+
+    const { nodes, leafCount } = flattenChapters(selectedChapters);
+    const selectedLeafSet = new Set(nodes.filter((n) => !n.item.chapter).map((n) => n.item.id));
+    const missingInScope = margins.missing.filter((id) => selectedLeafSet.has(id));
+    let runningCost = 0;
+    let runningSale = 0;
+    const amtDec = budget.decimals.amount;
+
+    doc.setColumns(
+      [
+        { label: colLabel('code', strings.doc.colCode), widthMm: 18, align: 'left', hidden: !showCol('showCode') },
+        { label: colLabel('unit', strings.doc.colUnit), widthMm: 9, align: 'left', hidden: !showCol('showUnit') },
+        { label: colLabel('description', strings.doc.colDescription), widthMm: 47, align: 'left' },
+        { label: colLabel('quantity', strings.doc.colQuantity), widthMm: 16, align: 'right', hidden: !showCol('showQuantity') },
+        { label: strings.doc.colUnitCost, widthMm: 18, align: 'right' },
+        { label: strings.doc.colK, widthMm: 11, align: 'right' },
+        { label: colLabel('price', strings.doc.colPrice), widthMm: 18, align: 'right', hidden: !showCol('showPrice') },
+        { label: strings.doc.colCostAmt, widthMm: 19, align: 'right' },
+        { label: strings.doc.colSaleAmt, widthMm: 19, align: 'right' },
+        { label: strings.doc.colMargin, widthMm: 19, align: 'right' },
+        { label: strings.doc.colMarginPct, widthMm: 13, align: 'right', hidden: !showCol('showShare') }
+      ],
+      {
+        enabled: true,
+        renderCells: (baseY, cols, label) => [
+          textEl(cols[2].x + 0.6, baseY, label, 2.0, PALETTE.ink, { bold: true, italic: true }),
+          rightTextEl(cols[7].x + cols[7].w - 0.5, baseY, fmt.money(roundTo(runningCost, amtDec)), 1.95, PALETTE.ink, { bold: true }),
+          rightTextEl(cols[8].x + cols[8].w - 0.5, baseY, fmt.money(roundTo(runningSale, amtDec)), 1.95, PALETTE.ink, { bold: true }),
+          rightTextEl(cols[9].x + cols[9].w - 0.5, baseY, fmt.money(roundTo(runningSale - runningCost, amtDec)), 1.95, PALETTE.ink, { bold: true })
+        ]
+      }
+    );
+    doc.startFirstPage();
+    const cols = doc.columns;
+
+    if (missingInScope.length > 0 && doc.canContinue) {
+      const warn = strings.doc.costsMissingWarn.replace('{count}', String(missingInScope.length));
+      emitPaginatedLines(doc, wrapText(warn, doc.contentW - 2, 2.15, true), doc.pad + 1, 2.15, 3.2, PALETTE.warnInk, {
+        bold: true,
+        bottomGap: 1.5
+      });
+    }
+
+    for (let ni = 0; ni < nodes.length && doc.canContinue; ni++) {
+      const { item, depth } = nodes[ni];
+      const fig = margins.items.get(item.id) ?? { cost: 0, sale: 0, missing: 0 };
+
+      if (item.chapter) {
+        const chTitle = titleOf(budget, item.concept) || item.code;
+        const chMgn = marginOf(fig, budget);
+        const chK = kOf(fig.sale, fig.cost);
+        const rowH = 5.4;
+        if (!doc.ensureSpace(rowH + 5.0)) break;
+        const bg = depth === 0 ? PALETTE.chapterBg : PALETTE.subChapterBg;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, bg, PALETTE.border, 0.16));
+        doc.push(textEl(doc.pad + 0.8 + Math.min(depth * 2.5, 8), doc.y + 3.7, truncateText(`${item.code}  ${chTitle}`, cols[0].w + cols[1].w + cols[2].w - 2, 2.15, true), 2.15, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cols[5].x + cols[5].w - 0.5, doc.y + 3.7, chK !== null ? fmt.plain(roundTo(chK, 3)) : '—', 1.95, PALETTE.inkMuted));
+        doc.push(rightTextEl(cols[7].x + cols[7].w - 0.5, doc.y + 3.7, fmt.money(fig.cost), 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cols[8].x + cols[8].w - 0.5, doc.y + 3.7, fmt.money(fig.sale), 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cols[9].x + cols[9].w - 0.5, doc.y + 3.7, fmt.money(chMgn), 2.0, chMgn < 0 ? PALETTE.warnInk : PALETTE.ink, { bold: true }));
+        const pctEl = cellRightText(cols[10], 0.5, doc.y + 3.7, fig.sale !== 0 ? fmt.pct(chMgn / fig.sale) : '—', 1.95, PALETTE.inkMuted);
+        if (pctEl) doc.push(pctEl);
+        doc.advance(rowH);
+        continue;
+      }
+
+      const concept = conceptOf(budget, item.concept);
+      const summary = titleOf(budget, item.concept) || item.code;
+      const isPercent = amounts.percentItems.has(item.id);
+      const salePrice = amounts.items.get(item.id)?.price ?? 0;
+      const unitCost = isPercent ? undefined : costOf(budget, item);
+      const hasCost = fig.missing === 0 && (unitCost !== undefined || isPercent || item.quantity === 0);
+      const itemMgn = marginOf(fig, budget);
+      const itemK = kOf(fig.sale, fig.cost);
+
+      const descLines = wrapText(summary, cols[2].w - 1.2, 2.0);
+      const rowH = Math.max(4.6, descLines.length * 2.85 + 1.5);
+      if (!doc.ensureSpace(rowH)) break;
+
+      if (ni % 2 === 1) doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, PALETTE.zebraBg));
+      doc.push(lineEl(doc.pad, doc.y + rowH, doc.widthMm - doc.pad, doc.y + rowH, PALETTE.gridLight, 0.14));
+
+      const baseY = doc.y + 3.2;
+      const codeEl = cellText(cols[0], 0.5, baseY, item.code, 1.95, accent, { bold: true });
+      if (codeEl) doc.push(codeEl);
+      const unitEl = cellText(cols[1], 0.4, baseY, concept?.unit ?? '', 1.95, PALETTE.inkMuted);
+      if (unitEl) doc.push(unitEl);
+      descLines.forEach((line, li) => {
+        doc.push(textEl(cols[2].x + 0.6, baseY + li * 2.85, line, 2.0, PALETTE.ink));
+      });
+      const qEl = cellRightText(cols[3], 0.5, baseY, isPercent ? fmt.rate(item.quantity) : fmt.num(item.quantity), 1.9, PALETTE.inkMuted);
+      if (qEl) doc.push(qEl);
+      doc.push(
+        rightTextEl(
+          cols[4].x + cols[4].w - 0.5,
+          baseY,
+          unitCost !== undefined ? fmt.price(unitCost) : hasCost ? '—' : strings.doc.costsWithoutCost,
+          1.9,
+          hasCost ? PALETTE.ink : PALETTE.warnInk,
+          { italic: !hasCost }
+        )
+      );
+      doc.push(rightTextEl(cols[5].x + cols[5].w - 0.5, baseY, itemK !== null ? fmt.plain(roundTo(itemK, 3)) : '—', 1.9, PALETTE.inkMuted));
+      const pEl = cellRightText(cols[6], 0.5, baseY, isPercent ? fmt.rate(item.quantity) : fmt.price(salePrice), 1.9, PALETTE.ink);
+      if (pEl) doc.push(pEl);
+      doc.push(rightTextEl(cols[7].x + cols[7].w - 0.5, baseY, hasCost ? fmt.money(fig.cost) : '—', 1.9, PALETTE.ink));
+      doc.push(rightTextEl(cols[8].x + cols[8].w - 0.5, baseY, hasCost ? fmt.money(fig.sale) : '—', 1.9, PALETTE.ink));
+      doc.push(rightTextEl(cols[9].x + cols[9].w - 0.5, baseY, hasCost ? fmt.money(itemMgn) : '—', 1.9, itemMgn < 0 ? PALETTE.warnInk : PALETTE.ink, { bold: hasCost }));
+      const pctEl = cellRightText(cols[10], 0.5, baseY, hasCost && fig.sale !== 0 ? fmt.pct(itemMgn / fig.sale) : '—', 1.9, PALETTE.inkMuted);
+      if (pctEl) doc.push(pctEl);
+
+      runningCost += fig.cost;
+      runningSale += fig.sale;
+      doc.advance(rowH);
+    }
+
+    if (doc.canContinue && leafCount > 0) {
+      doc.disableCarry();
+      const isFull = selectedChapters.length === budget.root.children.length;
+      const rootFig = margins.items.get(budget.root.id) ?? { cost: 0, sale: 0, missing: 0 };
+      const totCost = isFull ? rootFig.cost : roundTo(runningCost, amtDec);
+      const totSale = isFull ? rootFig.sale : roundTo(runningSale, amtDec);
+      const directMgn = roundTo(totSale - totCost, amtDec);
+      const totK = kOf(totSale, totCost);
+      const contractSale = isFull
+        ? margins.contract
+        : (() => {
+            const ov = roundTo((totSale * budget.rates.overhead) / 100, amtDec);
+            const pr = roundTo((totSale * budget.rates.profit) / 100, amtDec);
+            const pec = roundTo(totSale + ov + pr, amtDec);
+            const disc = roundTo((pec * budget.rates.discount) / 100, amtDec);
+            return roundTo(pec - disc, amtDec);
+          })();
+      const contractMgn = roundTo(contractSale - totCost, amtDec);
+
+      const sumRows: Array<{ label: string; value: string; bold?: boolean; hi?: boolean }> = [
+        { label: strings.doc.costsTotalCost, value: fmt.money(totCost), bold: true },
+        { label: strings.doc.costsTotalSale, value: fmt.money(totSale), bold: true },
+        {
+          label: `${strings.doc.costsDirectMargin}${totK !== null ? ` (K = ${fmt.plain(roundTo(totK, 3))})` : ''}`,
+          value: `${fmt.money(directMgn)}${totSale !== 0 ? ` (${fmt.pct(directMgn / totSale)})` : ''}`,
+          bold: true
+        },
+        { label: strings.doc.costsContractSale, value: fmt.money(contractSale) },
+        {
+          label: strings.doc.costsContractMargin,
+          value: `${fmt.money(contractMgn)}${contractSale !== 0 ? ` (${fmt.pct(contractMgn / contractSale)})` : ''}`,
+          bold: true,
+          hi: true
+        }
+      ];
+      const rH = 5.4;
+      if (doc.ensureSpace((sumRows.length + 1) * rH + 8)) {
+        doc.advance(2.5);
+        const boxW = Math.min(doc.contentW, 145);
+        const boxX = doc.widthMm - doc.pad - boxW;
+        doc.push(boxPoly(boxX, doc.y, boxW, rH, accent));
+        doc.push(textEl(boxX + 1.5, doc.y + 3.7, strings.doc.costsSummaryTitle, 2.2, inkOver(accent), { bold: true }));
+        doc.advance(rH);
+        for (const sr of sumRows) {
+          const bg = sr.hi ? PALETTE.totalBg : sr.bold ? PALETTE.subChapterBg : PALETTE.bg;
+          doc.push(boxPoly(boxX, doc.y, boxW, rH, bg, PALETTE.grid, 0.16));
+          doc.push(textEl(boxX + 1.5, doc.y + 3.7, truncateText(sr.label, boxW - 46, 2.2, sr.bold), 2.2, PALETTE.ink, { bold: sr.bold }));
+          doc.push(rightTextEl(boxX + boxW - 1.5, doc.y + 3.7, sr.value, 2.2, PALETTE.ink, { bold: sr.bold }));
+          doc.advance(rH);
+        }
+      }
+      if (missingInScope.length > 0 && doc.canContinue) {
+        const warn = strings.doc.costsMissingWarn.replace('{count}', String(missingInScope.length));
+        doc.advance(1.5);
+        emitPaginatedLines(doc, wrapText(warn, doc.contentW - 2, 2.1, true), doc.pad + 1, 2.1, 3.1, PALETTE.warnInk, { bold: true });
+      }
+    }
+
+    const pages = doc.finish();
+    return {
+      pages,
+      pageCount: pages.length,
+      truncated: doc.truncated,
+      itemCount: leafCount,
+      totals,
+      marginsSummary: margins
+    };
+  }
+
+  // --- 9. CERTIFICATION (PREVIOUS, PERIOD, TO DATE + CERTIFIED LINES A4) ---
   const cert = options.certification;
   if (!cert) {
     doc.setColumns([]);
@@ -2115,6 +2402,90 @@ export function budgetReportToSvgPages(
     runPeriod += row.periodAmount;
     runCum += row.cumulativeAmount;
     doc.advance(rowH);
+
+    // Line-level certification breakdown (A4) when this item has certified lines
+    if (
+      includeMeasurementLines &&
+      !row.gone &&
+      doc.canContinue &&
+      ((cert.lines && Object.hasOwn(cert.lines, row.itemId)) ||
+        (options.previousCertification?.lines && Object.hasOwn(options.previousCertification.lines, row.itemId)))
+    ) {
+      const item = findItem(budget.root, row.itemId);
+      if (item) {
+        const curDetail = linesOf(budget, item, cert);
+        const prevDetail = linesOf(budget, item, options.previousCertification);
+        const prevByAt = new Map<number, number>();
+        const prevGone: Array<{ key: string; qty: number; used: boolean }> = [];
+        const lineKey = (l: typeof curDetail.rows[number]['line']) =>
+          JSON.stringify([l.comment, l.kind, l.dims, l.formula ?? '', l.guids]);
+        for (const pr of prevDetail.rows) {
+          if (pr.at !== null) prevByAt.set(pr.at, pr.quantity);
+          else prevGone.push({ key: lineKey(pr.line), qty: pr.quantity, used: false });
+        }
+
+        const lineDec = budget.decimals.lineQuantity;
+        const emitLineRow = (label: string, prevQ: number, cumQ: number, dec: number, gone: boolean) => {
+          const perQ = roundTo(cumQ - prevQ, dec);
+          if (prevQ === 0 && cumQ === 0) return;
+          const lh = 3.9;
+          if (!doc.ensureSpace(lh)) return;
+          const tag = gone ? ` (${strings.doc.certLineGone})` : '';
+          doc.push(
+            textEl(
+              cols[2].x + 2.0,
+              doc.y + 2.8,
+              truncateText(`${label}${tag}`, cols[2].w - 2.6, 1.85),
+              1.85,
+              gone ? PALETTE.warnInk : PALETTE.inkMuted,
+              { italic: true }
+            )
+          );
+          doc.push(rightTextEl(cols[3].x + cols[3].w - 0.5, doc.y + 2.8, fmt.num(prevQ, dec), 1.8, PALETTE.inkMuted));
+          doc.push(rightTextEl(cols[5].x + cols[5].w - 0.5, doc.y + 2.8, fmt.num(perQ, dec), 1.8, PALETTE.inkMuted));
+          doc.push(rightTextEl(cols[7].x + cols[7].w - 0.5, doc.y + 2.8, fmt.num(cumQ, dec), 1.8, PALETTE.inkMuted));
+          doc.advance(lh);
+        };
+
+        for (const lr of curDetail.rows) {
+          let prevQ = 0;
+          if (lr.at !== null) {
+            prevQ = prevByAt.get(lr.at) ?? 0;
+          } else {
+            const k = lineKey(lr.line);
+            const hit = prevGone.find((pg) => !pg.used && pg.key === k);
+            if (hit) {
+              hit.used = true;
+              prevQ = hit.qty;
+            }
+          }
+          const dims = lr.line.dims.map((d) => (d === null ? '' : fmt.dim(d))).filter(Boolean).join(' x ');
+          const label = lr.line.comment
+            ? dims
+              ? `${lr.line.comment} [${dims}]`
+              : lr.line.comment
+            : dims || strings.doc.colComment;
+          emitLineRow(label, prevQ, lr.quantity, lineDec, lr.at === null);
+        }
+        for (const pg of prevGone) {
+          if (pg.used || pg.qty === 0) continue;
+          const match = prevDetail.rows.find((pr) => pr.at === null && lineKey(pr.line) === pg.key);
+          const label = match?.line.comment || strings.doc.certLineGone;
+          emitLineRow(label, pg.qty, 0, lineDec, true);
+        }
+        if (curDetail.rest !== 0 || prevDetail.rest !== 0) {
+          emitLineRow(strings.doc.certLineRest, prevDetail.rest, curDetail.rest, budget.decimals.quantity, false);
+        }
+        if (item.factor !== undefined && doc.canContinue) {
+          const fh = 3.6;
+          if (doc.ensureSpace(fh)) {
+            const fNote = strings.doc.certLineFactor.replace('{factor}', fmt.plain(item.factor));
+            doc.push(textEl(cols[2].x + 2.0, doc.y + 2.6, truncateText(fNote, cols[2].w + cols[3].w - 2, 1.8), 1.8, PALETTE.accent, { italic: true }));
+            doc.advance(fh);
+          }
+        }
+      }
+    }
   }
 
   // Certification totals summary table (Previous / Period / To date)

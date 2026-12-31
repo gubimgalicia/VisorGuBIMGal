@@ -741,6 +741,8 @@ export const BudgetPanel: Component<{
                     elements={props.elements}
                     plan={props.plan}
                     editor={editing() ? table.editor : null}
+                    store={props.store}
+                    onSaveFile={props.tools.saveFile}
                     onFrame={() => props.onFrame()}
                     onIsolate={() => props.onIsolate()}
                     onClose={() => props.store.select(null)}

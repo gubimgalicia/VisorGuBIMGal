@@ -16,6 +16,11 @@ import {
   serializeReportTemplate,
   type ReportTemplate
 } from '../../../domain/cost/reportTemplates';
+import {
+  prepareReportAttachments,
+  type ReportConceptAttachments
+} from '../../../domain/cost/itemAttachments';
+import { budgetMargins } from '../../../domain/cost/itemCosts';
 import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -58,8 +63,44 @@ const KIND_LABEL_KEY: Record<BudgetReportKind, `costTools.reports.${string}`> = 
   priceTable2: 'costTools.reports.reportPriceTable2',
   priceJustification: 'costTools.reports.reportPriceJustification',
   resources: 'costTools.reports.reportResources',
-  certification: 'costTools.reports.reportCertification'
+  certification: 'costTools.reports.reportCertification',
+  costs: 'costTools.reports.reportCosts'
 };
+
+/** Transcodes PNG/WebP or oversized JPEG Blobs into a compact JPEG data URL (≤800px) for PDF `/DCTDecode`. */
+async function transcodeImageBlobToJpeg(
+  blob: Blob
+): Promise<{ dataUrl: string; widthPx: number; heightPx: number } | null> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return null;
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('image decode failed'));
+      el.src = url;
+    });
+    const maxDim = 800;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const widthPx = Math.max(1, Math.round(img.naturalWidth * scale));
+    const heightPx = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = widthPx;
+    canvas.height = heightPx;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, widthPx, heightPx);
+    ctx.drawImage(img, 0, 0, widthPx, heightPx);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    if (!dataUrl.startsWith('data:image/jpeg;base64,')) return null;
+    return { dataUrl, widthPx, heightPx };
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 function sanitizeStem(name: string): string {
   const clean = name
@@ -93,6 +134,21 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   const [date, setDate] = createSignal(todayIsoUtc());
   const [includeLongText, setIncludeLongText] = createSignal(true);
   const [includeLines, setIncludeLines] = createSignal(true);
+  const [includeAttachments, setIncludeAttachments] = createSignal(true);
+  const [reportAttachments, setReportAttachments] = createSignal<Record<string, ReportConceptAttachments>>({});
+  const hasCosts = createMemo(() => budgetMargins({ budget: props.budget, amounts: props.amounts }) !== null);
+
+  // Prepare item attachment images & BC3 refs asynchronously for preview and PDF Worker export (A7)
+  createEffect(() => {
+    const budget = props.budget;
+    let cancelled = false;
+    void prepareReportAttachments(budget, transcodeImageBlobToJpeg).then((prepared) => {
+      if (!cancelled) setReportAttachments(prepared);
+    });
+    onCleanup(() => {
+      cancelled = true;
+    });
+  });
 
   // Saved & editable report templates (A6)
   const initialStored = loadReportTemplates();
@@ -257,8 +313,9 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   const handleKindChange = (next: BudgetReportKind) => {
     const prev = kind();
     setKind(next);
-    if (next === 'certification') setOrientation('landscape');
-    else if (prev === 'certification') setOrientation('portrait');
+    const wide = (k: BudgetReportKind) => k === 'certification' || k === 'costs';
+    if (wide(next)) setOrientation('landscape');
+    else if (wide(prev)) setOrientation('portrait');
     setPageIdx(0);
     setFeedback(null);
   };
@@ -281,6 +338,7 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   const canRender = createMemo(() => {
     if (topChapters().length > 0 && chosenChapterIds().length === 0) return false;
     if (kind() === 'certification' && !props.certification) return false;
+    if (kind() === 'costs' && !hasCosts()) return false;
     return true;
   });
 
@@ -299,6 +357,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       chapterIds: chosenChapterIds(),
       includeLongText: includeLongText(),
       includeMeasurementLines: includeLines(),
+      includeAttachments: includeAttachments(),
+      reportAttachments: reportAttachments(),
       certification: props.certification ?? null,
       previousCertification: props.previousCertification ?? null,
       maxPages: PREVIEW_MAX_PAGES,
@@ -346,6 +406,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
           chapterIds: [...chosenChapterIds()],
           includeLongText: includeLongText(),
           includeMeasurementLines: includeLines(),
+          includeAttachments: includeAttachments(),
+          reportAttachments: reportAttachments(),
           certification: props.certification ? { ...props.certification, quantities: { ...props.certification.quantities } } : null,
           previousCertification: props.previousCertification
             ? { ...props.previousCertification, quantities: { ...props.previousCertification.quantities } }
@@ -441,7 +503,12 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
 
   const showLongTextToggle = () =>
     kind() === 'measurements' || kind() === 'budget' || kind() === 'priceTable1';
-  const showLinesToggle = () => kind() === 'budget';
+  const showLinesToggle = () => kind() === 'budget' || kind() === 'certification';
+  const showAttachmentsToggle = () =>
+    kind() === 'measurements' ||
+    kind() === 'budget' ||
+    kind() === 'priceTable1' ||
+    kind() === 'priceJustification';
 
   return (
     <div
@@ -547,7 +614,10 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
               >
                 <For each={BUDGET_REPORT_KINDS}>
                   {(k) => (
-                    <option value={k} disabled={k === 'certification' && !props.certification}>
+                    <option
+                      value={k}
+                      disabled={(k === 'certification' && !props.certification) || (k === 'costs' && !hasCosts())}
+                    >
                       {t(KIND_LABEL_KEY[k] as 'costTools.reports.reportBudget')}
                     </option>
                   )}
@@ -656,6 +726,22 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                   }}
                 />
                 <span>{t('costTools.reports.includeMeasurementLines')}</span>
+              </label>
+            </Show>
+
+            <Show when={showAttachmentsToggle()}>
+              <label class={styles.checkRow}>
+                <input
+                  type="checkbox"
+                  data-testid="report-include-attachments"
+                  checked={includeAttachments()}
+                  disabled={busy() !== null}
+                  onChange={(e) => {
+                    setIncludeAttachments(e.currentTarget.checked);
+                    setPageIdx(0);
+                  }}
+                />
+                <span>{t('costTools.reports.includeAttachments')}</span>
               </label>
             </Show>
 

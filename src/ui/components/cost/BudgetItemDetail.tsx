@@ -1,10 +1,12 @@
 import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import { breakdownAmounts } from '../../../domain/cost/amounts';
 import { titleOf } from '../../../domain/cost/budgetRows';
+import { attachmentsOf, matchBc3Attachments } from '../../../domain/cost/itemAttachments';
 import { usesOf } from '../../../domain/cost/editBudget';
 import { lineValue, roundTo } from '../../../domain/cost/measurement';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf, type BudgetItem, type MeasurementLine } from '../../../domain/cost/types';
+import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import { getIntlLocale, t } from '../../i18n';
 import type { ItemElements } from '../../viewer/budgetElements';
 import { Eye, Focus, X } from '../icons';
@@ -12,6 +14,8 @@ import { LazyRows } from '../LazyRows';
 import styles from './BudgetPanel.module.css';
 import type { BudgetPlan } from './BudgetPlanBar';
 import { ItemTasks } from './ItemTasks';
+import { ItemAttachmentsTab } from './ItemAttachmentsTab';
+import type { BudgetPanelStore } from './budgetBridge';
 import edit from './BudgetEdit.module.css';
 import { BreakdownEditor } from './BreakdownEditor';
 import { formatMoney, formatPlain, formatQuantity, parseAmount } from './costFormat';
@@ -19,7 +23,7 @@ import { numberText } from './editText';
 import { LinesEditor } from './LinesEditor';
 import type { BudgetEditor } from './tableEditing';
 
-type Tab = 'measurement' | 'breakdown' | 'text' | 'tasks';
+type Tab = 'measurement' | 'breakdown' | 'text' | 'tasks' | 'attachments';
 
 interface MeasuredLine {
   line: MeasurementLine;
@@ -54,6 +58,9 @@ export const BudgetItemDetail: Component<{
   plan: BudgetPlan | null;
   /** Null: it is only looked at. */
   editor: BudgetEditor | null;
+  /** Budget panel store for attaching images/files (A7). */
+  store?: BudgetPanelStore;
+  onSaveFile?: (options: SaveFileOptions) => Promise<boolean>;
   onFrame: () => void;
   onIsolate: () => void;
   onClose: () => void;
@@ -63,11 +70,17 @@ export const BudgetItemDetail: Component<{
   const isPercent = () => props.read.amounts.percentItems.has(props.item.id);
   /** Its price, its text and its breakdown are the same in all of them. */
   const places = createMemo(() => (props.editor ? usesOf(budget(), props.item.concept).places : 1));
+  const attachmentCount = createMemo(
+    () =>
+      attachmentsOf(budget(), props.item.concept).length +
+      matchBc3Attachments(budget(), props.item.concept).filter((m) => !m.linked).length
+  );
   const tabs = createMemo((): Tab[] => [
     ...(props.item.chapter ? [] : (['measurement'] as const)),
     ...((concept()?.breakdown.length ?? 0) > 0 || (props.editor && !props.item.chapter && !isPercent()) ? (['breakdown'] as const) : []),
     ...(concept()?.text || props.editor ? (['text'] as const) : []),
-    ...(props.plan && !props.item.chapter ? (['tasks'] as const) : [])
+    ...(props.plan && !props.item.chapter ? (['tasks'] as const) : []),
+    ...(props.store || attachmentCount() > 0 ? (['attachments'] as const) : [])
   ]);
   const [chosen, setChosen] = createSignal<Tab>('measurement');
   /** The chosen one stays while going through items, when the next one has it. */
@@ -84,7 +97,7 @@ export const BudgetItemDetail: Component<{
   const money = (value: number) => formatMoney(value, budget());
   /** Prices of materials often have more decimals than the budget. */
   const partial = (value: number) => formatMoney(value, budget(), Math.abs(budget().decimals.breakdownAmount));
-  const label = { measurement: 'cost.tabMeasurement', breakdown: 'cost.tabBreakdown', text: 'cost.tabText', tasks: 'cost.tabTasks' } as const;
+  const label = { measurement: 'cost.tabMeasurement', breakdown: 'cost.tabBreakdown', text: 'cost.tabText', tasks: 'cost.tabTasks', attachments: 'costTools.attachments.tabLabel' } as const;
 
   return (
     <aside class={styles.detail} data-testid="budget-detail" aria-label={titleOf(budget(), props.item.concept)}>
@@ -151,12 +164,24 @@ export const BudgetItemDetail: Component<{
                 data-testid={`budget-tab-${id}`}
                 onClick={() => setChosen(id)}
               >
-                {t(label[id])}
+                {id === 'attachments' && attachmentCount() > 0
+                  ? t('costTools.attachments.tabLabelCount', { count: attachmentCount() })
+                  : t(label[id])}
               </button>
             )}
           </For>
         </div>
         <div class={styles.detailBody} data-lazy-scroll>
+          <Show when={tab() === 'attachments' && props.store}>
+            {(store) => (
+              <ItemAttachmentsTab
+                store={store()}
+                read={props.read}
+                item={props.item}
+                onSaveFile={props.onSaveFile}
+              />
+            )}
+          </Show>
           <Show when={tab() === 'tasks' && props.plan}>
             {(plan) => (
               <ItemTasks
