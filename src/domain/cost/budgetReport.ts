@@ -345,7 +345,8 @@ class ReportFormatter {
     if (!nf) {
       nf = new Intl.NumberFormat(this.localeTag, {
         minimumFractionDigits: d,
-        maximumFractionDigits: d,
+        // A file may write more decimals than it says. Cut, the line would not multiply up to its amount.
+        maximumFractionDigits: 6,
         useGrouping: true
       });
       this.numFmts.set(d, nf);
@@ -363,6 +364,12 @@ class ReportFormatter {
     return cleanSpaces(this.plainFmt.format(Math.abs(value) < 1e-12 ? 0 : value));
   }
 
+  /** Of a percentage that multiplies: with one decimal, 1.25 % would not give the amount next to it. */
+  rate(fraction: number): string {
+    return `${this.plain(roundTo(fraction * 100, 4))} %`;
+  }
+
+  /** How much of something is done, or what part of the whole it is. */
   pct(fraction: number): string {
     const clean = Math.abs(fraction) < 0.0005 ? 0 : fraction * 100;
     return `${cleanSpaces(this.pctFmt.format(clean))} %`;
@@ -1257,7 +1264,7 @@ export function budgetReportToSvgPages(
       });
 
       if (isBudget) {
-        const qtyLabel = isPercent ? fmt.pct(item.quantity) : fmt.num(item.quantity);
+        const qtyLabel = isPercent ? fmt.rate(item.quantity) : fmt.num(item.quantity);
         doc.push(rightTextEl(cols[3].x + cols[3].w - 0.8, doc.y + 3.5, qtyLabel, 2.2, PALETTE.ink));
         doc.push(rightTextEl(cols[4].x + cols[4].w - 0.8, doc.y + 3.5, fmt.price(itemAmt.price), 2.2, PALETTE.ink));
         doc.push(rightTextEl(cols[5].x + cols[5].w - 0.8, doc.y + 3.5, fmt.money(itemAmt.amount), 2.2, PALETTE.ink, { bold: true }));
@@ -1430,7 +1437,7 @@ export function budgetReportToSvgPages(
       summaryLines.forEach((line, li) => {
         doc.push(textEl(cols[2].x + 0.8, doc.y + 3.6 + li * 3.3, line, 2.35, PALETTE.ink, { bold: true }));
       });
-      const priceLabel = isPercent ? fmt.pct(item.quantity) : fmt.price(price);
+      const priceLabel = isPercent ? fmt.rate(item.quantity) : fmt.price(price);
       doc.push(rightTextEl(cols[3].x + cols[3].w - 0.8, doc.y + 3.6, priceLabel, 2.35, PALETTE.ink, { bold: true }));
       doc.advance(headH);
 
@@ -1526,7 +1533,7 @@ export function budgetReportToSvgPages(
         doc.push(rightTextEl(cols[5].x + cols[5].w - 0.6, doc.y + 3.4, fmt.money(p2.materials, budget.decimals.breakdownAmount), 2.0, PALETTE.ink));
         doc.push(rightTextEl(cols[6].x + cols[6].w - 0.6, doc.y + 3.4, fmt.money(otherPlusExtras, budget.decimals.breakdownAmount), 2.0, PALETTE.ink));
       }
-      const totalLabel = isPercent ? fmt.pct(item.quantity) : fmt.price(p2.unitPrice);
+      const totalLabel = isPercent ? fmt.rate(item.quantity) : fmt.price(p2.unitPrice);
       doc.push(rightTextEl(cols[7].x + cols[7].w - 0.6, doc.y + 3.4, totalLabel, 2.15, PALETTE.ink, { bold: true }));
       doc.advance(rowH);
     }
@@ -1588,7 +1595,7 @@ export function budgetReportToSvgPages(
         rightTextEl(
           cols[5].x + cols[5].w - 0.8,
           doc.y + 3.6,
-          isPercent ? fmt.pct(item.quantity) : fmt.price(finalPrice),
+          isPercent ? fmt.rate(item.quantity) : fmt.price(finalPrice),
           2.3,
           PALETTE.ink,
           { bold: true }
@@ -1632,7 +1639,7 @@ export function budgetReportToSvgPages(
         resLines.forEach((line, li) => {
           doc.push(textEl(cols[2].x + 1.2, doc.y + 3.0 + li * 2.9, line, 2.05, PALETTE.ink));
         });
-        const qtyStr = bl.percent ? fmt.pct(bl.quantity) : fmt.num(bl.quantity, yieldDec);
+        const qtyStr = bl.percent ? fmt.rate(bl.quantity) : fmt.num(bl.quantity, yieldDec);
         doc.push(rightTextEl(cols[3].x + cols[3].w - 0.8, doc.y + 3.0, qtyStr, 2.0, PALETTE.ink));
         doc.push(rightTextEl(cols[4].x + cols[4].w - 0.8, doc.y + 3.0, fmt.money(bl.price, bdDec), 2.0, PALETTE.ink));
         doc.push(rightTextEl(cols[5].x + cols[5].w - 0.8, doc.y + 3.0, fmt.money(bl.amount, bdDec), 2.0, PALETTE.ink));
@@ -1833,8 +1840,10 @@ export function budgetReportToSvgPages(
   let currentChapter = '';
   for (let i = 0; i < filteredRows.length && doc.canContinue; i++) {
     const row = filteredRows[i];
-    if (row.chapterCode !== currentChapter) {
-      currentChapter = row.chapterCode;
+    // By its place: two chapters may have the same code.
+    const chapter = row.itemId.slice(0, row.itemId.lastIndexOf('/') + 1);
+    if (i === 0 || chapter !== currentChapter) {
+      currentChapter = chapter;
       const chLabel = `${row.chapterCode}  ${row.chapterName}`;
       if (!doc.ensureSpace(10.0)) break;
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.2, PALETTE.chapterBg, PALETTE.border, 0.16));
@@ -1856,11 +1865,11 @@ export function budgetReportToSvgPages(
     descLines.forEach((line, li) => {
       doc.push(textEl(cols[2].x + 0.6, baseY + li * 2.9, line, 2.05, PALETTE.ink));
     });
-    doc.push(rightTextEl(cols[3].x + cols[3].w - 0.5, baseY, isPercent ? fmt.pct(row.previousQuantity) : fmt.num(row.previousQuantity), 1.95, PALETTE.inkMuted));
+    doc.push(rightTextEl(cols[3].x + cols[3].w - 0.5, baseY, isPercent ? fmt.rate(row.previousQuantity) : fmt.num(row.previousQuantity), 1.95, PALETTE.inkMuted));
     doc.push(rightTextEl(cols[4].x + cols[4].w - 0.5, baseY, fmt.money(row.previousAmount), 1.95, PALETTE.ink));
-    doc.push(rightTextEl(cols[5].x + cols[5].w - 0.5, baseY, isPercent ? fmt.pct(row.periodQuantity) : fmt.num(row.periodQuantity), 1.95, PALETTE.inkMuted));
+    doc.push(rightTextEl(cols[5].x + cols[5].w - 0.5, baseY, isPercent ? fmt.rate(row.periodQuantity) : fmt.num(row.periodQuantity), 1.95, PALETTE.inkMuted));
     doc.push(rightTextEl(cols[6].x + cols[6].w - 0.5, baseY, fmt.money(row.periodAmount), 1.95, PALETTE.ink, { bold: row.periodAmount !== 0 }));
-    doc.push(rightTextEl(cols[7].x + cols[7].w - 0.5, baseY, isPercent ? fmt.pct(row.cumulativeQuantity) : fmt.num(row.cumulativeQuantity), 1.95, PALETTE.inkMuted));
+    doc.push(rightTextEl(cols[7].x + cols[7].w - 0.5, baseY, isPercent ? fmt.rate(row.cumulativeQuantity) : fmt.num(row.cumulativeQuantity), 1.95, PALETTE.inkMuted));
     doc.push(rightTextEl(cols[8].x + cols[8].w - 0.5, baseY, fmt.money(row.cumulativeAmount), 1.95, PALETTE.ink, { bold: true }));
     doc.push(rightTextEl(cols[9].x + cols[9].w - 0.5, baseY, fmt.pct(row.fraction), 1.95, row.fraction > 1 + 1e-9 ? PALETTE.warnInk : PALETTE.inkMuted));
 

@@ -76,6 +76,10 @@ const STYLE_INDEX: Readonly<Record<XlsxStyleName, number>> = {
   wrap: 17
 };
 
+/** What Excel takes in a formula and in a cell. A file with more is refused, whole. */
+export const MAX_FORMULA_LENGTH = 8192;
+const MAX_TEXT_LENGTH = 32767;
+
 const encoder = new TextEncoder();
 
 function escapeXml(raw: string): string {
@@ -83,7 +87,7 @@ function escapeXml(raw: string): string {
   let clean = '';
   for (let i = 0; i < raw.length; i++) {
     const c = raw.charCodeAt(i);
-    if (c === 0x9 || c === 0xa || c === 0xd || c >= 0x20) {
+    if (c === 0x9 || c === 0xa || c === 0xd || (c >= 0x20 && c < 0xfffe)) {
       clean += raw[i];
     }
   }
@@ -146,7 +150,8 @@ function renderCellXml(ref: string, input: XlsxCellInput, fallbackStyleIdx?: num
 
   const sAttr = styleIdx !== undefined ? ` s="${styleIdx}"` : '';
 
-  if (formula !== undefined && formula !== '') {
+  // Too long, only its value is written.
+  if (formula !== undefined && formula !== '' && formula.length <= MAX_FORMULA_LENGTH) {
     const cleanFormula = formula.startsWith('=') ? formula.slice(1) : formula;
     let cachedXml = '';
     let typeAttr = '';
@@ -174,7 +179,7 @@ function renderCellXml(ref: string, input: XlsxCellInput, fallbackStyleIdx?: num
   if (typeof value === 'boolean') {
     return `<c r="${ref}"${sAttr} t="b"><v>${value ? 1 : 0}</v></c>`;
   }
-  return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
+  return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escapeXml(value.slice(0, MAX_TEXT_LENGTH))}</t></is></c>`;
 }
 
 function buildWorksheetXml(sheet: XlsxWriteSheet): string {
