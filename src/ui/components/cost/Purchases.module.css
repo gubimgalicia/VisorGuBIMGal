@@ -176,3 +176,8 @@
   overflow: auto;
   border-top: 1px solid var(--border-default);
 }
+
+.moves {
+  max-height: 240px;
+  overflow: auto;
+}

@@ -1,0 +1,133 @@
+/* Cash flow by months. The two colours of the bars are told apart also by those who do not see red or green. */
+
+.figure {
+  --cash-in: #3987e5;
+  --cash-out: #d95926;
+
+  margin: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-base);
+  font-size: var(--text-xs);
+}
+
+.caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+  align-items: center;
+  min-height: 24px;
+  padding: 2px var(--space-2);
+  color: var(--text-secondary);
+}
+
+.key {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.key .in {
+  background: var(--cash-in);
+}
+
+.key .out {
+  background: var(--cash-out);
+}
+
+.key .balance {
+  width: 14px;
+  height: 2px;
+  border-radius: 0;
+  background: var(--text-primary);
+}
+
+.read {
+  margin-left: auto;
+  color: var(--text-primary);
+  font-variant-numeric: var(--font-numeric);
+}
+
+.body {
+  display: flex;
+}
+
+.axis {
+  flex: 0 0 auto;
+}
+
+.axis text,
+.label {
+  fill: var(--text-secondary);
+  font-size: 10px;
+  font-variant-numeric: var(--font-numeric);
+}
+
+.plot {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.plot svg {
+  display: block;
+}
+
+.grid {
+  stroke: var(--border-subtle);
+}
+
+.zero {
+  stroke: var(--text-secondary);
+}
+
+.inBar {
+  fill: var(--cash-in);
+}
+
+.outBar {
+  fill: var(--cash-out);
+}
+
+.balanceLine {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.dot {
+  fill: var(--text-primary);
+  stroke: var(--surface-base);
+  stroke-width: 2;
+}
+
+.today {
+  stroke: var(--text-secondary);
+  stroke-dasharray: 6 4;
+  stroke-width: 1.5;
+}
+
+.slot {
+  cursor: pointer;
+  fill: transparent;
+}
+
+.slot:hover,
+.slot[aria-pressed='true'] {
+  fill: rgb(148 163 184 / 12%);
+}
+
+.slot:focus-visible {
+  outline: none;
+  stroke: var(--border-focus);
+  stroke-width: 2;
+}

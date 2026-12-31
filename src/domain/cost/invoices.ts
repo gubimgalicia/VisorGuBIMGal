@@ -292,7 +292,7 @@ export interface InvoiceSums {
   /** Of those, what should have been paid before today. */
   overdue: number;
   paid: number;
-  /** Kept as a guarantee. */
+  /** Kept as a guarantee, and not given back yet. */
   kept: number;
 }
 export const isOverdue = (invoice: Invoice, today: string): boolean => (invoice.status === 'pending' || invoice.status === 'approved') && invoice.due !== '' && invoice.due < today;
@@ -305,6 +305,6 @@ export function invoiceSums(budget: Budget, kind: Invoice['kind'], today: string
     unpaid: sum(({ invoice, sums }) => (invoice.status === 'paid' ? 0 : sums.due)),
     overdue: sum(({ invoice, sums }) => (isOverdue(invoice, today) ? sums.due : 0)),
     paid: sum(({ invoice, sums }) => (invoice.status === 'paid' ? sums.due : 0)),
-    kept: sum(({ sums }) => sums.retention)
+    kept: sum(({ invoice, sums }) => (invoice.released ? 0 : sums.retention))
   };
 }

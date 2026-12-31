@@ -12,6 +12,7 @@ import {
 } from '../../../domain/cost/certification';
 import { elementFractions } from '../../../domain/cost/certifiedLines';
 import { compareBudgetWithModel, type ModelElementQuantities, type QuantityComparisonResult } from '../../../domain/cost/compareQuantities';
+import type { PlanMonth } from '../../../domain/cost/cashFlow';
 import { leavesOf, type CostLinks } from '../../../domain/cost/costLinks';
 import type { CostAllocation } from '../../../domain/cost/costTasks';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
@@ -62,6 +63,8 @@ export interface BudgetTools {
   exportCertification: (file: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[]; bc3Limitations?: readonly Bc3CertificationLimit[] }) => void;
   /** Earned value of the 4D plan when available (for G3 final cost forecast EAC). */
   earnedValue: Accessor<EarnedValue | null>;
+  /** What the plan does in each month, in money. Null without a plan that is linked to the budget. */
+  planMonths: Accessor<readonly PlanMonth[] | null>;
   /** Saves any binary or text file (e.g. PDF reports or Excel workbooks) through the host FilePort. */
   saveFile?: (options: SaveFileOptions) => Promise<boolean>;
   /** What the last file imported or saved had to say. */
@@ -145,6 +148,7 @@ export function createBudgetTools(host: {
   schedule: Accessor<ConstructionSchedule | null>;
   allocation: Accessor<CostAllocation | null>;
   earnedValue: Accessor<EarnedValue | null>;
+  planMonths: Accessor<readonly PlanMonth[] | null>;
   /** GUID of the element selected in the 3D view. */
   picked: Accessor<string | null>;
   filePort: Pick<FilePort, 'saveFile'>;
@@ -410,6 +414,7 @@ export function createBudgetTools(host: {
     },
     importCertification: (file) => void importCertification(file),
     earnedValue: host.earnedValue,
+    planMonths: host.planMonths,
     exportCertification: (file) => void exportCertification(file),
     saveFile: (options) => host.filePort.saveFile(options),
     notice,

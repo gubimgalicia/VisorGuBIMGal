@@ -187,6 +187,10 @@ const InvoiceForm: Component<{ on: Purchases; at: string; invoice: Invoice; peri
         </Show>
         <PercentField on={props.on} field="vat" label={t('cost.contracts.vat')} disabled={locked()} value={props.invoice.vat} onWrite={(vat) => change({ vat })} />
         <PercentField on={props.on} field="retention" label={t('cost.contracts.retention')} title={t('cost.invoices.retentionTitle')} disabled={locked()} value={props.invoice.retention} onWrite={(retention) => change({ retention })} />
+        <Show when={sums().retention !== 0}>
+          <Field label={t('cost.invoices.release')} type="date" testid="invoice-release" value={props.invoice.release ?? ''} onWrite={(release) => change({ release: release || undefined })} />
+          <Field label={t('cost.invoices.released')} type="date" testid="invoice-released" value={props.invoice.released ?? ''} onWrite={(released) => change({ released: released || undefined })} />
+        </Show>
         <Show when={received()}>
           <label title={t('cost.invoices.statedTitle')}>
             <span>{t('cost.invoices.stated')}</span>

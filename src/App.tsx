@@ -153,6 +153,8 @@ import { isExtrasFile } from './domain/cost/extrasFile';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
 import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
 import { earnedValue, linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
+import type { PlanMonth } from './domain/cost/cashFlow';
+import { costCurve } from './domain/cost/costSchedule';
 import { certificationCurveSamples } from './domain/cost/certification';
 import { createBudgetTools } from './ui/components/cost/budgetTools';
 import { createBudgetFiles } from './ui/components/cost/budgetFiles';
@@ -548,6 +550,20 @@ export default function App() {
     const costs = planCosts();
     return schedule && costs && (schedule.baseline?.currency ?? costs.currency) === costs.currency ? earnedValue(schedule, costs) : null;
   });
+  /** For the cash flow of the budget: only while it is on screen, as it goes over every day of the plan. */
+  const planMonths = createMemo(
+    (): readonly PlanMonth[] | null => {
+      const { schedule } = schedule4dState();
+      const costs = planCosts();
+      if (!budgetOnScreen() || !schedule || !costs || costs.linked === 0) return null;
+      const byStep = new Map(Object.entries(costs.byStep).map(([id, amount]) => [id, [{ amount }]]));
+      const { linked, unlinked, decimals } = costs;
+      const { monthly } = costCurve({ schedule: resolveSharedPlan(schedule).schedule }, { byStep, linked, unlinked, total: linked + unlinked }, { decimals });
+      return monthly.map(({ month, planned }) => ({ month, amount: planned }));
+    },
+    null,
+    { equals: (a, b) => a === b || (a !== null && b !== null && a.length === b.length && a.every((m, i) => sameFields(m, b[i]))) }
+  );
   const [ganttNotice, setGanttNotice] = createSignal<GanttHostSnapshot['notice']>(null);
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
     const s4d = schedule4dState();
@@ -977,6 +993,7 @@ export default function App() {
     schedule: () => schedule4dState().schedule,
     allocation: costAllocation,
     earnedValue: planEarned,
+    planMonths,
     picked: () => displaySelectedElement()?.globalId || null,
     filePort
   });
@@ -1100,6 +1117,7 @@ export default function App() {
       canPropose: budgetTools.propose() !== null,
       picking: budgetTools.picking(),
       earnedValue: budgetTools.earnedValue(),
+      planMonths: budgetTools.planMonths(),
       notice: budgetTools.notice(),
       locale: uiLocale()
     };

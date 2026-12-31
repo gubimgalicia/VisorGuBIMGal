@@ -3,12 +3,13 @@ import { workResults } from '../../../domain/cost/workResults';
 import { t } from '../../i18n';
 import edit from './BudgetEdit.module.css';
 import orders from './ChangeOrdersPanel.module.css';
+import { CashFlowView } from './CashFlowView';
 import { ExpensesView } from './ExpensesView';
 import { LooseCostsView } from './LooseCostsView';
 import { createPurchases, type PurchasesProps } from './purchaseParts';
 import { WorkResultsView } from './WorkResultsView';
 
-const TABS = ['items', 'loose', 'expenses'] as const;
+const TABS = ['items', 'loose', 'expenses', 'cash'] as const;
 
 /** How the work is going in money: what it costs, against what it was going to cost and what it is sold for. */
 export const ResultsPanel: Component<PurchasesProps> = (props) => {
@@ -47,6 +48,9 @@ export const ResultsPanel: Component<PurchasesProps> = (props) => {
         </Match>
         <Match when={tab() === 'expenses'}>
           <ExpensesView on={on} />
+        </Match>
+        <Match when={tab() === 'cash'}>
+          <CashFlowView on={on} results={results()} />
         </Match>
       </Switch>
     </div>

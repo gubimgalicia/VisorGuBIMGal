@@ -1,6 +1,7 @@
 import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import type { FileNotice } from './budgetFiles';
 import type { BudgetPatch } from '../../../domain/cost/budgetPatch';
+import type { PlanMonth } from '../../../domain/cost/cashFlow';
 import type { CertifiedLines } from '../../../domain/cost/certifiedLines';
 import { movedCertifications, newRevision, readWith, savedAfter, stepOf, type BudgetMove } from '../../../domain/cost/budgetStep';
 import type { Bc3CertificationLimit, Certification, ClosedCertificationSnapshot, MaterialOnSite } from '../../../domain/cost/certification';
@@ -98,6 +99,7 @@ export interface BudgetHostState extends Omit<BudgetPanelState, 'read' | 'source
   /** Elements being chosen in the 3D view, or null. */
   picking?: readonly string[] | null;
   earnedValue: EarnedValue | null;
+  planMonths: readonly PlanMonth[] | null;
   notice: { text: string; failed: boolean } | null;
   locale: LocaleId;
 }
@@ -339,7 +341,7 @@ const NOTHING: BudgetHostState = {
   key: null, source: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null,
   replaced: null, elsewhere: null, shown: 0, canGoBack: false, certificationSteps: 0,
   revision: null, saved: null, dataSaved: null, effect: null, editsLost: false, undoSteps: 0, redoSteps: 0, move: null, saving: false, fileNotice: null, savedFile: null, picked: null, marked: [], steps: null, linking: false,
-  linkReport: null, canUndoLinks: false, elements: null, hasModels: false, colors: 'item', comparison: null, canPropose: false, earnedValue: null,
+  linkReport: null, canUndoLinks: false, elements: null, hasModels: false, colors: 'item', comparison: null, canPropose: false, earnedValue: null, planMonths: null,
   notice: null, locale: 'es'
 };
 
