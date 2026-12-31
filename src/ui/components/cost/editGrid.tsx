@@ -26,7 +26,8 @@ export interface EditGrid<C extends string> {
  * the focus is on the table, which stays when its rows are drawn again.
  */
 export function createEditGrid<C extends string>(options: {
-  columns: readonly C[];
+  /** They may change while the table is open. */
+  columns: readonly C[] | Accessor<readonly C[]>;
   rows: Accessor<number>;
   row: Accessor<number>;
   onRow: (row: number, extend: boolean) => void;
@@ -39,12 +40,15 @@ export function createEditGrid<C extends string>(options: {
   element: () => HTMLElement | undefined;
   first?: C;
 }): EditGrid<C> {
-  const { columns, rows, row } = options;
-  const [column, setColumn] = createSignal<C>(options.first ?? columns[0]);
+  const { rows, row } = options;
+  const columnsNow = (): readonly C[] => (typeof options.columns === 'function' ? options.columns() : options.columns);
+  const [chosen, setColumn] = createSignal<C>(options.first ?? columnsNow()[0]);
+  /** One that is no longer there leaves the keyboard on the first. */
+  const column = (): C => (columnsNow().includes(chosen()) ? chosen() : (options.first ?? columnsNow()[0]));
   const [typing, setTyping] = createSignal<string | null>(null);
   const [invalid, setInvalid] = createSignal(false);
   let initial = '';
-  let at = { row: -1, column: columns[0] };
+  let at = { row: -1, column: columnsNow()[0] };
   let busy = false;
 
   const focus = () => options.element()?.focus({ preventScroll: true });
@@ -89,6 +93,7 @@ export function createEditGrid<C extends string>(options: {
 
   /** The next cell that can be changed, in this row or the ones after it. */
   const next = (step: 1 | -1) => {
+    const columns = columnsNow();
     let index = columns.indexOf(column()) + step;
     let line = row();
     for (let tries = 0; tries < columns.length * 3; tries++, index += step) {
@@ -104,6 +109,7 @@ export function createEditGrid<C extends string>(options: {
   const PAGE = 15;
   const onKeyDown = (event: KeyboardEvent): boolean => {
     const { key } = event;
+    const columns = columnsNow();
     const isInput = event.target instanceof HTMLInputElement;
     const handled = () => {
       event.preventDefault();

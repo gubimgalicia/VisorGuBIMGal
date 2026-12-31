@@ -12,6 +12,8 @@ import {
   type BudgetChange,
   type BudgetClip
 } from '../../../domain/cost/editBudget';
+import { costOf, kOf } from '../../../domain/cost/itemCosts';
+import { roundTo } from '../../../domain/cost/measurement';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf, type BudgetItem } from '../../../domain/cost/types';
 import { getIntlLocale, t } from '../../i18n';
@@ -21,8 +23,9 @@ import { parseAmount } from './costFormat';
 import { createEditGrid, type EditGrid } from './editGrid';
 import { clipFromBc3, clipToBc3, clipToTable, isBc3Text, numberText } from './editText';
 
-export type EditColumn = 'code' | 'unit' | 'summary' | 'quantity' | 'price';
+export type EditColumn = 'code' | 'unit' | 'summary' | 'quantity' | 'price' | 'cost' | 'k';
 const COLUMNS: readonly EditColumn[] = ['code', 'unit', 'summary', 'quantity', 'price'];
+const WITH_COSTS: readonly EditColumn[] = [...COLUMNS, 'cost', 'k'];
 
 /** What the parts of the panel need to change the budget. */
 export interface BudgetEditor {
@@ -97,6 +100,8 @@ export function createTableEditing(host: {
   editing: Accessor<boolean>;
   plan: Accessor<BudgetPlan | null>;
   picked: Accessor<string | null>;
+  /** The columns of the cost are on screen. */
+  costs: Accessor<boolean>;
   toggle: (id: string) => void;
   /** Opens a chapter, so that what goes into it is seen. */
   open: (id: string) => void;
@@ -161,7 +166,7 @@ export function createTableEditing(host: {
     return several().size > 0 ? several() : new Set(id === null ? [] : [id]);
   });
 
-  const refusal = (reason: string) => t(`cost.edit.no.${reason as 'notFound'}`);
+  const refusal = (reason: string) => (reason === 'noCost' ? t('cost.margins.noCost') : t(`cost.edit.no.${reason as 'notFound'}`));
   /** What is typed in the detail has to be of the item that the table shows as chosen. */
   const settle = () => tell(cursor());
   const run = (change: BudgetChange): boolean => {
@@ -173,14 +178,15 @@ export function createTableEditing(host: {
 
   const itemAt = (index: number): BudgetItem | undefined => rows()[index]?.item;
   const isBank = () => read()?.budget.kind === 'priceBank';
-  const lockOf = (item: BudgetItem, column: EditColumn): 'hasLines' | 'noPrice' | 'chapterCell' | null => {
+  const lockOf = (item: BudgetItem, column: EditColumn): 'hasLines' | 'noPrice' | 'chapterCell' | 'noCost' | null => {
     const now = read();
     if (item.chapter) return column === 'code' || column === 'summary' ? null : 'chapterCell';
     if (column === 'quantity') return isBank() ? 'noPrice' : hasSum(item.lines) ? 'hasLines' : null;
-    return column === 'price' && now?.amounts.percentItems.has(item.id) ? 'noPrice' : null;
+    if ((column === 'price' || column === 'cost' || column === 'k') && now?.amounts.percentItems.has(item.id)) return 'noPrice';
+    return column === 'k' && now && !costOf(now.budget, item) ? 'noCost' : null;
   };
   const grid = createEditGrid<EditColumn>({
-    columns: COLUMNS,
+    columns: () => (host.costs() ? WITH_COSTS : COLUMNS),
     first: 'summary',
     rows: () => rows().length,
     row,
@@ -217,6 +223,14 @@ export function createTableEditing(host: {
           return numberText(item.measured ?? item.quantity);
         case 'price':
           return numberText(now.amounts.items.get(item.id)?.price ?? 0);
+        case 'cost': {
+          const cost = costOf(now.budget, item);
+          return cost === undefined ? '' : numberText(cost);
+        }
+        case 'k': {
+          const k = kOf(now.amounts.items.get(item.id)?.price ?? 0, costOf(now.budget, item) ?? 0);
+          return k === null ? '' : numberText(roundTo(k, 4));
+        }
       }
     },
     onLocked(index, column) {
@@ -229,10 +243,18 @@ export function createTableEditing(host: {
       if (!item) return false;
       if (column === 'unit' || column === 'summary') return run({ do: 'concept', key: item.concept, fields: { [column]: text } });
       if (column === 'code') return run({ do: 'code', key: item.concept, code: text });
+      // Without a cost is not the same as at no cost.
+      if (column === 'cost' && text.trim() === '') return run({ do: 'extras', rows: [['costs', item.concept, null]] });
       const value = parseAmount(text, getIntlLocale());
       if (value === null) {
         setProblem(t('cost.edit.notNumber', { text }));
         return false;
+      }
+      const { budget } = read()!;
+      if (column === 'cost') return run({ do: 'extras', rows: [['costs', item.concept, roundTo(value, budget.decimals.itemPrice)]] });
+      if (column === 'k') {
+        if (value <= 0) return setProblem(refusal('badNumber')), false;
+        return run({ do: 'price', id: item.id, price: roundTo((costOf(budget, item) ?? 0) * value, budget.decimals.itemPrice) });
       }
       return run(column === 'price' ? { do: 'price', id: item.id, price: value } : { do: 'quantity', id: item.id, quantity: value });
     }
@@ -246,6 +268,22 @@ export function createTableEditing(host: {
     if (top - ROW_PX < table.scrollTop) table.scrollTop = top - ROW_PX;
     else if (top + ROW_PX > table.scrollTop + table.clientHeight - 16) table.scrollTop = top + ROW_PX - table.clientHeight + 16;
   }
+
+  /** The columns do not all fit next to the detail: the table goes sideways with the keyboard. */
+  createEffect(
+    on([grid.column, row], ([column, index]) => {
+      if (index < 0) return;
+      queueMicrotask(() => {
+        const table = host.table();
+        const cell = table?.querySelector<HTMLElement>(`[data-testid="budget-row"] [data-col="${column}"]`);
+        if (!table || !cell) return;
+        const [left, right] = [cell.offsetLeft - table.offsetLeft, cell.offsetLeft - table.offsetLeft + cell.offsetWidth];
+        // The first columns give back the start of the row.
+        if (left < table.scrollLeft) table.scrollLeft = right <= table.clientWidth ? 0 : left - 8;
+        else if (right > table.scrollLeft + table.clientWidth) table.scrollLeft = right - table.clientWidth + 8;
+      });
+    })
+  );
 
   const parentOf = (id: string): BudgetItem | null => {
     const root = read()?.budget.root;

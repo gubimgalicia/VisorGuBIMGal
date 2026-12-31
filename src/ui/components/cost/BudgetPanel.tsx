@@ -3,6 +3,7 @@ import type { Bc3Warning } from '../../../domain/cost/bc3Read';
 import { budgetRows, findItem, firstExpanded, titleOf, type BudgetRow } from '../../../domain/cost/budgetRows';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import { isExtrasFile } from '../../../domain/cost/extrasFile';
+import { budgetMargins, costOf, kOf, type BudgetMargins } from '../../../domain/cost/itemCosts';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf, type BudgetItem } from '../../../domain/cost/types';
 import { formatNumber, t } from '../../i18n';
@@ -22,6 +23,7 @@ import styles from './BudgetPanel.module.css';
 import { formatMoney, formatQuantity, formatShare } from './costFormat';
 import { EditBar, EditStatus } from './EditBar';
 import { EditDialogs, NewBudgetDialog } from './EditDialogs';
+import { CostCell, CostToolDialog, formatK, KCell, MarginBar, MarginCells } from './MarginCells';
 import { createTableEditing, type EditColumn } from './tableEditing';
 
 const ROW_PX = 26;
@@ -35,7 +37,7 @@ const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
 
 type BudgetView = 'items' | 'compare' | 'certify';
 const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify'];
-const COLUMN_LABELS = { code: 'cost.colCode', unit: 'cost.colUnit', summary: 'cost.colSummary', quantity: 'cost.colQuantity', price: 'cost.colPrice' } as const;
+const COLUMN_LABELS = { code: 'cost.colCode', unit: 'cost.colUnit', summary: 'cost.colSummary', quantity: 'cost.colQuantity', price: 'cost.colPrice', cost: 'cost.margins.colCost', k: 'cost.margins.colK' } as const;
 const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify' } as const;
 
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
@@ -73,9 +75,18 @@ export const BudgetPanel: Component<{
   const [view, setView] = createSignal<BudgetView>('items');
   const [editing, setEditing] = createSignal(false);
   const [creating, setCreating] = createSignal(false);
+  const [costsOn, setCostsOn] = createSignal(false);
+  const [tool, setTool] = createSignal(false);
 
   const read = createMemo(() => state().read);
   const shown = createMemo(() => state().shown);
+  /** The columns of the cost. A price bank sells nothing. */
+  const costs = createMemo(() => costsOn() && read()?.budget.kind !== 'priceBank');
+  const figures = createMemo(() => read(), null, { equals: (a, b) => a?.amounts === b?.amounts && a?.budget.extras?.costs === b?.budget.extras?.costs && a?.budget.root === b?.budget.root });
+  const margins = createMemo(() => {
+    const now = figures();
+    return costs() && now ? budgetMargins(now) : null;
+  });
   createEffect(on(shown, () => setView('items'), { defer: true }));
   // Another file, or the same one read again. What is changed here leaves the warnings of the file as they were.
   const opened = createMemo(() => read()?.warnings ?? null);
@@ -154,6 +165,7 @@ export const BudgetPanel: Component<{
     editing,
     plan: () => props.plan,
     picked: () => props.files.picked(),
+    costs,
     toggle,
     open: (id) => setExpanded((last) => (last.has(id) ? last : new Set([...last, id]))),
     table: () => tableRef
@@ -171,9 +183,40 @@ export const BudgetPanel: Component<{
       unit: conceptOf(now.budget, item.concept)?.unit ?? '',
       summary: titleOf(now.budget, item.concept),
       quantity: item.chapter ? '' : formatQuantity(item.quantity, now.budget),
-      price: item.chapter ? '' : formatMoney(figures?.price ?? 0, now.budget)
+      price: item.chapter ? '' : formatMoney(figures?.price ?? 0, now.budget),
+      cost: item.chapter || costOf(now.budget, item) === undefined ? t('cost.margins.without') : formatMoney(costOf(now.budget, item)!, now.budget),
+      k: formatK(kOf(margins()?.items.get(item.id)?.sale ?? 0, margins()?.items.get(item.id)?.cost ?? 0))
     }[column];
     return `${item.code}, ${t(COLUMN_LABELS[column])}: ${said}`;
+  };
+  /** To the next item without a cost, after the selected one, and round again. */
+  const nextMissing = (): void => {
+    const missing = margins()?.missing ?? [];
+    if (missing.length === 0 || !table.grid.commit()) return;
+    const left = new Set(missing);
+    let first: string | null = null;
+    let found: string | null = null;
+    let passed = false;
+    const from = state().selectedId;
+    const visit = (item: BudgetItem): void => {
+      if (found !== null) return;
+      if (left.has(item.id)) {
+        first ??= item.id;
+        if (passed) found = item.id;
+      }
+      if (item.id === from) passed = true;
+      item.children.forEach(visit);
+    };
+    visit(read()!.budget.root);
+    const id = found ?? first;
+    if (id === null) return;
+    props.store.select(id);
+    reveal(id);
+    if (!editing()) return;
+    queueMicrotask(() => {
+      table.grid.go(rows().findIndex((r) => r.item.id === id), 'cost');
+      table.grid.focus();
+    });
   };
   const isUnsaved = () => state().revision !== state().saved;
   const isDataUnsaved = () => state().revision !== state().dataSaved;
@@ -319,6 +362,18 @@ export const BudgetPanel: Component<{
                 <PriceBanksButton compact store={props.store} read={now()} />
               </Show>
               <Show when={view() === 'items'}>
+              <Show when={now().budget.kind !== 'priceBank'}>
+                <button
+                  type="button"
+                  class={`btn btn-secondary btn-xs ${edit.toggle}`}
+                  aria-pressed={costsOn()}
+                  title={t('cost.margins.showTitle')}
+                  data-testid="budget-costs"
+                  onClick={() => table.grid.commit() && setCostsOn((on) => !on)}
+                >
+                  {t('cost.margins.show')}
+                </button>
+              </Show>
               <label class={styles.search}>
                 <Search size={12} />
                 <input
@@ -580,6 +635,9 @@ export const BudgetPanel: Component<{
             </Show>
             <Show when={view() === 'items'}>
             <Totals read={now()} />
+            <Show when={costs()}>
+              <MarginBar read={now()} margins={margins()} editing={editing()} onNext={nextMissing} onTool={() => table.grid.commit() && setTool(true)} />
+            </Show>
             <Show when={editing()}>
               <EditBar table={table} store={props.store} state={state()} read={now()} />
             </Show>
@@ -596,7 +654,7 @@ export const BudgetPanel: Component<{
             <div class={styles.main}>
               <div
                 ref={tableRef}
-                class={`${styles.table} ${props.plan ? styles.withPlan : ''}`}
+                class={`${styles.table} ${costs() ? styles.withCosts : props.plan ? styles.withPlan : ''}`}
                 data-lazy-scroll
                 data-testid="budget-table"
                 tabIndex={editing() ? 0 : undefined}
@@ -615,8 +673,17 @@ export const BudgetPanel: Component<{
                   <span class={styles.num}>{t('cost.colQuantity')}</span>
                   <span class={styles.num}>{t('cost.colPrice')}</span>
                   <span class={styles.num}>{t('cost.colAmount')}</span>
-                  <span class={styles.num}>{t('cost.colShare')}</span>
-                  <Show when={props.plan}>
+                  <Show when={costs()}>
+                    <span class={styles.num}>{t('cost.margins.colCost')}</span>
+                    <span class={styles.num}>{t('cost.margins.k')}</span>
+                    <span class={styles.num}>{t('cost.margins.colCostAmount')}</span>
+                    <span class={styles.num}>{t('cost.margins.margin')}</span>
+                    <span class={styles.num}>{t('cost.margins.colMarginShare')}</span>
+                  </Show>
+                  <Show when={!costs()}>
+                    <span class={styles.num}>{t('cost.colShare')}</span>
+                  </Show>
+                  <Show when={props.plan && !costs()}>
                     <span class={styles.num}>{t('cost.colScheduled')}</span>
                   </Show>
                 </div>
@@ -630,6 +697,7 @@ export const BudgetPanel: Component<{
                             row={row}
                             read={now()}
                             plan={props.plan}
+                            margins={costs() ? margins() : undefined}
                             selected={state().selectedId === row.item.id}
                             marked={marked().has(row.item.id)}
                             onSelect={(id) => props.store.select(id)}
@@ -645,6 +713,7 @@ export const BudgetPanel: Component<{
                           marked={marked().has(row.item.id)}
                           searching={query().trim() !== '' || onlyPending()}
                           scheduled={props.plan ? scheduledShare(props.plan, row.item, now()) : null}
+                          margins={costs() ? margins() : undefined}
                           onToggle={() => toggle(row.item.id)}
                           onGo={(column, extend) => {
                             table.grid.go(rows().findIndex((r) => r.item.id === row.item.id), column as EditColumn, extend);
@@ -677,6 +746,9 @@ export const BudgetPanel: Component<{
               </p>
               <EditStatus table={table} state={state()} read={now()} />
               <EditDialogs table={table} read={now()} selectedId={state().selectedId} />
+              <Show when={tool() && costs()}>
+                <CostToolDialog store={props.store} read={now()} selectedId={state().selectedId} onClose={() => setTool(false)} />
+              </Show>
             </Show>
             </Show>
           </>
@@ -708,6 +780,7 @@ const Row: Component<{
   row: BudgetRow;
   read: ReadBudget;
   plan: BudgetPlan | null;
+  margins: BudgetMargins | null | undefined;
   selected: boolean;
   /** It measures the element selected in the 3D view. */
   marked: boolean;
@@ -760,10 +833,19 @@ const Row: Component<{
       <span class={styles.num}>{item().chapter || isBank() ? '' : formatQuantity(item().quantity, budget())}</span>
       <span class={styles.num}>{item().chapter ? '' : formatMoney(amount()?.price ?? 0, budget())}</span>
       <span class={styles.num}>{isBank() ? '' : formatMoney(amount()?.amount ?? 0, budget())}</span>
-      <span class={`${styles.num} ${styles.share}`}>
-        {isBank() ? '' : formatShare(amount()?.amount ?? 0, props.read.amounts.pem)}
-      </span>
-      <Show when={props.plan}>
+      <Show
+        when={props.margins !== undefined}
+        fallback={<span class={`${styles.num} ${styles.share}`}>{isBank() ? '' : formatShare(amount()?.amount ?? 0, props.read.amounts.pem)}</span>}
+      >
+        <span class={styles.num}>
+          <CostCell read={props.read} item={item()} />
+        </span>
+        <span class={styles.num}>
+          <KCell item={item()} margins={props.margins ?? null} />
+        </span>
+        <MarginCells read={props.read} item={item()} margins={props.margins ?? null} />
+      </Show>
+      <Show when={props.margins === undefined && props.plan}>
         {(plan) => (
           <span class={`${styles.num} ${styles.share}`} data-testid="budget-row-scheduled">
             {scheduledShare(plan(), item(), props.read)}

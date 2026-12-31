@@ -10,7 +10,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 
 - [x] **A1. Comparar dos presupuestos** (`7a94321`): partidas nuevas, quitadas y cambiadas, con la diferencia de medición, precio e importe, por capítulos y en total. *Ya hay:* comparación de precios con un banco.
 - [ ] **A2. Comparar ofertas** de varios contratistas con el presupuesto base: tabla por partidas, avisos de lo que cada uno ha cambiado, y elegir una. *Depende de:* A1.
-- [ ] **A3. Coste junto al precio de venta**: precio de coste por partida, coeficiente K y margen, por capítulo y en total. *Base de todo el bloque B.*
+- [x] **A3. Coste junto al precio de venta**: precio de coste por partida, coeficiente K y margen, por capítulo y en total. *Base de todo el bloque B.* Hecho: ver «Estado».
 - [ ] **A4. Certificar por líneas de medición**, también eligiendo elementos en 3D. *Ya hay:* un GUID en las líneas medidas del modelo; hoy se certifica una cantidad por partida.
 - [x] **A5. Importar un presupuesto de una hoja de cálculo** *(commit en «Estado»)* (`.xlsx` y `.csv`), diciendo qué es cada columna y con vista previa. *Ya hay:* lector de `.xlsx`.
 - [ ] **A6. Plantillas de informes**: logotipo, cabecera, pie, columnas y textos propios, que se guardan y se comparten. *Ya hay:* ocho informes en PDF.
@@ -116,7 +116,7 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
 
 ### Claude
 
-- **2026-12-31 — base de A3 — el de este cambio** — Datos que no caben en el BC3. Tests: `t260`.
+- **2026-12-31 — base de A3 — `95db0a3`** — Datos que no caben en el BC3. Tests: `t260`.
   - **Dónde están.** En `Budget.extras` (`budgetExtras.ts`), por tablas. Son parte del presupuesto: se deshacen, se guardan en la sesión, y llegan a las otras pestañas y a la ventana propia sin hacer nada más. `writeBc3` no los escribe, y cambiarlos no toca ni el dinero ni el «sin guardar» del BC3.
   - **Para añadir una tabla** (A2, A7), tres cosas:
     1. Su tipo en `ExtraTables`.
@@ -128,6 +128,12 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
   - **Otra versión del mismo presupuesto**: los datos siguen con ella, y se dice cuántos no encajan.
   - **Límites.** Al abrir un presupuesto de otra obra no pasan a él: se vuelve al anterior, o se abre su `.datos5d`. Si dos pestañas cambian datos en el mismo instante, pasa lo mismo que con los demás cambios. Un `.datos5d` se une por códigos: si se cambiaron después de guardarlo, lo que no encuentra se deja fuera, con aviso.
   - **Sin probar**: la aplicación de escritorio y archivos grandes (cientos de MB) dentro de la sesión.
+
+- **2026-12-31 — A3 — el de este cambio** — Coste por partida, K y margen, por capítulo y en total. Tests: `t261` y `costs` (navegador).
+  - **Uso.** «Costes», encima de la tabla, cambia las columnas. El coste y la K se escriben en la tabla al editar: con la K, el precio pasa a ser coste × K. «Coste y precio con K…» lo hace para todo o para un capítulo.
+  - **Para los informes (Gemini, ronda 2).** `budgetMargins({ budget, amounts })`, en `itemCosts.ts`, da por partida, capítulo y total: `cost`, `sale` (la venta de lo que tiene coste) y `missing`; `contract` es lo que se cobra, con GG, BI y baja, sin IVA. Null si nada tiene coste. `kOf`, `marginOf` y `costOf` dan lo demás. Si `missing` no es cero, el informe tiene que decirlo.
+  - **Límites.** El coste es de la partida, no de cada recurso de su descomposición, y es el mismo en todos los sitios donde está. Una partida porcentual cuesta ese porcentaje de lo que cuestan las otras. Con 60.000 costes, escribir uno tarda unos 0,2 s.
+  - **Sin probar**: la aplicación de escritorio.
 
 ### Gemini
 
