@@ -108,6 +108,7 @@ export const BudgetWindow: Component = () => {
     // The viewer's window saves it: on the desktop only that one can.
     exportCertification: (file) => ask({ do: 'export-certification', ...file }),
     earnedValue: createMemo(() => state().earnedValue),
+    planMonths: createMemo(() => state().planMonths),
     saveFile: (file) =>
       new Promise((done, fail) => {
         const id = `${from}-${++fileCount}`;

@@ -110,8 +110,8 @@ export const PaperList: Component<{
   </div>
 );
 
-export const Field: Component<{ label: string; value: string; testid?: string; type?: 'text' | 'date' | 'email' | 'tel'; disabled?: boolean; wide?: boolean; onWrite: (text: string) => void }> = (props) => (
-  <label classList={{ [styles.wide]: props.wide }}>
+export const Field: Component<{ label: string; title?: string; value: string; testid?: string; type?: 'text' | 'date' | 'email' | 'tel'; disabled?: boolean; wide?: boolean; onWrite: (text: string) => void }> = (props) => (
+  <label title={props.title} classList={{ [styles.wide]: props.wide }}>
     <span>{props.label}</span>
     <input type={props.type ?? 'text'} class="input" disabled={props.disabled} data-testid={props.testid} value={props.value} onChange={(event) => props.onWrite(event.currentTarget.value.trim())} />
   </label>

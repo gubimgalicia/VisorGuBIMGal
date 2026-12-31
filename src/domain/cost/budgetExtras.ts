@@ -1,7 +1,7 @@
 import type { IdChange } from './budgetPatch';
 import { cleanOrder, followOrder, isNumber, type ChangeOrder } from './orderData';
 import type { Bc3Charset } from './charset';
-import { cleanContract, cleanDelivery, cleanExpense, cleanInvoice, cleanRequest, cleanSupplier, followExpense, followPurchase, type Contract, type Delivery, type Expense, type Invoice, type PriceRequest, type Supplier } from './purchaseData';
+import { cleanCashTerms, cleanContract, cleanDelivery, cleanExpense, cleanInvoice, cleanRequest, cleanSupplier, followExpense, followPurchase, type CashTerms, type Contract, type Delivery, type Expense, type Invoice, type PriceRequest, type Supplier } from './purchaseData';
 import { cleanWasteRules, cleanWasteStudy, type WasteRule, type WasteStudyConfig } from './wasteData';
 import { cleanCarbonStudy, cleanEnvironmentalFactor, type CarbonStudyMeta, type EnvironmentalFactor } from './carbonData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
@@ -78,6 +78,8 @@ export interface ExtraTables {
   expenses: Expense;
   /** What an item is going to cost in all, by item, when somebody knows better than what is worked out. */
   finals: number;
+  /** One row. See `cashFlow.ts`. */
+  cash: CashTerms;
   /** Construction & demolition waste generation rules by concept (C2). */
   waste: readonly WasteRule[];
   /** Waste management study metadata and standalone lines (C2). */
@@ -196,6 +198,7 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   invoices: { by: 'own', clean: cleanInvoice, follow: followPurchase },
   expenses: { by: 'own', clean: cleanExpense, follow: followExpense },
   finals: { by: 'item', clean: (raw) => (isNumber(raw) ? raw : null) },
+  cash: { by: 'own', clean: cleanCashTerms },
   waste: { by: 'concept', clean: cleanWasteRules, copied: true },
   wasteStudy: { by: 'own', clean: cleanWasteStudy },
   environmental: { by: 'concept', clean: cleanEnvironmentalFactor, copied: true },

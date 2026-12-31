@@ -72,6 +72,8 @@ export interface WorkResults {
   loose: readonly LooseCost[];
   /** Of no item: what is spent, and what is agreed and still to come. */
   unassigned: { spent: number; left: number };
+  /** By contract or order, before VAT: what has come and is not charged, and what is still to come. */
+  ahead: ReadonlyMap<string, { delivered: number; left: number }>;
   /** Lines that have been delivered and have no agreed price: what they cost is not here yet. */
   unpriced: number;
   /** Items that are certified, in part or whole, and on which nothing has been spent: something has not been written. */
@@ -159,7 +161,7 @@ export function findPayer(root: BudgetItem, text: string): string | { refused: '
 }
 
 /** Parts of an amount that add up to it, whatever they are rounded to. */
-function shareOut(amount: number, weights: readonly number[], decimals: number): number[] {
+export function shareOut(amount: number, weights: readonly number[], decimals: number): number[] {
   const whole = weights.reduce((a, b) => a + b, 0);
   let [sum, given] = [0, 0];
   return weights.map((weight, i) => {
@@ -266,11 +268,18 @@ export function workResults(read: Read, certifications: readonly Certification[]
       if (!(contract && isAgreed(contract.status) && isLinked) && line.kind === 'work' && line.ref !== null && isMeasuredAsItem(line)) cover(line, line.quantity);
     }
   }
+  const aheadOf = new Map<string, { delivered: number; left: number }>();
   for (const [key, contract] of contracts) {
     const ahead = contractAhead(budget, key, contract);
+    const come: number[] = [];
+    const toCome: number[] = [];
     const lefts = contract.lines.map((line) => {
       const { accrued, left, come: arrived } = ahead.get(line.id)!;
-      if (accrued !== 0) addSpent(line, { paper: 'contracts', key, line: line.id, amount: lineAmount(budget, accrued, line.price), delivered: true });
+      if (accrued !== 0) {
+        const amount = lineAmount(budget, accrued, line.price);
+        come.push(amount);
+        addSpent(line, { paper: 'contracts', key, line: line.id, amount, delivered: true });
+      }
       // In another unit there is no telling how much of the item it is: it is taken for the whole of it.
       if (isAgreed(contract.status) && line.kind === 'work' && line.ref !== null) cover(line, isMeasuredAsItem(line) ? Math.max(line.quantity, arrived) : Infinity);
       return lineAmount(budget, left, line.price);
@@ -281,6 +290,7 @@ export function workResults(read: Read, certifications: readonly Certification[]
     contract.lines.forEach((line, i) => {
       const left = roundTo(lefts[i] * still, decimals);
       if (left === 0) return;
+      toCome.push(left);
       const payer = payerOf(line);
       const isWork = line.kind === 'work' && payer !== null && payer === line.ref;
       if (payer === null) {
@@ -288,6 +298,7 @@ export function workResults(read: Read, certifications: readonly Certification[]
         if (line.kind !== 'material' || line.ref === null || usersOf(line.ref).length === 0) lost.left.push(left);
       } else if (isWork || !workOf(budget, payer)) of(payer).left.push(left);
     });
+    if (come.length > 0 || toCome.length > 0) aheadOf.set(key, { delivered: sumOf(budget, come), left: sumOf(budget, toCome) });
   }
   let unpriced = 0;
   for (const [key, note] of papersOf(budget, 'deliveries')) {
@@ -412,6 +423,7 @@ export function workResults(read: Read, certifications: readonly Certification[]
     costs,
     loose,
     unassigned,
+    ahead: aheadOf,
     unpriced,
     silent,
     charged: { now: last ? certifiedNet(budget, amounts, last) : 0, end: sumOf(budget, [pec, -discount]) },

@@ -266,6 +266,9 @@ export interface Invoice {
   stated: number | null;
   vat: number;
   retention: number;
+  /** When what is kept has to be given back, and when it was. See `cashFlow.ts`. */
+  release?: string;
+  released?: string;
   note: string;
   lines: readonly InvoiceLine[];
 }
@@ -309,6 +312,8 @@ export function cleanInvoice(raw: unknown): Invoice | null {
       stated: raw.stated as number | null,
       vat: raw.vat,
       retention: raw.retention,
+      ...(dateOf(raw.release) ? { release: dateOf(raw.release) } : {}),
+      ...(dateOf(raw.released) ? { released: dateOf(raw.released) } : {}),
       note: textOf(raw.note),
       lines
     }
@@ -340,4 +345,31 @@ export function cleanExpense(raw: unknown): Expense | null {
 export function followExpense(expense: Expense, names: Followed): Expense {
   const to = expense.to === null ? null : names.item(expense.to);
   return to === expense.to ? expense : { ...expense, to };
+}
+
+// --- When the money comes and goes -----------------------------------------------------
+
+/** What nobody has agreed with anybody yet, to say when it will be paid. There is one of them, in the row `CASH`. */
+export interface CashTerms {
+  /** What there was before the first payment. */
+  opening: number;
+  /** Until the client pays, from the end of the month that is certified, and until the suppliers are paid. */
+  clientDays: number;
+  supplierDays: number;
+  /** Percentages. What the client keeps, and the VAT of what is not contracted. */
+  clientRetention: number;
+  costVat: number;
+  /** From the end of the work until what is kept is given back. */
+  guarantee: number;
+  /** When the work ends. Without it, the plan says. */
+  end: string;
+}
+export const CASH = 'terms';
+
+export function cleanCashTerms(raw: unknown): CashTerms | null {
+  if (!isRecord(raw) || !isNumber(raw.opening) || !isPercent(raw.clientRetention) || !isPercent(raw.costVat)) return null;
+  const isCount = (value: unknown, most: number): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= most;
+  const { clientDays, supplierDays, guarantee } = raw;
+  if (!isCount(clientDays, 3650) || !isCount(supplierDays, 3650) || !isCount(guarantee, 600)) return null;
+  return { opening: raw.opening, clientDays, supplierDays, clientRetention: raw.clientRetention, costVat: raw.costVat, guarantee, end: dateOf(raw.end) };
 }
