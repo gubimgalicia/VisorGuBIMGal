@@ -1,6 +1,7 @@
 import { canRemoveCertification, certificationRefusal, certifiedPem, type Certification } from '../../domain/cost/certification';
 import { leavesOf } from '../../domain/cost/costLinks';
 import { fittingExtras } from '../../domain/cost/budgetExtras';
+import { withoutOldLines } from '../../domain/cost/certifiedLines';
 import { diffBudgets, isOnlyExtras, type BudgetPatch } from '../../domain/cost/budgetPatch';
 import { backwards, movedCertifications, newRevision, readWith, savedAfter, stepOf, type BudgetDraft, type BudgetMove, type BudgetStep, type LostQuantities } from '../../domain/cost/budgetStep';
 import type { Bc3Charset } from '../../domain/cost/charset';
@@ -108,7 +109,8 @@ export function withCertification(
   was: number | null
 ): readonly Certification[] | null {
   if (certificationRefusal(list, next, was)) return null;
-  return [...list.filter((c) => c.number !== was), next].sort((a, b) => a.number - b.number);
+  const clean = withoutOldLines(next, was === null ? undefined : list.find((c) => c.number === was));
+  return [...list.filter((c) => c.number !== was), clean].sort((a, b) => a.number - b.number);
 }
 
 type Before = Pick<BudgetState, 'source' | 'read' | 'base' | 'revision' | 'saved' | 'dataSaved' | 'past' | 'future' | 'certifications' | 'certification' | 'history'>;
@@ -428,7 +430,7 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       const { history } = store.getState();
       // A date is typed digit by digit, and each one is a date: they are undone together.
       const earlier = history.at(-1)?.certifications.find((c) => c.number === was);
-      const onlyDate = (c: Certification | undefined) => c !== undefined && c.date !== next.date && c.quantities === next.quantities && c.number === next.number && c.closed === next.closed && c.materialsOnSite === next.materialsOnSite;
+      const onlyDate = (c: Certification | undefined) => c !== undefined && c.date !== next.date && c.quantities === next.quantities && c.lines === next.lines && c.number === next.number && c.closed === next.closed && c.materialsOnSite === next.materialsOnSite;
       const typing = onlyDate(now) && earlier?.quantities === next.quantities && earlier !== now && earlier?.date !== now?.date;
       store.setState({
         certifications: list,

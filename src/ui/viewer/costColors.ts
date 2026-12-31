@@ -33,6 +33,8 @@ export interface CertificationColorOptions {
   budget: Budget;
   /** Certified fraction in [0, 1] keyed by BudgetItem.id. */
   certifiedFractionByItemId: ReadonlyMap<string, number>;
+  /** Of the items certified by lines, those of each element: see `elementFractions`. */
+  lineFractions?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>;
   extraGuidsByItemId?: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -199,7 +201,8 @@ export function buildCertificationColorScheme(options: CertificationColorOptions
         list = [];
         fractionsByGuid.set(g, list);
       }
-      list.push(clamped);
+      const own = options.lineFractions?.get(item.id)?.get(g);
+      list.push(...(own ?? [clamped]));
     }
   }
 

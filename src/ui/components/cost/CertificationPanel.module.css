@@ -189,3 +189,84 @@
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
+
+.expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.expand:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.lines {
+  min-width: 780px;
+  padding: var(--space-1) var(--space-2) var(--space-2) 28px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-panel);
+  font-size: var(--text-xs);
+}
+
+.linesBar,
+.picking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.linesBar {
+  padding-bottom: var(--space-1);
+}
+
+.lineNote {
+  color: var(--text-secondary);
+}
+
+.lineRow {
+  display: grid;
+  grid-template-columns: 18px minmax(140px, 1fr) 90px 90px 96px;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 26px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lineHead {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.lineName,
+.lineText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lineText {
+  color: var(--text-secondary);
+}
+
+.lineGone {
+  color: var(--status-warn);
+}
+
+.picking {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+}

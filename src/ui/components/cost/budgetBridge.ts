@@ -1,6 +1,7 @@
 import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import type { FileNotice } from './budgetFiles';
 import type { BudgetPatch } from '../../../domain/cost/budgetPatch';
+import type { CertifiedLines } from '../../../domain/cost/certifiedLines';
 import { movedCertifications, newRevision, readWith, savedAfter, stepOf, type BudgetMove } from '../../../domain/cost/budgetStep';
 import type { Bc3CertificationLimit, Certification, ClosedCertificationSnapshot, MaterialOnSite } from '../../../domain/cost/certification';
 import type { Bc3Charset } from '../../../domain/cost/charset';
@@ -94,6 +95,8 @@ export interface BudgetHostState extends Omit<BudgetPanelState, 'read' | 'source
   colors: BudgetColors;
   comparison: Comparison | null;
   canPropose: boolean;
+  /** Elements being chosen in the 3D view, or null. */
+  picking?: readonly string[] | null;
   earnedValue: EarnedValue | null;
   notice: { text: string; failed: boolean } | null;
   locale: LocaleId;
@@ -105,6 +108,7 @@ export interface CertificationEdit {
   number: number;
   date: string;
   quantities: Record<string, number | null>;
+  lines?: Record<string, CertifiedLines | null>;
   closed?: ClosedCertificationSnapshot | null;
   materialsOnSite?: MaterialOnSite[] | null;
 }
@@ -129,6 +133,7 @@ export type BudgetRequest =
   | { do: 'colors'; colors: BudgetColors }
   | { do: 'compare' | 'stop-comparing' }
   | { do: 'show-elements'; guids: readonly string[] | null }
+  | { do: 'picking'; guids: readonly string[] | null }
   | { do: 'frame' | 'isolate' }
   | { do: 'auto-link' | 'remove-stale' | 'undo-links' | 'dismiss-report' }
   | { do: 'set-share'; itemId: string; stepId: string; share: number };
@@ -166,34 +171,43 @@ export const budgetHostTransport = (id: string, factory?: ChannelFactory): Bridg
 export const budgetWindowTransport = (id: string, factory?: ChannelFactory): BridgeTransport<BudgetToHostMsg, HostToBudgetMsg> =>
   createBridge(channelName(id), 'budget', 'host', factory);
 
+function changesOf<T>(before: Readonly<Record<string, T>> = {}, next: Readonly<Record<string, T>> = {}): Record<string, T | null> {
+  const changes: Record<string, T | null> = {};
+  for (const [id, value] of Object.entries(next)) if (before[id] !== value) changes[id] = value;
+  for (const id of Object.keys(before)) if (!Object.hasOwn(next, id)) changes[id] = null;
+  return changes;
+}
+function withChangesOf<T>(before: Readonly<Record<string, T>> = {}, changes: Readonly<Record<string, T | null>>): Record<string, T> {
+  const next = { ...before };
+  for (const [id, value] of Object.entries(changes)) {
+    if (value === null) delete next[id];
+    else next[id] = value;
+  }
+  return next;
+}
+
 /** What changes from one state of a certification to the next. */
 export function certificationEdit(before: Certification | undefined, next: Certification, was: number | null): CertificationEdit {
-  const old = before?.quantities ?? {};
-  const quantities: CertificationEdit['quantities'] = {};
-  for (const [id, quantity] of Object.entries(next.quantities)) if (old[id] !== quantity) quantities[id] = quantity;
-  for (const id of Object.keys(old)) if (!Object.hasOwn(next.quantities, id)) quantities[id] = null;
+  const quantities = changesOf(before?.quantities, next.quantities);
+  const lines = changesOf(before?.lines, next.lines);
   return {
     was,
     number: next.number,
     date: next.date,
     quantities,
+    ...(Object.keys(lines).length > 0 ? { lines } : {}),
     ...(next.closed !== before?.closed ? { closed: next.closed ?? null } : {}),
     ...(next.materialsOnSite !== before?.materialsOnSite ? { materialsOnSite: next.materialsOnSite ?? null } : {})
   };
 }
 
 export function applyEdit(before: Certification, edit: CertificationEdit): Certification {
-  const changes = Object.entries(edit.quantities);
-  let next: Certification;
-  if (changes.length === 0) {
-    next = { ...before, number: edit.number, date: edit.date };
-  } else {
-    const quantities = { ...before.quantities };
-    for (const [id, quantity] of changes) {
-      if (quantity === null) delete quantities[id];
-      else quantities[id] = quantity;
-    }
-    next = { ...before, number: edit.number, date: edit.date, quantities };
+  const next: Certification = { ...before, number: edit.number, date: edit.date };
+  if (Object.keys(edit.quantities).length > 0) next.quantities = withChangesOf(before.quantities, edit.quantities);
+  if (edit.lines) {
+    const lines = withChangesOf(before.lines, edit.lines);
+    if (Object.keys(lines).length > 0) next.lines = lines;
+    else delete next.lines;
   }
   if (edit.closed !== undefined) {
     if (edit.closed === null) delete next.closed;

@@ -43,6 +43,7 @@ Needs Google Chrome and Node 22 or later (global `WebSocket`).
 - `budget-check.mjs`: BC3 budget panel: opening, search, details, planner tabs, session, wrong files, 60,000 items, elements in 3D, cost of an element, links to the tasks, cost, earned value and cost curve in the planner, comparison with the model and certifications.
 - `budget-tabs-check.mjs`: the budget in two tabs of one browser: they share what is certified, another version or another project in one of them, and the rows on a small screen.
 - `budget-costs-check.mjs`: `docs/24` A3. Cost, K and margin typed in the table with the keyboard, a K for all, their own file next to the BC3, a reload, the budget window, 800 by 600 and the three languages.
+- `budget-lines-check.mjs`: `docs/24` A4. Lines certified with the keyboard, whole and in part, a quantity by hand over them, elements chosen in the model, their colours, a reload, the budget window, 800 by 600, closing while choosing and the three languages.
 - `smoke.mjs`: the production build (`vite preview`) loads a sample: `node test/e2e/smoke.mjs gpu "http://127.0.0.1:4173/VisorGuBIMGal/?model=/VisorGuBIMGal/samples/ManySimpleWalls.ifc" "$TEMP/gubim-e2e"`.
 
 ## CI

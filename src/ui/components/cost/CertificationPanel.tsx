@@ -1,4 +1,4 @@
-import { createMemo, Show, type Component, type JSX } from 'solid-js';
+import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js';
 import type { BudgetAmounts } from '../../../domain/cost/amounts';
 import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import {
@@ -8,13 +8,15 @@ import {
   type Bc3CertificationLimit,
   type Certification
 } from '../../../domain/cost/certification';
+import { hasLines } from '../../../domain/cost/certifiedLines';
 import { splitApprovedAndNewPrices } from '../../../domain/cost/costForecast';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import { conceptOf, type Budget } from '../../../domain/cost/types';
 import { formatFixed, getIntlLocale, t } from '../../i18n';
+import { CertifiedLinesView, PickedElementsBar } from './CertifiedLinesView';
 import { formatMoney, formatPlain, parseAmount } from './costFormat';
-import { Download, Palette, Play, Upload, X } from '../icons';
+import { Box, ChevronDown, ChevronRight, Download, Palette, Play, Upload, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import styles from './CertificationPanel.module.css';
 
@@ -34,6 +36,9 @@ export interface CertificationPanelProps {
   onImportFile?: (file: File) => void;
   onExport?: (payload: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[]; bc3Limitations?: readonly Bc3CertificationLimit[] }) => void;
   onSelectItem?: (itemId: string) => void;
+  /** Elements being chosen in the 3D view, or null. Without `onPicking` there is no model to choose from. */
+  picking?: readonly string[] | null;
+  onPicking?: (guids: readonly string[] | null) => void;
   onColorByCertification?: (fractionByItemId: ReadonlyMap<string, number>) => void;
   onClose?: () => void;
   /** Goes first in the header: height is what is missing under the model. */
@@ -92,6 +97,15 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
   // The rows are the items and not their figures: otherwise every change would draw the table again, and
   // the field that the keyboard is going to would be gone.
   const itemIds = createMemo(() => leavesOf(props.budget.root).map((item) => item.id));
+  const itemById = createMemo(() => new Map(leavesOf(props.budget.root).map((item) => [item.id, item])));
+  const hasLinesOf = (id: string): boolean => {
+    const item = itemById().get(id);
+    return item !== undefined && !props.amounts.percentItems.has(id) && (hasLines(item, props.budget) || Object.hasOwn(props.certification.lines ?? {}, id));
+  };
+  const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) => setOpen((last) => new Set(last.has(id) ? [...last].filter((o) => o !== id) : [...last, id]));
+  // What is chosen there is for the certification of now.
+  onCleanup(() => props.picking && props.onPicking?.(null));
   const rowById = createMemo(() => new Map(summary().rows.map((row) => [row.itemId, row])));
 
   const updateItemQty = (itemId: string, input: HTMLInputElement) => {
@@ -112,11 +126,13 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
     const nextMap = { ...props.certification.quantities };
     if (nextQty === 0) delete nextMap[itemId];
     else nextMap[itemId] = nextQty;
+    const hadLines = Object.hasOwn(props.certification.lines ?? {}, itemId);
     props.onChange?.({ ...props.certification, quantities: nextMap });
     const row = rowById().get(itemId);
     const saved = row?.cumulativeQuantity ?? 0;
     input.value = formatPlain(saved);
     if (row && row.fraction > 1 + 1e-9) say(t('cost.certOver', { code, percent: fmtPct(row.fraction) }));
+    else if (hadLines) say(t('cost.certLines.left', { code }));
     else say(saved === nextQty ? null : t('cost.certRounded', { code, value: formatPlain(saved) }));
   };
   const over = createMemo(() => summary().rows.filter((row) => row.fraction > 1 + 1e-9).length);
@@ -187,6 +203,19 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
             >
               <Play size={12} />
               <span>{t('costTools.certification.proposeBtn')}</span>
+            </button>
+          </Show>
+          <Show when={props.onPicking && !isClosed()}>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              aria-pressed={Boolean(props.picking)}
+              title={t('cost.certLines.pickTitle')}
+              data-testid="cert-pick"
+              onClick={() => props.onPicking?.(props.picking ? null : [])}
+            >
+              <Box size={12} />
+              <span>{t('cost.certLines.pick')}</span>
             </button>
           </Show>
           <Show when={props.onImportFile}>
@@ -294,6 +323,19 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
         </Show>
       </div>
 
+      <Show when={!isClosed() && props.picking}>
+        {(picked) => (
+          <PickedElementsBar
+            budget={props.budget}
+            amounts={props.amounts}
+            certification={props.certification}
+            picked={picked()}
+            onPicked={(guids) => props.onPicking?.(guids)}
+            onChange={(next) => props.onChange?.(next)}
+          />
+        )}
+      </Show>
+
       <div class={styles.tableWrap} data-lazy-scroll>
         <div class={styles.tableHead}>
           <span>{t('costTools.certification.colCode')}</span>
@@ -315,12 +357,28 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
               {(id) => {
                 const row = () => rowById().get(id)!;
                 return (
+                <div role="listitem">
                 <div
                   class={styles.tableRow}
-                  role="listitem"
                   onClick={() => !row().gone && props.onSelectItem?.(row().itemId)}
                 >
                   <span class={styles.codeCell} title={row().code}>
+                    <Show when={hasLinesOf(id)}>
+                      <button
+                        type="button"
+                        class={styles.expand}
+                        aria-expanded={open().has(id)}
+                        aria-label={t('cost.certLines.of', { code: row().code })}
+                        title={t('cost.certLines.of', { code: row().code })}
+                        data-testid="cert-expand"
+                        data-item-id={id}
+                        onClick={(event) => (event.stopPropagation(), toggle(id))}
+                      >
+                        <Show when={open().has(id)} fallback={<ChevronRight size={12} />}>
+                          <ChevronDown size={12} />
+                        </Show>
+                      </button>
+                    </Show>
                     {row().code}
                   </span>
                   <div class={styles.summaryCell}>
@@ -359,6 +417,18 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
                     {fmtMoney(row().cumulativeAmount, currency(), amtDec())}
                   </span>
                   <span class={styles.numCell}>{fmtPct(row().fraction)}</span>
+                </div>
+                <Show when={open().has(id) && hasLinesOf(id)}>
+                  <CertifiedLinesView
+                    budget={props.budget}
+                    item={itemById().get(id)!}
+                    certification={props.certification}
+                    previous={props.previous}
+                    canEdit={canEdit()}
+                    onChange={(next) => props.onChange?.(next)}
+                    onSay={say}
+                  />
+                </Show>
                 </div>
                 );
               }}

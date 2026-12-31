@@ -1,15 +1,16 @@
 import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import { roundTo } from '../../../domain/cost/measurement';
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js';
 import {
   certifiedPem,
   evaluateCertification,
   matchCertification,
-  nextQuantities,
+  nextCertified,
   proposeCertificationFromProgress,
   type Bc3CertificationLimit,
   type Certification
 } from '../../../domain/cost/certification';
+import { elementFractions } from '../../../domain/cost/certifiedLines';
 import { compareBudgetWithModel, type ModelElementQuantities, type QuantityComparisonResult } from '../../../domain/cost/compareQuantities';
 import { leavesOf, type CostLinks } from '../../../domain/cost/costLinks';
 import type { CostAllocation } from '../../../domain/cost/costTasks';
@@ -48,6 +49,9 @@ export interface BudgetTools {
   stopComparing: () => void;
   /** Null paints them no more. */
   showElements: (guids: readonly string[] | null) => void;
+  /** Elements chosen in the 3D view to certify their lines. Null: they are not being chosen. */
+  picking: Accessor<readonly string[] | null>;
+  setPicking: (guids: readonly string[] | null) => void;
   certifications: Accessor<readonly Certification[]>;
   certification: Accessor<Certification | null>;
   previous: Accessor<Certification | null>;
@@ -141,6 +145,8 @@ export function createBudgetTools(host: {
   schedule: Accessor<ConstructionSchedule | null>;
   allocation: Accessor<CostAllocation | null>;
   earnedValue: Accessor<EarnedValue | null>;
+  /** GUID of the element selected in the 3D view. */
+  picked: Accessor<string | null>;
   filePort: Pick<FilePort, 'saveFile'>;
 }): BudgetTools & { scheme: Accessor<ColorSchemeResult | null> } {
   const { store, read, links } = host;
@@ -151,6 +157,19 @@ export function createBudgetTools(host: {
   const [colors, setColors] = createSignal<BudgetColors>('item');
   const [index, setIndex] = createSignal<Map<ModelId, ModelElements> | null>(null);
   const [shown, setShown] = createSignal<readonly string[] | null>(null);
+  const [picking, setPicking] = createSignal<readonly string[] | null>(null);
+  createEffect(
+    on(
+      host.picked,
+      (guid) => {
+        const mine = untrack(picking);
+        if (mine && guid && !mine.includes(guid)) setPicking([...mine, guid]);
+      },
+      { defer: true }
+    )
+  );
+  // Choosing goes on while there is somewhere to say it.
+  createEffect(on(host.active, (active) => !active && setPicking(null)));
   const hidden = createMemo(() => new Set(host.models().filter((m) => !m.visible).map((m) => m.id)));
   const [comparison, setComparison] = createSignal<Comparison | null>(null);
   const [notice, setNotice] = createSignal<{ text: string; failed: boolean } | null>(null);
@@ -168,7 +187,7 @@ export function createBudgetTools(host: {
   let ticket = 0;
   createEffect(() => {
     const mine = ++ticket;
-    const wanted = host.active() && read() !== null && (colors() !== 'item' || shown() !== null);
+    const wanted = host.active() && read() !== null && (colors() !== 'item' || shown() !== null || picking() !== null);
     const models = treesOf();
     if (!wanted || models.length === 0) {
       setIndex(null);
@@ -189,14 +208,16 @@ export function createBudgetTools(host: {
     const known = links();
     const models = index();
     if (!now || !known || !models) return null;
-    const guids = shown();
+    // While choosing, only what is chosen has a colour, unless there is nothing yet.
+    const chosen = picking()?.length ? picking() : null;
+    const guids = chosen ?? shown();
     if (guids) {
       const wanted = new Set(guids);
       const matches = Object.fromEntries(
         [...models].map(([id, { byGuid }]) => [id, [...byGuid].flatMap(([guid, expressId]) => (wanted.has(guid) ? [expressId] : []))])
       );
       const found = Object.values(matches).reduce((sum, ids) => sum + ids.length, 0);
-      return itemColors({ itemId: '', matches, found, missing: 0, byProperty: false }, t('costTools.compare.statusDiffers'));
+      return itemColors({ itemId: '', matches, found, missing: 0, byProperty: false }, t(chosen ? 'cost.certLines.legend' : 'costTools.compare.statusDiffers'));
     }
     const counted = new Set<string>();
     const elements = [...models].reverse().flatMap(([modelId, { byGuid }]) =>
@@ -214,6 +235,7 @@ export function createBudgetTools(host: {
       elements,
       budget: now.budget,
       certifiedFractionByItemId: evaluateCertification(now.budget, now.amounts, current).fractionByItemId,
+      lineFractions: elementFractions(now.budget, current),
       extraGuidsByItemId
     });
   });
@@ -230,7 +252,9 @@ export function createBudgetTools(host: {
   createEffect(on([read, ready], stopComparing, { defer: true }));
   // The elements of the comparison make way for those of the item that the user goes to.
   createEffect(on(useStoreSelector(store, (s) => s.selectedId), (id) => id !== null && setShown(null), { defer: true }));
-  createEffect(on(read, () => setNotice(null), { defer: true }));
+  createEffect(on(read, () => (setNotice(null), setPicking(null)), { defer: true }));
+  // What is chosen is for one certification, while it can be changed.
+  createEffect(on(createMemo(() => (certification()?.closed ? null : (certification()?.number ?? null))), () => setPicking(null), { defer: true }));
   createEffect(on(certifications, (list) => list.length === 0 && setColors((c) => (c === 'certification' ? 'item' : c))));
   onCleanup(() => running?.abort());
 
@@ -279,7 +303,10 @@ export function createBudgetTools(host: {
     if (!now || !allocation || !schedule || !current || current.closed || allocation.byItem.size === 0) return null;
     return () => {
       const next = proposal(now, allocation, schedule, current, previous());
-      store.putCertification(next, current.number);
+      if (!store.putCertification(next, current.number)) return;
+      const left = Object.keys(certification()?.lines ?? {});
+      const count = Object.keys(current.lines ?? {}).filter((id) => !left.includes(id)).length;
+      setNotice(count > 0 ? { text: t('cost.certLines.leftByPlan', { count }), failed: false } : null);
     };
   });
   const importCertification = async (file: File): Promise<void> => {
@@ -361,6 +388,12 @@ export function createBudgetTools(host: {
     compare: () => void compare(),
     stopComparing,
     showElements: (guids) => setShown(guids),
+    picking,
+    setPicking: (guids) => {
+      const now = host.picked();
+      // The one that is already selected is the first.
+      setPicking(picking() === null && guids && now ? [now] : guids);
+    },
     certifications,
     certification,
     previous,
@@ -371,7 +404,7 @@ export function createBudgetTools(host: {
         number: nextNumber(),
         date: host.schedule()?.status_date ?? todayIsoUtc(),
         // They are cumulative: the next one starts where the last one ended (never copying `closed`).
-        quantities: nextQuantities(last?.quantities ?? {}),
+        ...nextCertified(last ?? { quantities: {} }),
         ...(last?.materialsOnSite ? { materialsOnSite: last.materialsOnSite.map((m) => ({ ...m })) } : {})
       });
     },

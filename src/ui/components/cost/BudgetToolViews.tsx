@@ -492,6 +492,8 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
                   onSay={setSaid}
                   onExport={(file) => tools.exportCertification(file)}
                   onSelectItem={(id) => props.store.select(id)}
+                  picking={tools.picking()}
+                  onPicking={tools.hasModels() ? tools.setPicking : undefined}
                   onColorByCertification={tools.hasModels() ? () => tools.setColors('certification') : undefined}
                 />
               </Match>

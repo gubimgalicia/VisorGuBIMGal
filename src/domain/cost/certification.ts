@@ -8,6 +8,7 @@ import type { DatedCostSample } from './costSchedule';
 import type { CostAllocation } from './costTasks';
 import { roundTo } from './measurement';
 import { put, type IdChange } from './budgetPatch';
+import { certifiedQuantity as certified, cleanLines, readLines, writtenLines, type CertifiedLines } from './certifiedLines';
 import { directFor } from './editBudget';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
@@ -53,6 +54,8 @@ export interface Certification {
   date: string;
   /** Cumulative certified quantity per `BudgetItem.id`. Missing items count as 0. */
   quantities: Record<string, number>;
+  /** Of which lines of their measurement those quantities are, by `BudgetItem.id`. See `certifiedLines.ts`. */
+  lines?: Record<string, CertifiedLines>;
   label?: string;
   /** When set, this certification is closed and immutable until explicitly reopened. */
   closed?: ClosedCertificationSnapshot;
@@ -126,14 +129,16 @@ export function cleanCertifications(raw: unknown): Certification[] {
   const found = raw.flatMap((c: Partial<Certification> | null) => {
     if (!c || typeof c !== 'object' || !isValidIsoDate(c.date)) return [];
     if (typeof c.number !== 'number' || !Number.isInteger(c.number) || c.number < 1) return [];
-    const quantities = Object.entries(c.quantities ?? {}).filter(([, q]) => typeof q === 'number' && Number.isFinite(q));
+    const quantities = Object.fromEntries(Object.entries(c.quantities ?? {}).filter(([, q]) => typeof q === 'number' && Number.isFinite(q)));
+    const lines = cleanLines(c.lines, quantities);
     const closed = cleanClosedSnapshot(c.closed);
     const materialsOnSite = cleanMaterialsOnSite(c.materialsOnSite);
     return [
       {
         number: c.number,
         date: c.date,
-        quantities: Object.fromEntries(quantities),
+        quantities,
+        ...(lines ? { lines } : {}),
         ...(typeof c.label === 'string' ? { label: c.label } : {}),
         ...(closed ? { closed } : {}),
         ...(materialsOnSite ? { materialsOnSite } : {})
@@ -270,7 +275,14 @@ function codeIn(id: string): string {
 
 /** What a new certification starts from: they are cumulative, but what is gone has nothing to go on with. */
 export function nextQuantities(quantities: Record<string, number>): Record<string, number> {
-  return Object.fromEntries(Object.entries(quantities).filter(([id]) => !isGoneItem(id)));
+  return withoutGone(quantities);
+}
+const withoutGone = <T>(values: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(values).filter(([id]) => !isGoneItem(id)));
+
+/** The same with the lines that they are of. */
+export function nextCertified({ quantities, lines }: Pick<Certification, 'quantities' | 'lines'>): Pick<Certification, 'quantities' | 'lines'> {
+  const left = lines && withoutGone(lines);
+  return { quantities: nextQuantities(quantities), ...(left && Object.keys(left).length > 0 ? { lines: left } : {}) };
 }
 
 /**
@@ -314,14 +326,14 @@ export function renamedClosed(
     names.set(id, mark);
   }
   if (names.size === 0) return cert;
-  const renamed = (values: Record<string, number>): Record<string, number> =>
+  const renamed = <T>(values: Record<string, T>): Record<string, T> =>
     Object.fromEntries(
       Object.entries(values).flatMap(([id, value]) => {
         const name = names.has(id) ? names.get(id)! : id;
         return name === null ? [] : [[name, value] as const];
       })
     );
-  return { ...cert, quantities: renamed(quantities), closed: { ...closed, prices: renamed(closed.prices), amounts: renamed(closed.amounts) } };
+  return { ...cert, quantities: renamed(quantities), ...(cert.lines ? { lines: renamed(cert.lines) } : {}), closed: { ...closed, prices: renamed(closed.prices), amounts: renamed(closed.amounts) } };
 }
 
 /** Reopens the last closed certification, or returns null when it is not eligible. */
@@ -464,15 +476,6 @@ function ownQty(map: Record<string, number> | undefined, id: string): number {
   if (!map || !Object.hasOwn(map, id)) return 0;
   const v = map[id];
   return Number.isFinite(v) ? v : 0;
-}
-
-/**
- * A certified quantity with the decimals of the budget. All of an item is its own quantity, which may have
- * more decimals: rounding it would certify a little more, or less, than there is.
- */
-function certified(quantity: number, item: BudgetItem, decimals: number): number {
-  const half = 0.5 * 10 ** -Math.abs(decimals) * (1 + 1e-6);
-  return Math.abs(quantity - item.quantity) <= half && quantity !== 0 ? item.quantity : roundTo(quantity, decimals);
 }
 
 type Quantities = Certification['quantities'];
@@ -787,6 +790,12 @@ export function matchCertification(
   const here = countPlaces(leaves);
   const there = countPlaces(refLeaves);
   const sums = new Map<BudgetItem, number>();
+  /** The items of the file that each one comes from. */
+  const sources = new Map<BudgetItem, BudgetItem[]>();
+  const add = (target: BudgetItem, item: BudgetItem) => {
+    sums.set(target, (sums.get(target) ?? 0) + item.quantity);
+    sources.set(target, [...(sources.get(target) ?? []), item]);
+  };
   const exact = new Set<BudgetItem>();
   const unmatchedItems: string[] = [];
   const rest: BudgetItem[] = [];
@@ -801,7 +810,7 @@ export function matchCertification(
     const target = refById.get(brothers === 1 ? place : item.id);
     if (!target) rest.push(item);
     else {
-      sums.set(target, (sums.get(target) ?? 0) + item.quantity);
+      add(target, item);
       exact.add(target);
     }
   }
@@ -809,12 +818,18 @@ export function matchCertification(
     if (item.quantity === 0) continue;
     const byCode = refByCode.get(item.code) ?? [];
     if (byCode.length !== 1 || exact.has(byCode[0])) unmatchedItems.push(item.id || item.code);
-    else sums.set(byCode[0], (sums.get(byCode[0]) ?? 0) + item.quantity);
+    else add(byCode[0], item);
   }
   const quantities: Record<string, number> = {};
+  const lines: Record<string, CertifiedLines> = {};
   for (const [target, sum] of sums) {
     const quantity = certified(sum, target, referenceBudget.decimals.quantity);
-    if (quantity !== 0) quantities[target.id] = quantity;
+    if (quantity === 0) continue;
+    quantities[target.id] = quantity;
+    const written = sources.get(target)!;
+    // Whole, it needs none: they are all.
+    const found = quantity !== target.quantity && written.length === 1 ? readLines(referenceBudget, target, written[0].lines, quantity) : null;
+    if (found) lines[target.id] = found;
   }
 
   const certNumber = imported.certification?.number && imported.certification.number > 0
@@ -830,6 +845,7 @@ export function matchCertification(
       number: certNumber,
       date: isoDate,
       quantities,
+      ...(Object.keys(lines).length > 0 ? { lines } : {}),
       ...(imported.header.comment ? { label: imported.header.comment } : {})
     },
     unmatchedItems,
@@ -853,6 +869,7 @@ export function exportCertificationBc3(
   const { closed } = cert;
   const certAmounts = certifiedAmounts(budget, amounts, cert.quantities);
 
+  const byLines = (item: BudgetItem, quantity: number) => writtenLines(budget, item, cert, quantity, cert.label || `Certificacion ${cert.number}`);
   const cloneTree = (item: BudgetItem): BudgetItem => {
     if (item.chapter) {
       return {
@@ -871,6 +888,8 @@ export function exportCertificationBc3(
     if (certQty === 0) {
       lines = [];
       factor = undefined;
+    } else if (!fullMatch && byLines(item, certQty)) {
+      lines = byLines(item, certQty)!;
     } else if (!fullMatch) {
       const guids = [...new Set(item.lines.flatMap((l) => l.guids))];
       lines = [

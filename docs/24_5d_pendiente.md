@@ -11,7 +11,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 - [ ] **A1. Comparar dos presupuestos**: partidas nuevas, quitadas y cambiadas, con la diferencia de medición, precio e importe, por capítulos y en total. *Ya hay:* comparación de precios con un banco.
 - [ ] **A2. Comparar ofertas** de varios contratistas con el presupuesto base: tabla por partidas, avisos de lo que cada uno ha cambiado, y elegir una. *Depende de:* A1.
 - [x] **A3. Coste junto al precio de venta**: precio de coste por partida, coeficiente K y margen, por capítulo y en total. *Base de todo el bloque B.* Hecho: ver «Estado».
-- [ ] **A4. Certificar por líneas de medición**, también eligiendo elementos en 3D. *Ya hay:* un GUID en las líneas medidas del modelo; hoy se certifica una cantidad por partida.
+- [x] **A4. Certificar por líneas de medición**, también eligiendo elementos en 3D. Hecho: ver «Estado».
 - [ ] **A5. Importar un presupuesto de una hoja de cálculo** (`.xlsx` y `.csv`), diciendo qué es cada columna y con vista previa. *Ya hay:* lector de `.xlsx`.
 - [ ] **A6. Plantillas de informes**: logotipo, cabecera, pie, columnas y textos propios, que se guardan y se comparten. *Ya hay:* ocho informes en PDF.
 - [ ] **A7. Imágenes y archivos en las partidas**, y que salgan en los informes. En BC3 van aparte del archivo.
@@ -129,10 +129,19 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
   - **Límites.** Al abrir un presupuesto de otra obra no pasan a él: se vuelve al anterior, o se abre su `.datos5d`. Si dos pestañas cambian datos en el mismo instante, pasa lo mismo que con los demás cambios. Un `.datos5d` se une por códigos: si se cambiaron después de guardarlo, lo que no encuentra se deja fuera, con aviso.
   - **Sin probar**: la aplicación de escritorio y archivos grandes (cientos de MB) dentro de la sesión.
 
-- **2026-12-31 — A3 — el de este cambio** — Coste por partida, K y margen, por capítulo y en total. Tests: `t261` y `costs` (navegador).
+- **2026-12-31 — A3 — `75665e8`** — Coste por partida, K y margen, por capítulo y en total. Tests: `t261` y `costs` (navegador).
   - **Uso.** «Costes», encima de la tabla, cambia las columnas. El coste y la K se escriben en la tabla al editar: con la K, el precio pasa a ser coste × K. «Coste y precio con K…» lo hace para todo o para un capítulo.
   - **Para los informes (Gemini, ronda 2).** `budgetMargins({ budget, amounts })`, en `itemCosts.ts`, da por partida, capítulo y total: `cost`, `sale` (la venta de lo que tiene coste) y `missing`; `contract` es lo que se cobra, con GG, BI y baja, sin IVA. Null si nada tiene coste. `kOf`, `marginOf` y `costOf` dan lo demás. Si `missing` no es cero, el informe tiene que decirlo.
   - **Límites.** El coste es de la partida, no de cada recurso de su descomposición, y es el mismo en todos los sitios donde está. Una partida porcentual cuesta ese porcentaje de lo que cuestan las otras. Con 60.000 costes, escribir uno tarda unos 0,2 s.
+  - **Sin probar**: la aplicación de escritorio.
+
+- **2026-12-31 — A4 — el de este cambio** — Certificar por líneas de medición y por elementos del modelo. Tests: `t262` y `lines` (navegador).
+  - **Uso.** La flecha de cada partida abre sus líneas: se marcan enteras o se escribe una parte. «Elegir en 3D» junta los elementos que se pulsan en el modelo, dice cuántas líneas los miden y cuánto suman, y las certifica o las quita. El color por certificación va por las líneas de cada elemento.
+  - **Dónde está.** `Certification.lines` (`certifiedLines.ts`). `quantities` sigue siendo la cantidad de cada partida: lo que ya la lee no cambia. Se guarda una copia de cada línea: cambiar o borrar la medición no toca lo certificado, y la línea que ya no está sale como tal.
+  - **Para los informes (Gemini).** `linesOf(presupuesto, partida, certificación)` da `rows` (`line`, `whole`, `quantity` a origen; `at` es null si ya no está en la medición) y `rest`, lo certificado sin decir de qué líneas. Con la certificación anterior da lo de antes. Las cantidades de las líneas van sin el factor de la partida, y `rest` con él.
+  - **Decisiones.** Escribir la cantidad de la partida, o tomarla del plan, quita su detalle por líneas, con aviso, y se deshace. Una línea que mide varios elementos solo se certifica desde el modelo si están elegidos todos. La certificación siguiente parte de las líneas de la anterior.
+  - **BC3.** Lleva las líneas certificadas, y al importarlo se reconocen: las enteras siempre, y una a medias si nombra su elemento del modelo. Si no, o si hay cantidad sin línea, vuelve solo la cantidad de la partida. Con factor y cantidad sin línea, se escribe una sola línea con el total, como antes.
+  - **Límites.** Los elementos se eligen de uno en uno. Si a dos líneas iguales salvo en la medida se les cambia el orden y la medida a la vez, puede atribuirse a la otra; el importe no cambia. Las partidas porcentuales y las que no tienen líneas se certifican por cantidad.
   - **Sin probar**: la aplicación de escritorio.
 
 ### Gemini

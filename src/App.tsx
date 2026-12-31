@@ -977,6 +977,7 @@ export default function App() {
     schedule: () => schedule4dState().schedule,
     allocation: costAllocation,
     earnedValue: planEarned,
+    picked: () => displaySelectedElement()?.globalId || null,
     filePort
   });
 
@@ -1097,6 +1098,7 @@ export default function App() {
       colors: budgetTools.colors(),
       comparison: budgetTools.comparison(),
       canPropose: budgetTools.propose() !== null,
+      picking: budgetTools.picking(),
       earnedValue: budgetTools.earnedValue(),
       notice: budgetTools.notice(),
       locale: uiLocale()
@@ -1177,6 +1179,8 @@ export default function App() {
         return budgetTools.stopComparing();
       case 'show-elements':
         return budgetTools.showElements(request.guids);
+      case 'picking':
+        return budgetTools.setPicking(request.guids);
       case 'frame':
         return void handleFrameMatches(itemElements()?.matches ?? {});
       case 'isolate':
@@ -1205,6 +1209,7 @@ export default function App() {
       budgetPopupRef = null;
       // What its comparison had painted goes with it.
       budgetTools.showElements(null);
+      budgetTools.setPicking(null);
     }
   });
   createEffect(() => {

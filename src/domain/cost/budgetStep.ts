@@ -69,7 +69,7 @@ export function savedAfter<T extends { saved: string | null; dataSaved: string |
 export const backwards = ({ from, to, patch, back, ids }: BudgetStep): BudgetStep => ({ from: to, to: from, patch: back, back: patch, ids: inverseIds(ids) });
 
 /** What some certifications lost with the items that went away, by number. */
-export type LostQuantities = ReadonlyMap<number, Record<string, number>>;
+export type LostQuantities = ReadonlyMap<number, Required<Pick<Certification, 'quantities' | 'lines'>>>;
 
 /**
  * The certifications with the names of now, and what they lose. The closed ones lose nothing: they keep what they
@@ -80,24 +80,32 @@ export function movedCertifications(
   ids: IdChange,
   restore?: LostQuantities
 ): { list: readonly Certification[]; lost: LostQuantities } {
-  const lost = new Map<number, Record<string, number>>();
+  const lost = new Map<number, Required<Pick<Certification, 'quantities' | 'lines'>>>();
   if (ids.moved.size === 0 && !restore?.size) return { list, lost };
   let changed = false;
   const next = list.map((c) => {
-    const gone: Record<string, number> = {};
+    const gone: Required<Pick<Certification, 'quantities' | 'lines'>> = { quantities: {}, lines: {} };
     const back = restore?.get(c.number);
+    const note = () => Object.keys(gone.quantities).length > 0 && lost.set(c.number, gone);
     if (c.closed) {
-      const renamed = renamedClosed(c, ids, gone, back);
-      if (Object.keys(gone).length > 0) lost.set(c.number, gone);
+      const renamed = renamedClosed(c, ids, gone.quantities, back?.quantities);
+      note();
       changed ||= renamed !== c;
       return renamed;
     }
-    let quantities = renamedKeys(c.quantities, ids, gone);
-    if (back) quantities = { ...back, ...quantities };
-    if (Object.keys(gone).length > 0) lost.set(c.number, gone);
-    if (quantities === c.quantities) return c;
+    let quantities = renamedKeys(c.quantities, ids, gone.quantities);
+    let lines = c.lines && renamedKeys(c.lines, ids, gone.lines);
+    if (back) {
+      // Another item may have that name by now, with its own.
+      const free = Object.entries(back.lines).filter(([id]) => !Object.hasOwn(quantities, id));
+      if (free.length > 0) lines = { ...Object.fromEntries(free), ...lines };
+      quantities = { ...back.quantities, ...quantities };
+    }
+    note();
+    if (quantities === c.quantities && lines === c.lines) return c;
     changed = true;
-    return { ...c, quantities };
+    const { lines: _, ...others } = c;
+    return { ...others, quantities, ...(lines && Object.keys(lines).length > 0 ? { lines } : {}) };
   });
   return { list: changed ? next : list, lost };
 }

@@ -97,6 +97,8 @@ export const BudgetWindow: Component = () => {
     compare: () => ask({ do: 'compare' }),
     stopComparing: () => ask({ do: 'stop-comparing' }),
     showElements: (guids) => ask({ do: 'show-elements', guids }),
+    picking: createMemo(() => state().picking ?? null),
+    setPicking: (guids) => ask({ do: 'picking', guids }),
     certifications,
     certification: createMemo(() => certifications().find((c) => c.number === chosen()) ?? null),
     previous: createMemo(() => certifications().filter((c) => c.number < (chosen() ?? 0)).at(-1) ?? null),
