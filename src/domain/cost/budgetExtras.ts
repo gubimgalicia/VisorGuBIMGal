@@ -4,6 +4,7 @@ import type { Bc3Charset } from './charset';
 import { cleanCashTerms, cleanContract, cleanDelivery, cleanExpense, cleanInvoice, cleanRequest, cleanSupplier, followExpense, followPurchase, type CashTerms, type Contract, type Delivery, type Expense, type Invoice, type PriceRequest, type Supplier } from './purchaseData';
 import { cleanWasteRules, cleanWasteStudy, type WasteRule, type WasteStudyConfig } from './wasteData';
 import { cleanCarbonStudy, cleanEnvironmentalFactor, type CarbonStudyMeta, type EnvironmentalFactor } from './carbonData';
+import { cleanQualityCheck, followQualityCheck, type QualityCheck } from './qualityData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /** A contractor bid stored alongside the base budget in `Budget.extras.offers` (A2). */
@@ -88,6 +89,8 @@ export interface ExtraTables {
   environmental: EnvironmentalFactor;
   /** Carbon footprint study metadata (C3). */
   carbonStudy: CarbonStudyMeta;
+  /** Quality control plan checks, test results and BCF non-conformity links (C4). */
+  quality: QualityCheck;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -202,7 +205,8 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   waste: { by: 'concept', clean: cleanWasteRules, copied: true },
   wasteStudy: { by: 'own', clean: cleanWasteStudy },
   environmental: { by: 'concept', clean: cleanEnvironmentalFactor, copied: true },
-  carbonStudy: { by: 'own', clean: cleanCarbonStudy }
+  carbonStudy: { by: 'own', clean: cleanCarbonStudy },
+  quality: { by: 'own', clean: cleanQualityCheck, follow: followQualityCheck }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
 export const isExtraTable = (name: string): name is ExtraTable => Object.hasOwn(TABLES, name);

@@ -24,6 +24,10 @@ import { linesOf } from './certifiedLines';
 import { ordersOf, ordersTotals, tryOrder } from './changeOrders';
 import { computeWasteSummary } from './wasteManagement';
 import { computeCarbonSummary } from './carbonFootprint';
+import { contractProblems, expectedTotal, paperTotals } from './contracts';
+import { certifiedPeriods, deliveryProblems, invoiceProblems } from './invoices';
+import { compareQuotes, papersOf, supplierName } from './purchases';
+import { evaluateQualityPlan } from './qualityControl';
 import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
 import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
 import { leavesOf } from './costLinks';
@@ -47,6 +51,12 @@ export interface BudgetExcelOptions {
   includeWaste?: boolean;
   /** Include the Carbon Footprint sheet when the budget has environmental factors (C3). Default true. */
   includeCarbon?: boolean;
+  /** Include the Quality Control sheet when the budget has quality checks (C4). Default true. */
+  includeQuality?: boolean;
+  /** Include internal Purchases/Contracts/Deliveries/Invoices sheets (B2/B3/B4). Default false (internal). */
+  includePurchases?: boolean;
+  /** Optional full certifications list (used for B4 invoice problem checking). */
+  certifications?: readonly Certification[];
   /** Include the Measurements sheet (default true). */
   includeMeasurements?: boolean;
 }
@@ -1633,6 +1643,151 @@ export function buildBudgetExcelSheets(
         ],
         rows: carbonRows,
         colWidths: [14, 38, 16, 15, 12, 14, 14, 14],
+        freezeRow: 1
+      });
+    }
+  }
+
+  // Optional sheet: Quality control plan (C4)
+  if (options.includeQuality !== false) {
+    const qSum = evaluateQualityPlan({ budget, amounts });
+    if (qSum.checks.length > 0) {
+      const norm = (options.locale || 'es').trim().toLowerCase();
+      const qs = norm.startsWith('gl') ? gl.costTools.quality : norm.startsWith('en') ? en.costTools.quality : es.costTools.quality;
+      const qRows: XlsxCellInput[][] = [
+        ...qSum.checks.map((row): XlsxCellInput[] => [
+          row.check.code,
+          row.check.title,
+          qs.categories[row.check.category],
+          row.check.itemCode,
+          row.check.standard,
+          { value: row.check.plannedCount, style: 'number' },
+          { value: row.executedCount, style: 'number' },
+          { value: row.failedCount, style: 'number' },
+          qs.statuses[row.status],
+          { value: row.estimatedCost, style: 'money' }
+        ]),
+        [
+          { value: qs.totalLabel, style: 'total' },
+          '',
+          '',
+          '',
+          '',
+          { value: qSum.totals.totalPlanned, style: 'total' },
+          { value: qSum.totals.totalExecuted, style: 'total' },
+          { value: qSum.totals.failedCount, style: 'total' },
+          '',
+          { value: qSum.totals.estimatedCost, style: 'totalMoney' }
+        ]
+      ];
+      sheets.push({
+        name: doc.sheetQuality.slice(0, 31),
+        headers: [qs.colCode, qs.colTitle, qs.colCategory, qs.colItem, qs.colStandard, qs.colPlanned, qs.colExecuted, qs.colFailed, qs.colStatus, qs.colCost],
+        rows: qRows,
+        colWidths: [12, 34, 16, 12, 24, 10, 10, 10, 15, 14],
+        freezeRow: 1
+      });
+    }
+  }
+
+  // Optional internal sheets: Purchases (B2), Contracts (B3), Deliveries & Invoices (B4)
+  if (options.includePurchases === true) {
+    const today = (options.header?.date ?? '').trim() || new Date().toISOString().slice(0, 10);
+    const readLite = { budget, amounts };
+    const requests = papersOf(budget, 'requests');
+    if (requests.length > 0) {
+      const reqRows: XlsxCellInput[][] = [];
+      for (const [, req] of requests) {
+        const cmp = compareQuotes(readLite, req, today);
+        req.quotes.forEach((qt, idx) => {
+          const qs = cmp.quotes[idx];
+          reqRows.push([
+            req.number,
+            req.title,
+            supplierName(budget, qt.supplier) || qt.supplier,
+            qs.rank ?? '',
+            { value: qs.total, style: 'money' },
+            qs.difference !== null ? { value: qs.difference, style: 'money' } : '',
+            qs.missing
+          ]);
+        });
+      }
+      sheets.push({
+        name: doc.sheetRequests.slice(0, 31),
+        headers: [doc.ordersColNumber, doc.ordersColTitle, doc.purchasesColSupplier, doc.purchasesRank, doc.purchasesColBase, doc.purchasesDiff, doc.purchasesColProblems],
+        rows: reqRows,
+        colWidths: [10, 32, 26, 10, 15, 15, 10],
+        freezeRow: 1
+      });
+    }
+    const contracts = papersOf(budget, 'contracts');
+    if (contracts.length > 0) {
+      const ctRows: XlsxCellInput[][] = contracts.map(([, ct]) => {
+        const sums = paperTotals(budget, ct);
+        const exp = expectedTotal(readLite, ct);
+        const probs = contractProblems(readLite, ct);
+        return [
+          ct.number,
+          ct.title,
+          supplierName(budget, ct.supplier),
+          ct.status,
+          { value: sums.base, style: 'money' },
+          { value: sums.vat, style: 'money' },
+          { value: sums.retention, style: 'money' },
+          { value: sums.due, style: 'money' },
+          { value: roundTo(exp.agreed - exp.expected, budget.decimals.amount), style: 'money' },
+          probs.size
+        ];
+      });
+      sheets.push({
+        name: doc.sheetContracts.slice(0, 31),
+        headers: [doc.ordersColNumber, doc.ordersColTitle, doc.purchasesColSupplier, doc.purchasesColStatus, doc.purchasesColBase, doc.purchasesColVat, doc.purchasesColRetention, doc.purchasesColDue, doc.purchasesDiff, doc.purchasesColProblems],
+        rows: ctRows,
+        colWidths: [10, 30, 24, 14, 14, 13, 13, 14, 14, 10],
+        freezeRow: 1
+      });
+    }
+    const deliveries = papersOf(budget, 'deliveries');
+    if (deliveries.length > 0) {
+      const delRows: XlsxCellInput[][] = deliveries.map(([key, del]) => [
+        del.number,
+        del.date,
+        supplierName(budget, del.supplier),
+        del.lines.length,
+        deliveryProblems(budget, key, del).count
+      ]);
+      sheets.push({
+        name: doc.sheetDeliveries.slice(0, 31),
+        headers: [doc.ordersColNumber, doc.ordersColDate, doc.purchasesColSupplier, doc.ordersColLines, doc.purchasesColProblems],
+        rows: delRows,
+        colWidths: [14, 14, 30, 12, 12],
+        freezeRow: 1
+      });
+    }
+    const invoices = papersOf(budget, 'invoices');
+    if (invoices.length > 0) {
+      const certList = options.certifications ?? (options.certification ? [options.certification] : []);
+      const periods = certifiedPeriods(budget, amounts, certList);
+      const invRows: XlsxCellInput[][] = invoices.map(([key, inv]) => {
+        const sums = paperTotals(budget, inv);
+        const probs = invoiceProblems(budget, key, inv, periods);
+        return [
+          inv.number,
+          inv.date,
+          inv.kind === 'issued' ? inv.customer : supplierName(budget, inv.supplier),
+          inv.status,
+          { value: sums.base, style: 'money' },
+          { value: sums.vat, style: 'money' },
+          { value: sums.retention, style: 'money' },
+          { value: sums.due, style: 'money' },
+          probs.count
+        ];
+      });
+      sheets.push({
+        name: doc.sheetInvoices.slice(0, 31),
+        headers: [doc.ordersColNumber, doc.ordersColDate, doc.purchasesColSupplier, doc.purchasesColStatus, doc.purchasesColBase, doc.purchasesColVat, doc.purchasesColRetention, doc.purchasesColDue, doc.purchasesColProblems],
+        rows: invRows,
+        colWidths: [14, 14, 28, 14, 14, 13, 13, 14, 10],
         freezeRow: 1
       });
     }
