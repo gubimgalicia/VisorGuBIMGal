@@ -3139,7 +3139,7 @@ export const en: I18nCatalogue = {
       warn_generatedCode: 'Row {row}: missing code, generated "{code}".',
       warn_skippedTotal: 'Row {row}: total or subtotal row skipped ("{detail}").',
       warn_noSummary: 'Row {row} ({code}): item has no summary.',
-      warn_inferredPrice: 'Row {row} ({code}): unit price inferred from amount / quantity ({actual}).',
+      warn_inferredPrice: 'Row {row} ({code}): unit price inferred from the amount ({actual}).',
       cancelBtn: 'Cancel',
       importBtn: 'Import budget',
       importingBtn: 'Importing…'

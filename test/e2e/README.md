@@ -44,6 +44,10 @@ Needs Google Chrome and Node 22 or later (global `WebSocket`).
 - `budget-tabs-check.mjs`: the budget in two tabs of one browser: they share what is certified, another version or another project in one of them, and the rows on a small screen.
 - `budget-costs-check.mjs`: `docs/24` A3. Cost, K and margin typed in the table with the keyboard, a K for all, their own file next to the BC3, a reload, the budget window, 800 by 600 and the three languages.
 - `budget-lines-check.mjs`: `docs/24` A4. Lines certified with the keyboard, whole and in part, a quantity by hand over them, elements chosen in the model, their colours, a reload, the budget window, 800 by 600, closing while choosing and the three languages.
+- `budget-compare-check.mjs`: `docs/24` A1. Two budgets compared by chapter and item, filters, the keyboard, 800 by 600 and the three languages.
+- `budget-spreadsheet-import-check.mjs`: `docs/24` A5. A budget from `.csv` and `.xlsx`, its columns, preview and warnings.
+- `budget-report-templates-check.mjs`: `docs/24` A6. Report templates: logo, texts, columns, saving and sharing them.
+- `budget-joint-check.mjs`: round 1 of `docs/24` together, in the budget window at 800 by 600.
 - `smoke.mjs`: the production build (`vite preview`) loads a sample: `node test/e2e/smoke.mjs gpu "http://127.0.0.1:4173/VisorGuBIMGal/?model=/VisorGuBIMGal/samples/ManySimpleWalls.ifc" "$TEMP/gubim-e2e"`.
 
 ## CI

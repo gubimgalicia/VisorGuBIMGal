@@ -3139,7 +3139,7 @@ export const gl: I18nCatalogue = {
       warn_generatedCode: 'Fila {row}: sen código, xerado «{code}».',
       warn_skippedTotal: 'Fila {row}: fila de total ou subtotal omitida («{detail}»).',
       warn_noSummary: 'Fila {row} ({code}): partida sen resumo.',
-      warn_inferredPrice: 'Fila {row} ({code}): prezo unitario deducido de importe / medición ({actual}).',
+      warn_inferredPrice: 'Fila {row} ({code}): prezo unitario deducido do importe ({actual}).',
       cancelBtn: 'Cancelar',
       importBtn: 'Importar orzamento',
       importingBtn: 'Importando…'

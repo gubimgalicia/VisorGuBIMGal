@@ -47,6 +47,8 @@ export interface RawSpreadsheetRow {
   rowNumber: number;
   /** Dense cell strings aligned by 0-based column index. */
   cells: string[];
+  /** Columns with a number of a workbook, which is not written in any format. */
+  numbers?: ReadonlySet<number>;
 }
 
 export interface SpreadsheetSheetData {
@@ -311,7 +313,7 @@ export async function readSpreadsheetSource(
       for (const [letters, val] of Object.entries(r.cells)) {
         dense[columnLettersToIndex(letters)] = val;
       }
-      return { rowNumber: r.rowNumber, cells: dense };
+      return { rowNumber: r.rowNumber, cells: dense, numbers: new Set([...r.numbers].map(columnLettersToIndex)) };
     });
     const columnLetters = Array.from({ length: maxCol }, (_, i) => indexToColumnLetters(i));
     return {
@@ -532,8 +534,38 @@ export function parseSpreadsheetNumber(raw: string, mode: DecimalMode = 'auto'):
   return signed === 0 ? 0 : signed;
 }
 
-const TOTAL_ROW_REGEX =
-  /^(total|subtotal|suma|resumen|total capitulo|total cap|total pem|pem|pec|gastos generales|beneficio industrial|iva|ive|vat|baja|total presupuesto|total orzamento|total ejecucion|presupuesto de ejecucion)/;
+/**
+ * `1,250` is one and a quarter or a thousand, and so is `1.250`. The numbers that can only be read one way say
+ * which, and without any, what separates the columns: where the comma is for decimals it is the semicolon.
+ */
+export function detectDecimalMode(sheet: SpreadsheetSheetData, headerRow: number, columns: readonly number[]): 'comma' | 'dot' {
+  let [comma, dot] = [0, 0];
+  for (const row of sheet.rows) {
+    if (row.rowNumber <= headerRow) continue;
+    for (const col of columns) {
+      const text = row.cells[col] ?? '';
+      if (text === '' || row.numbers?.has(col)) continue;
+      const [asComma, asDot] = [parseSpreadsheetNumber(text, 'comma'), parseSpreadsheetNumber(text, 'dot')];
+      if (asComma === null || asComma !== asDot) continue;
+      const marks = text.replace(/[^.,]/g, '');
+      if (marks === '') continue;
+      // Repeated, it is for the thousands.
+      const last = marks.length > 1 && new Set(marks).size === 1 ? (marks[0] === ',' ? '.' : ',') : marks.at(-1);
+      if (last === ',') comma++;
+      else dot++;
+    }
+  }
+  if (comma !== dot) return comma > dot ? 'comma' : 'dot';
+  return sheet.detectedDelimiter === ',' ? 'dot' : 'comma';
+}
+
+const TOTAL_ROW_REGEX = /^(total|totales|totais|subtotal|suma|suma y sigue|suma e segue)\b/;
+/** These also begin the name of a chapter («Baja tensión»): they are a total with nothing else but figures. */
+const TOTAL_NAME_REGEX =
+  /^(?:[\d.,]+ ?% ?(?:de )?)?(?:resumen|resumo|pem|pec|gastos generales|gastos xerais|beneficio industrial|iva|ive|vat|baja|baixa|presupuesto de ejecucion(?: material| por contrata)?|orzamento de execucion(?: material| por contrata)?)(?: (?:de(?:l)? )?(?:licitacion|adjudicacion|presupuesto|capitulos))?[\s\d.,:%()+-]*$/;
+/** Figures of the whole budget, which can be checked. */
+const PEM_NAME_REGEX = /\bpem\b|ejecucion material|execucion material/;
+const WHOLE_NAME_REGEX = /^total(?: (?:general|presupuesto|orzamento))?:?$/;
 
 const CHAPTER_KIND_REGEX = /^(cap|capitulo|subcap|subcapitulo|chapter|subchapter|grupo|seccion|c)$/;
 const ITEM_KIND_REGEX = /^(part|partida|item|ud|u|p|trabajo|concepto)$/;
@@ -544,8 +576,8 @@ function isSummaryOrTotalRow(code: string, unit: string, summary: string, kindVa
   if (k && TOTAL_KIND_REGEX.test(k)) return true;
   const s = normText(summary);
   const c = normText(code);
-  if (!unit && (TOTAL_ROW_REGEX.test(s) || TOTAL_ROW_REGEX.test(c))) return true;
-  return false;
+  if (k && CHAPTER_KIND_REGEX.test(k)) return false;
+  return !unit && [s, c].some((name) => TOTAL_ROW_REGEX.test(name) || TOTAL_NAME_REGEX.test(name));
 }
 
 function sanitizeCode(raw: string): { code: string; adjusted: boolean } {
@@ -606,6 +638,13 @@ export function buildBudgetFromSpreadsheet(
 
   const cell = (row: RawSpreadsheetRow, col: number | null): string =>
     col !== null && col >= 0 && col < row.cells.length ? row.cells[col].trim() : '';
+
+  const money = [colQty, colPrice, colAmount].filter((c): c is number => c !== null);
+  const mode = options.decimalMode === 'auto' ? detectDecimalMode(sheet, options.headerRow, money) : options.decimalMode;
+  const numberOf = (row: RawSpreadsheetRow, col: number | null, raw: string): number | null => {
+    if (col === null || !row.numbers?.has(col)) return parseSpreadsheetNumber(raw, mode);
+    return raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+  };
 
   const rootCode = 'OBRA';
   const title = options.title.trim() || sheet.sheetName || 'Presupuesto';
@@ -745,7 +784,25 @@ export function buildBudgetFromSpreadsheet(
     return defaultChapter;
   };
 
-  for (const row of sheet.rows) {
+  /**
+   * A row with a name and an amount, and nothing else, is a chapter or a lump sum. It is a lump sum when it is
+   * inside a chapter, by its code, and what comes next is not inside it but beside it.
+   */
+  const isLumpSum = (index: number, code: string): boolean => {
+    const parent = [...chapterStack].reverse().find((c) => isSubchapterCode(c.code, code));
+    if (!parent) return false;
+    const next = sheet.rows.slice(index + 1, index + 20).find((r) => [colCode, colSummary].some((c) => cell(r, c) !== ''));
+    if (!next) return true;
+    const nextCode = cell(next, colCode);
+    if (isSummaryOrTotalRow(nextCode, cell(next, colUnit), cell(next, colSummary), cell(next, colKind))) return true;
+    if (nextCode === '' || isSubchapterCode(code, nextCode)) return false;
+    const isChapter = cell(next, colUnit) === '' && cell(next, colQty) === '' && cell(next, colPrice) === '';
+    return isChapter || isSubchapterCode(parent.code, nextCode);
+  };
+  const stated: Array<{ rowNumber: number; code: string; name: string; amount: number; chapterId: string | null; previewIdx: number }> = [];
+  const siblings = new Map<string, number>();
+
+  for (const [index, row] of sheet.rows.entries()) {
     if (options.headerRow > 0 && row.rowNumber <= options.headerRow) continue;
 
     const rawChapter = cell(row, colChapter);
@@ -769,6 +826,8 @@ export function buildBudgetFromSpreadsheet(
     if (isSummaryOrTotalRow(rawCode, rawUnit, rawSummary, rawKind)) {
       skippedTotals++;
       warnings.push({ kind: 'skippedTotal', rowNumber: row.rowNumber, detail: rawSummary || rawCode });
+      const total = numberOf(row, colAmount, rawAmount);
+      if (total !== null) stated.push({ rowNumber: row.rowNumber, code: rawCode, name: normText(rawSummary || rawCode), amount: total, chapterId: null, previewIdx: previewRows.length });
       previewRows.push({
         rowNumber: row.rowNumber,
         kind: 'skipped-total',
@@ -779,7 +838,7 @@ export function buildBudgetFromSpreadsheet(
         summary: rawSummary || rawCode,
         quantity: 0,
         price: 0,
-        amount: parseSpreadsheetNumber(rawAmount, options.decimalMode) ?? 0,
+        amount: total ?? 0,
         warningKinds: ['skippedTotal']
       });
       continue;
@@ -790,16 +849,18 @@ export function buildBudgetFromSpreadsheet(
     const explicitChapterKind = kindNorm !== '' && CHAPTER_KIND_REGEX.test(kindNorm);
     const explicitItemKind = kindNorm !== '' && ITEM_KIND_REGEX.test(kindNorm);
     const hasQtyOrPrice = rawQty !== '' || rawPrice !== '';
+    const statedAmount = rawAmount !== '' ? numberOf(row, colAmount, rawAmount) : null;
     const codeEndsHash = rawCode.endsWith('#');
     const looksLikeInlineChapter =
       !explicitItemKind &&
       !rawChapter &&
       (explicitChapterKind ||
         codeEndsHash ||
-        (!rawUnit && !hasQtyOrPrice && (rawCode !== '' || rawSummary !== '')));
+        (!rawUnit && !hasQtyOrPrice && (rawCode !== '' || rawSummary !== '') && !(statedAmount && isLumpSum(index, sanitizeCode(rawCode).code))));
 
     if (looksLikeInlineChapter) {
       const { chapter, depth, warningKinds } = ensureChapter(rawCode, rawSummary, row.rowNumber, true);
+      if (statedAmount !== null) stated.push({ rowNumber: row.rowNumber, code: chapter.code, name: '', amount: statedAmount, chapterId: chapter.id, previewIdx: previewRows.length });
       previewRows.push({
         rowNumber: row.rowNumber,
         kind: 'chapter',
@@ -832,7 +893,7 @@ export function buildBudgetFromSpreadsheet(
     const rowWarns: SpreadsheetImportWarningKind[] = [];
     let quantity = 0;
     if (rawQty !== '') {
-      const parsed = parseSpreadsheetNumber(rawQty, options.decimalMode);
+      const parsed = numberOf(row, colQty, rawQty);
       if (parsed === null) {
         rowWarns.push('badQuantity');
         warnings.push({ kind: 'badQuantity', rowNumber: row.rowNumber, code: rawCode, detail: rawQty });
@@ -842,9 +903,9 @@ export function buildBudgetFromSpreadsheet(
     }
 
     let price = 0;
-    let priceMissing = rawPrice === '';
+    const priceMissing = rawPrice === '';
     if (rawPrice !== '') {
-      const parsed = parseSpreadsheetNumber(rawPrice, options.decimalMode);
+      const parsed = numberOf(row, colPrice, rawPrice);
       if (parsed === null) {
         rowWarns.push('badPrice');
         warnings.push({ kind: 'badPrice', rowNumber: row.rowNumber, code: rawCode, detail: rawPrice });
@@ -853,7 +914,7 @@ export function buildBudgetFromSpreadsheet(
       }
     }
 
-    const statedAmount = rawAmount !== '' ? parseSpreadsheetNumber(rawAmount, options.decimalMode) : null;
+    if (!hasQtyOrPrice && statedAmount) quantity = 1;
     // If no price column (or blank price) but both quantity and amount exist, infer unit price and warn transparently
     if (priceMissing && statedAmount !== null && quantity !== 0) {
       price = roundTo(statedAmount / quantity, DEFAULT_DECIMALS.itemPrice);
@@ -925,7 +986,8 @@ export function buildBudgetFromSpreadsheet(
 
     // Ensure unique `BudgetItem.id` inside the parent chapter (matches FIEBDC-3 `#2` suffix convention)
     const baseItemId = parentChapter.id ? `${parentChapter.id}/${itemCode}` : itemCode;
-    const siblingCount = parentChapter.children.filter((c) => c.code === itemCode).length;
+    const siblingCount = siblings.get(baseItemId) ?? 0;
+    siblings.set(baseItemId, siblingCount + 1);
     const itemId = siblingCount === 0 ? baseItemId : `${baseItemId}#${siblingCount + 1}`;
 
     const lines: MeasurementLine[] = [];
@@ -1020,6 +1082,18 @@ export function buildBudgetFromSpreadsheet(
         });
       }
     }
+  }
+
+  // What the sheet says of its chapters and of the whole, against what it comes to.
+  const wholes = [amounts.pem, amounts.pec, amounts.total, ...previewRows.filter((r) => r.kind === 'chapter').map((r) => r.amount)];
+  for (const { rowNumber, code, name, amount, chapterId, previewIdx } of stated) {
+    const far = (value: number) => Math.abs(value - amount) > 0.02 + Math.abs(amount) * 1e-4;
+    const isPem = PEM_NAME_REGEX.test(name);
+    const expected = chapterId !== null ? (amounts.items.get(chapterId)?.amount ?? 0) : amounts.pem;
+    const differs = chapterId !== null || isPem ? far(expected) : WHOLE_NAME_REGEX.test(name) && wholes.every(far);
+    if (!differs) continue;
+    previewRows[previewIdx].warningKinds.push('amountMismatch');
+    warnings.push({ kind: 'amountMismatch', rowNumber, code: code || previewRows[previewIdx].summary, expected, actual: amount });
   }
 
   // Count chapters recursively

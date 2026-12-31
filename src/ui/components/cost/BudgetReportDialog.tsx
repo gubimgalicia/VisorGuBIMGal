@@ -20,6 +20,7 @@ import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import {
+  changeReportTemplates,
   loadReportTemplates,
   saveReportTemplates,
   type TemplateSaveFailureReason
@@ -98,17 +99,25 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   const initialActive =
     initialStored.templates.find((tpl) => tpl.id === initialStored.activeId) ??
     createDefaultReportTemplate();
+  if (initialActive.paper) setPaper(initialActive.paper);
+  if (initialActive.orientation) setOrientation(initialActive.orientation);
   const [sidebarTab, setSidebarTab] = createSignal<'report' | 'template'>('report');
   const [savedTemplates, setSavedTemplates] = createSignal<ReportTemplate[]>(initialStored.templates);
   const [activeTemplateId, setActiveTemplateId] = createSignal<string>(initialActive.id);
   const [draftTemplate, setDraftTemplate] = createSignal<ReportTemplate>(initialActive);
   const [templateNotSaved, setTemplateNotSaved] = createSignal<TemplateSaveFailureReason | null>(null);
 
-  const persistTemplates = (list: ReportTemplate[], activeId: string | null) => {
-    const res = saveReportTemplates(list, activeId);
-    if (res.ok) setTemplateNotSaved(null);
-    else setTemplateNotSaved(res.reason);
-    return res.ok;
+  /** What was not saved is only here: it goes on from that, and not from what is stored. */
+  const persistTemplates = (change: (list: ReportTemplate[]) => ReportTemplate[], activeId: string | null) => {
+    const { templates, result } = templateNotSaved()
+      ? (() => {
+          const templates = change(savedTemplates());
+          return { templates, result: saveReportTemplates(templates, activeId) };
+        })()
+      : changeReportTemplates(change, activeId, savedTemplates());
+    setSavedTemplates(templates);
+    setTemplateNotSaved(result.ok ? null : result.reason);
+    return result.ok;
   };
 
   const selectTemplateById = (id: string) => {
@@ -116,7 +125,7 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       const def = createDefaultReportTemplate();
       setActiveTemplateId(DEFAULT_TEMPLATE_ID);
       setDraftTemplate(def);
-      persistTemplates(savedTemplates(), null);
+      persistTemplates((list) => list, null);
       setPageIdx(0);
       return;
     }
@@ -133,7 +142,7 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
     });
     if (found.paper) setPaper(found.paper);
     if (found.orientation) setOrientation(found.orientation);
-    persistTemplates(savedTemplates(), found.id);
+    persistTemplates((list) => list, found.id);
     setPageIdx(0);
   };
 
@@ -150,26 +159,18 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       orientation: orientation(),
       updatedAt: todayIsoUtc()
     };
-    const nextList = isNew
-      ? [...savedTemplates(), saved]
-      : savedTemplates().some((x) => x.id === id)
-        ? savedTemplates().map((x) => (x.id === id ? saved : x))
-        : [...savedTemplates(), saved];
-    setSavedTemplates(nextList);
+    const ok = persistTemplates((list) => (list.some((x) => x.id === id) ? list.map((x) => (x.id === id ? saved : x)) : [...list, saved]), id);
     setActiveTemplateId(id);
     setDraftTemplate(saved);
-    const ok = persistTemplates(nextList, id);
     if (ok) setFeedback({ text: t('costTools.reportTemplates.savedNotice', { name }), failed: false });
   };
 
   const handleDeleteTemplate = () => {
     const id = activeTemplateId();
     if (id === DEFAULT_TEMPLATE_ID) return;
-    const nextList = savedTemplates().filter((x) => x.id !== id);
-    setSavedTemplates(nextList);
     setActiveTemplateId(DEFAULT_TEMPLATE_ID);
     setDraftTemplate(createDefaultReportTemplate());
-    persistTemplates(nextList, null);
+    persistTemplates((list) => list.filter((x) => x.id !== id), null);
     setFeedback({ text: t('costTools.reportTemplates.deletedNotice'), failed: false });
     setPageIdx(0);
   };
@@ -211,13 +212,11 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       name: parsed.name || t('costTools.reportTemplates.namePlaceholder'),
       updatedAt: todayIsoUtc()
     };
-    const nextList = [...savedTemplates(), imported];
-    setSavedTemplates(nextList);
+    persistTemplates((list) => [...list, imported], imported.id);
     setActiveTemplateId(imported.id);
     setDraftTemplate(imported);
     if (imported.paper) setPaper(imported.paper);
     if (imported.orientation) setOrientation(imported.orientation);
-    persistTemplates(nextList, imported.id);
     setFeedback({ text: t('costTools.reportTemplates.importedNotice', { name: imported.name }), failed: false });
     setPageIdx(0);
   };

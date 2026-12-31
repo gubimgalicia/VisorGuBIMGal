@@ -704,6 +704,12 @@ interface ColumnDef {
   hidden?: boolean;
 }
 
+/** White, or the dark ink over a colour where white could not be read. */
+function inkOver(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? PALETTE.ink : PALETTE.headerInk;
+}
+
 interface ResolvedCol {
   label: string;
   x: number;
@@ -1042,9 +1048,9 @@ class ReportPaginator {
         if (col.w <= 0) continue;
         const label = truncateText(col.label, col.w - 1.6, 2.3, true);
         if (col.align === 'right') {
-          el.push(rightTextEl(col.x + col.w - 0.8, baseY, label, 2.3, PALETTE.headerInk, { bold: true }));
+          el.push(rightTextEl(col.x + col.w - 0.8, baseY, label, 2.3, inkOver(this.accent), { bold: true }));
         } else {
-          el.push(textEl(col.x + 0.8, baseY, label, 2.3, PALETTE.headerInk, { bold: true }));
+          el.push(textEl(col.x + 0.8, baseY, label, 2.3, inkOver(this.accent), { bold: true }));
         }
       }
       this.cursorY = top + this.colHeaderH;
@@ -1058,8 +1064,8 @@ class ReportPaginator {
         raw
           .replaceAll('{page}', String(pageNum))
           .replaceAll('{total}', PAGE_TOTAL_TOKEN)
-          .replaceAll('{project}', this.projectTitle)
-          .replaceAll('{date}', this.dateText);
+          .replaceAll('{date}', () => this.dateText)
+          .replaceAll('{project}', () => this.projectTitle);
       const footTop = this.heightMm - this.pad - this.footerH + 0.8;
       const footBase = this.heightMm - this.pad - 1.1;
       el.push(lineEl(this.pad, footTop, this.widthMm - this.pad, footTop, PALETTE.grid, 0.2));

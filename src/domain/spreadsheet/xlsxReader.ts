@@ -11,6 +11,8 @@ export interface XlsxColumnRow {
   rowNumber: number;
   /** Values keyed by uppercase Excel column letters (`"A"`, `"G"`, `"AA"`, ...). */
   cells: Record<string, string>;
+  /** Columns whose cell is a number and not a text: it has a point for its decimals, and nothing else. */
+  numbers: ReadonlySet<string>;
 }
 
 export interface XlsxTableResult {
@@ -236,16 +238,18 @@ export async function readXlsxRowsByColumnLetters(
     const rowNumber = Number(rNode.attrs.r ?? '0');
     if (rowNumber < startRow) continue;
     const cells: Record<string, string> = {};
+    const numbers = new Set<string>();
     let hasAny = false;
     for (const cNode of children(rNode, 'c')) {
       const ref = cNode.attrs.r;
       if (!ref) continue;
       const val = extractCellValue(cNode, sharedStrings);
       cells[cellColumnLetters(ref)] = val;
+      if ((cNode.attrs.t ?? 'n') === 'n') numbers.add(cellColumnLetters(ref));
       if (val.trim()) hasAny = true;
     }
     if (hasAny) {
-      rows.push({ rowNumber, cells });
+      rows.push({ rowNumber, cells, numbers });
     }
   }
 

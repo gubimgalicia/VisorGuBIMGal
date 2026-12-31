@@ -3139,7 +3139,7 @@ export const es = {
       warn_generatedCode: 'Fila {row}: sin código, generado «{code}».',
       warn_skippedTotal: 'Fila {row}: fila de total o subtotal omitida («{detail}»).',
       warn_noSummary: 'Fila {row} ({code}): partida sin resumen.',
-      warn_inferredPrice: 'Fila {row} ({code}): precio unitario deducido de importe / medición ({actual}).',
+      warn_inferredPrice: 'Fila {row} ({code}): precio unitario deducido del importe ({actual}).',
       cancelBtn: 'Cancelar',
       importBtn: 'Importar presupuesto',
       importingBtn: 'Importando…'

@@ -81,3 +81,18 @@ export function saveReportTemplates(
     return { ok: false, reason: isQuota ? 'quota' : 'unavailable' };
   }
 }
+
+/**
+ * Changes the stored templates, which another window may have changed since this one read them. With nowhere to
+ * store them, it changes the ones that this window has.
+ */
+export function changeReportTemplates(
+  change: (templates: ReportTemplate[]) => ReportTemplate[],
+  activeId: string | null,
+  mine: readonly ReportTemplate[],
+  storage?: KeyValueStorage | null
+): { templates: ReportTemplate[]; result: TemplateSaveResult } {
+  const stored = loadReportTemplates(storage).templates;
+  const templates = change(stored.length > 0 ? stored : [...mine]);
+  return { templates, result: saveReportTemplates(templates, activeId, storage) };
+}
