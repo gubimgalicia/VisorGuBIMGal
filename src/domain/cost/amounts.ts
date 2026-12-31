@@ -315,7 +315,8 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
 const costsTheSame = (a: Concept | undefined, b: Concept | undefined): boolean =>
   a !== undefined && b !== undefined && a.unit === b.unit && a.prices[0] === b.prices[0] && a.breakdown === b.breakdown;
 
-function totalsOf({ rates, decimals }: Budget, pem: number) {
+/** Overhead, profit, discount and VAT of a sum of items. */
+export function totalsOf({ rates, decimals }: Budget, pem: number) {
   const part = (amount: number, percent: number) => roundTo((amount * percent) / 100, decimals.amount);
   const overhead = part(pem, rates.overhead);
   const profit = part(pem, rates.profit);

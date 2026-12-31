@@ -262,6 +262,15 @@
   min-width: 950px;
 }
 
+.withCosts .row {
+  grid-template-columns: 170px 44px minmax(160px, 1fr) 90px 90px 120px 90px 64px 120px 120px 64px;
+  min-width: 1220px;
+}
+
+.loss {
+  color: var(--status-danger);
+}
+
 .row > span,
 .line > span,
 .part > span {

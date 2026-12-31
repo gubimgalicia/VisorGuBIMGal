@@ -1,5 +1,6 @@
 import { Show, type Component } from 'solid-js';
 import { titleOf, type BudgetRow } from '../../../domain/cost/budgetRows';
+import type { BudgetMargins } from '../../../domain/cost/itemCosts';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf } from '../../../domain/cost/types';
 import { t } from '../../i18n';
@@ -8,6 +9,7 @@ import edit from './BudgetEdit.module.css';
 import styles from './BudgetPanel.module.css';
 import { formatMoney, formatQuantity, formatShare } from './costFormat';
 import { GridCell, type EditGrid } from './editGrid';
+import { CostCell, KCell, MarginCells } from './MarginCells';
 import type { TableEditing } from './tableEditing';
 
 /** A row of the table while the budget is being edited. */
@@ -19,6 +21,8 @@ export const BudgetEditRow: Component<{
   searching: boolean;
   /** Null without a plan. */
   scheduled: string | null;
+  /** Undefined when the columns of the cost are not on screen; null, when nothing has a cost. */
+  margins: BudgetMargins | null | undefined;
   onToggle: () => void;
   onGo: (column: string, extend: boolean) => void;
 }> = (props) => {
@@ -84,8 +88,19 @@ export const BudgetEditRow: Component<{
         {item().chapter ? '' : formatMoney(amount()?.price ?? 0, budget())}
       </GridCell>
       <span class={styles.num}>{isBank() ? '' : formatMoney(amount()?.amount ?? 0, budget())}</span>
-      <span class={`${styles.num} ${styles.share}`}>{isBank() ? '' : formatShare(amount()?.amount ?? 0, props.read.amounts.pem)}</span>
-      <Show when={props.scheduled !== null}>
+      <Show when={props.margins !== undefined}>
+        <GridCell {...cell()} column="cost" label={t('cost.margins.colCost')} class={styles.num} numeric>
+          <CostCell read={props.read} item={item()} />
+        </GridCell>
+        <GridCell {...cell()} column="k" label={t('cost.margins.colK')} class={styles.num} numeric>
+          <KCell item={item()} margins={props.margins ?? null} />
+        </GridCell>
+        <MarginCells read={props.read} item={item()} margins={props.margins ?? null} />
+      </Show>
+      <Show when={props.margins === undefined}>
+        <span class={`${styles.num} ${styles.share}`}>{isBank() ? '' : formatShare(amount()?.amount ?? 0, props.read.amounts.pem)}</span>
+      </Show>
+      <Show when={props.scheduled !== null && props.margins === undefined}>
         <span class={`${styles.num} ${styles.share}`} data-testid="budget-row-scheduled">
           {props.scheduled}
         </span>
