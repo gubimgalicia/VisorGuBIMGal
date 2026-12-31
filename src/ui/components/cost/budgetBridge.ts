@@ -2,7 +2,7 @@ import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import type { FileNotice } from './budgetFiles';
 import type { BudgetPatch } from '../../../domain/cost/budgetPatch';
 import { movedCertifications, newRevision, readWith, stepOf, type BudgetMove } from '../../../domain/cost/budgetStep';
-import type { Certification } from '../../../domain/cost/certification';
+import type { Certification, ClosedCertificationSnapshot, MaterialOnSite } from '../../../domain/cost/certification';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import { EditError, type BudgetChange, type EditRefusal } from '../../../domain/cost/editBudget';
 import type { ItemQuantityComparison, QuantityComparisonResult } from '../../../domain/cost/compareQuantities';
@@ -103,6 +103,8 @@ export interface CertificationEdit {
   number: number;
   date: string;
   quantities: Record<string, number | null>;
+  closed?: ClosedCertificationSnapshot | null;
+  materialsOnSite?: MaterialOnSite[] | null;
 }
 
 export type BudgetRequest =
@@ -165,19 +167,38 @@ export function certificationEdit(before: Certification | undefined, next: Certi
   const quantities: CertificationEdit['quantities'] = {};
   for (const [id, quantity] of Object.entries(next.quantities)) if (old[id] !== quantity) quantities[id] = quantity;
   for (const id of Object.keys(old)) if (!Object.hasOwn(next.quantities, id)) quantities[id] = null;
-  return { was, number: next.number, date: next.date, quantities };
+  return {
+    was,
+    number: next.number,
+    date: next.date,
+    quantities,
+    ...(next.closed !== before?.closed ? { closed: next.closed ?? null } : {}),
+    ...(next.materialsOnSite !== before?.materialsOnSite ? { materialsOnSite: next.materialsOnSite ?? null } : {})
+  };
 }
 
 export function applyEdit(before: Certification, edit: CertificationEdit): Certification {
   const changes = Object.entries(edit.quantities);
-  // The same object when none changes: that is how the store knows that only a date is being typed.
-  if (changes.length === 0) return { ...before, number: edit.number, date: edit.date };
-  const quantities = { ...before.quantities };
-  for (const [id, quantity] of changes) {
-    if (quantity === null) delete quantities[id];
-    else quantities[id] = quantity;
+  let next: Certification;
+  if (changes.length === 0) {
+    next = { ...before, number: edit.number, date: edit.date };
+  } else {
+    const quantities = { ...before.quantities };
+    for (const [id, quantity] of changes) {
+      if (quantity === null) delete quantities[id];
+      else quantities[id] = quantity;
+    }
+    next = { ...before, number: edit.number, date: edit.date, quantities };
   }
-  return { ...before, number: edit.number, date: edit.date, quantities };
+  if (edit.closed !== undefined) {
+    if (edit.closed === null) delete next.closed;
+    else next.closed = edit.closed;
+  }
+  if (edit.materialsOnSite !== undefined) {
+    if (edit.materialsOnSite === null) delete next.materialsOnSite;
+    else next.materialsOnSite = edit.materialsOnSite;
+  }
+  return next;
 }
 
 /** 60,000 rows at once would stop both windows for a third of a second. */

@@ -1,5 +1,11 @@
 import { createSignal, For, Match, onCleanup, Show, Switch, type Component } from 'solid-js';
 import type { BudgetReportKind } from '../../../domain/cost/budgetReport';
+import {
+  canReopenCertification,
+  closeCertification,
+  isCertificationClosed,
+  reopenCertification
+} from '../../../domain/cost/certification';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
@@ -13,6 +19,12 @@ import { BudgetReportDialog } from './BudgetReportDialog';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
+import {
+  AcopiosView,
+  FinalForecastView,
+  NewPriceDialog,
+  ReopenConfirmDialog
+} from './CertificationClosingTools';
 import { QuantityComparePanel } from './QuantityComparePanel';
 
 const fallbackFilePort = new WebFilePort();
@@ -189,7 +201,28 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
   };
   /** What the certification did not take as it was written. */
   const [said, setSaid] = createSignal<string | null>(null);
+  const [subView, setSubView] = createSignal<'cert' | 'acopios' | 'forecast'>('cert');
+  const [reopenAsk, setReopenAsk] = createSignal(false);
+  const [newPriceOpen, setNewPriceOpen] = createSignal(false);
   const canUndo = useStoreSelector(props.store, (s) => s.history.length > 0);
+  const currentClosed = () => isCertificationClosed(tools.certification());
+  const canReopenCurrent = () => {
+    const cur = tools.certification();
+    return Boolean(cur?.closed && canReopenCertification(tools.certifications(), cur.number));
+  };
+  const handleCloseCert = () => {
+    const cur = tools.certification();
+    if (!cur || cur.closed) return;
+    const closed = closeCertification(props.read.budget, props.read.amounts, cur);
+    props.store.putCertification(closed, cur.number);
+  };
+  const handleReopenCert = () => {
+    const cur = tools.certification();
+    if (!cur) return;
+    const reopened = reopenCertification(tools.certifications(), cur.number);
+    if (reopened) props.store.putCertification(reopened, cur.number);
+    setReopenAsk(false);
+  };
   const Choice = () => (
     <div class={styles.certChoice}>
         <Show when={tools.certification()}>
@@ -215,10 +248,45 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
                 class={styles.iconBtn}
                 title={t('cost.certRemove')}
                 aria-label={t('cost.certRemove')}
+                disabled={currentClosed()}
                 data-testid="cert-remove"
                 onClick={() => props.store.removeCertification(current().number)}
               >
                 <Trash2 size={14} />
+              </button>
+              <Show
+                when={currentClosed()}
+                fallback={
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    data-testid="cert-close-btn"
+                    onClick={handleCloseCert}
+                  >
+                    <span>{t('costTools.closing.closeBtn')}</span>
+                  </button>
+                }
+              >
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-testid="cert-reopen-btn"
+                  disabled={!canReopenCurrent()}
+                  title={t('costTools.closing.closedNotice')}
+                  onClick={() => setReopenAsk(true)}
+                >
+                  <span>{t('costTools.closing.reopenBtn')}</span>
+                </button>
+              </Show>
+              <button
+                type="button"
+                class="btn btn-secondary btn-xs"
+                data-testid="cert-new-price-btn"
+                disabled={currentClosed()}
+                onClick={() => setNewPriceOpen(true)}
+              >
+                <Plus size={12} />
+                <span>{t('costTools.closing.newPriceBtn')}</span>
               </button>
             </>
           )}
@@ -242,6 +310,32 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
           <Upload size={12} />
           <span>{t('costTools.certification.importBtn')}</span>
         </button>
+        <Show when={tools.certification()}>
+          <button
+            type="button"
+            class={`btn btn-xs ${subView() === 'cert' ? 'btn-primary' : 'btn-secondary'}`}
+            data-testid="cert-sub-cert"
+            onClick={() => setSubView('cert')}
+          >
+            {t('costTools.closing.tabCertify')}
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${subView() === 'acopios' ? 'btn-primary' : 'btn-secondary'}`}
+            data-testid="cert-sub-acopios"
+            onClick={() => setSubView('acopios')}
+          >
+            {t('costTools.closing.tabAcopios', { count: tools.certification()?.materialsOnSite?.length ?? 0 })}
+          </button>
+          <button
+            type="button"
+            class={`btn btn-xs ${subView() === 'forecast' ? 'btn-primary' : 'btn-secondary'}`}
+            data-testid="cert-sub-forecast"
+            onClick={() => setSubView('forecast')}
+          >
+            {t('costTools.closing.tabForecast')}
+          </button>
+        </Show>
         <BudgetReportsButtons
           tools={props.tools}
           read={props.read}
@@ -312,20 +406,66 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
         }
       >
         {(current) => (
-          <CertificationPanel
-            lead={<Choice />}
-            budget={props.read.budget}
-            amounts={props.read.amounts}
-            certification={current()}
-            previous={tools.previous()}
-            budgetName={props.budgetName}
-            onProposeFromProgress={tools.propose() ? () => tools.propose()?.() : undefined}
-            onChange={(next) => props.store.putCertification(next, current().number)}
-            onSay={setSaid}
-            onExport={(file) => tools.exportCertification(file)}
-            onSelectItem={(id) => props.store.select(id)}
-            onColorByCertification={tools.hasModels() ? () => tools.setColors('certification') : undefined}
-          />
+          <>
+            <Switch>
+              <Match when={subView() === 'acopios'}>
+                <>
+                  <Choice />
+                  <AcopiosView
+                    budget={props.read.budget}
+                    certification={current()}
+                    previous={tools.previous()}
+                    onChange={(next) => props.store.putCertification(next, current().number)}
+                  />
+                </>
+              </Match>
+              <Match when={subView() === 'forecast'}>
+                <>
+                  <Choice />
+                  <FinalForecastView
+                    budget={props.read.budget}
+                    amounts={props.read.amounts}
+                    certification={current()}
+                    comparison={asDone(tools)?.result ?? null}
+                    earnedValue={tools.earnedValue?.() ?? null}
+                    onSelectItem={(id) => props.store.select(id)}
+                  />
+                </>
+              </Match>
+              <Match when={subView() === 'cert'}>
+                <CertificationPanel
+                  lead={<Choice />}
+                  budget={props.read.budget}
+                  amounts={props.read.amounts}
+                  certification={current()}
+                  previous={tools.previous()}
+                  budgetName={props.budgetName}
+                  onProposeFromProgress={tools.propose() ? () => tools.propose()?.() : undefined}
+                  onChange={(next) => props.store.putCertification(next, current().number)}
+                  onSay={setSaid}
+                  onExport={(file) => tools.exportCertification(file)}
+                  onSelectItem={(id) => props.store.select(id)}
+                  onColorByCertification={tools.hasModels() ? () => tools.setColors('certification') : undefined}
+                />
+              </Match>
+            </Switch>
+            <Show when={reopenAsk()}>
+              <ReopenConfirmDialog
+                number={current().number}
+                onConfirm={handleReopenCert}
+                onCancel={() => setReopenAsk(false)}
+              />
+            </Show>
+            <Show when={newPriceOpen()}>
+              <NewPriceDialog
+                budget={props.read.budget}
+                certificationNumber={current().number}
+                certificationDate={current().date}
+                onEdit={(change) => props.store.edit(change)}
+                onClose={() => setNewPriceOpen(false)}
+              />
+            </Show>
+          </>
         )}
       </Show>
     </div>

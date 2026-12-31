@@ -7,7 +7,41 @@ import { leavesOf } from './costLinks';
 import type { DatedCostSample } from './costSchedule';
 import type { CostAllocation } from './costTasks';
 import { roundTo } from './measurement';
-import { conceptOf, type Budget, type BudgetItem } from './types';
+import { conceptOf, type Budget, type BudgetItem, type BudgetRates } from './types';
+
+/** Frozen snapshot captured when a certification is closed so later price/budget edits never alter it. */
+export interface ClosedCertificationSnapshot {
+  /** ISO timestamp or date when closed. */
+  at: string;
+  /** Frozen unit prices per `BudgetItem.id`. */
+  prices: Record<string, number>;
+  /** Frozen certified amounts per `BudgetItem.id`. */
+  amounts: Record<string, number>;
+  /** Frozen PEM, PEC, and grand total at closing time. */
+  pem: number;
+  pec: number;
+  total: number;
+  /** Frozen budget PEM at closing time. */
+  budgetPem: number;
+  /** Frozen `~K` rates at closing time. */
+  rates: BudgetRates;
+}
+
+/** Materials on site ("acopios"): delivered on site and discounted as built in. */
+export interface MaterialOnSite {
+  id: string;
+  code: string;
+  description: string;
+  unit: string;
+  /** Optional linked `BudgetItem.id`. */
+  itemId?: string;
+  /** Cumulative quantity delivered on site. */
+  deliveredQty: number;
+  /** Cumulative quantity already built in / discounted. */
+  usedQty: number;
+  /** Unit price of stocked material. */
+  unitPrice: number;
+}
 
 /** Cumulative ("a origen") certification recorded against a budget. */
 export interface Certification {
@@ -18,6 +52,70 @@ export interface Certification {
   /** Cumulative certified quantity per `BudgetItem.id`. Missing items count as 0. */
   quantities: Record<string, number>;
   label?: string;
+  /** When set, this certification is closed and immutable until explicitly reopened. */
+  closed?: ClosedCertificationSnapshot;
+  /** Cumulative materials on site ("acopios") recorded at this certification. */
+  materialsOnSite?: MaterialOnSite[];
+}
+
+function cleanClosedSnapshot(raw: unknown): ClosedCertificationSnapshot | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Partial<ClosedCertificationSnapshot>;
+  if (
+    typeof s.at !== 'string' ||
+    typeof s.pem !== 'number' || !Number.isFinite(s.pem) ||
+    typeof s.pec !== 'number' || !Number.isFinite(s.pec) ||
+    typeof s.total !== 'number' || !Number.isFinite(s.total)
+  ) {
+    return undefined;
+  }
+  const cleanNumRecord = (obj: unknown): Record<string, number> => {
+    if (!obj || typeof obj !== 'object') return {};
+    return Object.fromEntries(
+      Object.entries(obj as Record<string, unknown>).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)) as [string, number][]
+    );
+  };
+  const r = (s.rates && typeof s.rates === 'object' ? s.rates : {}) as Partial<BudgetRates>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  return {
+    at: s.at,
+    prices: cleanNumRecord(s.prices),
+    amounts: cleanNumRecord(s.amounts),
+    pem: s.pem,
+    pec: s.pec,
+    total: s.total,
+    budgetPem: typeof s.budgetPem === 'number' && Number.isFinite(s.budgetPem) ? s.budgetPem : 0,
+    rates: {
+      indirect: num(r.indirect),
+      overhead: num(r.overhead),
+      profit: num(r.profit),
+      discount: num(r.discount),
+      vat: num(r.vat)
+    }
+  };
+}
+
+function cleanMaterialsOnSite(raw: unknown): MaterialOnSite[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: MaterialOnSite[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const m = raw[i] as Partial<MaterialOnSite> | null;
+    if (!m || typeof m !== 'object') continue;
+    const deliveredQty = typeof m.deliveredQty === 'number' && Number.isFinite(m.deliveredQty) ? Math.max(0, m.deliveredQty) : 0;
+    const usedQty = typeof m.usedQty === 'number' && Number.isFinite(m.usedQty) ? Math.max(0, m.usedQty) : 0;
+    const unitPrice = typeof m.unitPrice === 'number' && Number.isFinite(m.unitPrice) ? m.unitPrice : 0;
+    out.push({
+      id: typeof m.id === 'string' && m.id ? m.id : `acopio-${i + 1}`,
+      code: typeof m.code === 'string' ? m.code : '',
+      description: typeof m.description === 'string' ? m.description : '',
+      unit: typeof m.unit === 'string' ? m.unit : 'u',
+      ...(typeof m.itemId === 'string' && m.itemId ? { itemId: m.itemId } : {}),
+      deliveredQty,
+      usedQty,
+      unitPrice
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /** Certifications as the session kept them: what is not one is left out, and the rest stays. */
@@ -27,17 +125,100 @@ export function cleanCertifications(raw: unknown): Certification[] {
     if (!c || typeof c !== 'object' || !isValidIsoDate(c.date)) return [];
     if (typeof c.number !== 'number' || !Number.isInteger(c.number) || c.number < 1) return [];
     const quantities = Object.entries(c.quantities ?? {}).filter(([, q]) => typeof q === 'number' && Number.isFinite(q));
+    const closed = cleanClosedSnapshot(c.closed);
+    const materialsOnSite = cleanMaterialsOnSite(c.materialsOnSite);
     return [
       {
         number: c.number,
         date: c.date,
         quantities: Object.fromEntries(quantities),
-        ...(typeof c.label === 'string' ? { label: c.label } : {})
+        ...(typeof c.label === 'string' ? { label: c.label } : {}),
+        ...(closed ? { closed } : {}),
+        ...(materialsOnSite ? { materialsOnSite } : {})
       }
     ];
   });
   // In order and with one of each number, as everything else expects them.
   return found.sort((a, b) => a.number - b.number).filter((c, i) => c.number !== found[i - 1]?.number);
+}
+
+/** True when the certification is closed and frozen. */
+export function isCertificationClosed(cert: Pick<Certification, 'closed'> | null | undefined): boolean {
+  return Boolean(cert?.closed);
+}
+
+/** Net stocked balance of materials on site ("acopios") for one certification. */
+export function acopiosBalance(
+  materials: readonly MaterialOnSite[] | undefined,
+  decimals = 2
+): number {
+  if (!materials || materials.length === 0) return 0;
+  let sum = 0;
+  for (const m of materials) {
+    const remaining = Math.max(0, m.deliveredQty - m.usedQty);
+    sum += roundTo(remaining * m.unitPrice, decimals);
+  }
+  return roundTo(sum, decimals);
+}
+
+/** Closes a certification, freezing its exact unit prices, per-item amounts, and totals. */
+export function closeCertification(
+  budget: Budget,
+  amounts: BudgetAmounts,
+  cert: Certification,
+  closedAt = new Date().toISOString()
+): Certification {
+  if (cert.closed) return cert;
+  const now = certifiedAmounts(budget, amounts, cert.quantities);
+  const prices: Record<string, number> = {};
+  const itemAmounts: Record<string, number> = {};
+  for (const leaf of leavesOf(budget.root)) {
+    const entry = now.get(leaf.id);
+    if (!entry) continue;
+    prices[leaf.id] = entry.price;
+    if (entry.amount !== 0 || Object.hasOwn(cert.quantities, leaf.id)) {
+      itemAmounts[leaf.id] = entry.amount;
+    }
+  }
+  const pem = now.get(budget.root.id)!.amount;
+  const { pec, total } = applyRates(pem, budget);
+  return {
+    ...cert,
+    closed: {
+      at: closedAt,
+      prices,
+      amounts: itemAmounts,
+      pem,
+      pec,
+      total,
+      budgetPem: amounts.pem,
+      rates: { ...budget.rates }
+    }
+  };
+}
+
+/** Only the LAST (highest-numbered) closed certification can be reopened. */
+export function canReopenCertification(
+  certifications: readonly Certification[],
+  number: number
+): boolean {
+  let lastClosed: number | null = null;
+  for (const c of certifications) {
+    if (c.closed && (lastClosed === null || c.number > lastClosed)) lastClosed = c.number;
+  }
+  return lastClosed !== null && lastClosed === number;
+}
+
+/** Reopens the last closed certification, or returns null when it is not eligible. */
+export function reopenCertification(
+  certifications: readonly Certification[],
+  number: number
+): Certification | null {
+  if (!canReopenCertification(certifications, number)) return null;
+  const target = certifications.find((c) => c.number === number);
+  if (!target?.closed) return null;
+  const { closed: _, ...open } = target;
+  return open;
 }
 
 export interface CertificationItemRow {
@@ -73,6 +254,12 @@ export interface CertificationSummary {
   periodPec: number;
   periodTotal: number;
   overallFraction: number;
+  /** True when evaluated from the frozen closing snapshot. */
+  closed: boolean;
+  /** Cumulative and period materials-on-site ("acopios") net stock balance. */
+  acopiosPrevious: number;
+  acopiosCumulative: number;
+  acopiosPeriod: number;
   /** Clamped `[0, 1]` certified fraction per `BudgetItem.id`, ready for 3D certification coloring. */
   fractionByItemId: Map<string, number>;
 }
@@ -99,10 +286,14 @@ export interface ImportedCertification {
   isType3: boolean;
 }
 
+export type Bc3CertificationLimit = 'closedStatus' | 'materialsOnSite' | 'contradictoryTag';
+
 export interface ExportedCertification {
   bytes: Uint8Array;
   filename: string;
   warnings: Bc3WriteWarning[];
+  /** Data present in the certification that the FIEBDC-3 format cannot natively represent. */
+  bc3Limitations: Bc3CertificationLimit[];
   bc3Budget: Budget;
 }
 
@@ -187,8 +378,14 @@ function certifiedAmounts(budget: Budget, amounts: BudgetAmounts, quantities: Qu
 
 const certifiedPems = new WeakMap<Quantities, { amounts: BudgetAmounts; pem: number }>();
 
-/** Only the total, for the charts and the notices. */
-export function certifiedPem(budget: Budget, amounts: BudgetAmounts, { quantities }: Pick<Certification, 'quantities'>): number {
+/** Only the total, for the charts and the notices. Respects frozen PEM when closed. */
+export function certifiedPem(
+  budget: Budget,
+  amounts: BudgetAmounts,
+  cert: Pick<Certification, 'quantities' | 'closed'>
+): number {
+  if (cert.closed) return cert.closed.pem;
+  const { quantities } = cert;
   const known = certifiedPems.get(quantities);
   if (known?.amounts === amounts) return known.pem;
   const pem = certifiedAmounts(budget, amounts, quantities).get(budget.root.id)!.amount;
@@ -226,10 +423,10 @@ export function evaluateCertification(
 
   const quantityIn = (of: Certification | null | undefined) => (item: BudgetItem) =>
     certified(ownQty(of?.quantities, item.id), item, qtyDec);
-  const now = certifiedAmounts(budget, amounts, cert.quantities);
-  const before = certifiedAmounts(budget, amounts, previous?.quantities);
-  const previousPem = before.get(budget.root.id)!.amount;
-  const cumulativePem = now.get(budget.root.id)!.amount;
+  const now = cert.closed ? null : certifiedAmounts(budget, amounts, cert.quantities);
+  const before = previous?.closed ? null : certifiedAmounts(budget, amounts, previous?.quantities);
+  const previousPem = previous?.closed ? previous.closed.pem : before!.get(budget.root.id)!.amount;
+  const cumulativePem = cert.closed ? cert.closed.pem : now!.get(budget.root.id)!.amount;
 
   interface Frame {
     item: BudgetItem;
@@ -265,8 +462,15 @@ export function evaluateCertification(
     const cumulativeQuantity = quantityIn(cert)(item);
     const periodQuantity = roundTo(cumulativeQuantity - previousQuantity, qtyDec);
 
-    const previousAmount = before.get(item.id)!.amount;
-    const { price: unitPrice, amount: cumulativeAmount } = now.get(item.id)!;
+    const previousAmount = previous?.closed
+      ? (Object.hasOwn(previous.closed.amounts, item.id) ? previous.closed.amounts[item.id] : 0)
+      : before!.get(item.id)!.amount;
+    const unitPrice = cert.closed
+      ? (Object.hasOwn(cert.closed.prices, item.id) ? cert.closed.prices[item.id] : (itemAmt?.price ?? 0))
+      : now!.get(item.id)!.price;
+    const cumulativeAmount = cert.closed
+      ? (Object.hasOwn(cert.closed.amounts, item.id) ? cert.closed.amounts[item.id] : 0)
+      : now!.get(item.id)!.amount;
     const periodAmount = roundTo(cumulativeAmount - previousAmount, amtDec);
 
     const [part, whole] = amounts.percentItems.has(item.id)
@@ -297,17 +501,25 @@ export function evaluateCertification(
   }
 
   const periodPem = roundTo(cumulativePem - previousPem, amtDec);
-  const cumRates = applyRates(cumulativePem, budget);
-  const prevRates = applyRates(previousPem, budget);
+  const cumRates = cert.closed
+    ? { pec: cert.closed.pec, total: cert.closed.total }
+    : applyRates(cumulativePem, budget);
+  const prevRates = previous?.closed
+    ? { pec: previous.closed.pec, total: previous.closed.total }
+    : applyRates(previousPem, budget);
   const periodPec = roundTo(cumRates.pec - prevRates.pec, amtDec);
   const periodTotal = roundTo(cumRates.total - prevRates.total, amtDec);
-  const overallFraction = amounts.pem !== 0 ? cumulativePem / amounts.pem : 0;
+  const budgetPemRef = cert.closed && cert.closed.budgetPem > 0 ? cert.closed.budgetPem : amounts.pem;
+  const overallFraction = budgetPemRef !== 0 ? cumulativePem / budgetPemRef : 0;
+  const acopiosPrevious = acopiosBalance(previous?.materialsOnSite, amtDec);
+  const acopiosCumulative = acopiosBalance(cert.materialsOnSite, amtDec);
+  const acopiosPeriod = roundTo(acopiosCumulative - acopiosPrevious, amtDec);
 
   return {
     number: cert.number,
     date: cert.date,
     rows,
-    budgetPem: amounts.pem,
+    budgetPem: budgetPemRef,
     previousPem,
     cumulativePem,
     periodPem,
@@ -316,6 +528,10 @@ export function evaluateCertification(
     periodPec,
     periodTotal,
     overallFraction,
+    closed: Boolean(cert.closed),
+    acopiosPrevious,
+    acopiosCumulative,
+    acopiosPeriod,
     fractionByItemId
   };
 }
@@ -567,10 +783,18 @@ export function exportCertificationBc3(
     cert.number
   );
 
+  const bc3Limitations: Bc3CertificationLimit[] = [];
+  if (cert.closed) bc3Limitations.push('closedStatus');
+  if (cert.materialsOnSite && cert.materialsOnSite.length > 0) bc3Limitations.push('materialsOnSite');
+  if (Object.values(budget.concepts).some((c) => Boolean(c.contradictory))) {
+    bc3Limitations.push('contradictoryTag');
+  }
+
   return {
     bytes: written.bytes,
     filename,
     warnings: written.warnings,
+    bc3Limitations,
     bc3Budget: certBudget
   };
 }

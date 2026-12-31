@@ -55,7 +55,7 @@ export const backwards = ({ from, to, patch, back, ids }: BudgetStep): BudgetSte
 /** What some certifications lost with the items that went away, by number. */
 export type LostQuantities = ReadonlyMap<number, Record<string, number>>;
 
-/** The certifications with the names of now, and what they lose. The ones that say nothing of what changes stay. */
+/** The certifications with the names of now, and what they lose. Closed certifications keep their frozen amounts intact. */
 export function movedCertifications(
   list: readonly Certification[],
   ids: IdChange,
@@ -65,6 +65,8 @@ export function movedCertifications(
   if (ids.moved.size === 0 && !restore?.size) return { list, lost };
   let changed = false;
   const next = list.map((c) => {
+    // Closed certifications are immutable: renaming/deleting items in the budget must never alter them.
+    if (c.closed) return c;
     const gone: Record<string, number> = {};
     const back = restore?.get(c.number);
     let quantities = renamedKeys(c.quantities, ids, gone);

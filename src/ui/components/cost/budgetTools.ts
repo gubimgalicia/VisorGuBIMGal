@@ -6,6 +6,7 @@ import {
   evaluateCertification,
   matchCertification,
   proposeCertificationFromProgress,
+  type Bc3CertificationLimit,
   type Certification
 } from '../../../domain/cost/certification';
 import { compareBudgetWithModel, type ModelElementQuantities, type QuantityComparisonResult } from '../../../domain/cost/compareQuantities';
@@ -52,7 +53,9 @@ export interface BudgetTools {
   propose: Accessor<(() => void) | null>;
   addCertification: () => void;
   importCertification: (file: File) => void;
-  exportCertification: (file: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }) => void;
+  exportCertification: (file: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[]; bc3Limitations?: readonly Bc3CertificationLimit[] }) => void;
+  /** Earned value of the 4D plan when available (for G3 final cost forecast EAC). */
+  earnedValue?: Accessor<import('../../../domain/schedule4d/earnedValue').EarnedValue | null>;
   /** Saves any binary or text file (e.g. PDF reports or Excel workbooks) through the host FilePort. */
   saveFile?: (options: SaveFileOptions) => Promise<boolean>;
   /** What the last file imported or saved had to say. */
@@ -270,7 +273,7 @@ export function createBudgetTools(host: {
     const allocation = host.allocation();
     const schedule = host.schedule();
     const current = certification();
-    if (!now || !allocation || !schedule || !current || allocation.byItem.size === 0) return null;
+    if (!now || !allocation || !schedule || !current || current.closed || allocation.byItem.size === 0) return null;
     return () => {
       const next = proposal(now, allocation, schedule, current, previous());
       store.putCertification(next, current.number);
@@ -317,7 +320,7 @@ export function createBudgetTools(host: {
       fail();
     }
   };
-  const exportCertification = async ({ bytes, filename, warnings }: Parameters<BudgetTools['exportCertification']>[0]): Promise<void> => {
+  const exportCertification = async ({ bytes, filename, warnings, bc3Limitations }: Parameters<BudgetTools['exportCertification']>[0]): Promise<void> => {
     setNotice(null);
     try {
       const saved = await host.filePort.saveFile({
@@ -328,7 +331,13 @@ export function createBudgetTools(host: {
         extensions: ['bc3']
       });
       const changed = writtenText(warnings);
-      if (saved) setNotice({ text: [t('cost.certExported', { filename }), changed].filter(Boolean).join(' '), failed: changed !== null });
+      const limText =
+        bc3Limitations && bc3Limitations.length > 0
+          ? t('costTools.closing.bc3LimitsWarning', {
+              items: bc3Limitations.map((l) => t(`costTools.closing.bc3Limit_${l}` as 'costTools.closing.bc3Limit_closedStatus')).join(', ')
+            })
+          : null;
+      if (saved) setNotice({ text: [t('cost.certExported', { filename }), changed, limText].filter(Boolean).join(' '), failed: changed !== null || limText !== null });
     } catch (err) {
       console.error('Certification:', err);
       setNotice({ text: t('cost.certNotSaved', { name: filename }), failed: true });
@@ -356,8 +365,9 @@ export function createBudgetTools(host: {
       store.putCertification({
         number: nextNumber(),
         date: host.schedule()?.status_date ?? todayIsoUtc(),
-        // They are cumulative: the next one starts where the last one ended.
-        quantities: { ...last?.quantities }
+        // They are cumulative: the next one starts where the last one ended (never copying `closed`).
+        quantities: { ...last?.quantities },
+        ...(last?.materialsOnSite ? { materialsOnSite: last.materialsOnSite.map((m) => ({ ...m })) } : {})
       });
     },
     importCertification: (file) => void importCertification(file),
