@@ -130,6 +130,10 @@ class RunningSum {
   }
 }
 
+/** Code of the line that makes a breakdown give the price that somebody has written. */
+export const ADJUSTMENT = '%AJUSTE';
+const isAdjusted = (concept: Concept | undefined): boolean => concept?.breakdown.some((l) => l.code === ADJUSTMENT) ?? false;
+
 /** Direct costs of the concepts, each calculated once. */
 class Costs {
   /** Of the breakdowns, before rounding them as a price. Null: no breakdown, or one that gives nothing. */
@@ -144,7 +148,12 @@ class Costs {
   ofItem(key: string, from: PriceBasis['from']): number {
     const written = this.written(key);
     const direct = this.fromBreakdown(key);
-    return (from === 'written' ? written || direct : direct || written) || 0;
+    return (from === 'written' ? written || direct : direct || (this.isMadeZero(key) ? 0 : written)) || 0;
+  }
+
+  /** A breakdown that gives nothing has no prices, except when somebody has asked for a price of 0. */
+  private isMadeZero(key: string): boolean {
+    return this.calculated.get(key) === 0 && isAdjusted(conceptOf(this.budget, key));
   }
 
   written(key: string): number {
@@ -199,7 +208,8 @@ class Costs {
   private unitPrice(key: string): number {
     const { decimals } = this.budget;
     const calculated = this.calculated.get(key);
-    return calculated ? roundTo(calculated, decimals.auxiliaryPrice) : roundTo(this.written(key), decimals.simplePrice);
+    if (calculated || this.isMadeZero(key)) return roundTo(calculated ?? 0, decimals.auxiliaryPrice);
+    return roundTo(this.written(key), decimals.simplePrice);
   }
 }
 

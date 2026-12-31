@@ -17,7 +17,7 @@ const PI = 3.1415926;
 const FUNCTIONS: Record<string, (...args: number[]) => number> = {
   ABS: Math.abs,
   INT: Math.trunc,
-  ROUND: roundTo,
+  ROUND: (n, decimals) => roundTo(n, Math.trunc(decimals)),
   SIN: (n) => Math.sin(n * DEGREES),
   COS: (n) => Math.cos(n * DEGREES),
   TAN: (n) => Math.tan(n * DEGREES),

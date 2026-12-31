@@ -1,4 +1,4 @@
-import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
+import { ADJUSTMENT, budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
 import { encodeId, isElementId } from './bc3Read';
 import { extraOf, extrasAfter, filesNamedBy, isExtraTable, TABLES, withFilesHere, withRows, type ExtraRow } from './budgetExtras';
 import { put, type IdChange } from './budgetPatch';
@@ -125,7 +125,7 @@ const MAX_CODE = 20;
 const MAX_LEVELS = 60;
 const PERCENT = /[%&]/;
 /** The line that takes a price with a breakdown to the one that somebody wants. */
-export const ADJUSTMENT = '%AJUSTE';
+export { ADJUSTMENT };
 
 // --- What the file can hold --------------------------------------------------
 // What is on screen has to be what will be read back, so the characters of the format are changed here.
@@ -359,20 +359,25 @@ export function directFor(price: number, budget: Budget, basis: PriceBasis, fine
  */
 export function withPrice(budget: Budget, basis: PriceBasis, key: string, price: number, direct: number | null): Concept {
   const concept = conceptOf(budget, key) ?? refuse('notFound');
-  if (basis.from === 'written' || !direct) {
-    const { missing: _, ...known } = concept;
-    return { ...known, prices: withPriceAt(concept.prices, 0, directFor(price, budget, basis, 6), priceSetCount(budget)) };
-  }
   const { breakdownAmount } = budget.decimals;
   const lines = concept.breakdown.filter((l) => !isAdjustment(l));
+  const isAdjusted = lines.length < concept.breakdown.length;
+  // Without a price written, that of the breakdown would come back: for a price of 0, it has to give 0 too.
+  const toZero = basis.from === 'written' && price === 0 && !!direct;
+  const write = (breakdown: BreakdownLine[]): Concept => {
+    const { missing: _, ...known } = concept;
+    return { ...known, breakdown, prices: withPriceAt(concept.prices, 0, directFor(price, budget, basis, 6), priceSetCount(budget)) };
+  };
+  if (toZero) return { ...write(lines), breakdown: [...lines, { code: ADJUSTMENT, factor: 1, yield: -1 }] };
+  if (basis.from === 'written' || (!direct && !isAdjusted)) return write(direct ? concept.breakdown : lines);
   const base =
-    lines.length === concept.breakdown.length
-      ? direct
+    !isAdjusted
+      ? (direct ?? 0)
       : (directCosts({ ...budget, concepts: { ...pick(budget, key), [key]: { ...concept, breakdown: lines } } })(key) ?? 0);
   const wanted = directFor(price, budget, basis, 0);
   const delta = roundTo(wanted - base, breakdownAmount);
   if (delta === 0) return { ...concept, breakdown: lines };
-  if (base === 0) refuse('noPrice');
+  if (base === 0) return write(lines);
   let part = delta / base;
   for (let decimals = 4; decimals <= 12; decimals++) {
     const short = roundTo(delta / base, decimals);
@@ -404,7 +409,7 @@ const isPriced = (item: BudgetItem, amounts: BudgetAmounts) => !item.chapter && 
 /** Whether a price written by hand counts, or the lines of the breakdown give it. */
 export function priceIsWritten(budget: Budget, { basis }: BudgetAmounts, key: string): boolean {
   if (basis.from === 'written' || !conceptOf(budget, key)?.breakdown.length) return true;
-  return !directCosts({ ...budget, concepts: pick(budget, key) })(key);
+  return !directCosts({ ...budget, concepts: pick(budget, key) })(key) && !conceptOf(budget, key)!.breakdown.some(isAdjustment);
 }
 
 // --- Changes ---------------------------------------------------------------------

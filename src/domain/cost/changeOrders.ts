@@ -3,6 +3,7 @@ import { extraTable } from './budgetExtras';
 import type { IdChange } from './budgetPatch';
 import { findItem } from './budgetRows';
 import { editBudget, EditError, hasSum, joinIds, type BudgetChange, type EditRefusal } from './editBudget';
+import { roundTo } from './measurement';
 import type { ChangeOrder, OrderLine, OrderStatus } from './orderData';
 import type { ReadBudget } from './readBudget';
 import { conceptOf, type Budget, type BudgetItem } from './types';
@@ -169,6 +170,7 @@ export function ordersTotals(read: ReadBudget): OrdersTotals {
       if (!fits && order.lines.length > 0 && order.status !== 'rejected') unfit++;
     }
   }
+  applied = roundTo(applied, read.budget.decimals.amount);
   alone.set(root, kept);
   const lists = listsOf('approved');
   const last = together.get(root);

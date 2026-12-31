@@ -62,6 +62,8 @@ export function adjustBudget(read: { budget: Budget; amounts: BudgetAmounts }, o
   const { overhead, profit, discount, vat } = budget.rates;
   const pec = 1 + (overhead + profit) / 100;
   const over = figure === 'pem' ? 1 : figure === 'pec' ? pec : pec * (1 - discount / 100) * (1 + vat / 100);
+  // With everything taken off, no price changes the total.
+  if (!(over > 0)) return { refused: 'impossible' };
   const wanted = target / over;
   const valueIn = (of: BudgetAmounts) => (scope !== '' || figure === 'pem' ? (of.items.get(scope)?.amount ?? 0) : of[figure]);
 
