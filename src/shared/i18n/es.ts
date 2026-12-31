@@ -1083,6 +1083,29 @@ export const es = {
       endPicking: 'Terminar',
       legend: 'Elegidos para certificar'
     },
+    prices: {
+      open: 'Precios…',
+      openTitle: 'Los precios de cada concepto: por zonas, fechas o proveedores, y cuál vale',
+      now: 'Precio: {name}',
+      title: 'Precios por zona, fecha o proveedor',
+      hint: 'El presupuesto se calcula con el precio que vale, el primero. Los demás se conservan y se guardan en el BC3.',
+      onlyLook: 'El presupuesto se calcula con el precio que vale, el primero. Pulsa «Editar» para cambiarlo.',
+      currencies: 'El archivo tiene también otras monedas ({codes}) y no dice qué precio va en cada una: compruébalo antes de elegir otro.',
+      unnamed: 'Precio {number}',
+      nameOf: 'Nombre del precio {number}',
+      use: 'Usar',
+      useOf: 'Usar «{name}» en el presupuesto',
+      valid: 'Vale',
+      removeOf: 'Quitar «{name}» de todos los conceptos',
+      lacks: { one: '{count} sin precio', other: '{count} sin precio' },
+      newName: 'Nombre del precio nuevo',
+      newPercent: '% sobre «{name}»',
+      add: 'Añadir',
+      badPercent: '«{text}» no es un porcentaje mayor que -100.',
+      tooMany: 'Como mucho puede haber {count} precios.',
+      fromBreakdown: 'Sale de su descomposición',
+      tableHint: 'Flechas o Intro para pasar de una fila a otra. Un precio con descomposición sale de sus líneas y no se escribe aquí.'
+    },
     margins: {
       show: 'Costes',
       showTitle: 'Ver el coste de cada partida, el coeficiente K y el margen',
@@ -1254,6 +1277,7 @@ export const es = {
         chapterCell: 'Un capítulo solo tiene código y resumen: lo demás sale de sus partidas.',
         cycle: 'Quedaría dentro de sí mismo.',
         sharedChapter: 'Ese capítulo está en varios sitios: no se puede mover nada de uno a otro.',
+        badLabel: 'Cada precio necesita un nombre, y no puede haber dos iguales.',
         root: 'La obra entera no se puede borrar. Usa «Quitar».',
         tooDeep: 'Hay demasiados niveles de capítulos.'
       }

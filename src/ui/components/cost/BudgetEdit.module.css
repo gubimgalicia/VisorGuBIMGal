@@ -168,6 +168,10 @@
   font-size: var(--text-sm);
 }
 
+.wide {
+  width: min(920px, 100%);
+}
+
 .said {
   margin: 0;
   line-height: 1.5;

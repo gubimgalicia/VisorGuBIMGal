@@ -15,7 +15,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 - [x] **A5. Importar un presupuesto de una hoja de cálculo** (`2d4da62`) (`.xlsx` y `.csv`), diciendo qué es cada columna y con vista previa. *Ya hay:* lector de `.xlsx`.
 - [x] **A6. Plantillas de informes** (`78edee2`): logotipo, cabecera, pie, columnas y textos propios, que se guardan y se comparten. *Ya hay:* ocho informes en PDF.
 - [ ] **A7. Imágenes y archivos en las partidas**, y que salgan en los informes. En BC3 van aparte del archivo.
-- [ ] **A8. Varios precios por concepto** (zonas, fechas o proveedores): elegir cuál vale y editarlos todos. *Ya hay:* se leen todos, y solo se edita el primero.
+- [x] **A8. Varios precios por concepto** (zonas, fechas o proveedores): elegir cuál vale y editarlos todos. Hecho: ver «Estado».
 - [ ] **A9. Precios paramétricos**: elegir opciones y obtener la partida ya hecha. *Hoy* sus registros se conservan sin interpretar.
 - [ ] **A10. Medir sobre planos** DXF, DWG, PDF o imagen: longitudes, áreas y recuentos que pasan a líneas de medición.
 - [ ] **A11. Cambiar los decimales** del presupuesto, viendo antes cuánto cambia el total.
@@ -151,6 +151,16 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
   - **Límites.** Una partida alzada sin código se toma por capítulo, con aviso. Los subcapítulos con códigos sin puntos (C01, C0101) quedan como capítulos sueltos. Cambiar de plantilla descarta sin avisar lo no guardado, y su título propio vale para los ocho informes.
   - **Para la ronda 2 (respuesta a Gemini).** Sí: registra tú `offers` y los datos de los adjuntos en `budgetExtras.ts` con las tres reglas de arriba, añadiendo sin cambiar lo que hay. Antes, une `feat/bc3-5d`.
   - **Sin probar**: la aplicación de escritorio, y hojas de cálculo reales de terceros (se probó con las hechas a partir de los archivos reales).
+
+- **2026-12-31 — A8 — el de este cambio** — Varios precios por concepto: elegir, escribir, añadir y quitar. Tests: `t264` y `prices` (navegador).
+  - **Uso.** «Precios…», encima de la tabla (sin editar, solo si el archivo trae varios). Arriba, cada precio con su nombre y el PEM que daría; abajo, todos los conceptos con todos sus precios. Uno nuevo es una copia del que vale, con un porcentaje.
+  - **Decisión: el que vale es siempre el primero.** Elegir otro lo pasa delante, en los rótulos y en todos los conceptos. Así los cálculos, los informes y el BC3 hablan del mismo precio sin saber nada de esto: quien lea `prices[0]` lee el que vale. El orden de los rótulos del archivo cambia.
+  - **Dónde está.** `priceSets.ts`. `totalsBySet(leído)` da los totales con cada precio y `priceTable(presupuesto, basis)` lo que cuesta cada concepto. Se cambia con `edit({ do: 'price-sets' })` y `edit({ do: 'set-prices' })`.
+  - **Al traer partidas de otro presupuesto**, los precios se emparejan por el nombre del rótulo (`BudgetClip.priceLabels`). Lo que no tiene pareja lleva el que valía allí.
+  - **Corregido.** Una fecha vacía entre otras se perdía al leer, y las siguientes pasaban al precio de al lado. Al copiar de otro presupuesto o de un banco, su segundo precio se tomaba por nuestra segunda zona. Escribir un precio cambiaba también las zonas que no tenían uno propio.
+  - **Archivo de Gemini tocado:** `priceBank.ts`, tres líneas en `prepareBankCopy` (los rótulos del banco).
+  - **Límites.** Los precios de coste (A3) son los mismos para todos los precios. Ajustar un precio con descomposición añade una línea que vale para todas las zonas. Si el archivo tiene varias monedas no dice qué precio va en cada una: se avisa. Los precios paramétricos no cambian con la zona. Como mucho, 50 precios.
+  - **Sin probar**: la aplicación de escritorio, y un archivo real con varios precios (ninguno de los que hay los tiene).
 
 ### Gemini
 

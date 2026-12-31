@@ -1083,6 +1083,29 @@ export const en: I18nCatalogue = {
       endPicking: 'Finish',
       legend: 'Chosen to certify'
     },
+    prices: {
+      open: 'Prices…',
+      openTitle: 'The prices of each concept, by zone, date or supplier, and which one counts',
+      now: 'Price: {name}',
+      title: 'Prices by zone, date or supplier',
+      hint: 'The budget is worked out with the price that counts, the first one. The others are kept and saved in the BC3.',
+      onlyLook: 'The budget is worked out with the price that counts, the first one. Press “Edit” to change it.',
+      currencies: 'The file has other currencies too ({codes}) and does not say which price is in each: check it before choosing another.',
+      unnamed: 'Price {number}',
+      nameOf: 'Name of price {number}',
+      use: 'Use',
+      useOf: 'Use “{name}” in the budget',
+      valid: 'In use',
+      removeOf: 'Remove “{name}” from every concept',
+      lacks: { one: '{count} without a price', other: '{count} without a price' },
+      newName: 'Name of the new price',
+      newPercent: '% over “{name}”',
+      add: 'Add',
+      badPercent: '“{text}” is not a percentage above -100.',
+      tooMany: 'There can be at most {count} prices.',
+      fromBreakdown: 'It comes from its breakdown',
+      tableHint: 'Arrows or Enter to go from row to row. A price with a breakdown comes from its lines and is not typed here.'
+    },
     margins: {
       show: 'Costs',
       showTitle: 'See the cost of each item, the K factor and the margin',
@@ -1254,6 +1277,7 @@ export const en: I18nCatalogue = {
         chapterCell: 'A chapter only has a code and a summary: the rest comes from its items.',
         cycle: 'It would be inside itself.',
         sharedChapter: 'That chapter is in several places: nothing can be moved from one to another.',
+        badLabel: 'Each price needs a name, and no two can have the same.',
         root: 'The whole works cannot be deleted. Use “Remove”.',
         tooDeep: 'There are too many levels of chapters.'
       }

@@ -1,0 +1,87 @@
+/* The prices of each concept. Only design tokens, as in BudgetPanel.module.css. */
+
+.sets {
+  flex-shrink: 0;
+  max-height: 150px;
+  overflow: auto;
+}
+
+.set {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(150px, 1.4fr) auto auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 30px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.set :global(.input),
+.price {
+  padding: 2px 6px;
+  font-size: var(--text-sm);
+}
+
+.total {
+  font-variant-numeric: var(--font-numeric);
+}
+
+.total small {
+  color: var(--text-secondary);
+}
+
+.lacks {
+  color: var(--status-warn);
+}
+
+.valid {
+  color: var(--status-ok);
+}
+
+.add {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: 1fr 1fr auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+
+.table {
+  flex: 1 0 200px;
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.row {
+  display: grid;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 26px;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+}
+
+.num,
+.price {
+  font-variant-numeric: var(--font-numeric);
+  text-align: right;
+}
+
+.price {
+  width: 100%;
+  box-sizing: border-box;
+}

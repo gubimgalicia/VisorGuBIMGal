@@ -4,6 +4,7 @@ import { budgetRows, findItem, firstExpanded, titleOf, type BudgetRow } from '..
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import { isExtrasFile } from '../../../domain/cost/extrasFile';
 import { budgetMargins, costOf, kOf, type BudgetMargins } from '../../../domain/cost/itemCosts';
+import { priceSetCount } from '../../../domain/cost/priceSets';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf, type BudgetItem } from '../../../domain/cost/types';
 import { formatNumber, t } from '../../i18n';
@@ -24,6 +25,7 @@ import { formatMoney, formatQuantity, formatShare } from './costFormat';
 import { EditBar, EditStatus } from './EditBar';
 import { EditDialogs, NewBudgetDialog } from './EditDialogs';
 import { CostCell, CostToolDialog, formatK, KCell, MarginBar, MarginCells } from './MarginCells';
+import { PriceSetsDialog, setName } from './PriceSetsDialog';
 import { createTableEditing, type EditColumn } from './tableEditing';
 
 const ROW_PX = 26;
@@ -77,6 +79,7 @@ export const BudgetPanel: Component<{
   const [creating, setCreating] = createSignal(false);
   const [costsOn, setCostsOn] = createSignal(false);
   const [tool, setTool] = createSignal(false);
+  const [pricesOpen, setPricesOpen] = createSignal(false);
 
   const read = createMemo(() => state().read);
   const shown = createMemo(() => state().shown);
@@ -372,6 +375,11 @@ export const BudgetPanel: Component<{
                   onClick={() => table.grid.commit() && setCostsOn((on) => !on)}
                 >
                   {t('cost.margins.show')}
+                </button>
+              </Show>
+              <Show when={editing() || priceSetCount(now().budget) > 1}>
+                <button type="button" class="btn btn-secondary btn-xs" title={t('cost.prices.openTitle')} data-testid="budget-prices" onClick={() => table.grid.commit() && setPricesOpen(true)}>
+                  {priceSetCount(now().budget) > 1 ? t('cost.prices.now', { name: setName(now().budget, 0) }) : t('cost.prices.open')}
                 </button>
               </Show>
               <label class={styles.search}>
@@ -740,6 +748,9 @@ export const BudgetPanel: Component<{
                 )}
               </Show>
             </div>
+            <Show when={pricesOpen()}>
+              <PriceSetsDialog store={props.store} read={now()} editing={editing()} canUndo={state().past.length > 0} onClose={() => setPricesOpen(false)} />
+            </Show>
             <Show when={editing()}>
               <p class={edit.srOnly} role="status">
                 {cursorText()}

@@ -1083,6 +1083,29 @@ export const gl: I18nCatalogue = {
       endPicking: 'Rematar',
       legend: 'Elixidos para certificar'
     },
+    prices: {
+      open: 'Prezos…',
+      openTitle: 'Os prezos de cada concepto: por zonas, datas ou provedores, e cal vale',
+      now: 'Prezo: {name}',
+      title: 'Prezos por zona, data ou provedor',
+      hint: 'O orzamento calcúlase co prezo que vale, o primeiro. Os demais consérvanse e gárdanse no BC3.',
+      onlyLook: 'O orzamento calcúlase co prezo que vale, o primeiro. Preme «Editar» para cambialo.',
+      currencies: 'O ficheiro ten tamén outras moedas ({codes}) e non di que prezo vai en cada unha: compróbao antes de elixir outro.',
+      unnamed: 'Prezo {number}',
+      nameOf: 'Nome do prezo {number}',
+      use: 'Usar',
+      useOf: 'Usar «{name}» no orzamento',
+      valid: 'Vale',
+      removeOf: 'Quitar «{name}» de todos os conceptos',
+      lacks: { one: '{count} sen prezo', other: '{count} sen prezo' },
+      newName: 'Nome do prezo novo',
+      newPercent: '% sobre «{name}»',
+      add: 'Engadir',
+      badPercent: '«{text}» non é unha porcentaxe maior que -100.',
+      tooMany: 'Como moito pode haber {count} prezos.',
+      fromBreakdown: 'Sae da súa descomposición',
+      tableHint: 'Frechas ou Intro para pasar dunha fila a outra. Un prezo con descomposición sae das súas liñas e non se escribe aquí.'
+    },
     margins: {
       show: 'Custos',
       showTitle: 'Ver o custo de cada partida, o coeficiente K e a marxe',
@@ -1254,6 +1277,7 @@ export const gl: I18nCatalogue = {
         chapterCell: 'Un capítulo só ten código e resumo: o demais sae das súas partidas.',
         cycle: 'Quedaría dentro de si mesmo.',
         sharedChapter: 'Ese capítulo está en varios sitios: non se pode mover nada dun a outro.',
+        badLabel: 'Cada prezo precisa un nome, e non pode haber dous iguais.',
         root: 'A obra enteira non se pode borrar. Usa «Quitar».',
         tooDeep: 'Hai demasiados niveis de capítulos.'
       }

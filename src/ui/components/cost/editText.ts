@@ -106,6 +106,7 @@ export function clipToBc3(clip: BudgetClip, from: Budget): string {
   const { bytes } = writeBc3(
     {
       ...budget,
+      header: { ...budget.header, priceLabels: [...(clip.priceLabels ?? [])] },
       decimals: from.decimals,
       rates: from.rates,
       root: { ...budget.root, children: clip.items },

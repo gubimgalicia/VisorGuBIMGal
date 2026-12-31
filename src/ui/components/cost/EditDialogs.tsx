@@ -14,7 +14,7 @@ import { numberText } from './editText';
 import type { EditDialog, TableEditing } from './tableEditing';
 
 /** Over everything, with the keyboard inside until it is closed. */
-export const Modal: Component<{ title: string; testid: string; onClose: () => void; footer: JSX.Element; children: JSX.Element }> = (props) => {
+export const Modal: Component<{ title: string; testid: string; wide?: boolean; onClose: () => void; footer: JSX.Element; children: JSX.Element }> = (props) => {
   let dialog!: HTMLDivElement;
   const id = createUniqueId();
   onMount(() => {
@@ -38,7 +38,7 @@ export const Modal: Component<{ title: string; testid: string; onClose: () => vo
   return (
     <Portal>
       <div class={dialogStyles.backdrop} on:keydown={onKeyDown}>
-        <div ref={dialog} class={`${dialogStyles.dialog} ${edit.dialog}`} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} data-testid={props.testid}>
+        <div ref={dialog} class={`${dialogStyles.dialog} ${edit.dialog} ${props.wide ? edit.wide : ''}`} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} data-testid={props.testid}>
           <div class={dialogStyles.header}>
             <h2 id={id} class={dialogStyles.title}>
               {props.title}
