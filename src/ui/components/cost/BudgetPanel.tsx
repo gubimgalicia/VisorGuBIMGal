@@ -16,7 +16,7 @@ import edit from './BudgetEdit.module.css';
 import { BudgetEditRow } from './BudgetEditRow';
 import { BudgetItemDetail } from './BudgetItemDetail';
 import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
-import { BudgetReportsButtons, BudgetSpreadsheetImportButton, CarbonFootprintButton, CertificationsView, CompareView, MaintenanceManualButton, ParametricPricesButton, PlanMeasureButton, PriceBanksButton, QualityControlButton, SafetyHealthButton, SpecificationsButton, WasteManagementButton } from './BudgetToolViews';
+import { BudgetAssistantButton, BudgetReportsButtons, BudgetSpreadsheetImportButton, CarbonFootprintButton, CertificationsView, CompareView, MaintenanceManualButton, ParametricPricesButton, PlanMeasureButton, PriceBanksButton, QualityControlButton, SafetyHealthButton, SpecificationsButton, WasteManagementButton } from './BudgetToolViews';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetFiles } from './budgetFiles';
 import type { BudgetColors, BudgetTools } from './budgetTools';
@@ -377,6 +377,7 @@ export const BudgetPanel: Component<{
                 <QualityControlButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
                 <SafetyHealthButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
                 <MaintenanceManualButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
+                <BudgetAssistantButton compact store={props.store} read={now()} />
               </Show>
               <Show when={view() === 'items'}>
               <Show when={now().budget.kind !== 'priceBank'}>

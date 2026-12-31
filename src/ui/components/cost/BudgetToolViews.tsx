@@ -16,7 +16,7 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, Box, FileSpreadsheet, FileText, Flag, FolderTree, Globe, Plus, Printer, Ruler, Settings2, ShieldCheck, Sliders, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, Box, FileSpreadsheet, FileText, Flag, FolderTree, Globe, Plus, Printer, Ruler, Settings2, ShieldCheck, Sliders, Sparkles, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
@@ -27,6 +27,7 @@ import { PlanMeasureDialog } from './PlanMeasureDialog';
 import { QualityControlDialog } from './QualityControlDialog';
 import { SafetyHealthDialog } from './SafetyHealthDialog';
 import { MaintenanceManualDialog } from './MaintenanceManualDialog';
+import { BudgetAssistantDialog } from './BudgetAssistantDialog';
 import { SpecificationsDialog } from './SpecificationsDialog';
 import { WasteManagementDialog } from './WasteManagementDialog';
 import type { BudgetPanelStore } from './budgetBridge';
@@ -466,6 +467,39 @@ export const MaintenanceManualButton: Component<{
           read={props.read}
           budgetName={props.budgetName}
           onSaveFile={saveFile}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </Show>
+  );
+};
+
+/** Button + dialog for the Privacy-First Budget Assistant (C8). */
+export const BudgetAssistantButton: Component<{
+  store: BudgetPanelStore;
+  read: ReadBudget;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <Show when={props.read.budget.kind !== 'priceBank'}>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.assistant.openTitle')}
+        aria-label={t('costTools.assistant.openTitle')}
+        data-testid="assistant-open"
+        onClick={() => setOpen(true)}
+      >
+        <Sparkles size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.assistant.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <BudgetAssistantDialog
+          store={props.store}
+          read={props.read}
           onClose={() => setOpen(false)}
         />
       </Show>
