@@ -34,11 +34,13 @@ export interface LineRow {
 
 /**
  * A certified quantity with the decimals of the budget. All of an item is its own quantity, which may have
- * more decimals: rounding it would certify a little more, or less, than there is.
+ * more decimals: rounding it would certify a little more, or less, than there is. What rounds to nothing, or
+ * to another figure, is not all of it.
  */
 export function certifiedQuantity(quantity: number, item: Pick<BudgetItem, 'quantity'>, decimals: number): number {
-  const half = 0.5 * 10 ** -Math.abs(decimals) * (1 + 1e-6);
-  return Math.abs(quantity - item.quantity) <= half && quantity !== 0 ? item.quantity : roundTo(quantity, decimals);
+  if (quantity !== 0 && Math.abs(quantity - item.quantity) <= 1e-9) return item.quantity;
+  const rounded = roundTo(quantity, decimals);
+  return rounded !== 0 && rounded === roundTo(item.quantity, decimals) ? item.quantity : rounded;
 }
 
 const wholeOf = (line: MeasurementLine, { decimals }: Pick<Budget, 'decimals'>): number => roundTo(lineValue(line) ?? 0, decimals.lineQuantity);
