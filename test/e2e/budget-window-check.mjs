@@ -311,7 +311,8 @@ try {
   // Back under the model, with what was chosen.
   await win.clickItem('02/02.01');
   await win.waitFor(has('budget-detail'));
-  await win.click('budget-dock-btn');
+  // It closes its own window, maybe before it answers.
+  await win.click('budget-dock-btn').catch(() => {});
   await main.waitFor(`${has('gantt-dock')} && ${has('budget-detail')}`);
   for (let i = 0; i < 50 && (await opened('budget')); i++) await sleep(100);
   check('BW13 it goes back under the model with its item, and its window closes', !(await opened('budget')) && (await budget('s.selectedId')) === '02/02.01', {});
@@ -328,7 +329,11 @@ try {
   await win.waitFor(has('bank-row-02.02'));
   await win.click('bank-row-02.02');
   await win.click('bank-copy-btn');
-  await win.waitFor(`${has('bank-notice')} || ${has('bank-conflict-dialog')}`);
+  await win.waitFor(`${has('bank-notice')} || ${has('bank-conflict-dialog')}`, 10000).catch(async () => {
+    await win.shot('bank-copy');
+    const now = await win.ev(`['price-banks-dialog', 'budget-connected', 'budget-disconnected', 'bank-tree', 'budget-totals'].map((id) => id + ':' + !!document.querySelector('[data-testid="' + id + '"]')).concat('copy disabled:' + document.querySelector('${q('bank-copy-btn')}')?.disabled, 'selected:' + document.querySelector('[data-testid^="bank-row-"][aria-selected="true"]')?.dataset.testid)`);
+    throw new Error(`the copy said nothing: ${now.join(' ')} ${await budget('[s.read.amounts.pem, s.past.length]')}`);
+  });
   await win.cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
   await sleep(200);
   await win.shot('banks-800');

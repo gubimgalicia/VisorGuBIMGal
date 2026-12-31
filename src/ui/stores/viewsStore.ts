@@ -5,12 +5,15 @@ import { savedViewWithoutModel, type SavedView } from '../viewer/savedViews';
 export interface ViewsState {
   savedViews: SavedView[];
   nextIndex: number;
+  /** The browser could not keep them as they are now for the next session. */
+  notSaved: boolean;
 }
 
 function initialViewsState(): ViewsState {
   return {
     savedViews: [],
-    nextIndex: 1
+    nextIndex: 1,
+    notSaved: false
   };
 }
 
@@ -26,6 +29,7 @@ export function createViewsStore() {
 
     addView(view: SavedView): void {
       store.setState((prev) => ({
+        ...prev,
         savedViews: [...prev.savedViews, view],
         nextIndex: prev.nextIndex + 1
       }));
@@ -51,6 +55,10 @@ export function createViewsStore() {
         savedViews: [...savedViews],
         nextIndex: resolvedNext
       });
+    },
+
+    setNotSaved(notSaved: boolean): void {
+      store.setState({ notSaved });
     },
 
     clearAll(): void {

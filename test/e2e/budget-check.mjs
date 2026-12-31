@@ -507,7 +507,8 @@ try {
   await waitFor(there('cost-curve-chart'));
   const curveThere = await ev(inPopup(`doc.querySelector('${q('cost-curve-chart')}').textContent`));
   check('B24 the planner in its own window has the costs, the curve and the certifications', /€/.test(costThere) && curveThere.includes(euros(894)) && /Certificado/.test(curveThere), { costThere, curveThere });
-  await clickThere('gantt-dock-btn');
+  // It closes its own window, maybe before it answers.
+  await clickThere('gantt-dock-btn').catch(() => {});
   await waitFor(has('gantt-dock'));
 
   // Without the budget the baseline keeps what it froze.

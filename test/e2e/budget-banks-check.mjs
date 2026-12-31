@@ -103,8 +103,23 @@ try {
   await waitFor(has('price-banks-dialog'));
 
   // Open synthetic BC3 bank (Worker parsed, read-only, without closing budget)
+  // Something is looked for as soon as the bank can be read, while the browser is still storing it.
+  await ev(`(async () => { const { priceBankStore: s } = await import('/src/ui/stores/priceBankStore.ts');
+    const stop = s.subscribe(({ banks }) => {
+      if (!banks.some((b) => b.status === 'ready')) return;
+      stop();
+      queueMicrotask(() => {
+        window.__storedThen = s.getState().banks.some((b) => b.savedInSession);
+        const el = document.querySelector('${q('bank-search')}');
+        el.value = 'B01'; el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }); return true; })()`);
   await setFile(q('price-bank-file-input'), SYNTHETIC_BANK_PATH);
   await waitFor(has('bank-row-B01.01'));
+  await waitFor(`import('/src/ui/stores/priceBankStore.ts').then(({ priceBankStore: s }) => s.getState().banks.some((b) => b.savedInSession))`);
+  await sleep(100);
+  const stillThere = await ev(`[window.__storedThen, document.querySelector('${q('bank-search')}').value]`);
+  check('G4-8 what is typed while a bank is being stored stays', stillThere[0] === false && stillThere[1] === 'B01', { stillThere });
 
   // Search by text & inspect long text + breakdown
   await ev(`(() => {

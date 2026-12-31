@@ -179,7 +179,8 @@ await test('the session brings the changes back, and what is certified of a new 
   a.budget.edit({ do: 'add', parent: '01', at: 0, chapter: false, code: 'N', price: 3, quantity: 5 });
   a.budget.putCertification(cert(1, { '01/N': 2, '01/P': 7 }));
   const { read, revision } = a.now();
-  await settle();
+  // However long a busy computer takes to store it.
+  await until(async () => (await a.persistence.loadBudget())?.draft?.revision === revision, 'stored');
   a.stop();
   const b = await tab(backend, null);
   await until(() => b.now().read, 'the budget of last time');

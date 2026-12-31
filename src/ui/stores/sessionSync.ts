@@ -138,13 +138,15 @@ export function startSessionSync(
   tabs: TabChannel | null = openTabChannel()
 ): () => void {
   if (!persistence.available) {
-    // Nothing will be kept, and the plan and the budget are work of hours.
-    const { schedule4d, budget } = stores;
+    // Nothing will be kept, and this is work of hours.
+    const { schedule4d, budget, views, bcf } = stores;
     const tell = () => {
       schedule4d?.setNotSaved(schedule4d.getState().schedule !== null);
       budget?.setNotSaved(budget.getState().source !== null);
+      views.setNotSaved(views.getState().savedViews.length > 0);
+      bcf.setNotSaved(bcf.getState().project.topics.length > 0);
     };
-    const stops = [schedule4d?.subscribe(tell), budget?.subscribe(tell)];
+    const stops = [views.subscribe(tell), bcf.subscribe(tell), schedule4d?.subscribe(tell), budget?.subscribe(tell)];
     tell();
     return () => stops.forEach((stop) => stop?.());
   }
@@ -156,6 +158,8 @@ export function startSessionSync(
   const dirty = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false, budget: false };
   const pending = { views: false, bcf: false, clash: false, ui: false, selectionSets: false, schedule4d: false, budget: false };
   let lastUiPrefs = extractUiPrefs(stores.workspace);
+  let lastViews = stores.views.getState();
+  let lastBcf = stores.bcf.getState();
   let lastScheduleRef = stores.schedule4d?.getState().schedule ?? null;
   let lastScheduleDate = stores.schedule4d?.getState().activeDate ?? '';
   let lastSchedulePreset = stores.schedule4d?.getState().visualPreset ?? 'status';
@@ -194,6 +198,20 @@ export function startSessionSync(
     const saved = await persistence.saveSchedule4d({ schedule, activeDate, visualPreset });
     // Only the last one tells how the plan of now is.
     if (mine === planSaves && !clearing && !disposed) plan.setNotSaved(!saved);
+  };
+  let viewSaves = 0;
+  const saveViews = async (): Promise<void> => {
+    const mine = ++viewSaves;
+    const { savedViews, nextIndex } = stores.views.getState();
+    const saved = await persistence.saveViews({ savedViews, nextIndex });
+    if (mine === viewSaves && !clearing && !disposed) stores.views.setNotSaved(!saved);
+  };
+  let bcfSaves = 0;
+  const saveBcf = async (): Promise<void> => {
+    const mine = ++bcfSaves;
+    const { project, activeTopicGuid } = stores.bcf.getState();
+    const saved = await persistence.saveBcf({ project, activeTopicGuid });
+    if (mine === bcfSaves && !clearing && !disposed) stores.bcf.setNotSaved(!saved);
   };
   let saves: Promise<unknown> = Promise.resolve();
   /** With `now`, the page is closing: there is no time to look at what another tab may have stored. */
@@ -249,11 +267,11 @@ export function startSessionSync(
     if (clearing || hydrating) return;
     if (pending.views) {
       pending.views = false;
-      void persistence.saveViews(stores.views.getState());
+      void saveViews();
     }
     if (pending.bcf) {
       pending.bcf = false;
-      void persistence.saveBcf(stores.bcf.getState());
+      void saveBcf();
     }
     if (pending.clash) {
       pending.clash = false;
@@ -289,8 +307,17 @@ export function startSessionSync(
     timer = setTimeout(() => flush(), debounceMs);
   };
 
-  const unsubViews = stores.views.subscribe(() => schedule('views'));
-  const unsubBcf = stores.bcf.subscribe(() => schedule('bcf'));
+  // Whether they are stored is no change of theirs: it would start another save, and so for ever.
+  const unsubViews = stores.views.subscribe((now) => {
+    const was = lastViews;
+    lastViews = now;
+    if (now.savedViews !== was.savedViews || now.nextIndex !== was.nextIndex) schedule('views');
+  });
+  const unsubBcf = stores.bcf.subscribe((now) => {
+    const was = lastBcf;
+    lastBcf = now;
+    if (now.project !== was.project || now.activeTopicGuid !== was.activeTopicGuid) schedule('bcf');
+  });
   const unsubClash = stores.clash.subscribe(() => schedule('clash'));
   const unsubSelectionSets = stores.selectionSets?.subscribe(() => schedule('selectionSets'));
   const unsubSchedule4d = stores.schedule4d?.subscribe(() => {

@@ -152,8 +152,14 @@ export async function connect(wsUrl) {
       for (const fn of listeners.get(msg.method) ?? []) fn(msg.params);
     }
   };
+  // A page that has gone answers nothing: whoever waits for it would wait for ever.
+  ws.onclose = () => {
+    for (const { reject } of pending.values()) reject(new Error('the page was closed'));
+    pending.clear();
+  };
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState > 1) return reject(new Error('the page was closed'));
       const id = nextId++;
       pending.set(id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params }));

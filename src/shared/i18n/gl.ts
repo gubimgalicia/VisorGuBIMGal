@@ -622,6 +622,7 @@ export const gl: I18nCatalogue = {
     noClass: 'Sen clase'
   },
   savedViews: {
+    notSaved: 'O navegador non puido gardar as vistas: non estarán na próxima sesión.',
     label: 'Vistas',
     defaultName: 'Vista {index}',
     nameTitle: 'Nome da vista gardada',
@@ -725,6 +726,7 @@ export const gl: I18nCatalogue = {
     maxOccursNote: 'Permitíanse como máximo {max} elementos aplicables e atopáronse {found}.'
   },
   bcf: {
+    notSaved: 'O navegador non puido gardar as incidencias: expórtaas a BCF para non perdelas.',
     statusOpen: 'Aberta',
     statusInProgress: 'En curso',
     statusResolved: 'Resolta',

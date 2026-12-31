@@ -3035,7 +3035,13 @@ canvas.bim-viewport:focus-visible {
   gap: 4px;
 }
 
-.s4d-not-saved {
+.s4d-not-saved > svg,
+.session-not-saved > svg {
+  flex: none;
+}
+
+.s4d-not-saved,
+.session-not-saved {
   display: flex;
   align-items: center;
   gap: 6px;

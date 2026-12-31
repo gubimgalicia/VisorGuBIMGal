@@ -178,6 +178,35 @@ try {
   await openModel(BUILDING, 1);
   await sleep(800);
 
+  // A browser with no room for the views nor the issues.
+  const seen = (id) => `!!document.querySelector('[data-testid="${id}"]')`;
+  const addView = () => ev(`document.querySelector('.saved-view-add').click(); true`);
+  const addTopic = (title) => ev(`(() => { const el = document.querySelector('.bcf-new-topic-title'); el.value = '${title}'; el.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('.bcf-add-topic-btn').click(); return true; })()`);
+  await run(`workspaceStore.setState({ activeDockTool: 'views', rightTab: 'bcf', rightDrawerOpen: true });`);
+  await waitFor(`!!document.querySelector('.saved-view-add') && !!document.querySelector('.bcf-add-topic-btn')`);
+  const quiet = !(await ev(seen('views-not-saved'))) && !(await ev(seen('bcf-not-saved')));
+  await ev(`(() => { const put = (window.__put = IDBObjectStore.prototype.put); IDBObjectStore.prototype.put = function (value, key) {
+    if (key === 'views' || key === 'bcf') throw new DOMException('full', 'QuotaExceededError'); return put.call(this, value, key); }; return true; })()`);
+  await addView();
+  await addTopic('Sin sitio');
+  await waitFor(`${seen('views-not-saved')} && ${seen('bcf-not-saved')}`, 5000);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const told = {};
+  for (const locale of ['gl', 'en', 'es']) {
+    await run(`workspaceStore.setLocale('${locale}');`);
+    await sleep(100);
+    told[locale] = await ev(`['views-not-saved', 'bcf-not-saved'].map((id) => { const el = document.querySelector('[data-testid="' + id + '"]'); const r = el.getBoundingClientRect(); return [el.textContent, r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 0]; })`);
+  }
+  await shot('not-saved-800');
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await ev(`IDBObjectStore.prototype.put = window.__put; true`);
+  await addView();
+  await addTopic('Con sitio');
+  await waitFor(`!${seen('views-not-saved')} && !${seen('bcf-not-saved')}`, 5000);
+  check('S9 views and issues that cannot be stored are told, in the three languages, until a save works',
+    quiet && new Set(Object.values(told).flat().map(([text]) => text)).size === 6 && Object.values(told).flat().every(([, fits]) => fits), { quiet, told });
+
   await ev(`[...document.querySelectorAll('header button')].find((b) => /Acerca/.test(b.textContent))?.click(); true`);
   await waitFor(`!!document.querySelector('[data-testid="session-clear-btn"]')`, 5000);
   await ev(`document.querySelector('[data-testid="session-clear-btn"]').click(); true`);

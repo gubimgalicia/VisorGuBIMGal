@@ -361,7 +361,8 @@ try {
   check('BE14 it speaks three languages and fits in 800x600', new Set(Object.values(languages)).size === 3 && !small.wide && small.rows > 100 && fits, { small, fits });
 
   // 60,000 items.
-  await win.click('budget-dock-btn');
+  // It closes its own window, maybe before it answers.
+  await win.click('budget-dock-btn').catch(() => {});
   await main.waitFor(has('budget-totals'));
   // Rows cut in a budget that is no longer there.
   if (!(await main.ev(has('budget-edit-bar')))) await main.click('budget-edit');

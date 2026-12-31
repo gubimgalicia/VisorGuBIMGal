@@ -622,6 +622,7 @@ export const en: I18nCatalogue = {
     noClass: 'No class'
   },
   savedViews: {
+    notSaved: 'The browser could not keep the views: they will not be there next time.',
     label: 'Views',
     defaultName: 'View {index}',
     nameTitle: 'Saved view name',
@@ -725,6 +726,7 @@ export const en: I18nCatalogue = {
     maxOccursNote: 'At most {max} applicable elements allowed, found {found}.'
   },
   bcf: {
+    notSaved: 'The browser could not keep the issues: export them to BCF so as not to lose them.',
     statusOpen: 'Open',
     statusInProgress: 'In Progress',
     statusResolved: 'Resolved',

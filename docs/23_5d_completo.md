@@ -89,7 +89,7 @@ Formato: `fecha — id — commit — qué, y qué queda sin probar`.
   - Tests: `t241`, `t242`; navegador: `budget-window-check` (`window`).
   - Sin probar: la ventana en la aplicación de escritorio (`desktop-check` cierra las ventanas abiertas) y dos pantallas reales.
   - Siguen fallando sin avisar al guardar: vistas, BCF, reglas de colisiones, conjuntos de selección, preferencias de pantalla y la escena 3D (esta, solo en la consola). Pendiente de lo que decida Nick.
-- **2026-12-31 — C2 — `202bf77`** — Hecho. Nick no estaba para aprobar el plan: queda aquí para que lo revise.
+- **2026-12-31 — C2 — `202bf77`** — Hecho. Nick revisó y aprobó el plan el 2026-12-31.
   - **Pantallas.** El panel es el mismo, con un botón «Editar»; sin pulsarlo no se puede cambiar nada. Al editar:
     - Tabla como una hoja de cálculo: flechas, Intro o escribir para cambiar, Tab, Escape. Se cambian el código, la unidad, el resumen, la medición y el precio.
     - Barra: partida, capítulo, subcapítulo, duplicar, subir, bajar, cortar, copiar, pegar, borrar, deshacer, rehacer, «Ajustar importe» y «Datos generales» (título, moneda y porcentajes).
@@ -184,4 +184,11 @@ Formato: `fecha — id — commit — qué, y qué queda sin probar`.
     - Se compiló con Rust `gnullvm`: con el Rust `gnu` de este equipo falla el enlazado (falta `libgcc`). Así, la aplicación necesita `WebView2Loader.dll` a su lado, y `scripts/desktop.mjs` no lo copia: se puso a mano.
     - No se ha hecho el instalador: falta NSIS en este equipo.
     - Dos pasadas seguidas fallan si el puerto 9555 sigue ocupado: hay que esperar un par de minutos.
-  - **Sin probar**: en la aplicación de escritorio, la ventana propia, el editor, las reglas, los bancos, el cierre y los informes en PDF y Excel; otros programas de presupuestos; Adobe Reader; bancos comerciales de más de 30 MB; un lector de pantalla.
+  - **Sin probar**: otros programas de presupuestos; Adobe Reader; bancos comerciales de más de 30 MB; un lector de pantalla.
+- **2026-12-31 — escritorio y avisos — el de este cambio** — Lo decidió Nick al revisar C3.
+  - **`desktop-check`**, 14 de 14, con tres pasos nuevos en la aplicación de verdad: informes en PDF y Excel guardados en disco (D10); ventana propia con banco, cierre, precio nuevo, informes y BC3 guardado (D11); presupuesto por reglas, actualizar y deshacer (D12).
+  - **Vistas guardadas e incidencias BCF**: se avisa si el navegador no las puede guardar, como con el plan y el presupuesto, hasta que se guardan. Test: `t251`; navegador: S9 de `session-check`.
+  - **Error encontrado y corregido** en «Bancos de precios»: al terminar de guardarse un banco en el navegador se borraban la búsqueda y la partida elegida, como si se hubiera cambiado de banco. Con uno grande pasan segundos. Test: G4-8 de `budget-banks-check`.
+  - **Tests**: `cdp.mjs` ya no espera para siempre a una ventana cerrada. Las pruebas con límite de tiempo (`t210`, BE15) fallan con el equipo cargado: las tres pasadas de navegador, mejor de una en una.
+  - **Sin comprobar**: «Planos y DXF» usa el mismo patrón que tenía «Bancos de precios» (`SectionDxfPanel.tsx`, `activeAlignmentEntry()?.id`): los PK escritos a mano podrían volver a su valor inicial al cambiar algo de la alineación, como su visibilidad.
+  - **Límites**: los conjuntos de selección, las reglas de choques y los ajustes de los paneles siguen sin aviso. En el escritorio no se prueban a mano el diálogo de guardar (se sustituye por una carpeta) ni la edición celda a celda.

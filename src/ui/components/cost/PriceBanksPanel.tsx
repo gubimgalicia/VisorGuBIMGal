@@ -135,10 +135,12 @@ export const PriceBanksPanel: Component<{
     return bank?.status === 'ready' ? bank.read : null;
   });
 
+  // The bank is another object when it has been stored, and still the same bank: a memo tells only another one.
+  const activeBankId = createMemo(() => activeBank()?.id);
   // Reset expansion & selection when switching active bank
   createEffect(
     on(
-      () => activeBank()?.id,
+      activeBankId,
       () => {
         const read = activeRead();
         setQuery('');

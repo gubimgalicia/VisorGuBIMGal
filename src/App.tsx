@@ -3332,6 +3332,7 @@ export default function App() {
                 onChangeColorByMode={handleChangeColorByMode}
                 onChangeColorPropName={displayStore.setColorByPropName}
                 savedViews={viewsState().savedViews}
+                savedViewsNotSaved={viewsState().notSaved}
                 nextSavedViewIndex={viewsState().nextIndex}
                 onSaveView={handleSaveView}
                 onApplyView={handleApplySavedView}

@@ -630,15 +630,18 @@ export function createSessionPersistence(backend: SessionBackend) {
       }
     },
 
-    async saveViews(data: PersistedViewsData): Promise<void> {
+    /** Whether they were stored. */
+    async saveViews(data: PersistedViewsData): Promise<boolean> {
       try {
         await backend.put('views', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 
-    async saveBcf(data: PersistedBcfData): Promise<void> {
+    /** Whether it was stored. */
+    async saveBcf(data: PersistedBcfData): Promise<boolean> {
       try {
         const serializableProject = {
           ...data.project,
@@ -651,8 +654,9 @@ export function createSessionPersistence(backend: SessionBackend) {
             activeTopicGuid: data.activeTopicGuid
           })
         );
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 

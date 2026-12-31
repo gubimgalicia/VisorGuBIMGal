@@ -622,6 +622,7 @@ export const es = {
     noClass: 'Sin clase'
   },
   savedViews: {
+    notSaved: 'El navegador no ha podido guardar las vistas: no estarán en la próxima sesión.',
     label: 'Vistas',
     defaultName: 'Vista {index}',
     nameTitle: 'Nombre de la vista guardada',
@@ -725,6 +726,7 @@ export const es = {
     maxOccursNote: 'Se permitían como máximo {max} elementos aplicables y se encontraron {found}.'
   },
   bcf: {
+    notSaved: 'El navegador no ha podido guardar las incidencias: expórtalas a BCF para no perderlas.',
     statusOpen: 'Abierta',
     statusInProgress: 'En curso',
     statusResolved: 'Resuelta',
