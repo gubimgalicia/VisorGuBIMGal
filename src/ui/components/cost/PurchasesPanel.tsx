@@ -8,11 +8,12 @@ import edit from './BudgetEdit.module.css';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import orders from './ChangeOrdersPanel.module.css';
+import { ContractsView } from './ContractsView';
 import type { Purchases } from './purchaseParts';
 import { RequestsView } from './RequestsView';
 import { SuppliersView } from './SuppliersView';
 
-const TABS = ['suppliers', 'requests'] as const satisfies readonly PurchaseTable[];
+const TABS = ['suppliers', 'requests', 'contracts'] as const satisfies readonly PurchaseTable[];
 
 /** What is bought for the work, one view for each kind of paper. */
 export const PurchasesPanel: Component<{ store: BudgetPanelStore; tools: BudgetTools; read: ReadBudget; selectedId: string | null; canUndo: boolean; budgetName: string }> = (props) => {
@@ -63,6 +64,9 @@ export const PurchasesPanel: Component<{ store: BudgetPanelStore; tools: BudgetT
         </Match>
         <Match when={tab() === 'requests'}>
           <RequestsView on={on} />
+        </Match>
+        <Match when={tab() === 'contracts'}>
+          <ContractsView on={on} />
         </Match>
       </Switch>
     </div>

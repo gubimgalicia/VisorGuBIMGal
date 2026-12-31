@@ -1,6 +1,8 @@
 import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
+import type { ExtraRow } from '../../../domain/cost/budgetExtras';
+import { contractsOfRequest, linesToContract } from '../../../domain/cost/contracts';
 import type { PriceRequest, PurchaseLine, Quote } from '../../../domain/cost/purchaseData';
-import { choosingAll, choosingLowest, compareQuotes, costsOfRequest, newQuote, nextKey, nextNumber, papersOf, requestSheet, supplierName, withLines, withQuote, type QuoteTotal } from '../../../domain/cost/purchases';
+import { choosingAll, choosingLowest, compareQuotes, costsOfRequest, lineIdsNamed, namedBy, newQuote, nextKey, nextNumber, papersOf, requestSheet, supplierName, withLines, withQuote, type QuoteTotal } from '../../../domain/cost/purchases';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import { t } from '../../i18n';
 import { Check, FileSpreadsheet, Plus, Trash2 } from '../icons';
@@ -94,6 +96,12 @@ const RequestForm: Component<{ on: Purchases; at: string; request: PriceRequest 
     if (!found || !props.on.run(found.change)) return;
     setSaid([t('cost.requests.costsWritten', { count: found.count }), ...(found.left > 0 ? [t('cost.requests.costsLeft', { count: found.left })] : []), ...(found.twice > 0 ? [t('cost.requests.costsTwice', { count: found.twice })] : [])].join(' '));
   };
+  const toContract = createMemo(() => linesToContract(budget(), props.at, props.request));
+  const makeContracts = () => {
+    const made = contractsOfRequest(budget(), props.at, props.request, todayIsoUtc());
+    if (made.length > 0 && props.on.run({ do: 'extras', rows: made.map(([key, contract]): ExtraRow => ['contracts', key, contract]) })) props.on.open('contracts', made[0][0]);
+  };
+  const used = () => namedBy(budget(), 'requests', props.at);
   const save = async () => {
     const { number, title } = props.request;
     try {
@@ -245,7 +253,7 @@ const RequestForm: Component<{ on: Purchases; at: string; request: PriceRequest 
         </div>
         <p class={edit.hint}>{t('cost.requests.star')}</p>
       </Show>
-      <LineAdder on={props.on} lines={props.request.lines} onAdd={(lines) => change({ lines: [...props.request.lines, ...lines] })} />
+      <LineAdder on={props.on} lines={props.request.lines} named={lineIdsNamed(budget(), 'requests', props.at)} onAdd={(lines) => change({ lines: [...props.request.lines, ...lines] })} />
 
       <Show when={props.request.quotes.length > 0 && props.request.lines.length > 0}>
         <div class={orders.bar}>
@@ -262,16 +270,22 @@ const RequestForm: Component<{ on: Purchases; at: string; request: PriceRequest 
           <button type="button" class="btn btn-secondary btn-xs" disabled={costs() === null} title={t('cost.requests.toCostsTitle')} data-testid="request-costs" onClick={writeCosts}>
             {t('cost.requests.toCosts')}
           </button>
+          <button type="button" class="btn btn-primary btn-xs" disabled={toContract() === 0} title={t('cost.requests.toContractsTitle')} data-testid="request-contracts" onClick={makeContracts}>
+            {t('cost.requests.toContracts')}
+          </button>
         </div>
       </Show>
       <p role="status" class={edit.said} data-testid="request-said">
         {said()}
       </p>
       <div class={orders.bar}>
-        <button type="button" class="btn btn-ghost btn-xs" data-testid="request-remove" onClick={() => props.on.put('requests', props.at, null)}>
+        <button type="button" class="btn btn-ghost btn-xs" data-testid="request-remove" disabled={used() > 0} onClick={() => props.on.put('requests', props.at, null)}>
           <Trash2 size={12} />
           <span>{t('cost.requests.remove')}</span>
         </button>
+        <Show when={used() > 0}>
+          <span class={edit.hint}>{t('cost.purchases.inUse', { count: used() })}</span>
+        </Show>
       </div>
     </section>
   );
