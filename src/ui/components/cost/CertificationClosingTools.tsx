@@ -158,7 +158,7 @@ export const NewPriceDialog: Component<{
               <span class={styles.label}>{t('costTools.closing.newPriceChapter')}</span>
               <select class="select" data-testid="new-price-chapter" value={chapterId()} onChange={(e) => setChapterId(e.currentTarget.value)}>
                 <For each={chapters()}>
-                  {({ item, level }) => <option value={item.id}>{'\u00a0'.repeat(level * 3)}{item.code} · {titleOf(props.budget, item.concept) || item.code}</option>}
+                  {({ item, level }) => <option value={item.id} selected={item.id === chapterId()}>{'\u00a0'.repeat(level * 3)}{item.code} · {titleOf(props.budget, item.concept) || item.code}</option>}
                 </For>
               </select>
             </label>

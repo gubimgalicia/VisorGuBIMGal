@@ -558,7 +558,7 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                               <option value="">{t('costTools.rules.pickBc3New')}</option>
                               <For each={bc3Items()}>
                                 {(it) => (
-                                  <option value={it.concept}>
+                                  <option value={it.concept} selected={it.concept === rule().fromBc3Concept}>
                                     {it.code} · {it.summary} ({it.unit})
                                   </option>
                                 )}

@@ -851,7 +851,7 @@ export const PriceBanksPanel: Component<{
                         >
                           <For each={targetChapters()}>
                             {(ch) => (
-                              <option value={ch.id}>
+                              <option value={ch.id} selected={ch.id === targetChapterId()}>
                                 {`${'· '.repeat(ch.depth)}${ch.code}${ch.summary ? ` — ${ch.summary}` : ''}`}
                               </option>
                             )}

@@ -79,7 +79,7 @@ export const ItemTasks: Component<{ plan: BudgetPlan; item: BudgetItem; budget: 
             onChange={(event) => setChosen(event.currentTarget.value)}
           >
             <option value="">{t('cost.chooseTask')}</option>
-            <For each={free()}>{(s) => <option value={s.id}>{s.name}</option>}</For>
+            <For each={free()}>{(s) => <option value={s.id} selected={s.id === chosen()}>{s.name}</option>}</For>
           </select>
           <button
             type="button"

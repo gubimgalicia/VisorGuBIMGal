@@ -10,7 +10,7 @@ registerTsResolve();
 const { readBudget } = await import('../src/domain/cost/readBudget.ts');
 const C = await import('../src/domain/cost/certification.ts');
 const { withChanges } = await import('../src/domain/cost/certificationSync.ts');
-const { prepareNewPriceClip } = await import('../src/domain/cost/costForecast.ts');
+const { computeFinalCostForecast, prepareNewPriceClip } = await import('../src/domain/cost/costForecast.ts');
 const { buildBudgetExcelSheets } = await import('../src/domain/cost/budgetExcel.ts');
 const { budgetReportToSvgPages } = await import('../src/domain/cost/budgetReport.ts');
 const { roundTo } = await import('../src/domain/cost/measurement.ts');
@@ -277,6 +277,20 @@ await test('any changes at all: what was closed goes on adding up to the same', 
     while (store.getState().past.length > 0) store.undoEdit();
     same('undone');
     assert.ok(summary(store, 2).rows.every((r) => !r.gone));
+  }
+});
+
+await test('with nothing else known the forecast is the budget, also when it writes more decimals than its header says', async () => {
+  const file = '~V|x|FIEBDC-3/2020|t||ANSI|~K|\\2\\2\\3\\2\\2\\2\\2\\EUR\\|0|~C|R##||Obra|0|~D|R##|C#\\1\\1\\|~C|C#||Cap|0|~D|C#|A\\1\\2.34567\\|~C|A|m2|Partida|1000|';
+  const { budget, amounts } = readBudget(new TextEncoder().encode(file)).value;
+  const [item] = leavesOf(budget.root);
+  assert.notEqual(item.quantity, roundTo(item.quantity, budget.decimals.quantity));
+  for (const quantities of [null, { [item.id]: item.quantity }]) {
+    const certification = quantities && { number: 1, date: '2027-01-20', quantities };
+    const forecast = computeFinalCostForecast(budget, amounts, { certification });
+    assert.equal(forecast.forecastPem, amounts.pem);
+    assert.equal(forecast.forecastTotal, amounts.total);
+    assert.equal(forecast.overCertifiedCount, 0);
   }
 });
 

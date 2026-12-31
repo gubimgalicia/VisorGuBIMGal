@@ -320,6 +320,47 @@ try {
   await main.press('budget-detach');
   win = await popup('budget');
   await win.waitFor(has('budget-totals'));
+
+  // The whole of a month from the window: an item of a bank, a certification that is closed, a new price and the forecast.
+  await win.click('price-banks-open');
+  await win.waitFor(has('price-banks-dialog'));
+  await win.setFile(q('price-bank-file-input'), BC3);
+  await win.waitFor(has('bank-row-02.02'));
+  await win.click('bank-row-02.02');
+  await win.click('bank-copy-btn');
+  await win.waitFor(`${has('bank-notice')} || ${has('bank-conflict-dialog')}`);
+  await win.cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+  await win.shot('banks-800');
+  const [shown, goesTo] = await win.ev(`[document.querySelector('${q('bank-target-chapter')}').selectedOptions[0].textContent, document.querySelector('${q('bank-notice')}').textContent]`);
+  const banksFit = await win.ev(`(() => { const r = document.querySelector('${q('price-banks-dialog')}').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })()`);
+  await win.cdp.send('Emulation.clearDeviceMetricsOverride');
+  await win.click('price-banks-close');
+  await win.click('budget-view-certify');
+  await win.waitFor(has('cert-add'));
+  for (const n of await budget('s.certifications.map((c) => c.number)')) await budget(`b.removeCertification(${n})`);
+  await win.waitFor(`!${has('cert-close-btn')}`);
+  await win.click('cert-add');
+  await win.waitFor(has('cert-close-btn'));
+  const numbers = await budget('s.certifications.map((c) => c.number)');
+  await win.click('cert-close-btn');
+  await win.waitFor(has('cert-closed-badge'), 5000).catch(async () => { await win.shot('closing'); throw new Error(`not closed: ${await win.text('cert-said')} ${JSON.stringify(await budget('s.certifications.map((c) => [c.number, c.date, !!c.closed])'))} ${numbers}`); });
+  const closedThere = await budget('s.certifications.map((c) => !!c.closed)');
+  await win.click('cert-add');
+  await win.waitFor(`!${has('cert-closed-badge')}`);
+  await win.click('cert-new-price-btn');
+  await win.waitFor(has('new-price-dialog'));
+  await win.ev(`(() => { for (const [id, v] of [['new-price-summary', 'Desde la ventana'], ['new-price-qty', '2'], ['new-price-price', '10,5']]) { const el = document.querySelector('[data-testid="' + id + '"]'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await win.click('new-price-submit');
+  await win.waitFor(`!${has('new-price-dialog')}`);
+  await win.click('cert-sub-forecast');
+  await win.waitFor(has('forecast-final-pem'));
+  await sleep(300);
+  const [forecastThere, pemHere] = [await win.text('forecast-final-pem'), await budget('s.read.amounts.pem')];
+  const newOnes = await budget(`Object.values(s.read.budget.concepts).filter((c) => c.summary === 'Desde la ventana').length`);
+  check('BW17 banks, closing, a new price and the forecast work from the window, and the viewer has it all',
+    banksFit && goesTo.includes(`«${shown.replace('· ', '').split(' — ')[0]}`) && closedThere.at(-1) === true && newOnes === 1 && forecastThere.includes(euros(pemHere)), { banksFit, shown, goesTo, numbers, closedThere, newOnes, forecastThere, pemHere });
+
   await main.cdp.send('Page.close').catch(() => {});
   await win.waitFor(has('budget-disconnected'), 15000);
   check('BW14 without the viewer the window says so and nothing can be changed', await win.ev(`document.querySelector('${q('budget-panel')}').closest('[inert]') !== null`), { said: await win.text('budget-disconnected') });

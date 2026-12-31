@@ -98,6 +98,16 @@ try {
   await b.waitFor(`document.querySelector('${q('cert-quantity')}[data-item-id="03/03.01"]')?.value === '7'`, 5000);
   check('BT1 two tabs with the same budget share what is certified, both ways', second, { b: await b.quantity('03/03.01'), a: await a.quantity('04/04.02') });
 
+  // What one closes is closed in the other, and so it is when it is opened again.
+  await a.click('cert-close-btn');
+  await b.waitFor(has('cert-closed-badge'), 5000);
+  const locked = !(await b.ev(has('cert-quantity')));
+  await b.click('cert-reopen-btn');
+  await b.waitFor(has('reopen-confirm-dialog'));
+  await b.click('reopen-confirm-btn');
+  await a.waitFor(`!${has('cert-closed-badge')} && ${has('cert-quantity')}`, 5000);
+  check('BT8 closing and opening again reach the other tab', locked, { locked });
+
   // A new version of the budget in the second tab: the first one stays as it was, and says which will be kept.
   // The last to save is the one that is kept: the first tab may still be at it.
   await sleep(1000);

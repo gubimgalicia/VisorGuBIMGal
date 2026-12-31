@@ -280,7 +280,8 @@ export function computeFinalCostForecast(
     }
     modelDeltaById.set(item.id, modelDelta);
 
-    const expectedFromBudgetAndModel = roundTo(item.quantity + (modelDelta ?? 0), qtyDec);
+    // Its own quantity may have more decimals than the budget says: only a changed one is rounded.
+    const expectedFromBudgetAndModel = modelDelta ? roundTo(item.quantity + modelDelta, qtyDec) : item.quantity;
     const cRow = certRowById.get(item.id);
     let forecastQty = expectedFromBudgetAndModel;
 
