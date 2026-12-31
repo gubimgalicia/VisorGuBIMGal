@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component } from 'solid-js';
 import { PLAN_FILES } from '../../domain/schedule4d/importPlan';
 import {
+  AlertTriangle,
   Activity,
   ChevronLeft,
   ChevronRight,
@@ -76,6 +77,8 @@ interface Schedule4dPanelProps {
   selectedElement?: DetachedSelectionSummary | null;
   onOpenGantt?: () => void;
   onOpenBudget?: () => void;
+  /** It is in its own window. */
+  budgetDetached?: boolean;
   costs?: PlanCosts | null;
   onFocusStep3d?: (stepId: string, isolate: boolean) => void;
   onLinkSelectedToStep?: (stepId: string) => void;
@@ -397,9 +400,16 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
             title={t('cost.openPanelTitle')}
           >
             <FileSpreadsheet size={12} />
-            <span>{t('cost.openPanel')}</span>
+            <span>{t(props.budgetDetached ? 'cost.focusWindow' : 'cost.openPanel')}</span>
           </button>
         </div>
+      </Show>
+
+      <Show when={s4dState().notSaved}>
+        <p class="s4d-not-saved" role="status" data-testid="s4d-not-saved">
+          <AlertTriangle size={14} />
+          <span>{t('schedule4d.notSaved')}</span>
+        </p>
       </Show>
 
       {/* Top import & auto-generation bar */}

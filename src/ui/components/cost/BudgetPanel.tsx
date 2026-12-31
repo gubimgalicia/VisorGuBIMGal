@@ -1,21 +1,27 @@
-import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack, type Component } from 'solid-js';
 import type { Bc3Warning } from '../../../domain/cost/bc3Read';
 import { budgetRows, findItem, firstExpanded, titleOf, type BudgetRow } from '../../../domain/cost/budgetRows';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
-import { conceptOf } from '../../../domain/cost/types';
+import { conceptOf, type BudgetItem } from '../../../domain/cost/types';
 import { formatNumber, t } from '../../i18n';
-import { budgetStore } from '../../stores/budgetStore';
 import { useStore } from '../../stores/useStore';
 import type { ItemElements } from '../../viewer/budgetElements';
-import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Maximize2, Minimize2, Search, Upload, X } from '../icons';
+import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet, Maximize2, Minimize2, PanelBottom, Pencil, Plus, Save, Search, Upload, X } from '../icons';
 import { LazyRows } from '../LazyRows';
+import edit from './BudgetEdit.module.css';
+import { BudgetEditRow } from './BudgetEditRow';
 import { BudgetItemDetail } from './BudgetItemDetail';
 import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
 import { CertificationsView, CompareView } from './BudgetToolViews';
+import type { BudgetPanelStore } from './budgetBridge';
+import type { BudgetFiles } from './budgetFiles';
 import type { BudgetColors, BudgetTools } from './budgetTools';
 import styles from './BudgetPanel.module.css';
 import { formatMoney, formatQuantity, formatShare } from './costFormat';
+import { EditBar, EditStatus } from './EditBar';
+import { EditDialogs, NewBudgetDialog } from './EditDialogs';
+import { createTableEditing, type EditColumn } from './tableEditing';
 
 const ROW_PX = 26;
 const CHARSETS: readonly Bc3Charset[] = ['ANSI', '850', '437', 'UTF-8'];
@@ -28,10 +34,12 @@ const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
 
 type BudgetView = 'items' | 'compare' | 'certify';
 const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify'];
+const COLUMN_LABELS = { code: 'cost.colCode', unit: 'cost.colUnit', summary: 'cost.colSummary', quantity: 'cost.colQuantity', price: 'cost.colPrice' } as const;
 const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify' } as const;
 
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
 export const BudgetPanel: Component<{
+  store: BudgetPanelStore;
   /** Those of the selected item. */
   elements: ItemElements | null;
   onFrame: () => void;
@@ -39,25 +47,40 @@ export const BudgetPanel: Component<{
   /** Null without a plan: the budget is of use on its own. */
   plan: BudgetPlan | null;
   tools: BudgetTools;
-  maximised: boolean;
-  onMaximise: (maximised: boolean) => void;
-  onClose: () => void;
+  files: BudgetFiles;
+  /** Items of the element selected in the 3D view, the most expensive first. */
+  marked: readonly string[];
+  /** Something about the panel itself, such as a window that the browser did not open. */
+  notice?: string | null;
+  onDismissNotice?: () => void;
+  /** Under the model: to a window of its own, and the size of the panel. */
+  onDetach?: () => void;
+  maximised?: boolean;
+  onMaximise?: (maximised: boolean) => void;
+  onClose?: () => void;
+  /** In its own window: back under the model. */
+  onDock?: () => void;
 }> = (props) => {
   let fileRef!: HTMLInputElement;
   let tableRef: HTMLDivElement | undefined;
-  const state = useStore(budgetStore);
+  const state = useStore(props.store);
   const [query, setQuery] = createSignal('');
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   const [warningsOpen, setWarningsOpen] = createSignal(false);
 
   const [onlyPending, setOnlyPending] = createSignal(false);
   const [view, setView] = createSignal<BudgetView>('items');
+  const [editing, setEditing] = createSignal(false);
+  const [creating, setCreating] = createSignal(false);
 
   const read = createMemo(() => state().read);
   const shown = createMemo(() => state().shown);
   createEffect(on(shown, () => setView('items'), { defer: true }));
+  // Another file, or the same one read again. What is changed here leaves the warnings of the file as they were.
+  const opened = createMemo(() => read()?.warnings ?? null);
   createEffect(
-    on(read, (now) => {
+    on(opened, () => {
+      const now = untrack(read);
       setQuery('');
       setOnlyPending(false);
       setWarningsOpen(false);
@@ -68,18 +91,30 @@ export const BudgetPanel: Component<{
     const now = read();
     return now ? budgetRows(now.budget, expanded(), query(), onlyPending() ? props.plan?.allocation.pending : undefined) : [];
   });
+  const revision = createMemo(() => state().revision);
+  // A chapter that has another code is still open.
+  createEffect(
+    on(
+      revision,
+      () => {
+        const { move, revision: now } = state();
+        if (!move || move.to !== now || move.ids.moved.size === 0) return;
+        const { moved } = move.ids;
+        setExpanded((last) => new Set([...last].flatMap((id) => (moved.has(id) ? (moved.get(id) ?? []) : [id]))));
+      },
+      { defer: true }
+    )
+  );
   const selected = createMemo(() => {
     const id = state().selectedId;
     const now = read();
     return now && id !== null ? findItem(now.budget.root, id) : null;
   });
 
-  // The item may come from the 3D view: its chapters open, and the table goes to it.
-  createEffect(
-    on([() => state().selectedId, read], ([id]) => {
-      if (id === null) return;
+  /** Its chapters open, and the table goes to it. */
+  const reveal = (id: string, keepSearch = false): void => {
       const chapters = id.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'));
-      if ((query().trim() !== '' || onlyPending()) && !rows().some((row) => row.item.id === id)) {
+      if (!keepSearch && (query().trim() !== '' || onlyPending()) && !rows().some((row) => row.item.id === id)) {
         setQuery('');
         setOnlyPending(false);
       }
@@ -94,8 +129,14 @@ export const BudgetPanel: Component<{
           tableRef.scrollTop = Math.max(0, top - clientHeight / 2);
         }
       });
-    })
-  );
+  };
+  // The item may come from the 3D view.
+  const selectedId = createMemo(() => state().selectedId);
+  createEffect(on([selectedId, opened], ([id]) => id !== null && reveal(id)));
+  const marked = createMemo(() => new Set(props.marked));
+  const firstMarked = createMemo(() => props.marked[0]);
+  // Looking at an element is no reason to lose what was being searched for.
+  createEffect(on(firstMarked, (id) => id !== undefined && untrack(read) && reveal(id, true)));
 
   const toggle = (id: string) =>
     setExpanded((last) => {
@@ -104,9 +145,57 @@ export const BudgetPanel: Component<{
       return next;
     });
 
+  const table = createTableEditing({
+    store: props.store,
+    state,
+    read,
+    rows,
+    editing,
+    plan: () => props.plan,
+    picked: () => props.files.picked(),
+    toggle,
+    open: (id) => setExpanded((last) => (last.has(id) ? last : new Set([...last, id]))),
+    table: () => tableRef
+  });
+  /** What the keyboard is on, for a screen reader: the focus is on the table and not on the cell. */
+  const cursorText = () => {
+    const row = rows()[table.grid.row()];
+    const now = read();
+    if (!row || !now) return '';
+    const column = table.grid.column();
+    const { item } = row;
+    const figures = now.amounts.items.get(item.id);
+    const said = {
+      code: item.code,
+      unit: conceptOf(now.budget, item.concept)?.unit ?? '',
+      summary: titleOf(now.budget, item.concept),
+      quantity: item.chapter ? '' : formatQuantity(item.quantity, now.budget),
+      price: item.chapter ? '' : formatMoney(figures?.price ?? 0, now.budget)
+    }[column];
+    return `${item.code}, ${t(COLUMN_LABELS[column])}: ${said}`;
+  };
+  const isUnsaved = () => state().revision !== state().saved;
+  /** The commands of the whole panel. The table and the inputs have had their turn. */
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!read() || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 's') {
+      event.preventDefault();
+      if (table.grid.commit()) props.files.save();
+      return;
+    }
+    const isText = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    if (!editing() || isText || view() !== 'items') return;
+    if (key === 'z' || key === 'y') {
+      event.preventDefault();
+      if (key === 'y' || event.shiftKey) props.store.redoEdit();
+      else props.store.undoEdit();
+    }
+  };
+
   const replacedText = () => {
     const { replaced, read: now } = state();
-    if (!replaced?.kept) return t(replaced?.adoptable ? 'cost.certAsk' : 'cost.budgetReplaced');
+    if (!replaced?.kept) return t(replaced?.adoptable ? 'cost.certAsk' : 'cost.edit.replaced');
     const { before, now: after } = replaced;
     if (!now || before === undefined || after === undefined || before === after) return t('cost.certKept');
     return t('cost.certKeptOther', { before: formatMoney(before, now.budget), now: formatMoney(after, now.budget) });
@@ -115,7 +204,7 @@ export const BudgetPanel: Component<{
   const openFile = (input: HTMLInputElement) => {
     const file = input.files?.[0];
     input.value = '';
-    if (file) void budgetStore.open(file);
+    if (file) void props.store.open(file);
   };
 
   return (
@@ -128,6 +217,7 @@ export const BudgetPanel: Component<{
       onKeyDown={(event) => {
         // The viewer's one-letter CAD shortcuts must not fire from here.
         if (event.key !== 'Escape') event.stopPropagation();
+        onKeyDown(event);
       }}
     >
       <input
@@ -143,6 +233,40 @@ export const BudgetPanel: Component<{
           <Upload size={12} />
           <span>{t('cost.open')}</span>
         </button>
+        <button type="button" class="btn btn-secondary btn-xs" data-testid="budget-new" onClick={() => setCreating(true)}>
+          <Plus size={12} />
+          <span>{t('cost.edit.new')}</span>
+        </button>
+        <Show when={read()}>
+          <button
+            type="button"
+            class={`btn btn-secondary btn-xs ${edit.toggle}`}
+            aria-pressed={editing()}
+            data-testid="budget-edit"
+            title={t('cost.edit.editTitle')}
+            onClick={() => {
+              if (!table.grid.commit()) return;
+              setEditing((on) => !on);
+              setOnlyPending(false);
+              setView('items');
+            }}
+          >
+            <Pencil size={12} />
+            <span>{t('cost.edit.edit')}</span>
+          </button>
+          <button
+            type="button"
+            class={`btn btn-secondary btn-xs ${isUnsaved() ? edit.unsaved : ''}`}
+            title={t(isUnsaved() ? 'cost.edit.unsavedTitle' : 'cost.edit.saveTitle')}
+            disabled={props.files.saving()}
+            data-testid="budget-save"
+            data-unsaved={isUnsaved() || undefined}
+            onClick={() => table.grid.commit() && props.files.save()}
+          >
+            <Save size={12} />
+            <span>{t(props.files.saving() ? 'cost.edit.saving' : isUnsaved() ? 'cost.edit.saveUnsaved' : 'cost.edit.save')}</span>
+          </button>
+        </Show>
         <Show when={state().source}>
           {(source) => (
             <span class={styles.fileName} title={source().name}>
@@ -199,21 +323,25 @@ export const BudgetPanel: Component<{
                   </select>
                 </label>
               </Show>
+              {/* Every row counts under the model. The letters cannot change once something has. */}
+              <Show when={!editing()}>
               <label class={styles.field} title={t('cost.charsetTitle')}>
                 <span>{t('cost.charset')}</span>
                 <select
                   class="select"
                   data-testid="budget-charset"
                   value={state().source?.charset ?? ''}
-                  disabled={state().reading !== null}
+                  // The changes were made on the letters of now.
+                  disabled={state().reading !== null || state().revision !== null || state().past.length + state().future.length > 0}
                   onChange={(event) =>
-                    void budgetStore.setCharset((event.currentTarget.value || null) as Bc3Charset | null)
+                    void props.store.setCharset((event.currentTarget.value || null) as Bc3Charset | null)
                   }
                 >
                   <option value="">{t('cost.charsetAuto', { name: now().charset })}</option>
                   <For each={CHARSETS}>{(name) => <option value={name}>{name}</option>}</For>
                 </select>
               </label>
+              </Show>
               <Show when={now().warnings.length > 0}>
                 <button
                   type="button"
@@ -236,40 +364,104 @@ export const BudgetPanel: Component<{
               class="btn btn-ghost btn-xs"
               title={t('cost.closeFileTitle')}
               data-testid="budget-close-file"
-              onClick={() => budgetStore.close()}
+              onClick={() => props.store.close()}
             >
               {t('cost.closeFile')}
             </button>
           </Show>
+          <Show when={props.onDock}>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              title={t('cost.dockTitle')}
+              data-testid="budget-dock-btn"
+              onClick={() => props.onDock?.()}
+            >
+              <PanelBottom size={12} />
+              <span>{t('gantt.dockBtn')}</span>
+            </button>
+          </Show>
+          <Show when={props.onDetach}>
+            <button
+              type="button"
+              class={styles.iconBtn}
+              title={t('cost.detachTitle')}
+              aria-label={t('cost.detachTitle')}
+              data-testid="budget-detach"
+              onClick={() => props.onDetach?.()}
+            >
+              <ExternalLink size={14} />
+            </button>
+          </Show>
+          <Show when={props.onMaximise}>
           <button
             type="button"
             class={styles.iconBtn}
             title={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
             aria-label={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
             data-testid="budget-maximise"
-            onClick={() => props.onMaximise(!props.maximised)}
+            onClick={() => props.onMaximise?.(!props.maximised)}
           >
             <Show when={props.maximised} fallback={<Maximize2 size={14} />}>
               <Minimize2 size={14} />
             </Show>
           </button>
+          </Show>
+          <Show when={props.onClose}>
           <button
             type="button"
             class={styles.iconBtn}
             title={t('cost.closePanel')}
             aria-label={t('cost.closePanel')}
             data-testid="budget-close"
-            onClick={() => props.onClose()}
+            onClick={() => props.onClose?.()}
           >
             <X size={14} />
           </button>
+          </Show>
         </div>
       </div>
 
       <div role="status" class={styles.status}>
         <Show when={state().reading}>{(name) => <p>{t('cost.reading', { name: name() })}</p>}</Show>
+        <Show when={props.notice}>
+          {(text) => (
+            <p class={styles.notice} data-testid="budget-place-notice">
+              <AlertTriangle size={14} />
+              <span>{text()}</span>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => props.onDismissNotice?.()}
+              >
+                <X size={12} />
+              </button>
+            </p>
+          )}
+        </Show>
+        <Show when={props.files.notice()}>
+          {(said) => (
+            <p class={`${styles.notice} ${said().failed ? '' : edit.said}`} data-testid="budget-file-notice">
+              <span>{said().text}</span>
+              <button type="button" class={styles.iconBtn} title={t('common.close')} aria-label={t('common.close')} onClick={() => props.files.dismissNotice()}>
+                <X size={12} />
+              </button>
+            </p>
+          )}
+        </Show>
+        <Show when={state().editsLost}>
+          <p class={styles.notice} data-testid="budget-edits-lost">
+            <AlertTriangle size={14} />
+            <span>{t('cost.edit.editsLost')}</span>
+            <button type="button" class={styles.iconBtn} title={t('common.close')} aria-label={t('common.close')} onClick={() => props.store.dismissEffect()}>
+              <X size={12} />
+            </button>
+          </p>
+        </Show>
         <Show when={state().notSaved}>
-          <p class={styles.notice}>
+          <p class={styles.notice} data-testid="budget-not-saved">
             <AlertTriangle size={14} />
             <span>{t(state().certifications.length > 0 ? 'cost.certsNotKept' : 'cost.notSaved')}</span>
           </p>
@@ -290,12 +482,12 @@ export const BudgetPanel: Component<{
                   type="button"
                   class="btn btn-secondary btn-xs"
                   data-testid="budget-adopt"
-                  onClick={() => budgetStore.adoptCertifications()}
+                  onClick={() => props.store.adoptCertifications()}
                 >
                   {t('cost.certAdopt')}
                 </button>
               </Show>
-              <button type="button" class="btn btn-secondary btn-xs" onClick={() => budgetStore.undo()}>
+              <button type="button" class="btn btn-secondary btn-xs" onClick={() => props.store.undo()}>
                 {t('cost.budgetBack')}
               </button>
               <button
@@ -303,7 +495,7 @@ export const BudgetPanel: Component<{
                 class={styles.iconBtn}
                 title={t('common.close')}
                 aria-label={t('common.close')}
-                onClick={() => budgetStore.dismissUndo()}
+                onClick={() => props.store.dismissUndo()}
               >
                 <X size={12} />
               </button>
@@ -319,7 +511,7 @@ export const BudgetPanel: Component<{
                 class={styles.iconBtn}
                 title={t('common.close')}
                 aria-label={t('common.close')}
-                onClick={() => budgetStore.dismissError()}
+                onClick={() => props.store.dismissError()}
               >
                 <X size={12} />
               </button>
@@ -339,6 +531,10 @@ export const BudgetPanel: Component<{
                 <Upload size={14} />
                 <span>{t('cost.open')}</span>
               </button>
+              <button type="button" class="btn btn-secondary btn-sm" data-testid="budget-new-empty" onClick={() => setCreating(true)}>
+                <Plus size={14} />
+                <span>{t('cost.edit.newTitle')}</span>
+              </button>
             </div>
           </Show>
         }
@@ -350,14 +546,17 @@ export const BudgetPanel: Component<{
             </Show>
             <Show when={view() !== 'items'}>
               <div class={styles.tool}>
-                <Show when={view() === 'compare'} fallback={<CertificationsView tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
-                  <CompareView tools={props.tools} read={now()} />
+                <Show when={view() === 'compare'} fallback={<CertificationsView store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
+                  <CompareView store={props.store} tools={props.tools} read={now()} />
                 </Show>
               </div>
             </Show>
             <Show when={view() === 'items'}>
             <Totals read={now()} />
-            <Show when={props.plan}>
+            <Show when={editing()}>
+              <EditBar table={table} store={props.store} state={state()} read={now()} />
+            </Show>
+            <Show when={!editing() && props.plan}>
               {(plan) => (
                 <BudgetPlanBar
                   plan={plan()}
@@ -368,7 +567,20 @@ export const BudgetPanel: Component<{
               )}
             </Show>
             <div class={styles.main}>
-              <div ref={tableRef} class={`${styles.table} ${props.plan ? styles.withPlan : ''}`} data-lazy-scroll>
+              <div
+                ref={tableRef}
+                class={`${styles.table} ${props.plan ? styles.withPlan : ''}`}
+                data-lazy-scroll
+                data-testid="budget-table"
+                tabIndex={editing() ? 0 : undefined}
+                role={editing() ? 'group' : undefined}
+                aria-label={editing() ? t('cost.edit.tableLabel') : undefined}
+                onKeyDown={(event) => table.onKeyDown(event)}
+                onFocusOut={() => editing() && table.settle()}
+                onCopy={(event) => table.onCopy(event, false)}
+                onCut={(event) => table.onCopy(event, true)}
+                onPaste={(event) => table.onPaste(event)}
+              >
                 <div class={`${styles.row} ${styles.head}`} aria-hidden="true">
                   <span>{t('cost.colCode')}</span>
                   <span>{t('cost.colUnit')}</span>
@@ -381,17 +593,38 @@ export const BudgetPanel: Component<{
                     <span class={styles.num}>{t('cost.colScheduled')}</span>
                   </Show>
                 </div>
-                <Show when={rows().length > 0} fallback={<p class={styles.none}>{t(onlyPending() && query().trim() === '' ? 'cost.nonePending' : 'cost.noMatches')}</p>}>
+                <Show when={rows().length > 0} fallback={<p class={styles.none}>{t(now().budget.root.children.length === 0 ? 'cost.edit.nothingYet' : onlyPending() && query().trim() === '' ? 'cost.nonePending' : 'cost.noMatches')}</p>}>
                   <LazyRows items={rows()} rowPx={ROW_PX}>
                     {(row) => (
-                      <Row
-                        row={row}
-                        read={now()}
-                        plan={props.plan}
-                        selected={state().selectedId === row.item.id}
-                        searching={query().trim() !== '' || onlyPending()}
-                        onToggle={() => toggle(row.item.id)}
-                      />
+                      <Show
+                        when={editing()}
+                        fallback={
+                          <Row
+                            row={row}
+                            read={now()}
+                            plan={props.plan}
+                            selected={state().selectedId === row.item.id}
+                            marked={marked().has(row.item.id)}
+                            onSelect={(id) => props.store.select(id)}
+                            searching={query().trim() !== '' || onlyPending()}
+                            onToggle={() => toggle(row.item.id)}
+                          />
+                        }
+                      >
+                        <BudgetEditRow
+                          row={row}
+                          read={now()}
+                          table={table}
+                          marked={marked().has(row.item.id)}
+                          searching={query().trim() !== '' || onlyPending()}
+                          scheduled={props.plan ? scheduledShare(props.plan, row.item, now()) : null}
+                          onToggle={() => toggle(row.item.id)}
+                          onGo={(column, extend) => {
+                            table.grid.go(rows().findIndex((r) => r.item.id === row.item.id), column as EditColumn, extend);
+                            table.settle();
+                          }}
+                        />
+                      </Show>
                     )}
                   </LazyRows>
                 </Show>
@@ -403,26 +636,55 @@ export const BudgetPanel: Component<{
                     item={item()}
                     elements={props.elements}
                     plan={props.plan}
+                    editor={editing() ? table.editor : null}
                     onFrame={() => props.onFrame()}
                     onIsolate={() => props.onIsolate()}
-                    onClose={() => budgetStore.select(null)}
+                    onClose={() => props.store.select(null)}
                   />
                 )}
               </Show>
             </div>
+            <Show when={editing()}>
+              <p class={edit.srOnly} role="status">
+                {cursorText()}
+              </p>
+              <EditStatus table={table} state={state()} read={now()} />
+              <EditDialogs table={table} read={now()} selectedId={state().selectedId} />
+            </Show>
             </Show>
           </>
         )}
       </Show>
+      <Show when={creating()}>
+        <NewBudgetDialog
+          onClose={() => setCreating(false)}
+          onCreate={(title) => {
+            setCreating(false);
+            setEditing(true);
+            setView('items');
+            props.files.create(title);
+          }}
+        />
+      </Show>
     </section>
   );
 };
+
+/** An item may cost nothing yet and have its tasks. */
+function scheduledShare({ allocation }: BudgetPlan, item: BudgetItem, read: ReadBudget): string {
+  const tasks = allocation.byItem.get(item.id);
+  if (tasks) return formatShare(tasks.reduce((sum, c) => sum + c.share, 0), 1);
+  return formatShare(allocation.scheduled.get(item.id) ?? 0, read.amounts.items.get(item.id)?.amount ?? 0);
+}
 
 const Row: Component<{
   row: BudgetRow;
   read: ReadBudget;
   plan: BudgetPlan | null;
   selected: boolean;
+  /** It measures the element selected in the 3D view. */
+  marked: boolean;
+  onSelect: (id: string | null) => void;
   searching: boolean;
   onToggle: () => void;
 }> = (props) => {
@@ -432,16 +694,11 @@ const Row: Component<{
   /** The items of a price bank have a price and nothing to multiply it by. */
   const isBank = () => budget().kind === 'priceBank';
   const title = () => titleOf(budget(), item().concept) || t('cost.untitled');
-  /** An item may cost nothing yet and have its tasks. */
-  const scheduledShare = ({ allocation }: BudgetPlan): string => {
-    const tasks = allocation.byItem.get(item().id);
-    if (tasks) return formatShare(tasks.reduce((sum, c) => sum + c.share, 0), 1);
-    return formatShare(allocation.scheduled.get(item().id) ?? 0, amount()?.amount ?? 0);
-  };
   return (
     <div
       role="listitem"
-      class={`${styles.row} ${item().chapter ? styles.chapter : ''} ${props.selected ? styles.selected : ''}`}
+      class={`${styles.row} ${item().chapter ? styles.chapter : ''} ${props.selected ? styles.selected : ''} ${props.marked ? styles.marked : ''}`}
+      data-marked={props.marked || undefined}
       data-testid="budget-row"
       data-item-id={item().id}
     >
@@ -469,7 +726,7 @@ const Row: Component<{
         class={styles.name}
         title={title()}
         aria-pressed={props.selected}
-        onClick={() => budgetStore.select(props.selected ? null : item().id)}
+        onClick={() => props.onSelect(props.selected ? null : item().id)}
       >
         {title()}
       </button>
@@ -482,7 +739,7 @@ const Row: Component<{
       <Show when={props.plan}>
         {(plan) => (
           <span class={`${styles.num} ${styles.share}`} data-testid="budget-row-scheduled">
-            {scheduledShare(plan())}
+            {scheduledShare(plan(), item(), props.read)}
           </span>
         )}
       </Show>

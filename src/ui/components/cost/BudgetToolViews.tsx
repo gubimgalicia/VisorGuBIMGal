@@ -6,11 +6,11 @@ import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
-import { budgetStore } from '../../stores/budgetStore';
 import { useStoreSelector } from '../../stores/useStore';
 import { AlertTriangle, FileSpreadsheet, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
+import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
 import { QuantityComparePanel } from './QuantityComparePanel';
@@ -104,7 +104,7 @@ export const BudgetReportsButtons: Component<{
 };
 
 /** What the budget measures against what the model has. Measuring takes time, so it waits to be asked. */
-export const CompareView: Component<{ tools: BudgetTools; read: ReadBudget }> = (props) => {
+export const CompareView: Component<{ store: BudgetPanelStore; tools: BudgetTools; read: ReadBudget }> = (props) => {
   const { tools } = props;
   // What it painted goes with it.
   onCleanup(() => tools.showElements(null));
@@ -151,7 +151,7 @@ export const CompareView: Component<{ tools: BudgetTools; read: ReadBudget }> = 
             decimals={props.read.budget.decimals}
             onSelectItem={(id) => {
               tools.setColors('item');
-              budgetStore.select(id);
+              props.store.select(id);
             }}
             onHighlightDiffs={(guids) => tools.showElements(guids)}
             onClose={() => tools.stopComparing()}
@@ -172,7 +172,7 @@ const asDone = (tools: BudgetTools) => {
 };
 
 /** The certifications of the budget: which one is on screen, a new one, one from a file. */
-export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudget; budgetName: string }> = (props) => {
+export const CertificationsView: Component<{ store: BudgetPanelStore; tools: BudgetTools; read: ReadBudget; budgetName: string }> = (props) => {
   let fileRef!: HTMLInputElement;
   const { tools } = props;
   /** Written for another version of the budget: they count for nothing until they are looked at. */
@@ -182,7 +182,7 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
   };
   /** What the certification did not take as it was written. */
   const [said, setSaid] = createSignal<string | null>(null);
-  const canUndo = useStoreSelector(budgetStore, (s) => s.history.length > 0);
+  const canUndo = useStoreSelector(props.store, (s) => s.history.length > 0);
   const Choice = () => (
     <div class={styles.certChoice}>
         <Show when={tools.certification()}>
@@ -193,7 +193,7 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
                 aria-label={t('cost.certChoose')}
                 data-testid="cert-choice"
                 value={current().number}
-                onChange={(event) => budgetStore.selectCertification(Number(event.currentTarget.value))}
+                onChange={(event) => props.store.selectCertification(Number(event.currentTarget.value))}
               >
                 <For each={tools.certifications()}>
                   {(c) => (
@@ -209,7 +209,7 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
                 title={t('cost.certRemove')}
                 aria-label={t('cost.certRemove')}
                 data-testid="cert-remove"
-                onClick={() => budgetStore.removeCertification(current().number)}
+                onClick={() => props.store.removeCertification(current().number)}
               >
                 <Trash2 size={14} />
               </button>
@@ -223,7 +223,7 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
           aria-label={t('cost.certUndo')}
           disabled={!canUndo()}
           data-testid="cert-undo"
-          onClick={() => budgetStore.undoCertification()}
+          onClick={() => props.store.undoCertification()}
         >
           <Undo2 size={14} />
         </button>
@@ -313,10 +313,10 @@ export const CertificationsView: Component<{ tools: BudgetTools; read: ReadBudge
             previous={tools.previous()}
             budgetName={props.budgetName}
             onProposeFromProgress={tools.propose() ? () => tools.propose()?.() : undefined}
-            onChange={(next) => budgetStore.putCertification(next, current().number)}
+            onChange={(next) => props.store.putCertification(next, current().number)}
             onSay={setSaid}
             onExport={(file) => tools.exportCertification(file)}
-            onSelectItem={(id) => budgetStore.select(id)}
+            onSelectItem={(id) => props.store.select(id)}
             onColorByCertification={tools.hasModels() ? () => tools.setColors('certification') : undefined}
           />
         )}

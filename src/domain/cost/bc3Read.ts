@@ -194,6 +194,8 @@ interface Draft {
 /** GUID of IFC, or unique id of Revit. A shorter word after a `#` is part of the comment. */
 const ELEMENT_ID = /^(?:[0-3][0-9A-Za-z_$]{21}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:-[0-9a-f]{8})?)$/i;
 
+export const isElementId = (text: string): boolean => ELEMENT_ID.test(text.trim());
+
 /** Parts the elements from the end of a comment. What does not look like one stays in the comment. */
 export function splitElementIds(text: string): { comment: string; guids: string[] } {
   const parts = text.split('#');
@@ -595,7 +597,7 @@ class Reader {
 }
 
 /** `/` parts the steps of an id and `#` numbers them, so neither may come from a code. */
-const encodeId = (code: string): string => code.replace(/[%/#]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+export const encodeId = (code: string): string => code.replace(/[%/#]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
 
 /** A price bank lists each item once. */
 function hasQuantities(item: BudgetItem): boolean {

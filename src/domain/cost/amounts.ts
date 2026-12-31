@@ -1,6 +1,7 @@
+import { carryIndex, usersOf } from './conceptIndex';
 import { roundTo } from './measurement';
 import { leavesOf } from './costLinks';
-import { conceptOf, type BreakdownLine, type Budget, type BudgetItem } from './types';
+import { conceptOf, type BreakdownLine, type Budget, type BudgetItem, type Concept } from './types';
 
 /** Where the price of an item comes from, and whether the indirect costs of the header are still to be added. */
 export interface PriceBasis {
@@ -202,18 +203,31 @@ class Costs {
   }
 }
 
+/** Price of an item from its direct cost. */
+export function priceWithIndirect(direct: number, { rates, decimals }: Pick<Budget, 'rates' | 'decimals'>, basis: PriceBasis): number {
+  const indirect = basis.addIndirect ? roundTo((direct * rates.indirect) / 100, decimals.breakdownAmount) : 0;
+  return roundTo(direct + indirect, decimals.itemPrice);
+}
+
 interface TreeReading {
   priceOf(item: BudgetItem): number;
   /** `base` is the sum of what it would be a percentage of. */
   isPercent(item: BudgetItem, base: number): boolean;
   quantityOf(item: BudgetItem): number;
+  /** The amount of a chapter, when nothing in it has changed: then it is not visited. */
+  known?(item: BudgetItem): number | undefined;
 }
 
-function amountsOfTree(budget: Budget, reading: TreeReading): Pick<BudgetAmounts, 'items' | 'percentItems'> {
+function amountsOfTree(
+  budget: Budget,
+  reading: TreeReading,
+  items = new Map<string, ItemAmount>(),
+  percentItems = new Set<string>()
+): Pick<BudgetAmounts, 'items' | 'percentItems'> {
   const { decimals } = budget;
-  const items = new Map<string, ItemAmount>();
-  const percentItems = new Set<string>();
   const visit = (item: BudgetItem): number => {
+    const known = item.chapter ? reading.known?.(item) : undefined;
+    if (known !== undefined) return known;
     let amount: number;
     let price: number;
     if (item.chapter) {
@@ -221,6 +235,7 @@ function amountsOfTree(budget: Budget, reading: TreeReading): Pick<BudgetAmounts
       const isPercent = percentsAmong(item.children);
       for (const child of item.children) {
         if (child.chapter || !isPercent(child.code) || !reading.isPercent(child, sum.baseOf(child.code))) {
+          percentItems.delete(child.id);
           sum.add(child.code, visit(child), child.percentCodes);
           continue;
         }
@@ -245,13 +260,8 @@ function amountsOfTree(budget: Budget, reading: TreeReading): Pick<BudgetAmounts
 }
 
 function itemsWith(budget: Budget, costs: Costs, basis: PriceBasis): Pick<BudgetAmounts, 'items' | 'percentItems'> {
-  const { decimals, rates } = budget;
   return amountsOfTree(budget, {
-    priceOf: ({ concept }) => {
-      const direct = costs.ofItem(concept, basis.from);
-      const indirect = basis.addIndirect ? roundTo((direct * rates.indirect) / 100, decimals.breakdownAmount) : 0;
-      return roundTo(direct + indirect, decimals.itemPrice);
-    },
+    priceOf: ({ concept }) => priceWithIndirect(costs.ofItem(concept, basis.from), budget, basis),
     isPercent: (item, base) => !hasOwnPrice(budget, item.concept, base),
     quantityOf: (item) => item.quantity
   });
@@ -279,7 +289,7 @@ export function amountsOfQuantities(
  */
 export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts {
   const costs = new Costs(budget);
-  const { root, rates, decimals } = budget;
+  const { root } = budget;
   const stated = costs.written(root.concept) || null;
   const calculate = (reading: PriceBasis) => {
     const { items, percentItems } = itemsWith(budget, costs, reading);
@@ -299,6 +309,13 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
   }
 
   const { items, percentItems, pem } = chosen;
+  return { items, percentItems, ...totalsOf(budget, pem), basis: chosen.reading, stated, agrees: agrees(pem, items.size) };
+}
+
+const costsTheSame = (a: Concept | undefined, b: Concept | undefined): boolean =>
+  a !== undefined && b !== undefined && a.unit === b.unit && a.prices[0] === b.prices[0] && a.breakdown === b.breakdown;
+
+function totalsOf({ rates, decimals }: Budget, pem: number) {
   const part = (amount: number, percent: number) => roundTo((amount * percent) / 100, decimals.amount);
   const overhead = part(pem, rates.overhead);
   const profit = part(pem, rates.profit);
@@ -306,20 +323,97 @@ export function budgetAmounts(budget: Budget, basis?: PriceBasis): BudgetAmounts
   const discount = part(pec, rates.discount);
   const net = roundTo(pec - discount, decimals.amount);
   const vat = part(net, rates.vat);
-  return {
-    items,
-    percentItems,
-    pem,
-    overhead,
-    profit,
-    pec,
-    discount,
-    vat,
-    total: roundTo(net + vat, decimals.amount),
-    basis: chosen.reading,
-    stated,
-    agrees: agrees(pem, items.size)
+  return { pem, overhead, profit, pec, discount, vat, total: roundTo(net + vat, decimals.amount) };
+}
+
+/**
+ * The same as `budgetAmounts(after, basis)` for a budget that comes from another one, but only what may be
+ * different is worked out: with 60,000 items, the whole takes a quarter of a second. `changed` are the keys
+ * of the concepts that are not as they were. The total of the file no longer says anything.
+ */
+export function amountsAfter(
+  before: { budget: Budget; amounts: BudgetAmounts },
+  after: Budget,
+  changed: Iterable<string>
+): BudgetAmounts {
+  const { budget, amounts } = before;
+  const { basis } = amounts;
+  const keys = [...changed];
+  carryIndex(budget, after, keys);
+  const edited = { ...amounts, stated: null, agrees: true };
+  if (after.rates.indirect !== budget.rates.indirect || after.decimals !== budget.decimals) {
+    const { items, percentItems } = itemsWith(after, new Costs(after), basis);
+    return { ...edited, items, percentItems, ...totalsOf(after, items.get(after.root.id)!.amount) };
+  }
+  // A new name changes no price.
+  const affected = usersOf(after, keys.filter((key) => !costsTheSame(conceptOf(budget, key), conceptOf(after, key))));
+  const old = new Map<string, BudgetItem>();
+  // Of each chapter that is another object, the old one, to know which of its children are the same.
+  const pair = (now: BudgetItem, was: BudgetItem | undefined) => {
+    if (!was || now === was) return;
+    old.set(now.id, was);
+    const children = new Map(was.children.map((c) => [c.id, c]));
+    for (const child of now.children) if (child.chapter) pair(child, children.get(child.id));
   };
+  pair(after.root, budget.root);
+  const same = new Set<BudgetItem>(after.root === budget.root ? [after.root] : []);
+  for (const was of old.values()) for (const child of was.children) same.add(child);
+  const touched = new Set<BudgetItem>();
+  if (affected.size > 0) {
+    const look = (item: BudgetItem): boolean => {
+      let found = affected.has(item.concept);
+      for (const child of item.children) found = look(child) || found;
+      if (found && item.chapter) touched.add(item);
+      return found;
+    };
+    look(after.root);
+  }
+
+  const items = new Map(amounts.items);
+  const percentItems = new Set(amounts.percentItems);
+  if (after.root !== budget.root) {
+    // Whatever is no longer in its place. What is still there is written again below.
+    const forget = (item: BudgetItem) => {
+      items.delete(item.id);
+      percentItems.delete(item.id);
+      item.children.forEach(forget);
+    };
+    const kept = new Set<BudgetItem>();
+    const keep = (item: BudgetItem) => {
+      if (old.has(item.id)) item.children.forEach(keep);
+      else kept.add(item);
+    };
+    keep(after.root);
+    const clean = (was: BudgetItem) => {
+      for (const child of was.children) {
+        if (kept.has(child)) continue;
+        if (old.get(child.id) === child) clean(child);
+        else forget(child);
+      }
+    };
+    clean(budget.root);
+  }
+  const costs = new Costs(after);
+  amountsOfTree(
+    after,
+    {
+      known(item) {
+        if (!same.has(item)) return undefined;
+        if (!touched.has(item)) return amounts.items.get(item.id)?.amount;
+        for (const child of item.children) same.add(child);
+        return undefined;
+      },
+      priceOf(item) {
+        const known = same.has(item) && !affected.has(item.concept) && !amounts.percentItems.has(item.id);
+        return known ? amounts.items.get(item.id)!.price : priceWithIndirect(costs.ofItem(item.concept, basis.from), after, basis);
+      },
+      isPercent: (item, base) => !hasOwnPrice(after, item.concept, base),
+      quantityOf: (item) => item.quantity
+    },
+    items,
+    percentItems
+  );
+  return { ...edited, items, percentItems, ...totalsOf(after, items.get(after.root.id)!.amount) };
 }
 
 /**
@@ -337,6 +431,12 @@ export function priceMismatches(budget: Budget, amounts: BudgetAmounts): Array<{
     if (Math.abs(used - written) > Math.max(0.011, Math.abs(written) * 1e-3)) found.push({ item, written, used });
   }
   return found;
+}
+
+/** Direct cost that the breakdown of each concept gives, or null without one. Each is worked out once. */
+export function directCosts(budget: Budget): (key: string) => number | null {
+  const costs = new Costs(budget);
+  return (key) => costs.fromBreakdown(key);
 }
 
 /** The breakdown of a concept, line by line, and its direct cost. */

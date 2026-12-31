@@ -11,6 +11,7 @@ import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStat
 import type { StepStations } from './domain/schedule4d/timeLocation';
 import { LEFT_TABS } from './domain/session/workspaceTabs';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
+import { applyEdit, budgetHostTransport, createBudgetHost, type BudgetHostState, type BudgetRequest } from './ui/components/cost/budgetBridge';
 import { GanttDock, type DockView } from './ui/components/gantt/GanttDock';
 import { loadPlace, savePlace, type GanttPlace } from './ui/components/gantt/ganttPlace';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
@@ -135,7 +136,6 @@ import {
 } from './domain/schedule4d/schedule';
 import { chooseImportedProject, importScheduleFile, saveScheduleFile } from './ui/stores/scheduleFiles';
 import {
-  buildDetachedGanttUrl,
   createGanttBridgeTransport,
   type DetachedModelSummary,
   type DetachedSelectionSummary,
@@ -147,15 +147,18 @@ import {
 import type { MeasureState } from './domain/schedule4d/quantityDuration';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { createSceneSession } from './ui/stores/sceneSession';
+import { buildWindowUrl, openWindowChannelId } from './domain/windowBridge';
 import { titleOf, findItem } from './domain/cost/budgetRows';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
 import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
 import { linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
 import { certificationCurveSamples } from './domain/cost/certification';
 import { createBudgetTools } from './ui/components/cost/budgetTools';
-import type { BudgetPlan, LinkReport } from './ui/components/cost/BudgetPlanBar';
+import { createBudgetFiles } from './ui/components/cost/budgetFiles';
+import type { BudgetPlan, BudgetStep, LinkReport } from './ui/components/cost/BudgetPlanBar';
 import { createElementIndex, elementsOfItem, elementsOfSteps, itemColors, type ItemElements } from './ui/viewer/budgetElements';
 import { budgetStore } from './ui/stores/budgetStore';
+import type { CostLinksByStep } from './ui/stores/schedule4dStore';
 import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
 import { sessionPersistence } from './infrastructure/storage/sessionDb';
 import type {
@@ -216,8 +219,13 @@ export default function App() {
   const [ganttDocked, setGanttDocked] = createSignal(false);
   const [ganttPlace, setGanttPlace] = createSignal(loadPlace());
   const changeGanttPlace = (patch: Partial<GanttPlace>) => savePlace(setGanttPlace((last) => ({ ...last, ...patch })));
-  const ganttChannelId = `s4d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const windowChannel = openWindowChannelId();
   let ganttPopupRef: Window | null = null;
+  let budgetPopupRef: Window | null = null;
+  const [budgetDetached, setBudgetDetached] = createSignal(false);
+  const [budgetNotice, setBudgetNotice] = createSignal<string | null>(null);
+  /** Under the model or in its own window. */
+  const budgetOnScreen = createMemo(() => dockView() === 'budget' || budgetDetached());
 
   const [isExportingCsv, setIsExportingCsv] = createSignal(false);
   const [isExportingGlb, setIsExportingGlb] = createSignal(false);
@@ -503,6 +511,7 @@ export default function App() {
   };
 
   // What each task costs. Here, as the planner snapshot below reads it at once.
+  const budgetState = useStore(budgetStore);
   const budgetRead = useStoreSelector(budgetStore, (s) => s.read);
   const budgetLinks = createMemo(() => {
     const read = budgetRead();
@@ -547,6 +556,7 @@ export default function App() {
       unscheduledMode: s4d.unscheduledMode,
       showCriticalPath: s4d.showCriticalPath,
       selectedStepId: s4d.selectedStepId,
+      notSaved: s4d.notSaved,
       canUndo: s4d.canUndo,
       canRedo: s4d.canRedo,
       stepMatchCounts: stepMatchCounts4d(),
@@ -811,7 +821,7 @@ export default function App() {
     }
   };
 
-  const ganttBridge = createGanttBridgeTransport(ganttChannelId, 'host');
+  const ganttBridge = createGanttBridgeTransport(windowChannel.id, 'host');
 
   const dockGantt = (): void => {
     changeGanttPlace({ where: 'docked' });
@@ -837,7 +847,7 @@ export default function App() {
     const trees = spatialTrees();
     const ready = models().filter((m) => m.status === 'ready');
     const hidden = new Set(ready.filter((m) => !m.visible).map((m) => m.id));
-    const item = dockView() === 'budget' && read && id !== null ? findItem(read.budget.root, id) : null;
+    const item = budgetOnScreen() && read && id !== null ? findItem(read.budget.root, id) : null;
     if (!item || !links || ready.length === 0) {
       setItemElements(null);
       return;
@@ -872,6 +882,13 @@ export default function App() {
     );
     const shares = itemsOfElement(links, element.globalId, codes);
     return shares.length > 0 ? { budget: read.budget, shares } : null;
+  });
+  const NO_ITEMS: readonly string[] = [];
+  /** The items of the selected element, for the table to point at them. Without an amount, the last ones. */
+  const markedItems = createMemo(() => {
+    const shares = elementCost()?.shares;
+    if (!shares) return NO_ITEMS;
+    return [...shares].sort((a, b) => (b.amount ?? -Infinity) - (a.amount ?? -Infinity)).map((s) => s.item.id);
   });
   const isolateItem = (): void => {
     const elements = itemElements();
@@ -943,7 +960,7 @@ export default function App() {
 
   const budgetTools = createBudgetTools({
     store: budgetStore,
-    active: () => dockView() === 'budget',
+    active: budgetOnScreen,
     read: budgetRead,
     links: budgetLinks,
     models,
@@ -955,6 +972,13 @@ export default function App() {
     filePort
   });
 
+  const budgetFiles = createBudgetFiles({
+    store: budgetStore,
+    filePort,
+    picked: () => displaySelectedElement()?.globalId || null
+  });
+  // The tasks name the items of the budget: a new code is new for them too.
+  budgetStore.onRename((move, token, restore) => schedule4dStore.renameCostItems(move.ids, token, restore as CostLinksByStep | undefined));
   // The user has painted the model in another way: the budget does not go on saying that it is its colours.
   createEffect(
     on(
@@ -970,15 +994,206 @@ export default function App() {
   );
 
   const openBudgetFile = (file: File): void => {
-    setDockView('budget');
+    if (budgetDetached()) budgetPopupRef?.focus();
+    else setDockView('budget');
     void budgetStore.open(file);
   };
+
+  const dockBudget = (): void => {
+    changeGanttPlace({ budget: 'docked' });
+    setDockView('budget');
+  };
+  const detachBudget = (): void => {
+    setBudgetNotice(null);
+    if (budgetPopupRef && !budgetPopupRef.closed) {
+      budgetPopupRef.focus();
+    } else {
+      const url = buildWindowUrl(window.location.href, 'budget', windowChannel.id);
+      const popup = window.open(url, 'gubim-budget-5d', 'width=1360,height=780,resizable=yes');
+      if (!popup) {
+        // Not a choice of the user: the next time the window is tried again.
+        setDockView('budget');
+        setBudgetNotice(t('cost.popupBlocked'));
+        return;
+      }
+      budgetPopupRef = popup;
+    }
+    // From now on, and not when it answers: what is painted in the model would come and go.
+    setBudgetDetached(true);
+    if (dockView() === 'budget') setDockView(null);
+    changeGanttPlace({ budget: 'window' });
+  };
+  /** Where it was the last time. */
+  const handleOpenBudget = (): void => {
+    if (budgetDetached() || ganttPlace().budget === 'window') detachBudget();
+    else dockBudget();
+  };
+
+  /** Only what the budget reads of a task: a change of dates is no news for it. */
+  const budgetSteps = createMemo(
+    () => planSteps()?.map(({ id, name, kind, cost_links }): BudgetStep => ({ id, name, kind, cost_links })) ?? null,
+    null,
+    { equals: (a, b) => a === b || (a !== null && b !== null && a.length === b.length && a.every((s, i) => sameFields(s, b[i]))) }
+  );
+  /** Without the plan that it goes with, which would travel whole. */
+  const linkReportOnly = createMemo(() => {
+    const report = linkReport();
+    return report && { linked: report.linked, doubtful: report.doubtful };
+  });
+  const budgetKeys = new WeakMap<object, string>();
+  const keyOfBudget = (read: object | null): string | null => {
+    if (!read) return null;
+    const key = budgetKeys.get(read) ?? crypto.getRandomValues(new Uint32Array(2)).join('-');
+    budgetKeys.set(read, key);
+    return key;
+  };
+  const collectBudget = (): BudgetHostState => {
+    const state = budgetStore.getState();
+    const plan = budgetPlan();
+    return {
+      key: keyOfBudget(state.base),
+      source: state.read && state.source,
+      reading: state.reading,
+      error: state.error,
+      selectedId: state.selectedId,
+      notSaved: state.notSaved,
+      certifications: state.certifications,
+      certification: state.certification,
+      replaced: state.replaced,
+      elsewhere: state.elsewhere,
+      shown: state.shown,
+      canGoBack: state.undo !== null,
+      certificationSteps: state.history.length,
+      revision: state.revision,
+      saved: state.saved,
+      move: state.move,
+      effect: state.effect,
+      editsLost: state.editsLost,
+      undoSteps: state.past.length,
+      redoSteps: state.future.length,
+      saving: budgetFiles.saving(),
+      fileNotice: budgetFiles.notice(),
+      picked: budgetFiles.picked(),
+      marked: markedItems(),
+      steps: plan && budgetSteps(),
+      linking: plan?.busy ?? false,
+      linkReport: plan && linkReportOnly(),
+      canUndoLinks: Boolean(plan?.onUndo),
+      elements: itemElements(),
+      hasModels: budgetTools.hasModels(),
+      colors: budgetTools.colors(),
+      comparison: budgetTools.comparison(),
+      canPropose: budgetTools.propose() !== null,
+      notice: budgetTools.notice(),
+      locale: uiLocale()
+    };
+  };
+  const actOnBudget = (request: BudgetRequest): void => {
+    switch (request.do) {
+      case 'open':
+        return void budgetStore.open(request.file);
+      case 'close':
+        return budgetStore.close();
+      case 'go-back':
+        return budgetStore.undo();
+      case 'dismiss-undo':
+        return budgetStore.dismissUndo();
+      case 'adopt':
+        return budgetStore.adoptCertifications();
+      case 'dismiss-error':
+        return budgetStore.dismissError();
+      case 'select':
+        return budgetStore.select(request.id);
+      case 'edit':
+        // Another tab may have changed the budget meanwhile. The window will see it when it hears the answer.
+        if (budgetStore.getState().revision === request.from) budgetStore.edit(request.change, request.to);
+        return;
+      case 'undo-edit':
+        return budgetStore.undoEdit();
+      case 'redo-edit':
+        return budgetStore.redoEdit();
+      case 'dismiss-effect':
+        return budgetStore.dismissEffect();
+      case 'save':
+        return budgetFiles.save();
+      case 'create':
+        return budgetFiles.create(request.title);
+      case 'dismiss-file-notice':
+        return budgetFiles.dismissNotice();
+      case 'charset':
+        return void budgetStore.setCharset(request.charset);
+      case 'select-certification':
+        return budgetStore.selectCertification(request.number);
+      case 'remove-certification':
+        return budgetStore.removeCertification(request.number);
+      case 'undo-certification':
+        return budgetStore.undoCertification();
+      case 'edit-certification': {
+        // Another tab may have removed it: there is nothing to change then.
+        const now = budgetStore.getState().certifications.find((c) => c.number === request.edit.was);
+        if (now) budgetStore.putCertification(applyEdit(now, request.edit), now.number);
+        return;
+      }
+      case 'add-certification':
+        return budgetTools.addCertification();
+      case 'propose':
+        return budgetTools.propose()?.();
+      case 'dismiss-notice':
+        return budgetTools.dismissNotice();
+      case 'import-certification':
+        return budgetTools.importCertification(request.file);
+      case 'export-certification':
+        return budgetTools.exportCertification(request);
+      case 'colors':
+        return budgetTools.setColors(request.colors);
+      case 'compare':
+        return budgetTools.compare();
+      case 'stop-comparing':
+        return budgetTools.stopComparing();
+      case 'show-elements':
+        return budgetTools.showElements(request.guids);
+      case 'frame':
+        return void handleFrameMatches(itemElements()?.matches ?? {});
+      case 'isolate':
+        return isolateItem();
+      case 'auto-link':
+        return budgetPlan()?.onAutoLink();
+      case 'remove-stale':
+        return budgetPlan()?.onRemoveStale();
+      case 'undo-links':
+        return budgetPlan()?.onUndo?.();
+      case 'dismiss-report':
+        return budgetPlan()?.onDismiss();
+      case 'set-share':
+        return budgetPlan()?.onSetShare(request.itemId, request.stepId, request.share);
+    }
+  };
+  const budgetHost = createBudgetHost({
+    transport: budgetHostTransport(windowChannel.id),
+    collect: () => untrack(collectBudget),
+    act: (request) => untrack(() => actOnBudget(request)),
+    draft: () => budgetStore.draft()?.patch ?? null,
+    onDock: dockBudget,
+    onOpen: (open) => {
+      setBudgetDetached(open);
+      if (open) return;
+      budgetPopupRef = null;
+      // What its comparison had painted goes with it.
+      budgetTools.showElements(null);
+    }
+  });
+  createEffect(() => {
+    if (!budgetDetached()) return;
+    budgetState();
+    collectBudget();
+    budgetHost.changed();
+  });
 
   const detachGantt = (): void => {
     if (ganttPopupRef && !ganttPopupRef.closed) {
       ganttPopupRef.focus();
     } else {
-      const popupUrl = buildDetachedGanttUrl(window.location.href, ganttChannelId);
+      const popupUrl = buildWindowUrl(window.location.href, 'gantt', windowChannel.id);
       const popup = window.open(popupUrl, 'gubim-gantt-4d', 'width=1360,height=780,resizable=yes');
       if (!popup) {
         // Not a choice of the user: the next time the window is tried again.
@@ -1225,6 +1440,7 @@ export default function App() {
     });
     const onBeforeUnloadGantt = () => {
       ganttBridge.send({ kind: 'host-closing' });
+      budgetHost.closing();
     };
     window.addEventListener('beforeunload', onBeforeUnloadGantt);
 
@@ -1232,6 +1448,8 @@ export default function App() {
       stopGanttBridge();
       ganttBridge.send({ kind: 'host-closing' });
       ganttBridge.dispose();
+      budgetHost.dispose();
+      windowChannel.stop();
       window.removeEventListener('beforeunload', onBeforeUnloadGantt);
       stopSessionSync();
       stopClearHook();
@@ -3256,7 +3474,7 @@ export default function App() {
                 quantities={selectedQuantities()}
                 cost={elementCost()}
                 onOpenBudgetItem={(id) => {
-                  setDockView('budget');
+                  handleOpenBudget();
                   budgetStore.show(id);
                 }}
               />
@@ -3287,7 +3505,8 @@ export default function App() {
                 modelSummary={ganttModelSummary()}
                 selectedElement={ganttSelectedSummary()}
                 onOpenGantt={handleOpenGantt}
-                onOpenBudget={() => setDockView('budget')}
+                onOpenBudget={handleOpenBudget}
+                budgetDetached={budgetDetached()}
                 costs={linkedCosts(planCosts())}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
@@ -3361,11 +3580,17 @@ export default function App() {
       <Show when={dockView() !== null}>
         <GanttDock
           view={dockView() ?? 'budget'}
-          onView={(view) => (view === 'plan' ? handleOpenGantt() : setDockView('budget'))}
+          onView={(view) => (view === 'plan' ? handleOpenGantt() : handleOpenBudget())}
           hasPlan={ganttDocked()}
           itemElements={itemElements()}
+          budgetStore={budgetStore}
+          markedItems={markedItems()}
+          budgetNotice={budgetNotice()}
+          onDismissBudgetNotice={() => setBudgetNotice(null)}
+          onDetachBudget={detachBudget}
           budgetPlan={budgetPlan()}
           budgetTools={budgetTools}
+          budgetFiles={budgetFiles}
           onFrameItem={() => void handleFrameMatches(itemElements()?.matches ?? {})}
           onIsolateItem={isolateItem}
           snapshot={ganttHostSnapshot()}
