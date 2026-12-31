@@ -21,6 +21,7 @@ import {
   type CertificationItemRow
 } from './certification';
 import { linesOf } from './certifiedLines';
+import { ordersOf, ordersTotals, tryOrder } from './changeOrders';
 import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
 import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
 import { leavesOf } from './costLinks';
@@ -38,6 +39,8 @@ export interface BudgetExcelOptions {
   previousCertification?: Certification | null;
   /** What the work costs the builder, and the margin. Not by default: this file often goes to the client. */
   includeCosts?: boolean;
+  /** Include the Change Orders sheet when the budget has change orders (B1). Default true. */
+  includeChangeOrders?: boolean;
   /** Include the Measurements sheet (default true). */
   includeMeasurements?: boolean;
 }
@@ -1457,6 +1460,76 @@ export function buildBudgetExcelSheets(
         freezeRow: 1
       });
     }
+  }
+
+  // Optional sheet: Change orders (B1)
+  const changeOrders = options.includeChangeOrders !== false ? ordersOf(budget) : [];
+  if (changeOrders.length > 0) {
+    const readLite = { budget, amounts, warnings: [], charset: 'UTF-8' as const };
+    const oTotals = ordersTotals(readLite);
+    const statusLabel = (status: string, applied: boolean): string => {
+      if (applied) return doc.ordersStatus_applied;
+      if (status === 'sent') return doc.ordersStatus_sent;
+      if (status === 'approved') return doc.ordersStatus_approved;
+      if (status === 'rejected') return doc.ordersStatus_rejected;
+      return doc.ordersStatus_draft;
+    };
+
+    const orderRows: XlsxCellInput[][] = [];
+    for (const [key, order] of changeOrders) {
+      const delta = order.applied
+        ? roundTo(order.applied.now - order.applied.before, budget.decimals.amount)
+        : roundTo(oTotals.each.get(key)?.pem ?? 0, budget.decimals.amount);
+      orderRows.push([
+        { value: order.number, style: 'chapter' },
+        { value: order.date || '', style: 'chapter' },
+        { value: order.title || `#${order.number}`, style: 'chapter' },
+        { value: statusLabel(order.status, Boolean(order.applied)), style: 'chapter' },
+        { value: order.lines.length, style: 'chapter' },
+        { value: delta, style: 'subtotalMoney' }
+      ]);
+      const trial = order.applied ? null : tryOrder(readLite, order);
+      order.lines.forEach((ln, li) => {
+        const problem = trial?.lines[li]?.problem ?? null;
+        const detail =
+          ln.kind === 'new'
+            ? `${doc.ordersLineNew}: ${ln.code || '—'} · ${ln.summary}`
+            : `${ln.code} · ${ln.summary}` +
+              (ln.quantity !== 0 ? ` (${ln.quantity > 0 ? '+' : ''}${ln.quantity} ${ln.unit})` : '') +
+              (ln.price !== null ? ` · ${doc.ordersLinePrice.replace('{price}', String(ln.price))}` : '');
+        orderRows.push([
+          '',
+          '',
+          detail,
+          problem ? doc.ordersLineProblem : '',
+          ln.kind === 'new' ? { value: ln.quantity, style: 'quantity' } : ln.quantity !== 0 ? { value: ln.quantity, style: 'quantity' } : '',
+          ln.kind === 'new'
+            ? { value: roundTo(ln.quantity * ln.price, budget.decimals.amount), style: 'money' }
+            : ''
+        ]);
+      });
+    }
+
+    orderRows.push(['', '', '', '', '', '']);
+    orderRows.push(['', '', { value: doc.ordersPemNow, style: 'subtotal' }, '', '', { value: oTotals.now, style: 'subtotalMoney' }]);
+    orderRows.push(['', '', { value: doc.ordersAppliedDelta, style: 'subtotal' }, '', '', { value: oTotals.applied, style: 'subtotalMoney' }]);
+    orderRows.push(['', '', { value: doc.ordersPemApproved, style: 'subtotal' }, '', '', { value: oTotals.approved, style: 'subtotalMoney' }]);
+    orderRows.push(['', '', { value: doc.ordersPemPending, style: 'total' }, '', '', { value: oTotals.pending, style: 'totalMoney' }]);
+
+    sheets.push({
+      name: doc.sheetChangeOrders.slice(0, 31),
+      headers: [
+        doc.ordersColNumber,
+        doc.ordersColDate,
+        doc.ordersColTitle,
+        doc.ordersColStatus,
+        doc.ordersColLines,
+        doc.ordersColDelta
+      ],
+      rows: orderRows,
+      colWidths: [10, 14, 44, 16, 12, 16],
+      freezeRow: 1
+    });
   }
 
   return {

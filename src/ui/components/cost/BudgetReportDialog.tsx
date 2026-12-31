@@ -9,6 +9,7 @@ import {
 } from '../../../domain/cost/budgetReport';
 import { titleOf } from '../../../domain/cost/budgetRows';
 import type { Certification } from '../../../domain/cost/certification';
+import { ordersOf } from '../../../domain/cost/changeOrders';
 import {
   createDefaultReportTemplate,
   DEFAULT_TEMPLATE_ID,
@@ -21,6 +22,7 @@ import {
   type ReportConceptAttachments
 } from '../../../domain/cost/itemAttachments';
 import { budgetMargins } from '../../../domain/cost/itemCosts';
+import { buildSpecifications } from '../../../domain/cost/specifications';
 import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -35,6 +37,8 @@ import {
   generateBudgetPdfInWorker
 } from '../../viewer/budgetReportRunner';
 import { getIntlLocale, t } from '../../i18n';
+import { priceBankStore } from '../../stores/priceBankStore';
+import { useStore } from '../../stores/useStore';
 import { findUnencodablePdfChars } from '../../viewer/budgetPdf';
 import { AlertTriangle, ChevronLeft, ChevronRight, FileSpreadsheet, Printer, X } from '../icons';
 import { keepFocusInside } from './keepFocusInside';
@@ -64,7 +68,9 @@ const KIND_LABEL_KEY: Record<BudgetReportKind, `costTools.reports.${string}`> = 
   priceJustification: 'costTools.reports.reportPriceJustification',
   resources: 'costTools.reports.reportResources',
   certification: 'costTools.reports.reportCertification',
-  costs: 'costTools.reports.reportCosts'
+  costs: 'costTools.reports.reportCosts',
+  changeOrders: 'costTools.reports.reportChangeOrders',
+  specifications: 'costTools.reports.reportSpecifications'
 };
 
 /** Transcodes PNG/WebP or oversized JPEG Blobs into a compact JPEG data URL (≤800px) for PDF `/DCTDecode`. */
@@ -139,6 +145,11 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   /** A file is not made without them: the images may take longer than whoever clicks. */
   let preparing: Promise<Record<string, ReportConceptAttachments>> = Promise.resolve({});
   const hasCosts = createMemo(() => budgetMargins({ budget: props.budget, amounts: props.amounts }) !== null);
+  const hasOrders = createMemo(() => ordersOf(props.budget).length > 0);
+  const bankState = useStore(priceBankStore);
+  const readyBanks = createMemo(() =>
+    bankState().banks.flatMap((b) => (b.status === 'ready' && b.read ? [{ name: b.name, budget: b.read.budget }] : []))
+  );
 
   // Prepare item attachment images & BC3 refs asynchronously for preview and PDF Worker export (A7)
   createEffect(() => {
@@ -342,8 +353,20 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
     if (topChapters().length > 0 && chosenChapterIds().length === 0) return false;
     if (kind() === 'certification' && !props.certification) return false;
     if (kind() === 'costs' && !hasCosts()) return false;
+    if (kind() === 'changeOrders' && !hasOrders()) return false;
     return true;
   });
+
+  const specDocForReport = createMemo(() =>
+    kind() === 'specifications'
+      ? buildSpecifications(props.budget, {
+          chapterIds: chosenChapterIds(),
+          includeLongTexts: includeLongText(),
+          banks: readyBanks(),
+          locale: getIntlLocale()
+        })
+      : null
+  );
 
   const preview = createMemo(() => {
     if (!canRender()) return null;
@@ -365,7 +388,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       certification: props.certification ?? null,
       previousCertification: props.previousCertification ?? null,
       maxPages: PREVIEW_MAX_PAGES,
-      template: draftTemplate()
+      template: draftTemplate(),
+      specificationsDoc: specDocForReport()
     });
   });
 
@@ -416,7 +440,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
           previousCertification: props.previousCertification
             ? { ...props.previousCertification, quantities: { ...props.previousCertification.quantities } }
             : null,
-          template: draftTemplate()
+          template: draftTemplate(),
+          specificationsDoc: specDocForReport()
         },
         abortCtrl.signal
       );
@@ -621,7 +646,11 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                   {(k) => (
                     <option
                       value={k}
-                      disabled={(k === 'certification' && !props.certification) || (k === 'costs' && !hasCosts())}
+                      disabled={
+                        (k === 'certification' && !props.certification) ||
+                        (k === 'costs' && !hasCosts()) ||
+                        (k === 'changeOrders' && !hasOrders())
+                      }
                     >
                       {t(KIND_LABEL_KEY[k] as 'costTools.reports.reportBudget')}
                     </option>
