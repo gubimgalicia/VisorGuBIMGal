@@ -12,17 +12,17 @@ type Quantities = ReadonlyMap<string, number>;
 
 const EPSILON = 1e-6;
 /** Rejected ones ask for nothing. */
-const counts = (invoice: Invoice): boolean => invoice.status !== 'rejected';
+export const counts = (invoice: Invoice): boolean => invoice.status !== 'rejected';
 const invoicesOf = (budget: WithExtras, contract: string) => papersOf(budget, 'invoices').filter(([, i]) => i.kind === 'received' && i.contract === contract && counts(i));
 const deliveriesOf = (budget: WithExtras, contract: string) => papersOf(budget, 'deliveries').filter(([, d]) => d.contract === contract);
 
 /** More than that, or less when it is something that is taken off. */
 const isPast = (whole: number, done: number): boolean => (whole < 0 ? done < whole - EPSILON : done > whole + EPSILON);
 /** What is left of it, and nothing when it is past. */
-const leftOf = (whole: number, done: number): number => (isPast(whole, done) ? 0 : roundQuantity(whole - done));
+export const leftOf = (whole: number, done: number): number => (isPast(whole, done) ? 0 : roundQuantity(whole - done));
 
 /** By line of the contract, those measured as there. */
-function quantitiesOf(contract: Contract, papers: Iterable<{ lines: ReadonlyArray<PurchaseLine & { of?: string }> }>): Quantities {
+export function quantitiesOf(contract: Contract, papers: Iterable<{ lines: ReadonlyArray<PurchaseLine & { of?: string }> }>): Quantities {
   const units = new Map(contract.lines.map((l) => [l.id, l.unit]));
   const sums = new Map<string, number>();
   for (const { lines } of papers) {
@@ -65,7 +65,7 @@ export function addDays(date: string, days: number): string {
 }
 
 const numbered = <L extends object>(lines: L[]): Array<L & { id: string }> => lines.map((line, i) => ({ ...line, id: `l${i + 1}` }));
-const boughtLine = ({ kind, ref, code, unit, summary, id }: ContractLine) => ({ kind, ref, code, unit, summary, of: id });
+const boughtLine = ({ kind, ref, code, unit, summary, id, to }: ContractLine) => ({ kind, ref, code, unit, summary, of: id, ...(to === undefined ? {} : { to }) });
 
 /** What has not come yet of that contract or order. */
 export function newDelivery(budget: Budget, date: string, contractKey: string | null = null): Delivery {
@@ -125,7 +125,7 @@ export function linkedLines<L extends DeliveryLine>(contract: Contract | undefin
 // --- Certifications ------------------------------------------------------------------------
 
 /** What is charged for a certification since the start: with overhead and profit, less the discount, before VAT. */
-function certifiedNet(budget: Budget, amounts: BudgetAmounts, cert: Certification): number {
+export function certifiedNet(budget: Budget, amounts: BudgetAmounts, cert: Certification): number {
   const pem = certifiedPem(budget, amounts, cert);
   const { overhead, profit, discount } = cert.closed?.rates ?? budget.rates;
   const part = (of: number, percent: number) => roundTo((of * percent) / 100, budget.decimals.amount);

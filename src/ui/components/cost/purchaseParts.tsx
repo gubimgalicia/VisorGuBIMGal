@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show, type Accessor, type Component, type JSX } from 'solid-js';
-import type { ExtraTables } from '../../../domain/cost/budgetExtras';
+import type { ExtraRow, ExtraTables } from '../../../domain/cost/budgetExtras';
 import { searchable, titleOf } from '../../../domain/cost/budgetRows';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import type { BudgetChange } from '../../../domain/cost/editBudget';
@@ -11,6 +11,7 @@ import { formatNumber, getIntlLocale, t } from '../../i18n';
 import { Plus } from '../icons';
 import { LazyRows } from '../LazyRows';
 import edit from './BudgetEdit.module.css';
+import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import orders from './ChangeOrdersPanel.module.css';
 import { formatMoney, parseAmount } from './costFormat';
@@ -34,6 +35,40 @@ export interface Purchases {
   chosen: (table: PurchaseTable) => string | null;
   /** Goes to the view of that table, with that one open. */
   open: (table: PurchaseTable, key: string | null) => void;
+}
+
+export interface PurchasesProps {
+  store: BudgetPanelStore;
+  tools: BudgetTools;
+  read: ReadBudget;
+  selectedId: string | null;
+  canUndo: boolean;
+  budgetName: string;
+}
+/** For a panel with views of those papers. `show`: goes to the view of a table. */
+export function createPurchases(props: PurchasesProps, show: (table: PurchaseTable) => void): { on: Purchases; problem: Accessor<string | null>; say: (text: string | null) => void } {
+  const [chosen, setChosen] = createSignal<Partial<Record<PurchaseTable, string | null>>>({});
+  const [problem, say] = createSignal<string | null>(null);
+  const run = (change: BudgetChange): boolean => {
+    const refused = props.store.edit(change);
+    say(refused && t(`cost.edit.no.${refused}`));
+    return refused === null;
+  };
+  const on: Purchases = {
+    read: () => props.read,
+    tools: props.tools,
+    budgetName: () => props.budgetName,
+    selectedId: () => props.selectedId,
+    run,
+    put: (table, key, paper) => run({ do: 'extras', rows: [[table, key, paper] as unknown as ExtraRow] }),
+    say,
+    chosen: (table) => chosen()[table] ?? null,
+    open: (table, key) => {
+      if (key !== null) setChosen((now) => ({ ...now, [table]: key }));
+      show(table);
+    }
+  };
+  return { on, problem, say };
 }
 
 /** Those of a table, and the one that is open: the last one when none has been chosen. */

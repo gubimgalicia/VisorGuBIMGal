@@ -21,7 +21,8 @@
 
 .fields :global(.input),
 .fields :global(.select),
-.grid :global(.input) {
+.grid :global(.input),
+.grid :global(.select) {
   box-sizing: border-box;
   width: 100%;
   padding: 2px 6px;
@@ -112,4 +113,66 @@
   display: flex;
   gap: 4px;
   align-items: center;
+}
+
+/* Tables that take what is left of the panel. */
+.results {
+  flex: 1 1 160px;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.sticky {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-panel);
+}
+
+.result {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chosen {
+  background: var(--surface-elevated);
+  box-shadow: inset 3px 0 0 var(--accent-text);
+}
+
+.name {
+  display: flex;
+  align-items: center;
+}
+
+.noToggle {
+  flex: 0 0 18px;
+}
+
+.toggle,
+.choose {
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.toggle {
+  flex: 0 0 18px;
+}
+
+.choose {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sources {
+  flex: 0 1 auto;
+  max-height: 32%;
+  overflow: auto;
+  border-top: 1px solid var(--border-default);
 }

@@ -29,6 +29,8 @@ export interface PurchaseLine {
   unit: string;
   summary: string;
   quantity: number;
+  /** The item or the chapter that pays for it, when it is no work of the budget. See `workResults.ts`. */
+  to?: string;
 }
 
 export interface Quote {
@@ -83,7 +85,8 @@ export function cleanPurchaseLine(raw: unknown): PurchaseLine | null {
     code: textOf(raw.code),
     unit: textOf(raw.unit),
     summary: textOf(raw.summary),
-    quantity: raw.quantity
+    quantity: raw.quantity,
+    ...(typeof raw.to === 'string' ? { to: raw.to } : {})
   };
 }
 
@@ -144,11 +147,12 @@ export function cleanRequest(raw: unknown): PriceRequest | null {
 export function followPurchase<P extends { lines: readonly PurchaseLine[] }>(paper: P, names: Followed): P {
   let changed = false;
   const lines = paper.lines.map((line) => {
-    if (line.ref === null || line.kind === 'other') return line;
-    const now = line.kind === 'work' ? names.item(line.ref) : names.concept(line.ref);
-    if (now === line.ref) return line;
+    const { to, ...rest } = line;
+    const ref = line.ref === null || line.kind === 'other' ? line.ref : line.kind === 'work' ? names.item(line.ref) : names.concept(line.ref);
+    const paidBy = to === undefined ? null : names.item(to);
+    if (ref === line.ref && paidBy === (to ?? null)) return line;
     changed = true;
-    return { ...line, ref: now };
+    return { ...rest, ref, ...(paidBy === null ? {} : { to: paidBy }) };
   });
   return changed ? { ...paper, lines } : paper;
 }
@@ -309,4 +313,31 @@ export function cleanInvoice(raw: unknown): Invoice | null {
       lines
     }
   );
+}
+
+// --- Costs without an invoice --------------------------------------------------------
+
+export const EXPENSE_KINDS = ['labour', 'machinery', 'material', 'general'] as const;
+export type ExpenseKind = (typeof EXPENSE_KINDS)[number];
+
+/** What the work costs and nobody invoices: the own people and machines, what comes from the own store. */
+export interface Expense {
+  date: string;
+  kind: ExpenseKind;
+  summary: string;
+  quantity: number;
+  price: number;
+  /** The item or the chapter that it is for. */
+  to: string | null;
+}
+
+export function cleanExpense(raw: unknown): Expense | null {
+  if (!isRecord(raw) || !EXPENSE_KINDS.includes(raw.kind as ExpenseKind) || !isNumber(raw.quantity) || !isNumber(raw.price)) return null;
+  return { date: dateOf(raw.date), kind: raw.kind as ExpenseKind, summary: textOf(raw.summary), quantity: raw.quantity, price: raw.price, to: idOf(raw.to) };
+}
+
+/** The money has been spent, whatever it was for. */
+export function followExpense(expense: Expense, names: Followed): Expense {
+  const to = expense.to === null ? null : names.item(expense.to);
+  return to === expense.to ? expense : { ...expense, to };
 }

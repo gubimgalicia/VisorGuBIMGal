@@ -13,7 +13,7 @@ import { conceptOf, type Budget, type BudgetItem } from './types';
 type WithExtras = Pick<Budget, 'extras'>;
 
 /** The tables of what is bought, with the first letter of their keys. */
-const PREFIX = { suppliers: 's', requests: 'q', contracts: 'c', deliveries: 'd', invoices: 'i' } as const;
+const PREFIX = { suppliers: 's', requests: 'q', contracts: 'c', deliveries: 'd', invoices: 'i', expenses: 'e' } as const;
 export type PurchaseTable = keyof typeof PREFIX;
 
 const numberIn = (key: string): number => Number(key.slice(1)) || 0;
