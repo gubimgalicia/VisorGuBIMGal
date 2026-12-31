@@ -1,7 +1,7 @@
 import type { IdChange } from './budgetPatch';
 import { cleanOrder, followOrder, isNumber, type ChangeOrder } from './orderData';
 import type { Bc3Charset } from './charset';
-import { cleanCashTerms, cleanContract, cleanDelivery, cleanExpense, cleanInvoice, cleanRequest, cleanSupplier, followExpense, followPurchase, type CashTerms, type Contract, type Delivery, type Expense, type Invoice, type PriceRequest, type Supplier } from './purchaseData';
+import { cleanCashTerms, cleanChart, cleanContract, cleanDelivery, cleanExpense, cleanInvoice, cleanRequest, cleanSupplier, followExpense, followPurchase, type AccountChart, type CashTerms, type Contract, type Delivery, type Expense, type Invoice, type PriceRequest, type Supplier } from './purchaseData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /** A contractor bid stored alongside the base budget in `Budget.extras.offers` (A2). */
@@ -78,6 +78,8 @@ export interface ExtraTables {
   finals: number;
   /** One row. See `cashFlow.ts`. */
   cash: CashTerms;
+  /** One row. See `accounting.ts`. */
+  accounts: AccountChart;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -188,7 +190,8 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   invoices: { by: 'own', clean: cleanInvoice, follow: followPurchase },
   expenses: { by: 'own', clean: cleanExpense, follow: followExpense },
   finals: { by: 'item', clean: (raw) => (isNumber(raw) ? raw : null) },
-  cash: { by: 'own', clean: cleanCashTerms }
+  cash: { by: 'own', clean: cleanCashTerms },
+  accounts: { by: 'own', clean: cleanChart }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
 export const isExtraTable = (name: string): name is ExtraTable => Object.hasOwn(TABLES, name);

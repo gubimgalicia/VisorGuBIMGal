@@ -373,3 +373,31 @@ export function cleanCashTerms(raw: unknown): CashTerms | null {
   if (!isCount(clientDays, 3650) || !isCount(supplierDays, 3650) || !isCount(guarantee, 600)) return null;
   return { opening: raw.opening, clientDays, supplierDays, clientRetention: raw.clientRetention, costVat: raw.costVat, guarantee, end: dateOf(raw.end) };
 }
+
+// --- Accounts ----------------------------------------------------------------------------
+
+/** Those that the entries need. The first two are the beginning of one for each supplier and each client. */
+export const ACCOUNTS = ['supplier', 'client', 'work', 'material', 'other', 'sale', 'vatIn', 'vatOut', 'keptByUs', 'keptFromUs', 'bank'] as const;
+export type AccountUse = (typeof ACCOUNTS)[number];
+/** The chart of accounts of who keeps the books. There is one of them, in the row `BOOKS`. */
+export interface AccountChart {
+  /** How long the account of a supplier or of a client is. */
+  digits: number;
+  accounts: Readonly<Record<AccountUse, string>>;
+  /** Those that somebody has written, by `partyKey`. See `accounting.ts`. */
+  parties: Readonly<Record<string, string>>;
+}
+export const BOOKS = 'chart';
+export const isAccount = (raw: unknown): raw is string => typeof raw === 'string' && /^\d{1,15}$/.test(raw);
+
+export function cleanChart(raw: unknown): AccountChart | null {
+  if (!isRecord(raw) || !isRecord(raw.accounts) || !isRecord(raw.parties)) return null;
+  const { digits, accounts, parties } = raw;
+  if (!Number.isInteger(digits) || (digits as number) < 3 || (digits as number) > 15) return null;
+  if (!ACCOUNTS.every((use) => isAccount(accounts[use])) || !Object.values(parties).every(isAccount)) return null;
+  return {
+    digits: digits as number,
+    accounts: Object.fromEntries(ACCOUNTS.map((use) => [use, accounts[use]])) as Record<AccountUse, string>,
+    parties: Object.fromEntries(Object.entries(parties)) as Record<string, string>
+  };
+}

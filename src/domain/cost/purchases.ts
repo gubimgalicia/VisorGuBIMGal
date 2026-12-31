@@ -58,8 +58,8 @@ export function namedBy(budget: WithExtras, table: PurchaseTable, key: string): 
 
 export const supplierName = (budget: WithExtras, key: string | null): string => (key === null ? '' : (extraOf(budget, 'suppliers', key)?.name ?? ''));
 
-const spoken = (text: string): string => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
-const taxIdIn = (text: string): string => text.replace(/[\s.-]/g, '').toUpperCase();
+export const spoken = (text: string): string => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+export const taxIdIn = (text: string): string => text.replace(/[\s.-]/g, '').toUpperCase();
 
 /** Another one with the same tax number or, when one of them has none, the same name: it would be paid twice. */
 export function sameSupplier(budget: WithExtras, supplier: Pick<Supplier, 'name' | 'taxId'>, but?: string): string | null {

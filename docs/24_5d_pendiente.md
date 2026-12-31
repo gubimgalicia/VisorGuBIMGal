@@ -29,7 +29,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 - [x] **B4. Albaranes y facturas** recibidas y emitidas, comprobadas contra lo pedido. *Depende de:* B3. Hecho: ver «Estado».
 - [x] **B5. Coste real y beneficio por partida**: lo gastado, lo previsto al terminar y las desviaciones. *Depende de:* A3 y B4. Hecho: ver «Estado».
 - [x] **B6. Flujo de caja**: cobros y pagos con sus vencimientos y retenciones. *Depende de:* B4. *Ya hay:* curva S. Hecho: ver «Estado».
-- [ ] **B7. Exportar a contabilidad**: facturas y asientos. *Depende de:* B4.
+- [x] **B7. Exportar a contabilidad**: facturas y asientos. *Depende de:* B4. Hecho: ver «Estado».
 
 ## C. Documentos del proyecto y otros módulos
 
@@ -234,6 +234,14 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
   - **Dónde está.** `cashFlow(leído, certificaciones, { today, plan, forecast })`, en `cashFlow.ts`. Tabla nueva `cash` (una fila), `Invoice.release` y `Invoice.released`, y `WorkResults.ahead`. `BudgetTools.planMonths` da los meses de la planificación también en la ventana propia.
   - **Límites.** Cada factura se paga de una vez. No está la liquidación del IVA con Hacienda, ni la inversión del sujeto pasivo más que poniendo el IVA a 0. El resto del coste lleva un solo IVA, también la parte de personal propio. Los días se cuentan desde el fin de mes: con 30 días, lo de enero cae en marzo y febrero queda vacío. Con planificación atrasada se reparte solo entre los meses que quedan en ella. Lo entregado sin precio acordado no está. Las partidas sin coste solo traen lo ya certificado, y se dice.
   - **Sin probar**: la aplicación de escritorio y una obra real.
+
+- **2026-12-31 — B7 — el de este cambio** — Exportar a contabilidad. Tests: `t274` y `accounting` (navegador).
+  - **Uso.** Pestaña «Contabilidad» en «Resultado», por fechas y con flechas de trimestre. «Libros y asientos» guarda un `.xlsx` con las facturas recibidas, las emitidas y los asientos; «Asientos en CSV», un apunte por línea (`;`, coma decimal, `dd/mm/aaaa`, UTF-8). Los asientos se ven antes en pantalla, con el debe, el haber y lo que hay que revisar.
+  - **Asientos.** De cada factura aprobada o pagada: su gasto por tipo de línea (o la venta), el IVA, la retención y lo que se debe. Aparte, el pago o el cobro en su día y la devolución de la retención en el suyo. Un abono es el mismo asiento al revés: no hay importes negativos.
+  - **Cuentas.** Las del plan general contable, que se cambian en «Cuentas». Cada proveedor y cada cliente tiene la suya, y se puede escribir la que ya tenga.
+  - **Dónde está.** `accounting.ts`: `booksOf(presupuesto, desde, hasta)`, `partiesOf`, `booksWorkbook` y `entriesCsv`. Tabla nueva `accounts` (una fila).
+  - **Límites.** Las cuentas propuestas tiene que confirmarlas quien lleva la contabilidad, sobre todo las de retenciones. Es un formato general, no el de un programa concreto. Un solo IVA por factura; sin retención de IRPF, recargo de equivalencia ni asiento de inversión del sujeto pasivo. Los asientos se numeran desde 1 en cada archivo, y no se guarda qué se exportó: lo importado dos veces queda repetido. La cuenta que se da a un cliente va por el orden de sus facturas: si se borran las primeras puede cambiar, salvo que esté escrita. Los costes propios no van. En Excel las fechas son texto. No es facturación legal ni envío a Hacienda.
+  - **Sin probar**: importar los archivos en un programa de contabilidad, la aplicación de escritorio y una obra real.
 
 ### Gemini
 - **2026-12-31 — A1 — `7a94321`** — Comparación entre dos presupuestos BC3. Función pura de dominio `compareBudgets` en `src/domain/cost/compareBudgets.ts` (reutilizable por A2 y B1; recibe dos `{ budget, amounts }`, empareja por ruta exacta `id` y luego partidas movidas por código/sinónimo, calcula diferencias de medición, precio, importe, efecto medición/precio, porcentajes, deducciones, capítulos y subcapítulos y totales PEM/GG/BI/PEC/Baja/IVA/Total, avisos de moneda/porcentajes/decimales/banco, y exportación a `.xlsx`). Pantalla `BudgetComparePanel.tsx` integrada en `CompareView` (`BudgetToolViews.tsx`) con vista por capítulos y por partidas virtualizada (`LazyRows`), inversión A ↔ B, filtros, búsqueda, selección de partida en el presupuesto abierto, teclado y 800×600, en `es`/`gl`/`en`. Tests: `t300-compare-budgets-test.mjs` (10/10) y `bcompare` (`test/e2e/budget-compare-check.mjs`, 4/4) + regresión `budget` (25/25). Sin probar: ventana desacoplada del presupuesto, aplicación de escritorio, abrir el `.xlsx` exportado en Excel/Calc reales, ni comparación en navegador de dos archivos reales de >50.000 partidas (sí probada en dominio con 20.000 partidas). Nada necesario de Claude para A1 (no se tocaron archivos suyos).

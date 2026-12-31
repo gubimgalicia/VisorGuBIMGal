@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Match, Switch, type Component } from 'solid-js';
 import { workResults } from '../../../domain/cost/workResults';
 import { t } from '../../i18n';
+import { AccountingView } from './AccountingView';
 import edit from './BudgetEdit.module.css';
 import orders from './ChangeOrdersPanel.module.css';
 import { CashFlowView } from './CashFlowView';
@@ -9,7 +10,7 @@ import { LooseCostsView } from './LooseCostsView';
 import { createPurchases, type PurchasesProps } from './purchaseParts';
 import { WorkResultsView } from './WorkResultsView';
 
-const TABS = ['items', 'loose', 'expenses', 'cash'] as const;
+const TABS = ['items', 'loose', 'expenses', 'cash', 'accounting'] as const;
 
 /** How the work is going in money: what it costs, against what it was going to cost and what it is sold for. */
 export const ResultsPanel: Component<PurchasesProps> = (props) => {
@@ -51,6 +52,9 @@ export const ResultsPanel: Component<PurchasesProps> = (props) => {
         </Match>
         <Match when={tab() === 'cash'}>
           <CashFlowView on={on} results={results()} />
+        </Match>
+        <Match when={tab() === 'accounting'}>
+          <AccountingView on={on} />
         </Match>
       </Switch>
     </div>
