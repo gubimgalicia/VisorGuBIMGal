@@ -18,6 +18,7 @@ import { useStoreSelector } from '../../stores/useStore';
 import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
+import { BudgetComparePanel } from './BudgetComparePanel';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
@@ -29,6 +30,7 @@ import {
 } from './CertificationClosingTools';
 import { PriceBanksPanel } from './PriceBanksPanel';
 import { QuantityComparePanel } from './QuantityComparePanel';
+import { SpreadsheetImportDialog } from './SpreadsheetImportDialog';
 
 const fallbackFilePort = new WebFilePort();
 
@@ -154,62 +156,131 @@ export const PriceBanksButton: Component<{
   );
 };
 
-/** What the budget measures against what the model has. Measuring takes time, so it waits to be asked. */
-export const CompareView: Component<{ store: BudgetPanelStore; tools: BudgetTools; read: ReadBudget }> = (props) => {
+/** Button + dialog to import a budget from `.xlsx` or `.csv` with column mapping and preview (A5). */
+export const BudgetSpreadsheetImportButton: Component<{
+  store: BudgetPanelStore;
+  size?: 'xs' | 'sm';
+  testId?: string;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const cls = () => (props.size === 'sm' ? 'btn btn-secondary btn-sm' : 'btn btn-secondary btn-xs');
+  const iconSize = () => (props.size === 'sm' ? 14 : 12);
+  return (
+    <>
+      <button
+        type="button"
+        class={cls()}
+        title={t('costTools.spreadsheetImport.openTitle')}
+        data-testid={props.testId ?? 'budget-import-sheet'}
+        onClick={() => setOpen(true)}
+      >
+        <FileSpreadsheet size={iconSize()} />
+        <span>{t('costTools.spreadsheetImport.openBtn')}</span>
+      </button>
+      <Show when={open()}>
+        <SpreadsheetImportDialog store={props.store} onClose={() => setOpen(false)} />
+      </Show>
+    </>
+  );
+};
+
+/** What the budget measures against what the model has, or compared with another BC3 budget (A1). */
+export const CompareView: Component<{ store: BudgetPanelStore; tools: BudgetTools; read: ReadBudget; budgetName?: string }> = (props) => {
   const { tools } = props;
+  const [mode, setMode] = createSignal<'model' | 'budget'>('model');
+  const sourceName = useStoreSelector(props.store, (s) => s.source?.name ?? '');
   // What it painted goes with it.
   onCleanup(() => tools.showElements(null));
   return (
-    <Switch
-      fallback={
-        <div class={styles.empty}>
-          <p>{t(tools.hasModels() ? 'cost.compareIntro' : 'cost.compareNoModels')}</p>
-          <button
-            type="button"
-            class="btn btn-primary btn-sm"
-            disabled={!tools.hasModels()}
-            data-testid="budget-compare-run"
-            onClick={() => tools.compare()}
-          >
-            {t('cost.compareRun')}
-          </button>
-        </div>
-      }
-    >
-      <Match when={tools.comparison()?.status === 'failed'}>
-        <div class={styles.empty} role="alert">
-          <p>{t('cost.compareFailed')}</p>
-          <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.compare()}>
-            {t('cost.compareRun')}
-          </button>
-        </div>
-      </Match>
-      <Match when={asRunning(tools)}>
-        {(running) => (
-          <div class={styles.empty} role="status">
-            <p>{t('cost.comparing', { done: running().done, total: running().total })}</p>
-            <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.stopComparing()}>
-              {t('common.cancel')}
-            </button>
-          </div>
-        )}
-      </Match>
-      <Match when={asDone(tools)}>
-        {(done) => (
-          <QuantityComparePanel
-            comparison={done().result}
-            currency={props.read.budget.currency}
-            decimals={props.read.budget.decimals}
-            onSelectItem={(id) => {
-              tools.setColors('item');
-              props.store.select(id);
-            }}
-            onHighlightDiffs={(guids) => tools.showElements(guids)}
-            onClose={() => tools.stopComparing()}
+    <div class={styles.tool}>
+      <div class={styles.certChoice} role="tablist" aria-label={t('cost.viewCompare')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode() === 'model'}
+          class={`btn btn-xs ${mode() === 'model' ? 'btn-primary' : 'btn-secondary'}`}
+          data-testid="budget-compare-model-tab"
+          onClick={() => setMode('model')}
+        >
+          {t('costTools.budgetCompare.modeModel')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode() === 'budget'}
+          class={`btn btn-xs ${mode() === 'budget' ? 'btn-primary' : 'btn-secondary'}`}
+          data-testid="budget-compare-budgets-tab"
+          onClick={() => {
+            tools.showElements(null);
+            setMode('budget');
+          }}
+        >
+          {t('costTools.budgetCompare.modeBudget')}
+        </button>
+      </div>
+      <Show
+        when={mode() === 'model'}
+        fallback={
+          <BudgetComparePanel
+            read={props.read}
+            budgetName={props.budgetName || sourceName() || props.read.budget.header.title}
+            onSelectItem={(id) => props.store.select(id)}
+            onSaveFile={props.tools.saveFile}
           />
-        )}
-      </Match>
-    </Switch>
+        }
+      >
+        <Switch
+          fallback={
+            <div class={styles.empty}>
+              <p>{t(tools.hasModels() ? 'cost.compareIntro' : 'cost.compareNoModels')}</p>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                disabled={!tools.hasModels()}
+                data-testid="budget-compare-run"
+                onClick={() => tools.compare()}
+              >
+                {t('cost.compareRun')}
+              </button>
+            </div>
+          }
+        >
+          <Match when={tools.comparison()?.status === 'failed'}>
+            <div class={styles.empty} role="alert">
+              <p>{t('cost.compareFailed')}</p>
+              <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.compare()}>
+                {t('cost.compareRun')}
+              </button>
+            </div>
+          </Match>
+          <Match when={asRunning(tools)}>
+            {(running) => (
+              <div class={styles.empty} role="status">
+                <p>{t('cost.comparing', { done: running().done, total: running().total })}</p>
+                <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.stopComparing()}>
+                  {t('common.cancel')}
+                </button>
+              </div>
+            )}
+          </Match>
+          <Match when={asDone(tools)}>
+            {(done) => (
+              <QuantityComparePanel
+                comparison={done().result}
+                currency={props.read.budget.currency}
+                decimals={props.read.budget.decimals}
+                onSelectItem={(id) => {
+                  tools.setColors('item');
+                  props.store.select(id);
+                }}
+                onHighlightDiffs={(guids) => tools.showElements(guids)}
+                onClose={() => tools.stopComparing()}
+              />
+            )}
+          </Match>
+        </Switch>
+      </Show>
+    </div>
   );
 };
 

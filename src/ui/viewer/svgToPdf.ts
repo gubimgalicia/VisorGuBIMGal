@@ -1,3 +1,59 @@
+interface JpegInfo {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  components: 1 | 3;
+}
+
+const JPEG_DATA_URL_RE = /^data:image\/jpe?g;base64,([A-Za-z0-9+/=\r\n\s]+)$/i;
+const MAX_PDF_IMAGE_BYTES = 512 * 1024;
+
+function decodeJpegDataUrl(dataUrl: string): JpegInfo | null {
+  const m = JPEG_DATA_URL_RE.exec(dataUrl.trim());
+  if (!m) return null;
+  const clean = m[1].replace(/[\r\n\s]+/g, '');
+  if (clean.length === 0 || clean.length % 4 !== 0) return null;
+  let bytes: Uint8Array;
+  try {
+    const bin = atob(clean);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } catch {
+    return null;
+  }
+  if (bytes.length < 4 || bytes.length > MAX_PDF_IMAGE_BYTES || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return null;
+  }
+  let i = 2;
+  while (i + 3 < bytes.length) {
+    if (bytes[i] !== 0xff) return null;
+    while (i < bytes.length && bytes[i] === 0xff) i++;
+    if (i >= bytes.length) return null;
+    const marker = bytes[i++];
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (i + 1 >= bytes.length) return null;
+    const segLen = (bytes[i] << 8) | bytes[i + 1];
+    if (segLen < 2 || i + segLen > bytes.length) return null;
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && segLen >= 8) {
+      const height = (bytes[i + 3] << 8) | bytes[i + 4];
+      const width = (bytes[i + 5] << 8) | bytes[i + 6];
+      const comps = bytes[i + 7];
+      if (width > 0 && height > 0 && (comps === 1 || comps === 3)) {
+        return { bytes, width, height, components: comps };
+      }
+      return null;
+    }
+    i += segLen;
+  }
+  return null;
+}
+
 /**
  * Minimal zero-dependency vector PDF 1.4 generator for 2D plan/section SVGs.
  *
@@ -502,23 +558,30 @@ export function svgToPdf(svgText: string, options: SvgToPdfOptions): Uint8Array 
   return svgsToPdf([svgText], options);
 }
 
+interface PdfImageEntry {
+  name: string;
+  jpeg: JpegInfo;
+}
+
 /** One PDF with a sheet for each SVG, all with the same paper, scale and footer. */
 export function svgsToPdf(svgTexts: readonly string[], options: SvgToPdfOptions): Uint8Array {
   const orientation = options.orientation ?? 'landscape';
   const { widthPt, heightPt } = paperSizePt(options.paper, orientation);
   const unencodable = new Set<string>();
-  const streams = svgTexts.map((svg, idx) => pageContent(svg, options, idx, unencodable));
+  const imageRegistry = new Map<string, PdfImageEntry>();
+  const streams = svgTexts.map((svg, idx) => pageContent(svg, options, idx, unencodable, imageRegistry));
   if (unencodable.size > 0 && options.onUnencodableChars) {
     options.onUnencodableChars([...unencodable]);
   }
-  return assemblePdf(widthPt, heightPt, streams);
+  return assemblePdf(widthPt, heightPt, streams, [...imageRegistry.values()]);
 }
 
 function pageContent(
   svgText: string,
   options: SvgToPdfOptions,
   pageIndex: number,
-  unencodable: Set<string>
+  unencodable: Set<string>,
+  imageRegistry: Map<string, PdfImageEntry>
 ): string {
   const orientation = options.orientation ?? 'landscape';
   const { widthPt: pageW, heightPt: pageH } = paperSizePt(options.paper, orientation);
@@ -620,6 +683,32 @@ function pageContent(
       continue;
     }
 
+    if (tag === 'image') {
+      const href = attrs.href ?? attrs['xlink:href'] ?? '';
+      const x = parseFloat(attrs.x ?? 'NaN');
+      const y = parseFloat(attrs.y ?? 'NaN');
+      const w = parseFloat(attrs.width ?? 'NaN');
+      const h = parseFloat(attrs.height ?? 'NaN');
+      if (href && [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) {
+        let entry = imageRegistry.get(href);
+        if (!entry) {
+          const jpeg = decodeJpegDataUrl(href);
+          if (jpeg) {
+            entry = { name: `/Im${imageRegistry.size + 1}`, jpeg };
+            imageRegistry.set(href, entry);
+          }
+        }
+        if (entry) {
+          const wPt = w * ptPerUnit;
+          const hPt = h * ptPerUnit;
+          const tx = mapX(x);
+          const ty = mapY(y + h);
+          ops.push(`q ${fmt(wPt)} 0 0 ${fmt(hPt)} ${fmt(tx)} ${fmt(ty)} cm ${entry.name} Do Q`);
+        }
+      }
+      continue;
+    }
+
     const style = applyStyle(currentStyle(), attrs);
     const paint = paintOperator(style);
     if (!paint) continue;
@@ -680,7 +769,12 @@ function pageContent(
   return ops.join('\n') + '\n';
 }
 
-function assemblePdf(pageW: number, pageH: number, contentStreams: readonly string[]): Uint8Array {
+function assemblePdf(
+  pageW: number,
+  pageH: number,
+  contentStreams: readonly string[],
+  images: readonly PdfImageEntry[] = []
+): Uint8Array {
   const encoder = new TextEncoder();
 
   const chunks: Uint8Array[] = [];
@@ -700,22 +794,27 @@ function assemblePdf(pageW: number, pageH: number, contentStreams: readonly stri
   const usesBold = contentStreams.some((s) => s.includes('/F2 '));
   const usesItalic = contentStreams.some((s) => s.includes('/F3 '));
 
-  // Objects 3, 4 and 5 are the first page, /F1 font and its content; extra fonts go after all pages.
+  // Objects 3, 4 and 5 are the first page, /F1 font and its content; extra fonts and image XObjects go after all pages.
   const pageObject = (page: number) => (page === 0 ? 3 : 4 + 2 * page);
   const lastPageContentObj = contentStreams.length === 1 ? 5 : pageObject(contentStreams.length - 1) + 1;
   let nextExtraObj = lastPageContentObj + 1;
   const boldObj = usesBold ? nextExtraObj++ : 0;
   const italicObj = usesItalic ? nextExtraObj++ : 0;
+  const imageObjs = images.map((img) => ({ objNum: nextExtraObj++, img }));
   const fontDict = [
     '/F1 4 0 R',
     ...(boldObj ? [`/F2 ${boldObj} 0 R`] : []),
     ...(italicObj ? [`/F3 ${italicObj} 0 R`] : [])
   ].join(' ');
+  const xObjectDict =
+    imageObjs.length > 0
+      ? ` /XObject << ${imageObjs.map(({ objNum, img }) => `${img.name} ${objNum} 0 R`).join(' ')} >>`
+      : '';
 
   const writePage = (page: number) => () =>
     pushAscii(
       `${pageObject(page)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageW)} ${fmt(pageH)}] ` +
-        `/Resources << /Font << ${fontDict} >> >> /Contents ${page === 0 ? 5 : pageObject(page) + 1} 0 R >>\nendobj\n`
+        `/Resources << /Font << ${fontDict} >>${xObjectDict} >> /Contents ${page === 0 ? 5 : pageObject(page) + 1} 0 R >>\nendobj\n`
     );
   const writeContent = (page: number) => () => {
     const bytes = encoder.encode(contentStreams[page]);
@@ -750,7 +849,16 @@ function assemblePdf(pageW: number, pageH: number, contentStreams: readonly stri
               `${italicObj} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>\nendobj\n`
             )
         ]
-      : [])
+      : []),
+    ...imageObjs.map(({ objNum, img }) => () => {
+      const colorSpace = img.jpeg.components === 1 ? '/DeviceGray' : '/DeviceRGB';
+      pushAscii(
+        `${objNum} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${img.jpeg.width} /Height ${img.jpeg.height} ` +
+          `/ColorSpace ${colorSpace} /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.jpeg.bytes.length} >>\nstream\n`
+      );
+      pushBytes(img.jpeg.bytes);
+      pushAscii('\nendstream\nendobj\n');
+    })
   ];
 
   const offsets: number[] = [];

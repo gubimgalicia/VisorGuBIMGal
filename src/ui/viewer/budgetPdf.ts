@@ -4,6 +4,7 @@ import {
   type BudgetReportOptions,
   type BudgetReportResult
 } from '../../domain/cost/budgetReport';
+import { hasCustomFooter } from '../../domain/cost/reportTemplates';
 import type { Budget } from '../../domain/cost/types';
 import { sanitizeForWinAnsi, svgsToPdf } from './svgToPdf';
 
@@ -45,7 +46,8 @@ export function budgetReportToPdf(
 ): BudgetPdfResult {
   const report = budgetReportToSvgPages(budget, amounts, options);
   const unencodable = new Set<string>();
-  const title = (options.header?.project ?? budget.header.title ?? budget.root.code).trim();
+  const customFooter = hasCustomFooter(options.template);
+  const title = customFooter ? '' : (options.header?.project ?? budget.header.title ?? budget.root.code).trim();
   const datePart = options.header?.date ? `${options.header.date} - ` : '';
   const bytes = svgsToPdf(report.pages, {
     scale: 100,
@@ -53,7 +55,7 @@ export function budgetReportToPdf(
     paper: options.paper,
     orientation: options.orientation,
     title,
-    footerLabel: `${datePart}${options.paper} (${options.orientation})`,
+    footerLabel: customFooter ? '' : `${datePart}${options.paper} (${options.orientation})`,
     onUnencodableChars: (chars) => {
       for (const ch of chars) unencodable.add(ch);
     }

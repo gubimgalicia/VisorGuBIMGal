@@ -15,7 +15,7 @@ import edit from './BudgetEdit.module.css';
 import { BudgetEditRow } from './BudgetEditRow';
 import { BudgetItemDetail } from './BudgetItemDetail';
 import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
-import { BudgetReportsButtons, CertificationsView, CompareView, PriceBanksButton } from './BudgetToolViews';
+import { BudgetReportsButtons, BudgetSpreadsheetImportButton, CertificationsView, CompareView, PriceBanksButton } from './BudgetToolViews';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetFiles } from './budgetFiles';
 import type { BudgetColors, BudgetTools } from './budgetTools';
@@ -286,6 +286,7 @@ export const BudgetPanel: Component<{
           <Plus size={12} />
           <span>{t('cost.edit.new')}</span>
         </button>
+        <BudgetSpreadsheetImportButton store={props.store} />
         <Show when={read()}>
           <button
             type="button"
@@ -615,6 +616,7 @@ export const BudgetPanel: Component<{
                 <Plus size={14} />
                 <span>{t('cost.edit.newTitle')}</span>
               </button>
+              <BudgetSpreadsheetImportButton store={props.store} size="sm" testId="budget-import-sheet-empty" />
             </div>
           </Show>
         }
