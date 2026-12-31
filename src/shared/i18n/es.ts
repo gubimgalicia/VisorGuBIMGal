@@ -3468,6 +3468,30 @@ export const es = {
       bc3RefMissing: 'Externo (no adjunto)',
       bc3RefAttachBtn: 'Vincular archivo…',
       bc3RefOpenUrl: 'Abrir enlace'
+    },
+    parametric: {
+      openBtn: 'Paramétricos',
+      openTitle: 'Configurar precios paramétricos (~P) e insertarlos como partidas',
+      dialogTitle: 'Precios paramétricos',
+      badge: 'Param.',
+      configureBtn: 'Configurar paramétrico…',
+      conceptLabel: 'Concepto paramétrico',
+      targetChapterLabel: 'Capítulo destino',
+      quantityLabel: 'Medición',
+      parametersHeading: 'Opciones',
+      previewHeading: 'Partida resultante',
+      breakdownHeading: 'Descompuesto calculado',
+      conflictsHeading: 'Códigos existentes con diferencias',
+      noParameters: 'Este registro paramétrico no define parámetros seleccionables.',
+      emptyState: 'No hay conceptos paramétricos (~P) en este archivo.',
+      invalidCombination: 'Esta combinación de opciones no es válida.',
+      missingChildrenWarning: 'Faltan en el origen los conceptos del descompuesto: {codes}.',
+      missingConceptTag: '(concepto no definido en el archivo)',
+      badQuantity: 'La medición debe ser un número mayor o igual que 0.',
+      amountPreview: 'Importe: {amount}',
+      insertBtn: 'Insertar partida',
+      insertedNotice: 'Partida paramétrica «{code}» insertada. Puedes deshacer con Ctrl+Z.',
+      footerHint: 'Cada inserción crea una partida concreta con su descompuesto en un solo paso de deshacer.'
     }
   }
 } as const;

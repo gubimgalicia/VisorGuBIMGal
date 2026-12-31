@@ -1,4 +1,5 @@
 import { isBc3AttachmentRecord } from './bc3Attachments';
+import { isBc3ParametricRecord } from './parametricPrices';
 import { decodeBc3, type Bc3Charset } from './charset';
 import { lineValue, roundTo } from './measurement';
 import {
@@ -287,7 +288,7 @@ class Reader {
       }
       default:
         this.raw.push(`${fields.join('|')}|`);
-        if (!isBc3AttachmentRecord(fields[0])) {
+        if (!isBc3AttachmentRecord(fields[0]) && !isBc3ParametricRecord(fields[0])) {
           this.warnings.add('unusedRecords', this.record, `~${fields[0].trim()} ${(fields[1] ?? '').trim()}`);
         }
     }

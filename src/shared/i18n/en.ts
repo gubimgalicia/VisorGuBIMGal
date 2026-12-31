@@ -3468,6 +3468,30 @@ export const en: I18nCatalogue = {
       bc3RefMissing: 'External (not attached)',
       bc3RefAttachBtn: 'Link file…',
       bc3RefOpenUrl: 'Open link'
+    },
+    parametric: {
+      openBtn: 'Parametric',
+      openTitle: 'Configure parametric prices (~P) and insert them as concrete items',
+      dialogTitle: 'Parametric prices',
+      badge: 'Param.',
+      configureBtn: 'Configure parametric…',
+      conceptLabel: 'Parametric concept',
+      targetChapterLabel: 'Target chapter',
+      quantityLabel: 'Quantity',
+      parametersHeading: 'Options',
+      previewHeading: 'Resulting item',
+      breakdownHeading: 'Calculated breakdown',
+      conflictsHeading: 'Existing codes with differences',
+      noParameters: 'This parametric record defines no selectable parameters.',
+      emptyState: 'There are no parametric concepts (~P) in this file.',
+      invalidCombination: 'This combination of options is not valid.',
+      missingChildrenWarning: 'Breakdown concepts missing from the source file: {codes}.',
+      missingConceptTag: '(concept not defined in file)',
+      badQuantity: 'Quantity must be a number greater than or equal to 0.',
+      amountPreview: 'Amount: {amount}',
+      insertBtn: 'Insert item',
+      insertedNotice: 'Parametric item "{code}" inserted. Undo with Ctrl+Z.',
+      footerHint: 'Each insert creates a concrete item with its breakdown in one undo step.'
     }
   }
 };

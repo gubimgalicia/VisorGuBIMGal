@@ -3468,6 +3468,30 @@ export const gl: I18nCatalogue = {
       bc3RefMissing: 'Externo (non anexo)',
       bc3RefAttachBtn: 'Vincular ficheiro…',
       bc3RefOpenUrl: 'Abrir ligazón'
+    },
+    parametric: {
+      openBtn: 'Paramétricos',
+      openTitle: 'Configurar prezos paramétricos (~P) e inserilos como partidas',
+      dialogTitle: 'Prezos paramétricos',
+      badge: 'Param.',
+      configureBtn: 'Configurar paramétrico…',
+      conceptLabel: 'Concepto paramétrico',
+      targetChapterLabel: 'Capítulo destino',
+      quantityLabel: 'Medición',
+      parametersHeading: 'Opcións',
+      previewHeading: 'Partida resultante',
+      breakdownHeading: 'Descomposto calculado',
+      conflictsHeading: 'Códigos existentes con diferenzas',
+      noParameters: 'Este rexistro paramétrico non define parámetros seleccionables.',
+      emptyState: 'Non hai conceptos paramétricos (~P) neste ficheiro.',
+      invalidCombination: 'Esta combinación de opcións non é válida.',
+      missingChildrenWarning: 'Faltan na orixe os conceptos do descomposto: {codes}.',
+      missingConceptTag: '(concepto non definido no ficheiro)',
+      badQuantity: 'A medición debe ser un número maior ou igual que 0.',
+      amountPreview: 'Importe: {amount}',
+      insertBtn: 'Inserir partida',
+      insertedNotice: 'Partida paramétrica «{code}» inserida. Podes desfacer con Ctrl+Z.',
+      footerHint: 'Cada inserción crea unha partida concreta co seu descomposto nun só paso de desfacer.'
     }
   }
 };

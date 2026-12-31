@@ -8,6 +8,7 @@ import {
   isGoneItem,
   reopenCertification
 } from '../../../domain/cost/certification';
+import { parametricConceptsOf } from '../../../domain/cost/parametricPrices';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
@@ -15,11 +16,12 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Sliders, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
 import { OfferComparePanel } from './OfferComparePanel';
+import { ParametricPriceDialog } from './ParametricPriceDialog';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
@@ -154,6 +156,40 @@ export const PriceBanksButton: Component<{
         <PriceBanksPanel store={props.store} read={props.read} onClose={() => setOpen(false)} />
       </Show>
     </>
+  );
+};
+
+/** Button + dialog to configure parametric prices (`~P`) present in the currently open BC3 (A9). */
+export const ParametricPricesButton: Component<{
+  store: BudgetPanelStore;
+  read: ReadBudget;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const count = () => parametricConceptsOf(props.read.budget).length;
+  return (
+    <Show when={count() > 0}>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.parametric.openTitle')}
+        aria-label={t('costTools.parametric.openTitle')}
+        data-testid="parametric-open"
+        onClick={() => setOpen(true)}
+      >
+        <Sliders size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.parametric.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <ParametricPriceDialog
+          store={props.store}
+          targetRead={props.read}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </Show>
   );
 };
 
