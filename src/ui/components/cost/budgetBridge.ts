@@ -8,6 +8,7 @@ import { EditError, type BudgetChange, type EditRefusal } from '../../../domain/
 import type { ItemQuantityComparison, QuantityComparisonResult } from '../../../domain/cost/compareQuantities';
 import type { BudgetReadResult, ReadBudget } from '../../../domain/cost/readBudget';
 import { createBridge, type BridgeTransport, type ChannelFactory } from '../../../domain/windowBridge';
+import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import type { LocaleId } from '../../../shared/i18n';
 import { withCertification, type BudgetSource, type BudgetState } from '../../stores/budgetStore';
 import { createStore } from '../../stores/createStore';
@@ -77,6 +78,8 @@ export interface BudgetHostState extends Omit<BudgetPanelState, 'read' | 'source
   /** A file is being written. */
   saving: boolean;
   fileNotice: FileNotice | null;
+  /** How the last file that a window asked to save ended. */
+  savedFile: { id: string; saved: boolean; error?: string } | null;
   /** GUID of the element selected in the 3D view. */
   picked: string | null;
   /** Items of the element selected in the 3D view. */
@@ -115,6 +118,7 @@ export type BudgetRequest =
   | { do: 'add-certification' | 'propose' | 'dismiss-notice' }
   | { do: 'import-certification'; file: File }
   | { do: 'export-certification'; bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }
+  | { do: 'save-file'; id: string; file: SaveFileOptions }
   | { do: 'colors'; colors: BudgetColors }
   | { do: 'compare' | 'stop-comparing' }
   | { do: 'show-elements'; guids: readonly string[] | null }
@@ -123,7 +127,7 @@ export type BudgetRequest =
   | { do: 'set-share'; itemId: string; stepId: string; share: number };
 
 /** They do not speak of the budget on screen, so it does not matter if it is another one by now. */
-const ANY_BUDGET: ReadonlySet<BudgetRequest['do']> = new Set(['open', 'create', 'dismiss-file-notice', 'dismiss-error', 'export-certification', 'dismiss-notice']);
+const ANY_BUDGET: ReadonlySet<BudgetRequest['do']> = new Set(['open', 'create', 'dismiss-file-notice', 'dismiss-error', 'export-certification', 'save-file', 'dismiss-notice']);
 
 type Patch = Partial<Omit<BudgetHostState, 'certifications'>> & {
   /** With everything: what is different from the file. */
@@ -294,7 +298,7 @@ export function createBudgetHost(options: {
 const NOTHING: BudgetHostState = {
   key: null, source: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null,
   replaced: null, elsewhere: null, shown: 0, canGoBack: false, certificationSteps: 0,
-  revision: null, saved: null, effect: null, editsLost: false, undoSteps: 0, redoSteps: 0, move: null, saving: false, fileNotice: null, picked: null, marked: [], steps: null, linking: false,
+  revision: null, saved: null, effect: null, editsLost: false, undoSteps: 0, redoSteps: 0, move: null, saving: false, fileNotice: null, savedFile: null, picked: null, marked: [], steps: null, linking: false,
   linkReport: null, canUndoLinks: false, elements: null, hasModels: false, colors: 'item', comparison: null, canPropose: false,
   notice: null, locale: 'es'
 };

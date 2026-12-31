@@ -1,14 +1,114 @@
 import { createSignal, For, Match, onCleanup, Show, Switch, type Component } from 'solid-js';
+import type { BudgetReportKind } from '../../../domain/cost/budgetReport';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { leavesOf } from '../../../domain/cost/costLinks';
-import { formatDay, t } from '../../i18n';
+import type { SaveFileOptions } from '../../../domain/files/FilePort';
+import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
+import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
+import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, Plus, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, FileSpreadsheet, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
+import { BudgetReportDialog } from './BudgetReportDialog';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
 import { QuantityComparePanel } from './QuantityComparePanel';
+
+const fallbackFilePort = new WebFilePort();
+
+/**
+ * Toolbar buttons + modal dialog for PDF budget reports and formula-driven Excel export.
+ * Ready to drop into `BudgetPanel.tsx` toolbar (documented in `docs/23_5d_completo.md` §6)
+ * and also connected inside `CertificationsView` below.
+ */
+export const BudgetReportsButtons: Component<{
+  tools: BudgetTools;
+  read: ReadBudget;
+  budgetName: string;
+  initialKind?: BudgetReportKind;
+  /** Only the icon of the dialog, which has the Excel button too. */
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const [quickBusy, setQuickBusy] = createSignal(false);
+
+  const saveFile = (options: SaveFileOptions) =>
+    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
+
+  const handleQuickExcel = async () => {
+    if (quickBusy()) return;
+    setQuickBusy(true);
+    try {
+      const cert = props.tools.certification();
+      const prev = props.tools.previous();
+      const { bytes } = await generateBudgetExcelInWorker(props.read.budget, props.read.amounts, {
+        locale: getIntlLocale(),
+        header: { project: props.read.budget.header.title || props.budgetName },
+        certification: cert ? { ...cert, quantities: { ...cert.quantities } } : null,
+        previousCertification: prev ? { ...prev, quantities: { ...prev.quantities } } : null
+      });
+      const stem = (props.budgetName || props.read.budget.header.title || 'presupuesto')
+        .trim()
+        .replace(/\.bc3$/i, '')
+        .replace(/[\\/:*?"<>|]+/g, '-');
+      await saveFile({
+        defaultName: `${stem || 'presupuesto'}.xlsx`,
+        content: bytes,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        filterName: t('costTools.reports.xlsxFilterName'),
+        extensions: ['xlsx']
+      });
+    } catch (err) {
+      console.error('Excel export:', err);
+    } finally {
+      setQuickBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.reports.openTitle')}
+        aria-label={t('costTools.reports.openTitle')}
+        data-testid="budget-reports-open"
+        onClick={() => setOpen(true)}
+      >
+        <Printer size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.reports.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={!props.compact}>
+      <button
+        type="button"
+        class="btn btn-secondary btn-xs"
+        title={t('costTools.reports.quickExcelTitle')}
+        data-testid="budget-excel-quick"
+        disabled={quickBusy()}
+        onClick={() => void handleQuickExcel()}
+      >
+        <FileSpreadsheet size={12} />
+        <span>{t('costTools.reports.quickExcelBtn')}</span>
+      </button>
+      </Show>
+      <Show when={open()}>
+        <BudgetReportDialog
+          budget={props.read.budget}
+          amounts={props.read.amounts}
+          budgetName={props.budgetName}
+          certification={props.tools.certification()}
+          previousCertification={props.tools.previous()}
+          initialKind={props.initialKind}
+          onSaveFile={saveFile}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </>
+  );
+};
 
 /** What the budget measures against what the model has. Measuring takes time, so it waits to be asked. */
 export const CompareView: Component<{ store: BudgetPanelStore; tools: BudgetTools; read: ReadBudget }> = (props) => {
@@ -142,6 +242,12 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
           <Upload size={12} />
           <span>{t('costTools.certification.importBtn')}</span>
         </button>
+        <BudgetReportsButtons
+          tools={props.tools}
+          read={props.read}
+          budgetName={props.budgetName}
+          initialKind={tools.certification() ? 'certification' : 'budget'}
+        />
     </div>
   );
   return (

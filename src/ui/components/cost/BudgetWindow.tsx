@@ -69,6 +69,23 @@ export const BudgetWindow: Component = () => {
     };
   });
 
+  /** Files on their way to the viewer, which is the one that can save them on the desktop. */
+  const toSave = new Map<string, { done: (saved: boolean) => void; fail: (err: Error) => void }>();
+  let fileCount = 0;
+  createEffect(() => {
+    const said = state().savedFile;
+    const waiting = said && toSave.get(said.id);
+    if (!waiting) return;
+    toSave.delete(said.id);
+    if (said.error === undefined) waiting.done(said.saved);
+    else waiting.fail(new Error(said.error));
+  });
+  createEffect(() => {
+    if (connected()) return;
+    for (const { fail } of toSave.values()) fail(new Error(t('cost.disconnected')));
+    toSave.clear();
+  });
+
   const certifications = createMemo(() => state().certifications);
   const chosen = createMemo(() => state().certification);
   const tools: BudgetTools = {
@@ -87,6 +104,12 @@ export const BudgetWindow: Component = () => {
     importCertification: (file) => ask({ do: 'import-certification', file }),
     // The viewer's window saves it: on the desktop only that one can.
     exportCertification: ({ bytes, filename, warnings }) => ask({ do: 'export-certification', bytes, filename, warnings }),
+    saveFile: (file) =>
+      new Promise((done, fail) => {
+        const id = `${from}-${++fileCount}`;
+        toSave.set(id, { done, fail });
+        ask({ do: 'save-file', id, file });
+      }),
     notice: createMemo(() => state().notice),
     dismissNotice: () => ask({ do: 'dismiss-notice' })
   };
