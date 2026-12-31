@@ -13,7 +13,7 @@ import edit from './BudgetEdit.module.css';
 import { BudgetEditRow } from './BudgetEditRow';
 import { BudgetItemDetail } from './BudgetItemDetail';
 import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
-import { BudgetReportsButtons, CertificationsView, CompareView } from './BudgetToolViews';
+import { BudgetReportsButtons, CertificationsView, CompareView, PriceBanksButton } from './BudgetToolViews';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetFiles } from './budgetFiles';
 import type { BudgetColors, BudgetTools } from './budgetTools';
@@ -295,6 +295,7 @@ export const BudgetPanel: Component<{
               {/* The certifications have their own, for the one on screen. */}
               <Show when={view() !== 'certify'}>
                 <BudgetReportsButtons compact tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
+                <PriceBanksButton compact store={props.store} read={now()} />
               </Show>
               <Show when={view() === 'items'}>
               <label class={styles.search}>

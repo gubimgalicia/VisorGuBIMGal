@@ -13,7 +13,7 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, FileSpreadsheet, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import type { BudgetPanelStore } from './budgetBridge';
@@ -25,6 +25,7 @@ import {
   NewPriceDialog,
   ReopenConfirmDialog
 } from './CertificationClosingTools';
+import { PriceBanksPanel } from './PriceBanksPanel';
 import { QuantityComparePanel } from './QuantityComparePanel';
 
 const fallbackFilePort = new WebFilePort();
@@ -117,6 +118,35 @@ export const BudgetReportsButtons: Component<{
           onSaveFile={saveFile}
           onClose={() => setOpen(false)}
         />
+      </Show>
+    </>
+  );
+};
+
+/** Button + side-by-side dialog to browse, copy from, and compare read-only BC3 price banks (G4). */
+export const PriceBanksButton: Component<{
+  store: BudgetPanelStore;
+  read: ReadBudget;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.banks.openTitle')}
+        aria-label={t('costTools.banks.openTitle')}
+        data-testid="price-banks-open"
+        onClick={() => setOpen(true)}
+      >
+        <FolderTree size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.banks.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <PriceBanksPanel store={props.store} read={props.read} onClose={() => setOpen(false)} />
       </Show>
     </>
   );
@@ -337,6 +367,7 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
           </button>
         </Show>
         <BudgetReportsButtons
+          compact
           tools={props.tools}
           read={props.read}
           budgetName={props.budgetName}
