@@ -3,6 +3,11 @@ import { breakdownAmounts } from '../../../domain/cost/amounts';
 import { findItem, firstExpanded, titleOf } from '../../../domain/cost/budgetRows';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import {
+  isParametricConcept,
+  parametricConceptsOf,
+  parametricOf
+} from '../../../domain/cost/parametricPrices';
+import {
   budgetChapters,
   compareBudgetWithBank,
   conceptPriceInfo,
@@ -22,11 +27,12 @@ import type { BankSaveFailureReason } from '../../../infrastructure/cost/priceBa
 import { t, type I18nKey } from '../../i18n';
 import { priceBankStore, type OpenPriceBank } from '../../stores/priceBankStore';
 import { useStore } from '../../stores/useStore';
-import { AlertTriangle, ChevronDown, ChevronRight, Copy, FolderTree, GitCompareArrows, Search, Upload, X } from '../icons';
+import { AlertTriangle, ChevronDown, ChevronRight, Copy, FolderTree, GitCompareArrows, Search, Sliders, Upload, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import type { BudgetPanelStore } from './budgetBridge';
 import { formatMoney, formatPlain, formatQuantity } from './costFormat';
 import { keepFocusInside } from './keepFocusInside';
+import { ParametricPriceDialog } from './ParametricPriceDialog';
 import styles from './PriceBanksPanel.module.css';
 
 const ROW_PX = 26;
@@ -102,6 +108,7 @@ export const PriceBanksPanel: Component<{
   const [draggingId, setDraggingId] = createSignal<string | null>(null);
   const [dragOverChapter, setDragOverChapter] = createSignal<string | null>(null);
   const [pendingCopy, setPendingCopy] = createSignal<PendingCopy | null>(null);
+  const [parametricCode, setParametricCode] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   // Compare prices tab state
@@ -114,6 +121,7 @@ export const PriceBanksPanel: Component<{
     onCleanup(() => opener instanceof HTMLElement && opener.isConnected && opener.focus({ preventScroll: true }));
     dialogRef?.focus();
     const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (parametricCode() !== null) return;
       if (event.key === 'Tab') return keepFocusInside(event, pendingCopy() ? conflictRef : dialogRef);
       if (event.key !== 'Escape') return;
       event.preventDefault();
@@ -213,6 +221,17 @@ export const PriceBanksPanel: Component<{
     return conceptPriceInfo(r.budget, r.amounts, item.concept);
   });
 
+  const activeParametrics = createMemo(() => {
+    const b = activeRead()?.budget;
+    return b ? parametricConceptsOf(b) : [];
+  });
+
+  const selectedParametric = createMemo(() => {
+    const b = activeRead()?.budget;
+    const item = selectedBankItem();
+    return b && item ? parametricOf(b, item.concept) : null;
+  });
+
   const selectedBreakdown = createMemo(() => {
     const b = activeRead()?.budget;
     const item = selectedBankItem();
@@ -274,6 +293,13 @@ export const PriceBanksPanel: Component<{
   const startCopy = (bankItemId: string, destChapterId: string) => {
     const bankRead = activeRead();
     if (!bankRead) return;
+    const item = findItem(bankRead.budget.root, bankItemId);
+    const paramDef = item ? parametricOf(bankRead.budget, item.concept) : null;
+    if (paramDef) {
+      setTargetChapterId(destChapterId);
+      setParametricCode(paramDef.code);
+      return;
+    }
     const prepared = prepareBankCopy(
       props.read.budget,
       props.read.amounts,
@@ -495,6 +521,20 @@ export const PriceBanksPanel: Component<{
                 <GitCompareArrows size={12} />
                 <span>{t('costTools.banks.tabCompare')}</span>
               </button>
+              <Show when={activeParametrics().length > 0}>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-testid="price-bank-parametric-btn"
+                  title={t('costTools.parametric.openTitle')}
+                  onClick={() =>
+                    setParametricCode(selectedParametric()?.code ?? activeParametrics()[0]!.code)
+                  }
+                >
+                  <Sliders size={12} />
+                  <span>{`${t('costTools.parametric.openBtn')} (${activeParametrics().length})`}</span>
+                </button>
+              </Show>
             </Show>
             <button
               type="button"
@@ -870,9 +910,17 @@ export const PriceBanksPanel: Component<{
                           if (item) startCopy(item.id, targetChapterId());
                         }}
                       >
-                        <Copy size={12} />
+                        <Show when={selectedParametric()} fallback={<Copy size={12} />}>
+                          <Sliders size={12} />
+                        </Show>
                         <span>
-                          {t(selectedBankItem()?.chapter ? 'costTools.banks.copyChapterBtn' : 'costTools.banks.copyBtn')}
+                          {t(
+                            selectedParametric()
+                              ? 'costTools.parametric.configureBtn'
+                              : selectedBankItem()?.chapter
+                                ? 'costTools.banks.copyChapterBtn'
+                                : 'costTools.banks.copyBtn'
+                          )}
                         </span>
                       </button>
                     </div>
@@ -953,7 +1001,14 @@ export const PriceBanksPanel: Component<{
                                         </Show>
                                       </button>
                                     </Show>
-                                    <span class={styles.codeCell}>{row.item.code}</span>
+                                    <span class={styles.codeCell}>
+                                      {row.item.code}
+                                      <Show when={isParametricConcept(bankRead().budget, row.item.concept)}>
+                                        <span class={styles.aliasPill} data-testid={`bank-param-badge-${row.item.code}`}>
+                                          {t('costTools.parametric.badge')}
+                                        </span>
+                                      </Show>
+                                    </span>
                                     <span class={styles.unitCell}>{concept?.unit ?? ''}</span>
                                     <span class={styles.summaryCell}>{titleOf(bankRead().budget, row.item.concept)}</span>
                                     <span class={styles.priceCell}>
@@ -1112,6 +1167,26 @@ export const PriceBanksPanel: Component<{
                 </Show>
               )}
             </Show>
+          )}
+        </Show>
+
+        {/* Parametric price configurator sub-dialog (A9) */}
+        <Show when={parametricCode() !== null && activeRead()}>
+          {(bankRead) => (
+            <ParametricPriceDialog
+              store={props.store}
+              targetRead={props.read}
+              sourceRead={bankRead()}
+              initialCode={parametricCode()!}
+              initialChapterId={targetChapterId()}
+              onInserted={(code, chId) => {
+                setNotice({
+                  kind: 'info',
+                  text: `${t('costTools.parametric.insertedNotice', { code })} (${chapterLabelOf(chId)})`
+                });
+              }}
+              onClose={() => setParametricCode(null)}
+            />
           )}
         </Show>
 

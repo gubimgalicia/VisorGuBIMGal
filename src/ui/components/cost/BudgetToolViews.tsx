@@ -8,6 +8,7 @@ import {
   isGoneItem,
   reopenCertification
 } from '../../../domain/cost/certification';
+import { parametricConceptsOf } from '../../../domain/cost/parametricPrices';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
@@ -15,11 +16,14 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, FileSpreadsheet, FileText, FolderTree, Plus, Printer, Ruler, Sliders, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
 import { OfferComparePanel } from './OfferComparePanel';
+import { ParametricPriceDialog } from './ParametricPriceDialog';
+import { PlanMeasureDialog } from './PlanMeasureDialog';
+import { SpecificationsDialog } from './SpecificationsDialog';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
@@ -152,6 +156,112 @@ export const PriceBanksButton: Component<{
       </button>
       <Show when={open()}>
         <PriceBanksPanel store={props.store} read={props.read} onClose={() => setOpen(false)} />
+      </Show>
+    </>
+  );
+};
+
+/** Button + dialog to configure parametric prices (`~P`) present in the currently open BC3 (A9). */
+export const ParametricPricesButton: Component<{
+  store: BudgetPanelStore;
+  read: ReadBudget;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const count = () => parametricConceptsOf(props.read.budget).length;
+  return (
+    <Show when={count() > 0}>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.parametric.openTitle')}
+        aria-label={t('costTools.parametric.openTitle')}
+        data-testid="parametric-open"
+        onClick={() => setOpen(true)}
+      >
+        <Sliders size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.parametric.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <ParametricPriceDialog
+          store={props.store}
+          targetRead={props.read}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </Show>
+  );
+};
+
+/** Button + dialog to measure lengths, areas and counts on 2D plans (DXF/DWG/PDF/images) into budget lines (A10). */
+export const PlanMeasureButton: Component<{
+  store: BudgetPanelStore;
+  read: ReadBudget;
+  selectedItemId?: string | null;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <Show when={props.read.budget.kind !== 'priceBank'}>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.planMeasure.openTitle')}
+        aria-label={t('costTools.planMeasure.openTitle')}
+        data-testid="plan-measure-open"
+        onClick={() => setOpen(true)}
+      >
+        <Ruler size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.planMeasure.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <PlanMeasureDialog
+          store={props.store}
+          read={props.read}
+          selectedItemId={props.selectedItemId}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </Show>
+  );
+};
+
+/** Button + dialog to assemble and export Technical Specifications ("Pliego de Condiciones" — C1). */
+export const SpecificationsButton: Component<{
+  tools: BudgetTools;
+  read: ReadBudget;
+  budgetName: string;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const saveFile = (options: SaveFileOptions) =>
+    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
+  return (
+    <>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.specs.openTitle')}
+        aria-label={t('costTools.specs.openTitle')}
+        data-testid="specs-open"
+        onClick={() => setOpen(true)}
+      >
+        <FileText size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.specs.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <SpecificationsDialog
+          read={props.read}
+          budgetName={props.budgetName}
+          onSaveFile={saveFile}
+          onClose={() => setOpen(false)}
+        />
       </Show>
     </>
   );
