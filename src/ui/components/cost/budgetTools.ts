@@ -13,7 +13,7 @@ import { leavesOf, type CostLinks } from '../../../domain/cost/costLinks';
 import type { CostAllocation } from '../../../domain/cost/costTasks';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import type { ColorSchemeResult } from '../../../domain/display/displayTypes';
-import type { FilePort } from '../../../domain/files/FilePort';
+import type { FilePort, SaveFileOptions } from '../../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../../domain/kernel/KernelPort';
 import type { ModelId, ModelRecord } from '../../../domain/models/ModelRecord';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -53,6 +53,8 @@ export interface BudgetTools {
   addCertification: () => void;
   importCertification: (file: File) => void;
   exportCertification: (file: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }) => void;
+  /** Saves any binary or text file (e.g. PDF reports or Excel workbooks) through the host FilePort. */
+  saveFile?: (options: SaveFileOptions) => Promise<boolean>;
   /** What the last file imported or saved had to say. */
   notice: Accessor<{ text: string; failed: boolean } | null>;
   dismissNotice: () => void;
@@ -360,6 +362,7 @@ export function createBudgetTools(host: {
     },
     importCertification: (file) => void importCertification(file),
     exportCertification: (file) => void exportCertification(file),
+    saveFile: (options) => host.filePort.saveFile(options),
     notice,
     dismissNotice: () => setNotice(null)
   };

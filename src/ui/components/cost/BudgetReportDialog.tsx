@@ -1,0 +1,640 @@
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from 'solid-js';
+import type { BudgetAmounts } from '../../../domain/cost/amounts';
+import {
+  BUDGET_REPORT_KINDS,
+  budgetReportToSvgPages,
+  type BudgetReportKind,
+  type ReportOrientation,
+  type ReportPaper
+} from '../../../domain/cost/budgetReport';
+import { titleOf } from '../../../domain/cost/budgetRows';
+import type { Certification } from '../../../domain/cost/certification';
+import type { Budget } from '../../../domain/cost/types';
+import type { SaveFileOptions } from '../../../domain/files/FilePort';
+import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import {
+  generateBudgetExcelInWorker,
+  generateBudgetPdfInWorker
+} from '../../viewer/budgetReportRunner';
+import { getIntlLocale, t } from '../../i18n';
+import { findUnencodablePdfChars } from '../../viewer/budgetPdf';
+import { AlertTriangle, ChevronLeft, ChevronRight, FileSpreadsheet, Printer, X } from '../icons';
+import styles from './BudgetReportDialog.module.css';
+
+export interface BudgetReportDialogProps {
+  budget: Budget;
+  amounts: BudgetAmounts;
+  budgetName?: string;
+  certification?: Certification | null;
+  previousCertification?: Certification | null;
+  initialKind?: BudgetReportKind;
+  onSaveFile: (options: SaveFileOptions) => Promise<boolean>;
+  onClose: () => void;
+}
+
+const PREVIEW_MAX_PAGES = 20;
+const REPORT_PAPERS: readonly ReportPaper[] = ['A4', 'A3'];
+
+const KIND_LABEL_KEY: Record<BudgetReportKind, `costTools.reports.${string}`> = {
+  measurements: 'costTools.reports.reportMeasurements',
+  budget: 'costTools.reports.reportBudget',
+  summary: 'costTools.reports.reportSummary',
+  priceTable1: 'costTools.reports.reportPriceTable1',
+  priceTable2: 'costTools.reports.reportPriceTable2',
+  priceJustification: 'costTools.reports.reportPriceJustification',
+  resources: 'costTools.reports.reportResources',
+  certification: 'costTools.reports.reportCertification'
+};
+
+function sanitizeStem(name: string): string {
+  const clean = name
+    .trim()
+    .replace(/\.bc3$/i, '')
+    .replace(/[\\/:*?"<>|]+/g, '-');
+  return clean || 'presupuesto';
+}
+
+/**
+ * Modal dialog to configure, preview, and export PDF budget reports and formula-driven Excel workbooks.
+ * Heavy exports run in a dedicated Web Worker so 60,000-item budgets keep the UI responsive.
+ */
+export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) => {
+  const defaultKind: BudgetReportKind =
+    props.initialKind === 'certification' && !props.certification
+      ? 'budget'
+      : (props.initialKind ?? 'budget');
+
+  const [kind, setKind] = createSignal<BudgetReportKind>(defaultKind);
+  const [paper, setPaper] = createSignal<ReportPaper>('A4');
+  const [orientation, setOrientation] = createSignal<ReportOrientation>(
+    defaultKind === 'certification' ? 'landscape' : 'portrait'
+  );
+  const [project, setProject] = createSignal(
+    props.budget.header.title ||
+      titleOf(props.budget, props.budget.root.concept) ||
+      sanitizeStem(props.budgetName ?? '')
+  );
+  const [author, setAuthor] = createSignal(props.budget.header.owner || '');
+  const [date, setDate] = createSignal(todayIsoUtc());
+  const [includeLongText, setIncludeLongText] = createSignal(true);
+  const [includeLines, setIncludeLines] = createSignal(true);
+
+  const topChapters = createMemo(() => props.budget.root.children);
+  const [selectedChapters, setSelectedChapters] = createSignal<ReadonlySet<string>>(
+    new Set(props.budget.root.children.map((c) => c.id))
+  );
+  const [pageIdx, setPageIdx] = createSignal(0);
+
+  const [busy, setBusy] = createSignal<'pdf' | 'excel' | null>(null);
+  const [feedback, setFeedback] = createSignal<{ text: string; failed: boolean } | null>(null);
+  let abortCtrl: AbortController | null = null;
+  let dialogRef: HTMLDivElement | undefined;
+
+  onMount(() => {
+    dialogRef?.focus();
+    const onWindowKeyDown = (e: KeyboardEvent) => handleKeyDown(e);
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    onCleanup(() => window.removeEventListener('keydown', onWindowKeyDown, true));
+  });
+  onCleanup(() => abortCtrl?.abort());
+
+  // Reset selected chapters when a different budget is opened while dialog is mounted.
+  createEffect(
+    on(
+      () => props.budget,
+      (b) => {
+        setSelectedChapters(new Set(b.root.children.map((c) => c.id)));
+        setPageIdx(0);
+      },
+      { defer: true }
+    )
+  );
+
+  const handleKindChange = (next: BudgetReportKind) => {
+    const prev = kind();
+    setKind(next);
+    if (next === 'certification') setOrientation('landscape');
+    else if (prev === 'certification') setOrientation('portrait');
+    setPageIdx(0);
+    setFeedback(null);
+  };
+
+  const toggleChapter = (id: string) => {
+    setSelectedChapters((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+    setPageIdx(0);
+  };
+
+  const chosenChapterIds = createMemo(() =>
+    topChapters()
+      .filter((c) => selectedChapters().has(c.id))
+      .map((c) => c.id)
+  );
+
+  const canRender = createMemo(() => {
+    if (topChapters().length > 0 && chosenChapterIds().length === 0) return false;
+    if (kind() === 'certification' && !props.certification) return false;
+    return true;
+  });
+
+  const preview = createMemo(() => {
+    if (!canRender()) return null;
+    return budgetReportToSvgPages(props.budget, props.amounts, {
+      kind: kind(),
+      paper: paper(),
+      orientation: orientation(),
+      locale: getIntlLocale(),
+      header: {
+        project: project().trim(),
+        author: author().trim(),
+        date: date().trim()
+      },
+      chapterIds: chosenChapterIds(),
+      includeLongText: includeLongText(),
+      includeMeasurementLines: includeLines(),
+      certification: props.certification ?? null,
+      previousCertification: props.previousCertification ?? null,
+      maxPages: PREVIEW_MAX_PAGES
+    });
+  });
+
+  const safePageIdx = createMemo(() => {
+    const p = preview();
+    if (!p || p.pages.length === 0) return 0;
+    return Math.max(0, Math.min(pageIdx(), p.pages.length - 1));
+  });
+
+  const currentSvg = createMemo(() => preview()?.pages[safePageIdx()] ?? '');
+  const nonAnsiChars = createMemo(() => {
+    const p = preview();
+    return p ? findUnencodablePdfChars(p.pages) : [];
+  });
+
+  const cancelBusy = () => {
+    abortCtrl?.abort();
+    abortCtrl = null;
+    setBusy(null);
+  };
+
+  const handleExportPdf = async () => {
+    if (!canRender() || busy()) return;
+    setFeedback(null);
+    setBusy('pdf');
+    abortCtrl = new AbortController();
+    try {
+      const generated = await generateBudgetPdfInWorker(
+        props.budget,
+        props.amounts,
+        {
+          kind: kind(),
+          paper: paper(),
+          orientation: orientation(),
+          locale: getIntlLocale(),
+          header: {
+            project: project().trim(),
+            author: author().trim(),
+            date: date().trim()
+          },
+          chapterIds: [...chosenChapterIds()],
+          includeLongText: includeLongText(),
+          includeMeasurementLines: includeLines(),
+          certification: props.certification ? { ...props.certification, quantities: { ...props.certification.quantities } } : null,
+          previousCertification: props.previousCertification
+            ? { ...props.previousCertification, quantities: { ...props.previousCertification.quantities } }
+            : null
+        },
+        abortCtrl.signal
+      );
+      const filename = `${sanitizeStem(project() || props.budgetName || 'presupuesto')}-${kind()}.pdf`;
+      const saved = await props.onSaveFile({
+        defaultName: filename,
+        content: generated.bytes,
+        mimeType: 'application/pdf',
+        filterName: t('costTools.reports.pdfFilterName'),
+        extensions: ['pdf']
+      });
+      if (saved) setFeedback({ text: t('costTools.reports.exportedNotice', { filename }), failed: false });
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        const message = err instanceof Error ? err.message : String(err);
+        setFeedback({ text: t('costTools.reports.exportError', { message }), failed: true });
+      }
+    } finally {
+      abortCtrl = null;
+      setBusy(null);
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if ((topChapters().length > 0 && chosenChapterIds().length === 0) || busy()) return;
+    setFeedback(null);
+    setBusy('excel');
+    abortCtrl = new AbortController();
+    try {
+      const generated = await generateBudgetExcelInWorker(
+        props.budget,
+        props.amounts,
+        {
+          locale: getIntlLocale(),
+          header: {
+            project: project().trim(),
+            author: author().trim(),
+            date: date().trim()
+          },
+          chapterIds: [...chosenChapterIds()],
+          includeMeasurements: includeLines(),
+          certification: props.certification ? { ...props.certification, quantities: { ...props.certification.quantities } } : null,
+          previousCertification: props.previousCertification
+            ? { ...props.previousCertification, quantities: { ...props.previousCertification.quantities } }
+            : null
+        },
+        abortCtrl.signal
+      );
+      const filename = `${sanitizeStem(project() || props.budgetName || 'presupuesto')}.xlsx`;
+      const saved = await props.onSaveFile({
+        defaultName: filename,
+        content: generated.bytes,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        filterName: t('costTools.reports.xlsxFilterName'),
+        extensions: ['xlsx']
+      });
+      if (saved) setFeedback({ text: t('costTools.reports.exportedNotice', { filename }), failed: false });
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        const message = err instanceof Error ? err.message : String(err);
+        setFeedback({ text: t('costTools.reports.exportError', { message }), failed: true });
+      }
+    } finally {
+      abortCtrl = null;
+      setBusy(null);
+    }
+  };
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      if (busy()) cancelBusy();
+      else props.onClose();
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
+    if (e.key === 'ArrowLeft' && safePageIdx() > 0) {
+      setPageIdx(safePageIdx() - 1);
+    } else if (e.key === 'ArrowRight' && preview() && safePageIdx() < preview()!.pages.length - 1) {
+      setPageIdx(safePageIdx() + 1);
+    }
+  };
+
+  const showLongTextToggle = () =>
+    kind() === 'measurements' || kind() === 'budget' || kind() === 'priceTable1';
+  const showLinesToggle = () => kind() === 'budget';
+
+  return (
+    <div
+      class={styles.backdrop}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy()) props.onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        class={styles.dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('costTools.reports.dialogTitle')}
+        data-testid="budget-report-dialog"
+        tabIndex={-1}
+      >
+        <div class={styles.header}>
+          <h2 class={styles.title}>{t('costTools.reports.dialogTitle')}</h2>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            aria-label={t('costTools.reports.closeLabel')}
+            data-testid="report-close"
+            onClick={() => (busy() ? cancelBusy() : props.onClose())}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div class={styles.body}>
+          <div class={styles.sidebar}>
+            <label class={styles.field}>
+              <span class={styles.label}>{t('costTools.reports.reportLabel')}</span>
+              <select
+                class="select"
+                data-testid="report-kind"
+                value={kind()}
+                disabled={busy() !== null}
+                onChange={(e) => handleKindChange(e.currentTarget.value as BudgetReportKind)}
+              >
+                <For each={BUDGET_REPORT_KINDS}>
+                  {(k) => (
+                    <option value={k} disabled={k === 'certification' && !props.certification}>
+                      {t(KIND_LABEL_KEY[k] as 'costTools.reports.reportBudget')}
+                    </option>
+                  )}
+                </For>
+              </select>
+            </label>
+
+            <div class={styles.row2}>
+              <label class={styles.field}>
+                <span class={styles.label}>{t('costTools.reports.paperLabel')}</span>
+                <select
+                  class="select"
+                  data-testid="report-paper"
+                  value={paper()}
+                  disabled={busy() !== null}
+                  onChange={(e) => {
+                    setPaper(e.currentTarget.value as ReportPaper);
+                    setPageIdx(0);
+                  }}
+                >
+                  <For each={REPORT_PAPERS}>{(p) => <option value={p}>{p}</option>}</For>
+                </select>
+              </label>
+
+              <label class={styles.field}>
+                <span class={styles.label}>{t('costTools.reports.orientationLabel')}</span>
+                <select
+                  class="select"
+                  data-testid="report-orientation"
+                  value={orientation()}
+                  disabled={busy() !== null}
+                  onChange={(e) => {
+                    setOrientation(e.currentTarget.value as ReportOrientation);
+                    setPageIdx(0);
+                  }}
+                >
+                  <option value="portrait">{t('costTools.reports.portrait')}</option>
+                  <option value="landscape">{t('costTools.reports.landscape')}</option>
+                </select>
+              </label>
+            </div>
+
+            <label class={styles.field}>
+              <span class={styles.label}>{t('costTools.reports.projectLabel')}</span>
+              <input
+                type="text"
+                class="input"
+                data-testid="report-project"
+                value={project()}
+                disabled={busy() !== null}
+                onInput={(e) => setProject(e.currentTarget.value)}
+              />
+            </label>
+
+            <div class={styles.row2}>
+              <label class={styles.field}>
+                <span class={styles.label}>{t('costTools.reports.authorLabel')}</span>
+                <input
+                  type="text"
+                  class="input"
+                  data-testid="report-author"
+                  placeholder={t('costTools.reports.authorPlaceholder')}
+                  value={author()}
+                  disabled={busy() !== null}
+                  onInput={(e) => setAuthor(e.currentTarget.value)}
+                />
+              </label>
+
+              <label class={styles.field}>
+                <span class={styles.label}>{t('costTools.reports.dateLabel')}</span>
+                <input
+                  type="date"
+                  class="input"
+                  data-testid="report-date"
+                  value={date()}
+                  disabled={busy() !== null}
+                  onChange={(e) => setDate(e.currentTarget.value)}
+                />
+              </label>
+            </div>
+
+            <Show when={showLongTextToggle()}>
+              <label class={styles.checkRow}>
+                <input
+                  type="checkbox"
+                  checked={includeLongText()}
+                  disabled={busy() !== null}
+                  onChange={(e) => {
+                    setIncludeLongText(e.currentTarget.checked);
+                    setPageIdx(0);
+                  }}
+                />
+                <span>{t('costTools.reports.includeLongText')}</span>
+              </label>
+            </Show>
+
+            <Show when={showLinesToggle()}>
+              <label class={styles.checkRow}>
+                <input
+                  type="checkbox"
+                  checked={includeLines()}
+                  disabled={busy() !== null}
+                  onChange={(e) => {
+                    setIncludeLines(e.currentTarget.checked);
+                    setPageIdx(0);
+                  }}
+                />
+                <span>{t('costTools.reports.includeMeasurementLines')}</span>
+              </label>
+            </Show>
+
+            <Show when={topChapters().length > 0}>
+              <div class={styles.chaptersBox}>
+                <div class={styles.chaptersHead}>
+                  <span class={styles.label}>
+                    {t('costTools.reports.chaptersLabel')} (
+                    {t('costTools.reports.chaptersSelected', {
+                      selected: chosenChapterIds().length,
+                      total: topChapters().length
+                    })}
+                    )
+                  </span>
+                  <div class={styles.chapterActions}>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      data-testid="report-chapters-all"
+                      disabled={busy() !== null}
+                      onClick={() => {
+                        setSelectedChapters(new Set(topChapters().map((c) => c.id)));
+                        setPageIdx(0);
+                      }}
+                    >
+                      {t('costTools.reports.chaptersAll')}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      data-testid="report-chapters-none"
+                      disabled={busy() !== null}
+                      onClick={() => {
+                        setSelectedChapters(new Set<string>());
+                        setPageIdx(0);
+                      }}
+                    >
+                      {t('costTools.reports.chaptersNone')}
+                    </button>
+                  </div>
+                </div>
+                <div class={styles.chapterList} data-testid="report-chapters">
+                  <For each={topChapters()}>
+                    {(ch) => (
+                      <label class={styles.chapterItem}>
+                        <input
+                          type="checkbox"
+                          checked={selectedChapters().has(ch.id)}
+                          disabled={busy() !== null}
+                          onChange={() => toggleChapter(ch.id)}
+                        />
+                        <span class={styles.chapterCode}>{ch.code}</span>
+                        <span class={styles.chapterName} title={titleOf(props.budget, ch.concept)}>
+                          {titleOf(props.budget, ch.concept) || ch.code}
+                        </span>
+                      </label>
+                    )}
+                  </For>
+                </div>
+              </div>
+            </Show>
+          </div>
+
+          <div class={styles.previewPane}>
+            <div class={styles.previewBar}>
+              <span class={styles.previewHeading}>{t('costTools.reports.previewHeading')}</span>
+              <Show when={preview()}>
+                {(p) => (
+                  <div class={styles.pager}>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      aria-label={t('costTools.reports.previewPrev')}
+                      data-testid="report-prev-page"
+                      disabled={safePageIdx() <= 0}
+                      onClick={() => setPageIdx(safePageIdx() - 1)}
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span data-testid="report-page-indicator">
+                      {t('costTools.reports.previewPageOf', {
+                        page: safePageIdx() + 1,
+                        total: p().truncated ? `${p().pageCount}+` : String(p().pageCount)
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      aria-label={t('costTools.reports.previewNext')}
+                      data-testid="report-next-page"
+                      disabled={safePageIdx() >= p().pages.length - 1}
+                      onClick={() => setPageIdx(safePageIdx() + 1)}
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                )}
+              </Show>
+            </div>
+
+            <Show when={preview()?.truncated}>
+              <div class={styles.banner} role="status" data-testid="report-truncated">
+                <AlertTriangle size={14} />
+                <span>
+                  {t('costTools.reports.previewTruncated', {
+                    shown: preview()!.pageCount,
+                    items: preview()!.itemCount
+                  })}
+                </span>
+              </div>
+            </Show>
+
+            <Show when={nonAnsiChars().length > 0}>
+              <div class={styles.banner} role="alert" data-testid="report-non-ansi">
+                <AlertTriangle size={14} />
+                <span>
+                  {t('costTools.reports.nonAnsiWarning', {
+                    chars: nonAnsiChars().slice(0, 12).join(' ')
+                  })}
+                </span>
+              </div>
+            </Show>
+
+            <Show when={feedback()}>
+              {(fb) => (
+                <div
+                  class={`${styles.banner} ${fb().failed ? styles.bannerErr : styles.bannerOk}`}
+                  role="status"
+                  data-testid="report-feedback"
+                >
+                  <span>{fb().text}</span>
+                </div>
+              )}
+            </Show>
+
+            <div class={styles.sheetStage} data-testid="report-preview-stage">
+              <Show
+                when={canRender() && currentSvg()}
+                fallback={
+                  <span class={styles.statusText}>
+                    {t(
+                      kind() === 'certification' && !props.certification
+                        ? 'costTools.reports.noCertification'
+                        : 'costTools.reports.noChaptersSelected'
+                    )}
+                  </span>
+                }
+              >
+                <div
+                  class={`${styles.sheetFrame} ${orientation() === 'landscape' ? styles.sheetFrameLandscape : ''}`}
+                  innerHTML={currentSvg()}
+                />
+              </Show>
+            </div>
+          </div>
+        </div>
+
+        <div class={styles.footer}>
+          <span class={styles.statusText} role="status">
+            <Show when={busy() === 'pdf'}>{t('costTools.reports.exportingPdf')}</Show>
+            <Show when={busy() === 'excel'}>{t('costTools.reports.exportingExcel')}</Show>
+          </span>
+          <div class={styles.footerActions}>
+            <Show when={busy() !== null}>
+              <button type="button" class="btn btn-secondary btn-sm" onClick={cancelBusy}>
+                {t('costTools.reports.cancelExportBtn')}
+              </button>
+            </Show>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              data-testid="report-export-excel"
+              disabled={busy() !== null || (topChapters().length > 0 && chosenChapterIds().length === 0)}
+              onClick={() => void handleExportExcel()}
+            >
+              <FileSpreadsheet size={14} />
+              <span>{t('costTools.reports.exportExcelBtn')}</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              data-testid="report-export-pdf"
+              disabled={busy() !== null || !canRender()}
+              onClick={() => void handleExportPdf()}
+            >
+              <Printer size={14} />
+              <span>{t('costTools.reports.exportPdfBtn')}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
