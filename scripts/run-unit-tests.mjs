@@ -137,7 +137,8 @@ const TESTS = [
   'test/t308-waste-management-test.mjs',
   'test/t309-carbon-footprint-test.mjs',
   'test/t310-quality-and-round4-reports-test.mjs',
-  'test/t311-safety-health-test.mjs'
+  'test/t311-safety-health-test.mjs',
+  'test/t312-maintenance-and-round5-reports-test.mjs'
 ];
 
 for (const file of TESTS) {
