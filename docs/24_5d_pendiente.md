@@ -2,7 +2,7 @@
 
 Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya está hecho se explica en [`21`](./21_bc3_5d.md) y [`23`](./23_5d_completo.md).
 
-- El orden es una propuesta: primero lo que se apoya en lo que ya hay.
+- Quién hace cada una y en qué orden: «Reparto», más abajo.
 - «Depende de» es lo que conviene tener antes.
 - Una función se marca al cumplir `docs/23` §5 (tests, tres idiomas, teclado, 800×600). Al lado se escribe su commit.
 
@@ -42,10 +42,78 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 - [ ] **C7. Varios usuarios a la vez**, con permisos e historial. *Necesita:* un servidor, que hoy el visor no tiene: hay que decidirlo antes.
 - [ ] **C8. Asistente con IA** para consultar y cambiar el presupuesto. *Necesita:* decidir qué datos pueden salir del equipo.
 
-## Orden propuesto
+## Reparto
 
-1. A1, A3, A4, A5 y A6.
-2. A2, A7, A8, A11 y B1.
-3. B2 a B7, en ese orden.
-4. A9, A10, A12 y C1.
-5. El resto de C. C7 y C8 necesitan antes una decisión de Nick.
+Claude: coste, certificaciones y control de la obra. Gemini: comparar, entradas y salidas, y documentos.
+
+| Ronda | Claude | Gemini |
+|---|---|---|
+| 1 | A3, A4 | A1, A5, A6 |
+| 2 | A8, A11, B1 | A2, A7 |
+| 3 | B2, B3, B4 | A9, A10, C1 |
+| 4 | B5, B6, B7 | C2, C3, C4 |
+| 5 | A12, C7 | C5, C6, C8 |
+
+- Son 13 tareas de Claude y 14 de Gemini. Las de Claude tocan más el núcleo; las de Gemini van casi todas en archivos nuevos.
+- Dentro de una ronda nadie espera al otro. Las tareas de cada uno van en el orden escrito.
+- Cada ronda acaba con la unión: Claude une `gemini/bc3-5d` en `feat/bc3-5d`, revisa y prueba todo junto. La ronda siguiente empieza desde ahí.
+- C3, C7 y C8 no empiezan sin la decisión de Nick: la fuente de datos ambientales, el servidor y qué datos salen del equipo. Si falta, se pasa a la siguiente.
+
+## Carpetas y ramas
+
+| Quién | Carpeta | Rama |
+|---|---|---|
+| Claude | `VisorGuBIMGal-5d` | `feat/bc3-5d` |
+| Gemini | `VisorGuBIMGal` | `gemini/bc3-5d` |
+
+- Nadie escribe en la carpeta del otro. Los commits se ven desde las dos sin push.
+- Gemini empieza cada tarea con `git merge feat/bc3-5d`.
+- Solo commits locales: ni push, ni PR, ni versiones, sin que Nick lo pida.
+
+## Propiedad de archivos
+
+Cambia lo que decía `docs/23` §3.
+
+| Archivos | Quién |
+|---|---|
+| `App.tsx`, `budgetStore.ts`, `sessionSync.ts`, `sessionDb.ts`, `budgetBridge.ts`, `BudgetPanel.tsx`, `BudgetItemDetail.tsx` | Claude |
+| `types.ts`, `amounts.ts`, `editBudget.ts`, `bc3Read.ts`, `bc3Write.ts`, `certification.ts`, `certificationSync.ts`, `costForecast.ts`, `CertificationPanel.tsx`, `CertificationClosingTools.tsx` | Claude |
+| `budgetReport.ts`, `budgetExcel.ts`, `budgetPdf.ts`, `BudgetReportDialog.tsx`, `xlsxReader.ts`, `xlsxWriter.ts` | Gemini |
+| `priceBank.ts`, `PriceBanksPanel.tsx`, `compareQuantities.ts`, `budgetRules.ts`, `ruleUpdate.ts`, `BudgetRulesDialog.tsx` | Gemini |
+| `BudgetToolViews.tsx`, `budgetTools.ts` | Los dos: cada uno añade lo suyo, sin reordenar lo que hay |
+| Los archivos nuevos de una tarea | Quien la hace |
+
+- Si hace falta tocar un archivo del otro, se cambia lo mínimo y se anota en «Estado».
+- Textos: cada tarea, en un bloque nuevo con su nombre, en `es`, `gl` y `en`.
+- Tests nuevos: Claude desde `t260`; Gemini desde `t300`. Se añaden al final de `test:unit`.
+
+## Contratos
+
+- Siguen valiendo los de `docs/23` §4: el dinero solo se calcula con las funciones que ya hay, los cambios pasan por `budgetStore.edit`, y el panel tiene que funcionar también en su ventana propia.
+- **Datos que no caben en el BC3** (costes, ofertas, archivos, contratos, facturas): Claude hace la base al empezar A3. Se guardan en la sesión junto al presupuesto, siguen a las partidas cuando cambian de código, se deshacen, y se pueden guardar en un archivo aparte. Al guardar solo el BC3 se avisa de lo que no lleva. Gemini la usa desde la ronda 2 (A2 y A7) y no crea otra.
+- **Informes:** los datos nuevos de Claude salen en PDF y Excel en la ronda siguiente, y los añade Gemini. Claude deja en «Estado» la función que los da.
+- **Comparación (A1):** función del dominio, sin pantalla ni estado, que recibe dos presupuestos con sus importes. A2 y B1 la usan.
+- **Registros nuevos del BC3** (A7, A9 y C1): se leen en un archivo nuevo de Gemini, que `bc3Read.ts` llama en una línea. Al guardar no se pierde nada de lo que hoy se conserva.
+- Lo que escriba un dato del usuario avisa si el navegador no lo puede guardar.
+
+## Pruebas
+
+- Las de `docs/23` §5. Antes de corregir un error, un test que falle.
+- **Las pruebas de navegador, por turnos.** Las dos carpetas usan los mismos puertos de Chrome, y con el equipo cargado fallan las que miden tiempo. Antes de empezar se mira si el otro las está pasando (`netstat -ano`, puertos 9300 a 9640 a la escucha) y se espera.
+- `E2E_PORT`: Claude 5181, Gemini 5191. `E2E_OUT`: una carpeta distinta para cada uno, fuera del repositorio.
+- `desktop-check` cierra las ventanas abiertas del visor: hay que preguntar antes a Nick.
+
+## Commits
+
+- Uno por tarea, con su casilla marcada y su línea en «Estado».
+- Antes del commit se cuentan a Nick los errores y límites encontrados.
+- Ni en los commits ni en los archivos se nombran otros programas de presupuestos.
+- No se suben los `docs/22_bugs_5d_*.md`, ni los `docs/19_bugs_claude.md` y `docs/20_gantt_ux_review_*.md` sin seguimiento.
+
+## Estado
+
+Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesita el otro`. Cada uno escribe solo en su lista.
+
+### Claude
+
+### Gemini
