@@ -1,14 +1,16 @@
-import { directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
+import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
 import { encodeId, isElementId } from './bc3Read';
 import { extraOf, extrasAfter, isExtraTable, TABLES, withRows, type ExtraRow } from './budgetExtras';
 import { put, type IdChange } from './budgetPatch';
 import { carryIndex, directUsers, isNamed, keysWithCode, usersOf } from './conceptIndex';
 import { lineValue, roundTo } from './measurement';
+import { carryPriceSetCount, conceptsInTree, conceptWithSets, fittedPrices, MAX_PRICE_SETS, priceAt, pricedAt, priceSetCount, setIn, withPriceAt, type PriceSet } from './priceSets';
 import {
   conceptOf,
   DEFAULT_DECIMALS,
   type BreakdownLine,
   type Budget,
+  type BudgetDecimals,
   type BudgetItem,
   type BudgetRates,
   type Concept,
@@ -21,6 +23,8 @@ export interface BudgetClip {
   concepts: Record<string, Concept>;
   /** What the BC3 has no place for, of those concepts, when a copy has it too. */
   extras?: readonly ExtraRow[];
+  /** What each price of those concepts is for. Without it, they are those of the budget that they go to. */
+  priceLabels?: readonly string[];
 }
 
 /** How to resolve a concept conflict when inserting a clip from another budget or price bank. */
@@ -37,6 +41,13 @@ export type BudgetChange =
   | { do: 'prices'; prices: ReadonlyArray<readonly [key: string, price: number]> }
   /** Of something that is used in breakdowns, and has none. */
   | { do: 'unit-price'; key: string; price: number }
+  /**
+   * The prices that each concept has: which ones, in what order and with what name. The first is the one that counts.
+   * See `priceSets.ts`.
+   */
+  | { do: 'price-sets'; sets: readonly PriceSet[] }
+  /** The written prices of what has no breakdown, each in its place, as `priceTable` shows them. */
+  | { do: 'set-prices'; prices: ReadonlyArray<readonly [key: string, index: number, price: number]> }
   | { do: 'quantity'; id: string; quantity: number }
   | { do: 'factor'; id: string; factor: number }
   | { do: 'lines'; id: string; lines: readonly MeasurementLine[] }
@@ -59,6 +70,8 @@ export type BudgetChange =
   | { do: 'move'; ids: readonly string[]; parent: string; at: number }
   | { do: 'duplicate' | 'delete'; ids: readonly string[] }
   | { do: 'general'; rates?: Partial<BudgetRates>; currency?: string }
+  /** How each figure is rounded. The quantities are added up again. See `budgetDecimals.ts`. */
+  | { do: 'decimals'; decimals: Partial<BudgetDecimals> }
   /** What a BC3 has no place for. See `budgetExtras.ts`. */
   | { do: 'extras'; rows: readonly ExtraRow[] };
 
@@ -78,6 +91,8 @@ export type EditRefusal =
   | 'cycle'
   /** The chapter is in several places: what comes in or out of one would do so in all. */
   | 'sharedChapter'
+  /** Two prices with the same name, or none. */
+  | 'badLabel'
   | 'root'
   | 'tooDeep';
 
@@ -344,7 +359,7 @@ export function withPrice(budget: Budget, basis: PriceBasis, key: string, price:
   const concept = conceptOf(budget, key) ?? refuse('notFound');
   if (basis.from === 'written' || !direct) {
     const { missing: _, ...known } = concept;
-    return { ...known, prices: [directFor(price, budget, basis, 6), ...concept.prices.slice(1)] };
+    return { ...known, prices: withPriceAt(concept.prices, 0, directFor(price, budget, basis, 6), priceSetCount(budget)) };
   }
   const { breakdownAmount } = budget.decimals;
   const lines = concept.breakdown.filter((l) => !isAdjustment(l));
@@ -449,7 +464,9 @@ export function clipOf(budget: Budget, ids: Iterable<string>): BudgetClip {
       return value === undefined ? [] : [[table, key, value] as unknown as ExtraRow];
     });
   });
-  return { items, concepts, ...(extras.length > 0 ? { extras } : {}) };
+  const priceLabels = budget.header.priceLabels;
+  const several = priceLabels.length > 0 || Object.values(concepts).some((c) => c.prices.length > 1);
+  return { items, concepts, ...(extras.length > 0 ? { extras } : {}), ...(several ? { priceLabels } : {}) };
 }
 
 const sameConcept = (a: Concept, b: Concept): boolean => {
@@ -458,9 +475,13 @@ const sameConcept = (a: Concept, b: Concept): boolean => {
   return a === b || said(a) === said(b);
 };
 
+/** The clip with the prices that this budget has: the second zone of another one is not our second zone. */
+const fitted = (budget: Budget, clip: BudgetClip): BudgetClip =>
+  clip.priceLabels ? { ...clip, concepts: fittedPrices(clip.concepts, clip.priceLabels, budget) } : clip;
+
 /** The concepts of a clip that this budget has with the same code and another content. */
 export function conflictsOf(budget: Budget, clip: BudgetClip): string[] {
-  return Object.entries(clip.concepts).flatMap(([key, concept]) => {
+  return Object.entries(fitted(budget, clip).concepts).flatMap(([key, concept]) => {
     const here = conceptOf(budget, key);
     return here && !here.missing && !sameConcept(here, concept) ? [key] : [];
   });
@@ -477,6 +498,7 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
     if (budget.extras && next.extras === budget.extras && (ids !== NO_IDS || concepts.changed.size > 0)) next.extras = extrasAfter(budget, next, ids, keys);
     if (!next.extras) delete next.extras;
     carryIndex(budget, next, concepts.changed);
+    carryPriceSetCount(budget, next, concepts.changed);
     return { budget: next, ids, changed: concepts.changed, ...(select !== undefined ? { select } : {}) };
   };
   /** The tree with other children in these chapters, wherever they are. */
@@ -491,14 +513,18 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
     if (basis.from !== 'written') return;
     const next = { ...budget, concepts: { ...concepts.all } };
     carryIndex(budget, next, concepts.changed);
-    const was = directCosts(budget);
-    const now = directCosts(next);
-    for (const key of usersOf(next, [...concepts.changed])) {
-      const concept = concepts.all[key];
-      const [before, after] = [was(key), now(key)];
-      if (!concept?.breakdown.length || !before || after === null || before === after || !concept.prices[0]) continue;
-      const price = roundTo((concept.prices[0] * after) / before, budget.decimals.itemPrice);
-      concepts.set(key, { ...concept, prices: [price, ...concept.prices.slice(1)] });
+    const users = usersOf(next, [...concepts.changed]);
+    const count = priceSetCount(next);
+    for (let at = 0; at < count; at++) {
+      const was = directCosts(pricedAt(budget, at));
+      const now = directCosts(pricedAt(next, at));
+      for (const key of users) {
+        const concept = concepts.all[key];
+        const [before, after] = [was(key), now(key)];
+        if (!concept?.breakdown.length || !before || after === null || before === after || !priceAt(concept, at)) continue;
+        const price = roundTo((priceAt(concept, at) * after) / before, budget.decimals.itemPrice);
+        concepts.set(key, { ...concept, prices: withPriceAt(concept.prices, at, price, count) });
+      }
     }
   };
   const chapterAt = (id: string): BudgetItem => {
@@ -578,7 +604,39 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       if (concept?.chapter || concept?.breakdown.length || PERCENT.test(change.key)) refuse('noPrice');
       const price = roundTo(finite(change.price), budget.decimals.simplePrice);
       const { missing: _, ...known } = concept ?? { code: change.key, unit: '', summary: '', prices: [], breakdown: [] };
-      concepts.set(change.key, { ...known, prices: [price, ...known.prices.slice(1)] });
+      concepts.set(change.key, { ...known, prices: withPriceAt(known.prices, 0, price, priceSetCount(budget)) });
+      followed();
+      return done();
+    }
+
+    case 'price-sets': {
+      const count = priceSetCount(budget);
+      const sets = change.sets.map((set) => ({ ...set, name: cleanText(set.name) }));
+      if (sets.length === 0 || sets.length > MAX_PRICE_SETS) refuse('badNumber');
+      if (sets.some(({ from, times = 1 }) => !Number.isInteger(from) || from < 0 || from >= count || !(times > 0 && times < 1e6))) refuse('badNumber');
+      const names = sets.flatMap(({ name }) => (name ? [name.toLocaleLowerCase()] : []));
+      // One that nobody named may stay so. A new one without a name would not be told apart.
+      if (new Set(names).size < names.length || sets.some(({ name, times }) => !name && times !== undefined)) refuse('badLabel');
+      for (const [key, concept] of Object.entries(budget.concepts)) concepts.set(key, conceptWithSets(concept, sets, budget));
+      const priceLabels = sets.map(({ name }) => name);
+      while (priceLabels.at(-1) === '') priceLabels.pop();
+      const old = budget.header.priceLabels;
+      const same = old.length === priceLabels.length && old.every((name, i) => name === priceLabels[i]);
+      return done(same ? {} : { header: { ...budget.header, priceLabels } });
+    }
+
+    case 'set-prices': {
+      const count = priceSetCount(budget);
+      const inTree = conceptsInTree(budget.root);
+      for (const [key, index, price] of change.prices) {
+        const concept = conceptOf({ concepts: concepts.all }, key) ?? refuse('notFound');
+        if (concept.chapter || concept.breakdown.length > 0 || PERCENT.test(concept.code)) refuse('noPrice');
+        if (!Number.isInteger(index) || index < 0 || index >= count) refuse('notFound');
+        const { itemPrice, simplePrice } = budget.decimals;
+        const written = inTree.has(key) ? directFor(roundTo(finite(price), itemPrice), budget, basis, 6) : roundTo(finite(price), simplePrice);
+        const { missing: _, ...known } = concept;
+        concepts.set(key, { ...known, prices: withPriceAt(known.prices, index, written, count) });
+      }
       followed();
       return done();
     }
@@ -688,10 +746,11 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
 
     case 'insert': {
       const parent = chapterAt(change.parent);
+      const clip = fitted(budget, change.clip);
       const conflict = change.conflict ?? 'rename';
       const actionOf = (key: string): InsertConflict => (typeof conflict === 'string' ? conflict : Object.hasOwn(conflict, key) ? conflict[key] : 'rename');
       const here = new Set(parent.children.map((c) => c.concept));
-      const { names, replacedKeys } = bring(budget, concepts, change.clip, parent, actionOf);
+      const { names, replacedKeys } = bring(budget, concepts, clip, parent, actionOf);
       for (const key of replacedKeys) {
         const lines = concepts.all[key]?.breakdown ?? [];
         if (lines.length === 0) continue;
@@ -704,7 +763,7 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
         const percentCodes = item.percentCodes?.map((c) => names.get(c) ?? c);
         return { ...item, concept: key, code, ...(percentCodes ? { percentCodes } : {}), children: item.children.map(copy) };
       };
-      const toInsert = change.clip.items.filter((i) => !(!i.chapter && here.has(i.concept) && replacedKeys.has(i.concept)));
+      const toInsert = clip.items.filter((i) => !(!i.chapter && here.has(i.concept) && replacedKeys.has(i.concept)));
       const items = toInsert.map((i) => fresh(copy(i)));
       if (change.price !== undefined) {
         const key = items.length === 1 && !items[0].chapter ? items[0].concept : refuse('notFound');
@@ -719,12 +778,12 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       if (items.some(inside)) refuse('cycle');
       if (replacedKeys.size > 0) followed();
       // Of what is new here. What was here has its own.
-      const brought = (change.clip.extras ?? []).flatMap(([table, key, value]) =>
+      const brought = (clip.extras ?? []).flatMap(([table, key, value]) =>
         names.has(key) && !replacedKeys.has(key) ? [[table, names.get(key)!, value] as unknown as ExtraRow] : []
       );
       const extras = brought.length > 0 ? { extras: withRows(budget.extras, brought) } : {};
       if (items.length === 0) {
-        const first = change.clip.items[0];
+        const first = clip.items[0];
         const existingId = first ? parent.children.find((c) => c.concept === first.concept)?.id : undefined;
         return done({}, NO_IDS, existingId);
       }
@@ -812,6 +871,24 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       return done({ rates: saysTheSame(rates, budget.rates) ? budget.rates : rates, ...(currency !== undefined ? { currency } : {}) });
     }
 
+    case 'decimals': {
+      const decimals = { ...budget.decimals };
+      for (const [name, value] of Object.entries(change.decimals)) {
+        if (value === undefined) continue;
+        if (!Object.hasOwn(decimals, name) || !Number.isInteger(value) || Math.abs(value) > 10) refuse('badNumber');
+        decimals[name as keyof BudgetDecimals] = value;
+      }
+      if (saysTheSame(decimals, budget.decimals)) return { budget, ids: NO_IDS, changed: concepts.changed };
+      const next = { ...budget, decimals };
+      const root = mapTree(budget.root, (item) => {
+        // A percentage is a part, and has the decimals that it needs.
+        if (item.chapter || amounts.percentItems.has(item.id)) return item;
+        const now = measuredAs(item, remeasured(item, budget, next), item.factor, next);
+        return saysTheSame(now, item) ? item : now;
+      });
+      return done({ decimals, root });
+    }
+
     case 'extras': {
       const rows = change.rows.map(([table, key, value]) => {
         if (!isExtraTable(table)) return refuse('notFound');
@@ -839,6 +916,23 @@ function measuredAs(item: BudgetItem, measured: number, factor: number | undefin
   const { factor: _, measured: __, ...rest } = item;
   if (factor === undefined || factor === 1) return { ...rest, quantity: measured };
   return { ...rest, quantity: roundTo(measured * factor, decimals.quantity), factor, measured };
+}
+
+/** The measurement with other decimals, before the factor. What was written by hand is rounded. */
+function remeasured(item: BudgetItem, before: Budget, after: Budget): number {
+  const { quantity, lineQuantity } = after.decimals;
+  const now = item.measured ?? item.quantity;
+  const same = quantity === before.decimals.quantity;
+  if (same && lineQuantity === before.decimals.lineQuantity) return now;
+  // The sum of lines that cannot be worked out here is the one of the file.
+  if (hasSum(item.lines) && item.lines.every((l) => lineValue(l) !== null)) {
+    // A file may write more decimals than it says. Rounding what is rounded would not be the sum of its lines.
+    const written = (/\.(\d+)$/.exec(String(now))?.[1] ?? '').length;
+    if (now === sumOfLines(item.lines, { decimals: { ...before.decimals, quantity: written } })) return sumOfLines(item.lines, after);
+    const exact = item.lines.reduce((sum, l) => sum + lineValue(l)!, 0);
+    if (!same && now === roundTo(exact, written)) return roundTo(exact, quantity);
+  }
+  return same ? now : roundTo(now, quantity);
 }
 
 function withLines(item: BudgetItem, next: readonly MeasurementLine[], factor: number | undefined, budget: Budget): BudgetItem {
@@ -1016,25 +1110,40 @@ export function budgetToSave(
   const { budget, amounts } = now;
   if (budget === opened.budget) return budget;
   const concepts = new Concepts(budget);
-  const direct = directCosts(budget);
-  const before = new Map<string, number>();
-  const learn = (item: BudgetItem) => {
-    if (!before.has(item.concept)) before.set(item.concept, opened.amounts.items.get(item.id)?.price ?? 0);
-    item.children.forEach(learn);
-  };
-  learn(opened.budget.root);
-  const visit = (item: BudgetItem) => {
-    item.children.forEach(visit);
-    const concept = conceptOf(budget, item.concept);
-    const price = amounts.items.get(item.id)?.price ?? 0;
-    const isRoot = item === budget.root;
-    if (!concept || amounts.percentItems.has(item.id)) return;
-    if (isRoot ? budget.kind === 'priceBank' : before.get(item.concept) === price) return;
-    if (!isRoot && item.chapter && concept.prices.length === 0) return;
-    // Without anything in its breakdown, the written price is the one that counts, and has no indirect costs.
-    if (!item.chapter && (!concept.breakdown.length || amounts.basis.from === 'written' || !direct(item.concept))) return;
-    if (concept.prices[0] !== price) concepts.set(item.concept, { ...concept, prices: [price, ...concept.prices.slice(1)] });
-  };
-  visit(budget.root);
+  const count = priceSetCount(budget);
+  for (let at = 0; at < count; at++) {
+    const from = setIn(budget, at, opened.budget);
+    const priced = pricedAt(budget, at);
+    const { items } = at === 0 ? amounts : budgetAmounts(priced, amounts.basis);
+    const direct = directCosts(priced);
+    const before = new Map<string, number>();
+    if (from >= 0) {
+      const was = from === 0 ? opened.amounts : budgetAmounts(pricedAt(opened.budget, from), opened.amounts.basis);
+      const learn = (item: BudgetItem) => {
+        if (!before.has(item.concept)) before.set(item.concept, was.items.get(item.id)?.price ?? 0);
+        item.children.forEach(learn);
+      };
+      learn(opened.budget.root);
+    }
+    const visit = (item: BudgetItem) => {
+      item.children.forEach(visit);
+      const concept = conceptOf({ concepts: concepts.all }, item.concept);
+      const price = items.get(item.id)?.price ?? 0;
+      const isRoot = item === budget.root;
+      if (!concept || amounts.percentItems.has(item.id)) return;
+      // The total that is written says how the file is read. One that was not the first says so for the first time.
+      const isNew = at === 0 && from !== 0 && item.chapter;
+      if (isRoot ? budget.kind === 'priceBank' : before.get(item.concept) === price && !isNew) return;
+      // Of the prices that do not count, only what is another figure now.
+      if (at > 0 && before.get(item.concept) === price) return;
+      if (!isRoot && item.chapter && concept.prices.length === 0) return;
+      // Without anything in its breakdown, the written price is the one that counts, and has no indirect costs.
+      if (!item.chapter && (!concept.breakdown.length || amounts.basis.from === 'written' || !direct(item.concept))) return;
+      if (priceAt(concept, at) !== price || concept.prices.length === 0) {
+        concepts.set(item.concept, { ...concept, prices: withPriceAt(concept.prices, at, price, count) });
+      }
+    };
+    visit(budget.root);
+  }
   return { ...budget, concepts: concepts.all };
 }

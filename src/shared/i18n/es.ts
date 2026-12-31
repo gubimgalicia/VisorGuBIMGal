@@ -1083,6 +1083,52 @@ export const es = {
       endPicking: 'Terminar',
       legend: 'Elegidos para certificar'
     },
+    prices: {
+      open: 'Precios…',
+      openTitle: 'Los precios de cada concepto: por zonas, fechas o proveedores, y cuál vale',
+      now: 'Precio: {name}',
+      title: 'Precios por zona, fecha o proveedor',
+      hint: 'El presupuesto se calcula con el precio que vale, el primero. Los demás se conservan y se guardan en el BC3.',
+      onlyLook: 'El presupuesto se calcula con el precio que vale, el primero. Pulsa «Editar» para cambiarlo.',
+      currencies: 'El archivo tiene también otras monedas ({codes}) y no dice qué precio va en cada una: compruébalo antes de elegir otro.',
+      unnamed: 'Precio {number}',
+      nameOf: 'Nombre del precio {number}',
+      use: 'Usar',
+      useOf: 'Usar «{name}» en el presupuesto',
+      valid: 'Vale',
+      removeOf: 'Quitar «{name}» de todos los conceptos',
+      lacks: { one: '{count} sin precio', other: '{count} sin precio' },
+      newName: 'Nombre del precio nuevo',
+      newPercent: '% sobre «{name}»',
+      add: 'Añadir',
+      badPercent: '«{text}» no es un porcentaje mayor que -100.',
+      tooMany: 'Como mucho puede haber {count} precios.',
+      fromBreakdown: 'Sale de su descomposición',
+      tableHint: 'Flechas o Intro para pasar de una fila a otra. Un precio con descomposición sale de sus líneas y no se escribe aquí.'
+    },
+    decimals: {
+      open: 'Decimales…',
+      openTitle: 'Con cuántos decimales se redondea cada cifra',
+      title: 'Decimales del presupuesto',
+      field: {
+        itemPrice: 'Precio de partida',
+        simplePrice: 'Precio de material o mano de obra',
+        auxiliaryPrice: 'Precio auxiliar',
+        breakdownAmount: 'Importe en la descomposición',
+        amount: 'Importes y totales',
+        quantity: 'Medición de la partida',
+        lineQuantity: 'Cada línea de medición',
+        yield: 'Rendimiento',
+        factor: 'Factor',
+        units: 'Unidades (uds.)',
+        dimensions: 'Longitud, anchura y altura'
+      },
+      choose: 'Elige otros decimales para ver cuánto cambia el total. No cambia nada hasta que pulses «Aplicar».',
+      difference: 'Diferencia',
+      items: 'Partidas que cambian: {prices} de precio, {quantities} de medición, {amounts} de importe.',
+      cut: { one: '{count} medición escrita a mano pierde decimales. Solo vuelven al deshacer.', other: '{count} mediciones escritas a mano pierden decimales. Solo vuelven al deshacer.' },
+      hint: 'Los precios, las dimensiones y los rendimientos escritos se conservan enteros: se redondean al calcular. Las certificaciones cerradas no cambian.'
+    },
     margins: {
       show: 'Costes',
       showTitle: 'Ver el coste de cada partida, el coeficiente K y el margen',
@@ -1254,6 +1300,7 @@ export const es = {
         chapterCell: 'Un capítulo solo tiene código y resumen: lo demás sale de sus partidas.',
         cycle: 'Quedaría dentro de sí mismo.',
         sharedChapter: 'Ese capítulo está en varios sitios: no se puede mover nada de uno a otro.',
+        badLabel: 'Cada precio necesita un nombre, y no puede haber dos iguales.',
         root: 'La obra entera no se puede borrar. Usa «Quitar».',
         tooDeep: 'Hay demasiados niveles de capítulos.'
       }

@@ -39,7 +39,7 @@ export interface BudgetEditor {
 export type EditDialog =
   | { kind: 'delete'; ids: readonly string[]; items: number; certified: number; linked: number; elsewhere: boolean }
   | { kind: 'conflict'; clip: BudgetClip; parent: string; at: number; codes: readonly string[] }
-  | { kind: 'adjust' | 'general' };
+  | { kind: 'adjust' | 'general' | 'decimals' };
 
 export interface TableEditing {
   editor: BudgetEditor;

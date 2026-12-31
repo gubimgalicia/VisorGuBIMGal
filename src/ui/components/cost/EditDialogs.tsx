@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, on, onClea
 import { Portal } from 'solid-js/web';
 import { adjustBudget, type Adjustment, type AdjustOptions } from '../../../domain/cost/adjustBudget';
 import { budgetRows, findItem, titleOf } from '../../../domain/cost/budgetRows';
+import type { Certification } from '../../../domain/cost/certification';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import type { BudgetItem, BudgetRates } from '../../../domain/cost/types';
 import { getIntlLocale, t } from '../../i18n';
@@ -10,11 +11,12 @@ import { LazyRows } from '../LazyRows';
 import dialogStyles from './Bc3ExportDialog.module.css';
 import edit from './BudgetEdit.module.css';
 import { formatMoney, parseAmount } from './costFormat';
+import { DecimalsDialog } from './DecimalsDialog';
 import { numberText } from './editText';
 import type { EditDialog, TableEditing } from './tableEditing';
 
 /** Over everything, with the keyboard inside until it is closed. */
-export const Modal: Component<{ title: string; testid: string; onClose: () => void; footer: JSX.Element; children: JSX.Element }> = (props) => {
+export const Modal: Component<{ title: string; testid: string; wide?: boolean; onClose: () => void; footer: JSX.Element; children: JSX.Element }> = (props) => {
   let dialog!: HTMLDivElement;
   const id = createUniqueId();
   onMount(() => {
@@ -38,7 +40,7 @@ export const Modal: Component<{ title: string; testid: string; onClose: () => vo
   return (
     <Portal>
       <div class={dialogStyles.backdrop} on:keydown={onKeyDown}>
-        <div ref={dialog} class={`${dialogStyles.dialog} ${edit.dialog}`} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} data-testid={props.testid}>
+        <div ref={dialog} class={`${dialogStyles.dialog} ${edit.dialog} ${props.wide ? edit.wide : ''}`} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} data-testid={props.testid}>
           <div class={dialogStyles.header}>
             <h2 id={id} class={dialogStyles.title}>
               {props.title}
@@ -96,7 +98,7 @@ export const NewBudgetDialog: Component<{ onCreate: (title: string) => void; onC
 };
 
 /** The questions of the table, and its tools with figures. */
-export const EditDialogs: Component<{ table: TableEditing; read: ReadBudget; selectedId: string | null }> = (props) => {
+export const EditDialogs: Component<{ table: TableEditing; read: ReadBudget; selectedId: string | null; certifications: readonly Certification[] }> = (props) => {
   const close = () => props.table.setDialog(null);
   const of = <K extends EditDialog['kind']>(kind: K) => {
     const now = props.table.dialog();
@@ -165,6 +167,9 @@ export const EditDialogs: Component<{ table: TableEditing; read: ReadBudget; sel
       </Show>
       <Show when={of('general')}>
         <GeneralDialog table={props.table} read={props.read} onClose={close} />
+      </Show>
+      <Show when={of('decimals')}>
+        <DecimalsDialog table={props.table} read={props.read} certifications={props.certifications} onClose={close} />
       </Show>
       <Show when={of('adjust')}>
         <AdjustDialog table={props.table} read={props.read} selectedId={props.selectedId} onClose={close} />

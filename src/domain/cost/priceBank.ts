@@ -480,7 +480,9 @@ export function prepareBankCopy(
 
   const clip: BudgetClip = {
     items: cleanedItems,
-    concepts: preparedConcepts
+    concepts: preparedConcepts,
+    // The first is what is shown and compared, whatever it is called there. The others go by their name.
+    ...(rawClip.priceLabels ? { priceLabels: [targetBudget.header.priceLabels[0] ?? '', ...rawClip.priceLabels.slice(1)] } : {})
   };
 
   // Build detailed conflicts list using `conflictsOf` (plus synonym-remapped keys already aligned in `clip`)

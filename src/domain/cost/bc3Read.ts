@@ -439,7 +439,9 @@ class Reader {
     const prices = cells(f[4]).map((c) => this.number(c));
     while (prices.length > 0 && prices.at(-1) === null) prices.pop();
     if (prices.length > 0) concept.prices = prices.map((p) => p ?? 0);
-    const dates = cells(f[5]).map((c) => c.trim()).filter(Boolean);
+    // Each date is of the price in its place: one that is empty keeps it.
+    const dates = cells(f[5]).map((c) => c.trim());
+    while (dates.at(-1) === '') dates.pop();
     if (dates.length > 0) concept.dates = dates;
     if (!isBlank(f[6])) concept.type = said(f[6], '') || undefined;
     for (const other of others.map(bare)) {
