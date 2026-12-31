@@ -31,6 +31,11 @@ export interface Concept {
   missing?: boolean;
   /** Only of an item or an auxiliary price: the content of a chapter is in the tree. */
   breakdown: BreakdownLine[];
+  /** Marks a new price ("precio contradictorio") introduced during execution (G3). */
+  contradictory?: {
+    certificationNumber: number;
+    date?: string;
+  };
 }
 
 /** Units, length, width and height. Null is an empty cell, which is not a zero: it does not multiply. */

@@ -1,4 +1,4 @@
-import { certifiedPem, type Certification } from '../../domain/cost/certification';
+import { canReopenCertification, certifiedPem, type Certification } from '../../domain/cost/certification';
 import { leavesOf } from '../../domain/cost/costLinks';
 import { diffBudgets, type BudgetPatch } from '../../domain/cost/budgetPatch';
 import { backwards, movedCertifications, newRevision, readWith, stepOf, type BudgetDraft, type BudgetMove, type BudgetStep, type LostQuantities } from '../../domain/cost/budgetStep';
@@ -393,16 +393,26 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       store.setState({ certification });
     },
 
-    /** Changes the certification with that number, or adds it. False when its new number is taken. */
+    /** Changes the certification with that number, or adds it. False when its new number is taken or it is closed. */
     putCertification(next: Certification, was: number | null = null): boolean {
       const { certifications } = store.getState();
+      const now = was !== null ? certifications.find((c) => c.number === was) : undefined;
+      if (now?.closed) {
+        // A closed certification cannot be edited: only an explicit reopen of the last closed one is allowed.
+        const isReopen =
+          !next.closed &&
+          canReopenCertification(certifications, now.number) &&
+          next.number === now.number &&
+          next.date === now.date &&
+          next.quantities === now.quantities;
+        if (!isReopen) return false;
+      }
       const list = withCertification(certifications, next, was);
       if (!list) return false;
       const { history } = store.getState();
       // A date is typed digit by digit, and each one is a date: they are undone together.
-      const now = certifications.find((c) => c.number === was);
       const earlier = history.at(-1)?.certifications.find((c) => c.number === was);
-      const onlyDate = (c: Certification | undefined) => c !== undefined && c.date !== next.date && c.quantities === next.quantities && c.number === next.number;
+      const onlyDate = (c: Certification | undefined) => c !== undefined && c.date !== next.date && c.quantities === next.quantities && c.number === next.number && c.closed === next.closed && c.materialsOnSite === next.materialsOnSite;
       const typing = onlyDate(now) && earlier?.quantities === next.quantities && earlier !== now && earlier?.date !== now?.date;
       store.setState({
         certifications: list,
@@ -414,6 +424,8 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
 
     removeCertification(number: number): void {
       const { certifications } = store.getState();
+      // Closed certifications cannot be deleted.
+      if (certifications.find((c) => c.number === number)?.closed) return;
       const left = certifications.filter((c) => c.number !== number);
       store.setState({
         certifications: left,
@@ -423,9 +435,26 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
     },
 
     undoCertification(): void {
-      const { history } = store.getState();
+      const { certifications, history } = store.getState();
       const last = history.at(-1);
-      if (last) store.setState({ ...last, history: history.slice(0, -1) });
+      if (!last) return;
+      // Never undo a closed certification: keep every currently closed certification frozen.
+      const closedByNum = new Map(certifications.filter((c) => c.closed).map((c) => [c.number, c]));
+      if (closedByNum.size === 0) {
+        store.setState({ ...last, history: history.slice(0, -1) });
+        return;
+      }
+      const merged = new Map<number, Certification>(last.certifications.map((c) => [c.number, c]));
+      for (const [num, locked] of closedByNum) merged.set(num, locked);
+      const restored = [...merged.values()].sort((a, b) => a.number - b.number);
+      const unchanged =
+        restored.length === certifications.length &&
+        restored.every((c, i) => c === certifications[i]);
+      store.setState({
+        certifications: unchanged ? certifications : restored,
+        certification: last.certification,
+        history: history.slice(0, -1)
+      });
     },
 
     /** Back to the budget that went away. The one that is open waits in its place, if it has certifications. */

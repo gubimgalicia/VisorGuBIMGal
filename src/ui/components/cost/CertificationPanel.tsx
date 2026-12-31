@@ -4,11 +4,14 @@ import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import {
   evaluateCertification,
   exportCertificationBc3,
+  isCertificationClosed,
+  type Bc3CertificationLimit,
   type Certification
 } from '../../../domain/cost/certification';
+import { splitApprovedAndNewPrices } from '../../../domain/cost/costForecast';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import { leavesOf } from '../../../domain/cost/costLinks';
-import type { Budget } from '../../../domain/cost/types';
+import { conceptOf, type Budget } from '../../../domain/cost/types';
 import { formatFixed, getIntlLocale, t } from '../../i18n';
 import { formatMoney, formatPlain, parseAmount } from './costFormat';
 import { Download, Palette, Play, Upload, X } from '../icons';
@@ -27,7 +30,7 @@ export interface CertificationPanelProps {
   /** What was not taken as it was written. Null when it was. */
   onSay?: (text: string | null) => void;
   onImportFile?: (file: File) => void;
-  onExport?: (payload: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }) => void;
+  onExport?: (payload: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[]; bc3Limitations?: readonly Bc3CertificationLimit[] }) => void;
   onSelectItem?: (itemId: string) => void;
   onColorByCertification?: (fractionByItemId: ReadonlyMap<string, number>) => void;
   onClose?: () => void;
@@ -57,6 +60,9 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
   const summary = createMemo(() =>
     evaluateCertification(props.budget, props.amounts, props.certification, props.previous)
   );
+  const split = createMemo(() => splitApprovedAndNewPrices(props.budget, props.amounts));
+  const isClosed = () => isCertificationClosed(props.certification);
+  const canEdit = () => Boolean(props.onChange) && !isClosed();
 
   const currency = () => (props.budget.currency ?? '').trim();
   const qtyDec = () => props.budget.decimals.quantity;
@@ -64,6 +70,10 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
 
   const say = (text: string | null) => props.onSay?.(text);
   const updateNumber = (input: HTMLInputElement) => {
+    if (isClosed()) {
+      input.value = String(props.certification.number);
+      return;
+    }
     const number = Math.max(1, Math.trunc(Number(input.value) || 1));
     if (number !== props.certification.number) {
       const taken = props.onChange?.({ ...props.certification, number }) === false;
@@ -73,7 +83,7 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
   };
 
   const updateDate = (iso: string) => {
-    if (!iso || iso === props.certification.date) return;
+    if (isClosed() || !iso || iso === props.certification.date) return;
     props.onChange?.({ ...props.certification, date: iso });
   };
 
@@ -84,6 +94,10 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
 
   const updateItemQty = (itemId: string, input: HTMLInputElement) => {
     const now = rowById().get(itemId)?.cumulativeQuantity ?? 0;
+    if (isClosed()) {
+      input.value = formatPlain(now);
+      return;
+    }
     const typed = input.value.trim();
     const nextQty = typed === '' ? 0 : parseAmount(typed, getIntlLocale());
     const code = rowById().get(itemId)?.code ?? '';
@@ -111,7 +125,12 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
     const ansi = write('ANSI');
     // Letters that the usual set does not have would come out as `?`.
     const exported = ansi.warnings.some((w) => w.kind === 'charset') ? write('UTF-8') : ansi;
-    props.onExport?.({ bytes: exported.bytes, filename: exported.filename, warnings: exported.warnings });
+    props.onExport?.({
+      bytes: exported.bytes,
+      filename: exported.filename,
+      warnings: exported.warnings,
+      bc3Limitations: exported.bc3Limitations
+    });
   };
 
   const handleFileChange = (input: HTMLInputElement) => {
@@ -133,7 +152,7 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
             step={1}
             class={`input ${styles.numInput}`}
             data-testid="cert-number-input"
-            disabled={!props.onChange}
+            disabled={!canEdit()}
             value={props.certification.number}
             onChange={(e) => updateNumber(e.currentTarget)}
           />
@@ -144,15 +163,20 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
             type="date"
             class={`input ${styles.dateInput}`}
             data-testid="cert-date-input"
-            disabled={!props.onChange}
+            disabled={!canEdit()}
             value={props.certification.date}
             onChange={(e) => updateDate(e.currentTarget.value)}
           />
         </label>
+        <Show when={isClosed()}>
+          <span class={`${styles.chip} ${styles.chipWarn}`} data-testid="cert-closed-badge">
+            {t('costTools.closing.closedBadge')}
+          </span>
+        </Show>
       </div>
 
         <div class={styles.actions}>
-          <Show when={props.onProposeFromProgress}>
+          <Show when={props.onProposeFromProgress && !isClosed()}>
             <button
               type="button"
               class="btn btn-primary btn-xs"
@@ -243,6 +267,22 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
             amount: fmtMoney(summary().cumulativeTotal, currency(), amtDec())
           })}
         </span>
+        <Show when={split().newPricesPem !== 0}>
+          <span class={styles.chip} data-testid="cert-approved-split">
+            {t('costTools.closing.approvedSummary', { amount: fmtMoney(split().approvedPem, currency(), amtDec()) })}
+          </span>
+          <span class={`${styles.chip} ${styles.chipWarn}`} data-testid="cert-new-prices-split">
+            {t('costTools.closing.newPricesSummary', { amount: fmtMoney(split().newPricesPem, currency(), amtDec()) })}
+          </span>
+        </Show>
+        <Show when={summary().acopiosCumulative !== 0 || summary().acopiosPeriod !== 0}>
+          <span class={styles.chip} data-testid="cert-acopios-chip">
+            {t('costTools.closing.acopiosSummary', {
+              amount: fmtMoney(summary().acopiosCumulative, currency(), amtDec()),
+              period: fmtMoney(summary().acopiosPeriod, currency(), amtDec())
+            })}
+          </span>
+        </Show>
         <Show when={over() > 0}>
           <span class={`${styles.chip} ${styles.chipWarn}`} data-testid="cert-over">
             {t('cost.certOverCount', { count: over() })}
@@ -285,6 +325,9 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
                     </button>
                     <span class={styles.summarySub} title={row().chapterName}>
                       {row().chapterName}
+                      <Show when={conceptOf(props.budget, row().code)?.contradictory}>
+                        {(contra) => ` · ${t('costTools.closing.newPriceBadge', { number: contra().certificationNumber })}`}
+                      </Show>
                     </span>
                   </div>
                   <span>{row().unit}</span>
@@ -292,8 +335,8 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
                   <span class={styles.numCell}>{fmtQty(row().previousQuantity, qtyDec())}</span>
                   <span class={styles.numCell} onClick={(e) => e.stopPropagation()}>
                     <Show
-                      when={props.onChange}
-                      fallback={fmtQty(row().cumulativeQuantity, qtyDec())}
+                      when={canEdit()}
+                      fallback={<span data-testid="cert-quantity-locked">{fmtQty(row().cumulativeQuantity, qtyDec())}</span>}
                     >
                       <input
                         type="text"
