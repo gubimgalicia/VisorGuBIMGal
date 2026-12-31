@@ -20,6 +20,8 @@ Las de una misma ronda se pueden hacer a la vez. G3 y G4, una después de otra.
 
 **Fuera:** contratos, pedidos y facturas; varios usuarios y nube; medir sobre planos; seguridad y salud; control de calidad; residuos; CO₂; libro del edificio.
 
+> Desde el 2026-12-31, todo lo pendiente, también esto, está en la lista de [`24`](./24_5d_pendiente.md).
+
 ## 2. Ramas
 
 | Quién | Carpeta | Rama |
