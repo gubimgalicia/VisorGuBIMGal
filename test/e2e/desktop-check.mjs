@@ -25,6 +25,8 @@
 //   D11 (debug shell) the budget in its own window: an item of a price bank, a closed certification, a new price, a
 //      report and the BC3 file, which has the money that both windows show. It goes back under the model.
 //   D12 (debug shell) a budget made from the model by rules, and updated from them as one step to undo.
+//   D13 (debug shell) a photo attached to an item is seen under the desktop CSP, goes into the PDF, and is saved with an
+//      offer in the data file of the budget.
 //   D8 the shell's own messages (errors, phases, dialogs) follow the page's language.
 // Usage: node test/e2e/desktop-check.mjs [outDir]   (outDir outside the repo; default <tmp>/gubim-desktop)
 import { spawn, spawnSync } from 'node:child_process';
@@ -504,6 +506,37 @@ try {
   // 4,32 m³ of footings, once and then with a factor of 2.
   check('D12 a budget is made from the model by rules, and updated from them as one step to undo',
     made > 375.32 && Math.abs(updated - made - 375.32) < 0.011 && undoBtn && undoneTo === made, { made, updated, undoneTo });
+
+  // D13
+  const photo = path.join(OUT, 'foto.png');
+  writeFileSync(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  if (await dbg.cdp.evaluate(`!!document.querySelector('${q('budget-edit-bar')}')`)) await press(q('budget-edit'));
+  const zapatas = `${q('budget-row')}[data-item-id$="01.01"] button[aria-pressed]`;
+  await dbg.waitFor(`!!document.querySelector('${zapatas}')`, 10000);
+  await press(zapatas);
+  await seen('budget-tab-attachments');
+  await press(q('budget-tab-attachments'));
+  await seen('attachment-add-btn');
+  await give(q('attachment-file-input'), photo);
+  const drawn = await dbg.waitFor(`document.querySelector('${q('item-attachments-tab')} img')?.naturalWidth`, 20000);
+  await press(q('budget-reports-open'));
+  await dbg.waitFor(`document.querySelector('${q('report-preview-stage')} svg')?.innerHTML.includes('<image')`, 20000);
+  const withPhoto = await saved((n) => n.endsWith('.pdf'), () => press(q('report-export-pdf')));
+  await dbg.waitFor(`!document.querySelector('${q('report-export-pdf')}').disabled`, 20000);
+  await dbg.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await dbg.waitFor(`!document.querySelector('${q('budget-report-dialog')}')`, 10000);
+  await press(q('budget-view-compare'));
+  await seen('budget-compare-offers-tab');
+  await press(q('budget-compare-offers-tab'));
+  await seen('offers-add-btn');
+  await give(q('offers-file-input'), 'building-5d.bc3');
+  await dbg.waitFor(`document.querySelectorAll('[data-testid^="offer-card-"]').length === 1`, 20000);
+  await shot(dbg.cdp, 'D13-offers');
+  const data = await saved((n) => n.endsWith('.datos5d'), () => press(q('budget-save-data')));
+  const kept5d = data?.toString('latin1') ?? '';
+  const hasImage = withPhoto?.toString('latin1').includes('/DCTDecode') ?? false;
+  check('D13 a photo of an item is seen, printed and saved with an offer in the data file', drawn === 1 && hasImage && kept5d.startsWith('PK') && /files\//.test(kept5d),
+    { drawn, hasImage, dataBytes: kept5d.length });
 
   const csp2 = await dbg.cdp.evaluate('window.__csp');
   check('D7 debug shell: no console errors, exceptions or CSP violations', dbg.errors.length === 0 && csp2.length === 0, { errors: dbg.errors.slice(0, 5), csp: csp2 });

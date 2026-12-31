@@ -19,6 +19,7 @@ import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Trash2, Undo
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
+import { OfferComparePanel } from './OfferComparePanel';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
@@ -184,10 +185,10 @@ export const BudgetSpreadsheetImportButton: Component<{
   );
 };
 
-/** What the budget measures against what the model has, or compared with another BC3 budget (A1). */
+/** What the budget measures against what the model has, compared with another BC3 (A1), or contractor offers (A2). */
 export const CompareView: Component<{ store: BudgetPanelStore; tools: BudgetTools; read: ReadBudget; budgetName?: string }> = (props) => {
   const { tools } = props;
-  const [mode, setMode] = createSignal<'model' | 'budget'>('model');
+  const [mode, setMode] = createSignal<'model' | 'budget' | 'offers'>('model');
   const sourceName = useStoreSelector(props.store, (s) => s.source?.name ?? '');
   // What it painted goes with it.
   onCleanup(() => tools.showElements(null));
@@ -217,69 +218,91 @@ export const CompareView: Component<{ store: BudgetPanelStore; tools: BudgetTool
         >
           {t('costTools.budgetCompare.modeBudget')}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode() === 'offers'}
+          class={`btn btn-xs ${mode() === 'offers' ? 'btn-primary' : 'btn-secondary'}`}
+          data-testid="budget-compare-offers-tab"
+          onClick={() => {
+            tools.showElements(null);
+            setMode('offers');
+          }}
+        >
+          {t('costTools.offers.modeOffers')}
+        </button>
       </div>
-      <Show
-        when={mode() === 'model'}
-        fallback={
+      <Switch>
+        <Match when={mode() === 'budget'}>
           <BudgetComparePanel
             read={props.read}
             budgetName={props.budgetName || sourceName() || props.read.budget.header.title}
             onSelectItem={(id) => props.store.select(id)}
             onSaveFile={props.tools.saveFile}
           />
-        }
-      >
-        <Switch
-          fallback={
-            <div class={styles.empty}>
-              <p>{t(tools.hasModels() ? 'cost.compareIntro' : 'cost.compareNoModels')}</p>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                disabled={!tools.hasModels()}
-                data-testid="budget-compare-run"
-                onClick={() => tools.compare()}
-              >
-                {t('cost.compareRun')}
-              </button>
-            </div>
-          }
-        >
-          <Match when={tools.comparison()?.status === 'failed'}>
-            <div class={styles.empty} role="alert">
-              <p>{t('cost.compareFailed')}</p>
-              <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.compare()}>
-                {t('cost.compareRun')}
-              </button>
-            </div>
-          </Match>
-          <Match when={asRunning(tools)}>
-            {(running) => (
-              <div class={styles.empty} role="status">
-                <p>{t('cost.comparing', { done: running().done, total: running().total })}</p>
-                <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.stopComparing()}>
-                  {t('common.cancel')}
+        </Match>
+        <Match when={mode() === 'offers'}>
+          <OfferComparePanel
+            store={props.store}
+            read={props.read}
+            budgetName={props.budgetName || sourceName() || props.read.budget.header.title}
+            onSelectItem={(id) => props.store.select(id)}
+            onSaveFile={props.tools.saveFile}
+          />
+        </Match>
+        <Match when={mode() === 'model'}>
+          <Switch
+            fallback={
+              <div class={styles.empty}>
+                <p>{t(tools.hasModels() ? 'cost.compareIntro' : 'cost.compareNoModels')}</p>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  disabled={!tools.hasModels()}
+                  data-testid="budget-compare-run"
+                  onClick={() => tools.compare()}
+                >
+                  {t('cost.compareRun')}
                 </button>
               </div>
-            )}
-          </Match>
-          <Match when={asDone(tools)}>
-            {(done) => (
-              <QuantityComparePanel
-                comparison={done().result}
-                currency={props.read.budget.currency}
-                decimals={props.read.budget.decimals}
-                onSelectItem={(id) => {
-                  tools.setColors('item');
-                  props.store.select(id);
-                }}
-                onHighlightDiffs={(guids) => tools.showElements(guids)}
-                onClose={() => tools.stopComparing()}
-              />
-            )}
-          </Match>
-        </Switch>
-      </Show>
+            }
+          >
+            <Match when={tools.comparison()?.status === 'failed'}>
+              <div class={styles.empty} role="alert">
+                <p>{t('cost.compareFailed')}</p>
+                <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.compare()}>
+                  {t('cost.compareRun')}
+                </button>
+              </div>
+            </Match>
+            <Match when={asRunning(tools)}>
+              {(running) => (
+                <div class={styles.empty} role="status">
+                  <p>{t('cost.comparing', { done: running().done, total: running().total })}</p>
+                  <button type="button" class="btn btn-secondary btn-sm" onClick={() => tools.stopComparing()}>
+                    {t('common.cancel')}
+                  </button>
+                </div>
+              )}
+            </Match>
+            <Match when={asDone(tools)}>
+              {(done) => (
+                <QuantityComparePanel
+                  comparison={done().result}
+                  currency={props.read.budget.currency}
+                  decimals={props.read.budget.decimals}
+                  onSelectItem={(id) => {
+                    tools.setColors('item');
+                    props.store.select(id);
+                  }}
+                  onHighlightDiffs={(guids) => tools.showElements(guids)}
+                  onClose={() => tools.stopComparing()}
+                />
+              )}
+            </Match>
+          </Switch>
+        </Match>
+      </Switch>
     </div>
   );
 };

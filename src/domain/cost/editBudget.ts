@@ -1,6 +1,6 @@
 import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
 import { encodeId, isElementId } from './bc3Read';
-import { extraOf, extrasAfter, isExtraTable, TABLES, withRows, type ExtraRow } from './budgetExtras';
+import { extraOf, extrasAfter, filesNamedBy, isExtraTable, TABLES, withFilesHere, withRows, type ExtraRow } from './budgetExtras';
 import { put, type IdChange } from './budgetPatch';
 import { carryIndex, directUsers, isNamed, keysWithCode, usersOf } from './conceptIndex';
 import { lineValue, roundTo } from './measurement';
@@ -21,7 +21,7 @@ import {
 export interface BudgetClip {
   items: BudgetItem[];
   concepts: Record<string, Concept>;
-  /** What the BC3 has no place for, of those concepts, when a copy has it too. */
+  /** What the BC3 has no place for, of those concepts, when a copy has it too, and the files that it names. */
   extras?: readonly ExtraRow[];
   /** What each price of those concepts is for. Without it, they are those of the budget that they go to. */
   priceLabels?: readonly string[];
@@ -459,13 +459,14 @@ export function clipOf(budget: Budget, ids: Iterable<string>): BudgetClip {
   };
   items.forEach(visit);
   const concepts = pick(budget, ...keys);
-  const extras = Object.keys(budget.extras ?? {}).flatMap((table) => {
+  const rows = Object.keys(budget.extras ?? {}).flatMap((table) => {
     if (!isExtraTable(table) || !TABLES[table].copied) return [];
     return Object.keys(concepts).flatMap((key) => {
       const value = extraOf(budget, table, key);
       return value === undefined ? [] : [[table, key, value] as unknown as ExtraRow];
     });
   });
+  const extras = [...rows, ...filesNamedBy(budget.extras, rows)];
   const priceLabels = budget.header.priceLabels;
   const several = priceLabels.length > 0 || Object.values(concepts).some((c) => c.prices.length > 1);
   return { items, concepts, ...(extras.length > 0 ? { extras } : {}), ...(several ? { priceLabels } : {}) };
@@ -781,9 +782,9 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       if (replacedKeys.size > 0) followed();
       // Of what is new here. What was here has its own.
       const brought = (clip.extras ?? []).flatMap(([table, key, value]) =>
-        names.has(key) && !replacedKeys.has(key) ? [[table, names.get(key)!, value] as unknown as ExtraRow] : []
+        table !== 'files' && names.has(key) && !replacedKeys.has(key) ? [[table, names.get(key)!, value] as unknown as ExtraRow] : []
       );
-      const extras = brought.length > 0 ? { extras: withRows(budget.extras, brought) } : {};
+      const extras = brought.length > 0 ? { extras: withRows(budget.extras, withFilesHere(budget.extras, brought, clip.extras ?? [])) } : {};
       if (items.length === 0) {
         const first = clip.items[0];
         const existingId = first ? parent.children.find((c) => c.concept === first.concept)?.id : undefined;
