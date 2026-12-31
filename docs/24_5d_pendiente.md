@@ -8,7 +8,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 
 ## A. Trabajo diario con el presupuesto
 
-- [ ] **A1. Comparar dos presupuestos**: partidas nuevas, quitadas y cambiadas, con la diferencia de medición, precio e importe, por capítulos y en total. *Ya hay:* comparación de precios con un banco.
+- [x] **A1. Comparar dos presupuestos** *(commit en «Estado»)*: partidas nuevas, quitadas y cambiadas, con la diferencia de medición, precio e importe, por capítulos y en total. *Ya hay:* comparación de precios con un banco.
 - [ ] **A2. Comparar ofertas** de varios contratistas con el presupuesto base: tabla por partidas, avisos de lo que cada uno ha cambiado, y elegir una. *Depende de:* A1.
 - [ ] **A3. Coste junto al precio de venta**: precio de coste por partida, coeficiente K y margen, por capítulo y en total. *Base de todo el bloque B.*
 - [ ] **A4. Certificar por líneas de medición**, también eligiendo elementos en 3D. *Ya hay:* un GUID en las líneas medidas del modelo; hoy se certifica una cantidad por partida.
@@ -117,3 +117,5 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
 ### Claude
 
 ### Gemini
+
+- **2026-12-31 — A1 — este commit** — Comparación entre dos presupuestos BC3. Función pura de dominio `compareBudgets` en `src/domain/cost/compareBudgets.ts` (reutilizable por A2 y B1; recibe dos `{ budget, amounts }`, empareja por ruta exacta `id` y luego partidas movidas por código/sinónimo, calcula diferencias de medición, precio, importe, efecto medición/precio, porcentajes, deducciones, capítulos y subcapítulos y totales PEM/GG/BI/PEC/Baja/IVA/Total, avisos de moneda/porcentajes/decimales/banco, y exportación a `.xlsx`). Pantalla `BudgetComparePanel.tsx` integrada en `CompareView` (`BudgetToolViews.tsx`) con vista por capítulos y por partidas virtualizada (`LazyRows`), inversión A ↔ B, filtros, búsqueda, selección de partida en el presupuesto abierto, teclado y 800×600, en `es`/`gl`/`en`. Tests: `t300-compare-budgets-test.mjs` (10/10) y `bcompare` (`test/e2e/budget-compare-check.mjs`, 4/4) + regresión `budget` (25/25). Sin probar: ventana desacoplada del presupuesto, aplicación de escritorio, abrir el `.xlsx` exportado en Excel/Calc reales, ni comparación en navegador de dos archivos reales de >50.000 partidas (sí probada en dominio con 20.000 partidas). Nada necesario de Claude para A1 (no se tocaron archivos suyos).
