@@ -185,10 +185,12 @@ Formato: `fecha — id — commit — qué, y qué queda sin probar`.
     - No se ha hecho el instalador: falta NSIS en este equipo.
     - Dos pasadas seguidas fallan si el puerto 9555 sigue ocupado: hay que esperar un par de minutos.
   - **Sin probar**: otros programas de presupuestos; Adobe Reader; bancos comerciales de más de 30 MB; un lector de pantalla.
-- **2026-12-31 — escritorio y avisos — el de este cambio** — Lo decidió Nick al revisar C3.
+- **2026-12-31 — escritorio y avisos — `7a958e9`** — Lo decidió Nick al revisar C3.
   - **`desktop-check`**, 14 de 14, con tres pasos nuevos en la aplicación de verdad: informes en PDF y Excel guardados en disco (D10); ventana propia con banco, cierre, precio nuevo, informes y BC3 guardado (D11); presupuesto por reglas, actualizar y deshacer (D12).
   - **Vistas guardadas e incidencias BCF**: se avisa si el navegador no las puede guardar, como con el plan y el presupuesto, hasta que se guardan. Test: `t251`; navegador: S9 de `session-check`.
   - **Error encontrado y corregido** en «Bancos de precios»: al terminar de guardarse un banco en el navegador se borraban la búsqueda y la partida elegida, como si se hubiera cambiado de banco. Con uno grande pasan segundos. Test: G4-8 de `budget-banks-check`.
   - **Tests**: `cdp.mjs` ya no espera para siempre a una ventana cerrada. Las pruebas con límite de tiempo (`t210`, BE15) fallan con el equipo cargado: las tres pasadas de navegador, mejor de una en una.
-  - **Sin comprobar**: «Planos y DXF» usa el mismo patrón que tenía «Bancos de precios» (`SectionDxfPanel.tsx`, `activeAlignmentEntry()?.id`): los PK escritos a mano podrían volver a su valor inicial al cambiar algo de la alineación, como su visibilidad.
-  - **Límites**: los conjuntos de selección, las reglas de choques y los ajustes de los paneles siguen sin aviso. En el escritorio no se prueban a mano el diálogo de guardar (se sustituye por una carpeta) ni la edición celda a celda.
+  - **Límites**: los ajustes de los paneles (anchos, pestaña, idioma) siguen sin aviso. En el escritorio no se prueban a mano el diálogo de guardar (se sustituye por una carpeta) ni la edición celda a celda.
+- **2026-12-31 — dos arreglos fuera del 5D — el de este cambio** — Los pidió Nick antes del PR.
+  - **Conjuntos de selección y reglas de choques**: se avisa en su panel si el navegador no los puede guardar, hasta que se guardan. Sin almacenamiento, las reglas solo avisan si se han cambiado. Tests: `t251`; navegador: S10 de `session-check`.
+  - **«Planos y DXF»**: al ocultar o mostrar la alineación, los PK y el paso escritos a mano volvían a su valor inicial. Ya no; al cambiar de alineación sí se ponen los de la nueva. Navegador: L2f de `l1-l2-check`, que antes fallaba.

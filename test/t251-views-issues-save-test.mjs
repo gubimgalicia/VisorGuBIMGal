@@ -1,4 +1,4 @@
-// The saved views and the BCF issues that the browser cannot store are told until a save works, as the plan is.
+// The saved views, BCF issues, selection sets and clash rules that the browser cannot store are told until a save works, as the plan is.
 // Run: node --experimental-strip-types test/t251-views-issues-save-test.mjs
 import assert from 'node:assert/strict';
 import { registerTsResolve } from '../scripts/lib/ts-resolve.mjs';
@@ -10,6 +10,7 @@ const { clearSessionAndReset, startSessionSync } = await import('../src/ui/store
 const { createViewsStore } = await import('../src/ui/stores/viewsStore.ts');
 const { createBcfStore } = await import('../src/ui/stores/bcfStore.ts');
 const { createClashStore } = await import('../src/ui/stores/clashStore.ts');
+const { createSelectionSetsStore } = await import('../src/ui/stores/selectionSetsStore.ts');
 const { createWorkspaceStore } = await import('../src/ui/stores/workspaceStore.ts');
 
 let passed = 0;
@@ -39,10 +40,21 @@ const KINDS = {
     add: (s, id) => s.bcf.addPendingTopic(topic(id)),
     empty: (s) => s.bcf.updateProject((p) => ({ ...p, topics: [] })),
     count: (l) => l.bcf?.project.topics.length ?? 0
+  },
+  selectionSets: {
+    add: (s, id) => s.selectionSets.addSet({ name: id, logic: 'all', criteria: [{ kind: 'class', value: 'IfcWall' }] }),
+    empty: (s) => s.selectionSets.getState().sets.forEach((set) => s.selectionSets.removeSet(set.id)),
+    count: (l) => l.selectionSets?.sets.length ?? 0
+  },
+  // The rules are always there: each "one more" is a change of them, and "empty" is as they come.
+  clash: {
+    add: (s) => s.clash.setRulePrefs({ classA: `${s.clash.getState().classA}x` }),
+    empty: (s) => s.clash.setRulePrefs({ classA: '' }),
+    count: (l) => l.clash?.classA.length ?? 0
   }
 };
 const start = (backend) => {
-  const stores = { views: createViewsStore(), bcf: createBcfStore(), clash: createClashStore(), workspace: createWorkspaceStore() };
+  const stores = { views: createViewsStore(), bcf: createBcfStore(), clash: createClashStore(), selectionSets: createSelectionSetsStore(), workspace: createWorkspaceStore() };
   const persistence = createSessionPersistence(backend);
   return { stores, persistence, stop: startSessionSync(persistence, stores, 5, null), told: (key) => stores[key].getState().notSaved };
 };
@@ -64,7 +76,7 @@ const limited = (key) => {
 };
 
 for (const [key, { add, empty, count }] of Object.entries(KINDS)) {
-  const other = key === 'views' ? 'bcf' : 'views';
+  const others = Object.keys(KINDS).filter((k) => k !== key);
 
   await test(`${key}: told when there is no room, only there, and no longer once a save works`, async () => {
     const { backend, room } = limited(key);
@@ -73,7 +85,7 @@ for (const [key, { add, empty, count }] of Object.entries(KINDS)) {
     assert.equal(s.told(key), false);
     add(s.stores, 'a');
     await until(() => s.told(key), 'told');
-    assert.equal(s.told(other), false);
+    assert.deepEqual(others.filter(s.told), []);
     // The notice is no change: it must not start another save, and so for ever.
     const { saves } = room;
     await wait(60);
@@ -145,11 +157,27 @@ for (const [key, { add, empty, count }] of Object.entries(KINDS)) {
     assert.equal(s.told(key), false);
     add(s.stores, 'a');
     assert.equal(s.told(key), true);
-    assert.equal(s.told(other), false);
+    assert.deepEqual(others.filter(s.told), []);
     empty(s.stores);
     assert.equal(s.told(key), false);
     s.stop();
   });
 }
+
+await test('choosing another set, or a rule as it was, stores nothing', async () => {
+  const { backend, room } = limited('selectionSets');
+  room.full = false;
+  const s = start(backend);
+  await wait(20);
+  KINDS.selectionSets.add(s.stores, 'a');
+  KINDS.selectionSets.add(s.stores, 'b');
+  await until(() => room.saves === 1, 'stored');
+  s.stores.selectionSets.setActiveSetId(s.stores.selectionSets.getState().sets[0].id);
+  s.stores.clash.setRulePrefs({ classA: '' });
+  await wait(40);
+  assert.equal(room.saves, 1);
+  assert.equal((await s.persistence.loadAll()).clash, null);
+  s.stop();
+});
 
 console.log(`t251: ${passed} passed`);

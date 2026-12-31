@@ -785,6 +785,12 @@ export const ClashPanel: Component<ClashPanelProps> = (props) => {
       fallback={<div class="clash-empty">{t('clash.needModel')}</div>}
     >
       <div class="clash-panel">
+        <Show when={clashPrefs().notSaved}>
+          <p class="session-not-saved" role="status" data-testid="clash-not-saved">
+            <AlertTriangle size={14} />
+            <span>{t('clash.notSaved')}</span>
+          </p>
+        </Show>
         <form class="clash-form" onSubmit={(e) => void handleRun(e)}>
           <label class="clash-field">
             <span class="clash-label">{t('clash.presetLabel')}</span>

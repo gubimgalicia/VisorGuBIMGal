@@ -8,7 +8,7 @@ import type { BudgetMove } from '../../domain/cost/budgetStep';
 import { changesBetween, everyChange, withChanges, type CertificationChange } from '../../domain/cost/certificationSync';
 import { bcfStore, type BcfStore } from './bcfStore';
 import { budgetStore, type BudgetStore } from './budgetStore';
-import { clashStore, type ClashStore } from './clashStore';
+import { clashStore, type ClashRulePrefs, type ClashStore } from './clashStore';
 import { schedule4dStore, type Schedule4dStore } from './schedule4dStore';
 import { selectionSetsStore, type SelectionSetsStore } from './selectionSetsStore';
 import { viewsStore, type ViewsStore } from './viewsStore';
@@ -122,6 +122,16 @@ function extractUiPrefs(ws: WorkspaceStore): PersistedUiPrefs {
   };
 }
 
+/** The rules alone: whether they are stored is not one of them. */
+function clashRulesOf(clash: ClashStore): ClashRulePrefs {
+  const { notSaved: _, ...rules } = clash.getState();
+  return rules;
+}
+
+function sameClashRules(a: ClashRulePrefs, b: ClashRulePrefs): boolean {
+  return (Object.keys(a) as (keyof ClashRulePrefs)[]).every((key) => a[key] === b[key]);
+}
+
 function sameUiPrefs(a: PersistedUiPrefs, b: PersistedUiPrefs): boolean {
   return (Object.keys(a) as (keyof PersistedUiPrefs)[]).every((key) => a[key] === b[key]);
 }
@@ -139,14 +149,18 @@ export function startSessionSync(
 ): () => void {
   if (!persistence.available) {
     // Nothing will be kept, and this is work of hours.
-    const { schedule4d, budget, views, bcf } = stores;
+    const { schedule4d, budget, views, bcf, clash, selectionSets } = stores;
+    // There are always rules: only those that the user has changed can be missed.
+    const firstRules = clashRulesOf(clash);
     const tell = () => {
       schedule4d?.setNotSaved(schedule4d.getState().schedule !== null);
       budget?.setNotSaved(budget.getState().source !== null);
       views.setNotSaved(views.getState().savedViews.length > 0);
       bcf.setNotSaved(bcf.getState().project.topics.length > 0);
+      clash.setNotSaved(!sameClashRules(firstRules, clashRulesOf(clash)));
+      selectionSets?.setNotSaved(selectionSets.getState().sets.length > 0);
     };
-    const stops = [views.subscribe(tell), bcf.subscribe(tell), schedule4d?.subscribe(tell), budget?.subscribe(tell)];
+    const stops = [views, bcf, clash, selectionSets, schedule4d, budget].map((store) => store?.subscribe(tell));
     tell();
     return () => stops.forEach((stop) => stop?.());
   }
@@ -160,6 +174,8 @@ export function startSessionSync(
   let lastUiPrefs = extractUiPrefs(stores.workspace);
   let lastViews = stores.views.getState();
   let lastBcf = stores.bcf.getState();
+  let lastClash = clashRulesOf(stores.clash);
+  let lastSets = stores.selectionSets?.getState().sets ?? null;
   let lastScheduleRef = stores.schedule4d?.getState().schedule ?? null;
   let lastScheduleDate = stores.schedule4d?.getState().activeDate ?? '';
   let lastSchedulePreset = stores.schedule4d?.getState().visualPreset ?? 'status';
@@ -212,6 +228,18 @@ export function startSessionSync(
     const { project, activeTopicGuid } = stores.bcf.getState();
     const saved = await persistence.saveBcf({ project, activeTopicGuid });
     if (mine === bcfSaves && !clearing && !disposed) stores.bcf.setNotSaved(!saved);
+  };
+  let clashSaves = 0;
+  const saveClash = async (): Promise<void> => {
+    const mine = ++clashSaves;
+    const saved = await persistence.saveClashPrefs(clashRulesOf(stores.clash));
+    if (mine === clashSaves && !clearing && !disposed) stores.clash.setNotSaved(!saved);
+  };
+  let setSaves = 0;
+  const saveSets = async (selectionSets: SelectionSetsStore): Promise<void> => {
+    const mine = ++setSaves;
+    const saved = await persistence.saveSelectionSets({ sets: selectionSets.getState().sets });
+    if (mine === setSaves && !clearing && !disposed) selectionSets.setNotSaved(!saved);
   };
   let saves: Promise<unknown> = Promise.resolve();
   /** With `now`, the page is closing: there is no time to look at what another tab may have stored. */
@@ -275,7 +303,7 @@ export function startSessionSync(
     }
     if (pending.clash) {
       pending.clash = false;
-      void persistence.saveClashPrefs(stores.clash.getState());
+      void saveClash();
     }
     if (pending.ui) {
       pending.ui = false;
@@ -283,7 +311,7 @@ export function startSessionSync(
     }
     if (pending.selectionSets && stores.selectionSets) {
       pending.selectionSets = false;
-      void persistence.saveSelectionSets({ sets: stores.selectionSets.getState().sets });
+      void saveSets(stores.selectionSets);
     }
     if (pending.schedule4d && stores.schedule4d) {
       pending.schedule4d = false;
@@ -318,8 +346,16 @@ export function startSessionSync(
     lastBcf = now;
     if (now.project !== was.project || now.activeTopicGuid !== was.activeTopicGuid) schedule('bcf');
   });
-  const unsubClash = stores.clash.subscribe(() => schedule('clash'));
-  const unsubSelectionSets = stores.selectionSets?.subscribe(() => schedule('selectionSets'));
+  const unsubClash = stores.clash.subscribe(() => {
+    const was = lastClash;
+    lastClash = clashRulesOf(stores.clash);
+    if (!sameClashRules(was, lastClash)) schedule('clash');
+  });
+  const unsubSelectionSets = stores.selectionSets?.subscribe(({ sets }) => {
+    if (sets === lastSets) return;
+    lastSets = sets;
+    schedule('selectionSets');
+  });
   const unsubSchedule4d = stores.schedule4d?.subscribe(() => {
     const st = stores.schedule4d!.getState();
     if (

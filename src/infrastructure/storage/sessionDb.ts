@@ -660,11 +660,13 @@ export function createSessionPersistence(backend: SessionBackend) {
       }
     },
 
-    async saveClashPrefs(data: PersistedClashPrefs): Promise<void> {
+    /** Whether it was stored. */
+    async saveClashPrefs(data: PersistedClashPrefs): Promise<boolean> {
       try {
         await backend.put('clash', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 
@@ -676,11 +678,13 @@ export function createSessionPersistence(backend: SessionBackend) {
       }
     },
 
-    async saveSelectionSets(data: PersistedSelectionSetsData): Promise<void> {
+    /** Whether it was stored. */
+    async saveSelectionSets(data: PersistedSelectionSetsData): Promise<boolean> {
       try {
         await backend.put('selectionSets', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 

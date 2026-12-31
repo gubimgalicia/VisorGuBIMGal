@@ -270,6 +270,7 @@ export const en: I18nCatalogue = {
     tabSetsCount: 'Sets ({count})'
   },
   selectionSets: {
+    notSaved: 'The browser could not keep the sets: they will not be there next time.',
     chipName: 'Name: {value}',
     chipStorey: 'Storey: {value}',
     chipMaterial: 'Mat.: {value}',
@@ -907,6 +908,7 @@ export const en: I18nCatalogue = {
     archiveTooLarge: 'ZIP archive would exceed the 4 GB non-ZIP64 limit (“{name}”).'
   },
   clash: {
+    notSaved: 'The browser could not keep the clash rules: you will have to set them again next time.',
     needModel: 'Load at least one IFC model to run clash detection.',
     presetLabel: 'Rule',
     presetAllVsAll: 'All vs. all',

@@ -10,12 +10,15 @@ import {
 export interface SelectionSetsState {
   sets: SelectionSet[];
   activeSetId: string | null;
+  /** The browser could not keep them as they are now for the next session. */
+  notSaved: boolean;
 }
 
 function initialSelectionSetsState(): SelectionSetsState {
   return {
     sets: [],
-    activeSetId: null
+    activeSetId: null,
+    notSaved: false
   };
 }
 
@@ -52,6 +55,7 @@ export function createSelectionSetsStore() {
         updatedAt: now
       };
       store.setState((prev) => ({
+        ...prev,
         sets: [...prev.sets, created],
         activeSetId: created.id
       }));
@@ -86,6 +90,7 @@ export function createSelectionSetsStore() {
       store.setState((prev) => {
         const sets = prev.sets.filter((s) => s.id !== id);
         return {
+          ...prev,
           sets,
           activeSetId: prev.activeSetId === id ? (sets[0]?.id ?? null) : prev.activeSetId
         };
@@ -116,6 +121,10 @@ export function createSelectionSetsStore() {
         sets: copied,
         activeSetId: copied[0]?.id ?? null
       });
+    },
+
+    setNotSaved(notSaved: boolean): void {
+      store.setState({ notSaved });
     },
 
     clearAll(): void {

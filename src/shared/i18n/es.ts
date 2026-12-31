@@ -270,6 +270,7 @@ export const es = {
     tabSetsCount: 'Conjuntos ({count})'
   },
   selectionSets: {
+    notSaved: 'El navegador no ha podido guardar los conjuntos: no estarán en la próxima sesión.',
     chipName: 'Nombre: {value}',
     chipStorey: 'Planta: {value}',
     chipMaterial: 'Mat.: {value}',
@@ -907,6 +908,7 @@ export const es = {
     archiveTooLarge: 'El archivo ZIP superaría los 4 GB, el máximo sin ZIP64 («{name}»).'
   },
   clash: {
+    notSaved: 'El navegador no ha podido guardar las reglas de choques: habrá que ponerlas otra vez en la próxima sesión.',
     needModel: 'Carga al menos un modelo IFC para analizar interferencias.',
     presetLabel: 'Regla',
     presetAllVsAll: 'Todos contra todos',

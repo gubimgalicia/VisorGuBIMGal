@@ -187,9 +187,11 @@ export const SectionDxfPanel: Component<SectionDxfPanelProps> = (props) => {
   const [devLookSide, setDevLookSide] = createSignal<'right' | 'left'>('right');
   const [batchBusy, setBatchBusy] = createSignal<boolean>(false);
 
+  // Its own memo: hiding it, for one, makes another entry of the same alignment, and what was typed must stay.
+  const activeAlignmentId = createMemo(() => activeAlignmentEntry()?.id);
   createEffect(
     on(
-      () => activeAlignmentEntry()?.id,
+      activeAlignmentId,
       () => {
         const entry = activeAlignmentEntry();
         if (!entry) return;

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Index, on, Show, type Component } from 'solid-js';
 import {
+  AlertTriangle,
   Search,
   Box,
   Focus,
@@ -568,6 +569,12 @@ export const SearchPanel: Component<SearchPanelProps> = (props) => {
 
       <Show when={panelMode() === 'sets'}>
         <div class="selset-section" data-testid="selection-sets-panel">
+          <Show when={setsState().notSaved}>
+            <p class="session-not-saved" role="status" data-testid="selset-not-saved">
+              <AlertTriangle size={14} />
+              <span>{t('selectionSets.notSaved')}</span>
+            </p>
+          </Show>
           <div class="selset-toolbar">
             <button
               type="button"

@@ -207,6 +207,43 @@ try {
   check('S9 views and issues that cannot be stored are told, in the three languages, until a save works',
     quiet && new Set(Object.values(told).flat().map(([text]) => text)).size === 6 && Object.values(told).flat().every(([, fits]) => fits), { quiet, told });
 
+  // The same for the selection sets and the clash rules, each in its tab.
+  const typeClearance = (value) => ev(`(() => { const el = document.querySelector('.clash-clearance-input'); el.value = '${value}'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  const addSet = (name) => run(`const { selectionSetsStore } = await import('/src/ui/stores/selectionSetsStore.ts');
+    selectionSetsStore.addSet({ name: '${name}', logic: 'all', criteria: [{ kind: 'class', value: 'IfcWall' }] }); return true;`);
+  const kinds = {
+    'clash-not-saved': { open: async () => { await run(`workspaceStore.setLeftTab('clash');`); await waitFor(`!!document.querySelector('.clash-clearance-input')`, 5000); }, change: (n) => typeClearance(20 + n) },
+    'selset-not-saved': { open: async () => { await run(`workspaceStore.setLeftTab('search');`); await waitFor(seen('search-tab-sets'), 5000); await ev(`document.querySelector('[data-testid="search-tab-sets"]').click(); true`); }, change: (n) => addSet(`Muros ${n}`) }
+  };
+  const toldThere = {};
+  for (const [id, { open, change }] of Object.entries(kinds)) {
+    await open();
+    const before = await ev(seen(id));
+    await ev(`(() => { const put = (window.__put = IDBObjectStore.prototype.put); IDBObjectStore.prototype.put = function (value, key) {
+      if (key === 'clash' || key === 'selectionSets') throw new DOMException('full', 'QuotaExceededError'); return put.call(this, value, key); }; return true; })()`);
+    await change(1);
+    await waitFor(seen(id), 5000);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    const texts = [];
+    let fits = true;
+    for (const locale of ['gl', 'en', 'es']) {
+      await run(`workspaceStore.setLocale('${locale}');`);
+      await sleep(100);
+      const [text, whole] = await ev(`(() => { const el = document.querySelector('[data-testid="${id}"]'); const r = el.getBoundingClientRect(); return [el.textContent, r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 0]; })()`);
+      texts.push(text);
+      fits &&= whole;
+    }
+    await shot(`${id}-800`);
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await ev(`IDBObjectStore.prototype.put = window.__put; true`);
+    await change(2);
+    await waitFor(`!${seen(id)}`, 5000);
+    toldThere[id] = { before, texts, fits };
+  }
+  check('S10 selection sets and clash rules that cannot be stored are told too',
+    Object.values(toldThere).every(({ before, texts, fits }) => !before && new Set(texts).size === 3 && fits), toldThere);
+
   await ev(`[...document.querySelectorAll('header button')].find((b) => /Acerca/.test(b.textContent))?.click(); true`);
   await waitFor(`!!document.querySelector('[data-testid="session-clear-btn"]')`, 5000);
   await ev(`document.querySelector('[data-testid="session-clear-btn"]').click(); true`);

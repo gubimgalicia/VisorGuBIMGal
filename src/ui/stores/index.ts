@@ -58,6 +58,7 @@ export {
 export {
   createClashStore,
   clashStore,
+  type ClashRulePrefs,
   type ClashRulePrefsState,
   type ClashStore
 } from './clashStore';

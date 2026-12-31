@@ -270,6 +270,7 @@ export const gl: I18nCatalogue = {
     tabSetsCount: 'Conxuntos ({count})'
   },
   selectionSets: {
+    notSaved: 'O navegador non puido gardar os conxuntos: non estarán na próxima sesión.',
     chipName: 'Nome: {value}',
     chipStorey: 'Planta: {value}',
     chipMaterial: 'Mat.: {value}',
@@ -907,6 +908,7 @@ export const gl: I18nCatalogue = {
     archiveTooLarge: 'O ficheiro ZIP superaría os 4 GB, o máximo sen ZIP64 («{name}»).'
   },
   clash: {
+    notSaved: 'O navegador non puido gardar as regras de choques: haberá que poñelas outra vez na próxima sesión.',
     needModel: 'Carga polo menos un modelo IFC para analizar interferencias.',
     presetLabel: 'Regra',
     presetAllVsAll: 'Todos contra todos',
