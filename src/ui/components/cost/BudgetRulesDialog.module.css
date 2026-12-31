@@ -212,19 +212,30 @@
 }
 
 .diffTable {
-  width: 100%;
-  border-collapse: collapse;
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.diffRow {
+  display: grid;
+  grid-template-columns: 90px minmax(140px, 1fr) repeat(3, 84px) 100px 84px;
+  min-width: 720px;
+  gap: 6px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
   font-size: var(--text-xs);
 }
 
-.diffTable th,
-.diffTable td {
-  padding: 5px 6px;
-  border-bottom: 1px solid var(--border-subtle);
-  text-align: left;
+.diffRow > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.diffTable th {
+.diffHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   background: var(--surface-elevated);
   color: var(--text-secondary);
   font-weight: 600;

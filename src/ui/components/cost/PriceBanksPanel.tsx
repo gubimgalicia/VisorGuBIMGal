@@ -26,6 +26,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, Copy, FolderTree, GitCompareA
 import { LazyRows } from '../LazyRows';
 import type { BudgetPanelStore } from './budgetBridge';
 import { formatMoney, formatPlain, formatQuantity } from './costFormat';
+import { keepFocusInside } from './keepFocusInside';
 import styles from './PriceBanksPanel.module.css';
 
 const ROW_PX = 26;
@@ -107,26 +108,13 @@ export const PriceBanksPanel: Component<{
   const [onlyDiffers, setOnlyDiffers] = createSignal(true);
   const [selectedPriceKeys, setSelectedPriceKeys] = createSignal<ReadonlySet<string>>(new Set());
 
-  /** The focus goes round inside the dialog on top. */
-  const keepFocusInside = (event: KeyboardEvent) => {
-    const top = pendingCopy() ? conflictRef : dialogRef;
-    const stops = [...top.querySelectorAll<HTMLElement>('button, input, select, [tabindex="0"]')].filter(
-      (el) => !el.hasAttribute('disabled') && el.tabIndex >= 0 && el.offsetParent !== null
-    );
-    const end = event.shiftKey ? stops[0] : stops.at(-1);
-    const at = document.activeElement;
-    if (at !== end && at !== top && top.contains(at)) return;
-    event.preventDefault();
-    (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
-  };
-
   onMount(() => {
     void priceBankStore.restore();
     const opener = document.activeElement;
     onCleanup(() => opener instanceof HTMLElement && opener.isConnected && opener.focus({ preventScroll: true }));
     dialogRef?.focus();
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') return keepFocusInside(event);
+      if (event.key === 'Tab') return keepFocusInside(event, pendingCopy() ? conflictRef : dialogRef);
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();

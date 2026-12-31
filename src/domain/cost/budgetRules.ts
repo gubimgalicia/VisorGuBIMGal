@@ -1,7 +1,8 @@
-import type { BudgetAmounts } from './amounts';
-import { leavesOf } from './costLinks';
+import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
+import { encodeId, isElementId } from './bc3Read';
+import { ADJUSTMENT, adjustmentConcept, isAdjustment, withPrice } from './editBudget';
 import { lineValue, roundTo } from './measurement';
-import { titleOf } from './budgetRows';
+import { conceptPriceInfo } from './priceBank';
 import {
   conceptOf,
   DEFAULT_DECIMALS,
@@ -27,17 +28,17 @@ export type RuleExclusionReason =
   | 'non-positive';
 
 export interface BudgetRuleFilter {
-  /** Comma-separated IFC classes (e.g. `IfcWall, IfcWallStandardCase`), case-insensitive. */
+  /** Comma-separated IFC classes, case-insensitive. `IfcWall` is also `IfcWallStandardCase`. */
   ifcClass?: string;
-  /** Substring match against `typeObject.name`, `ObjectType`, or `PredefinedType`, case-insensitive. */
+  /** Part of the type name. When one has exactly this name, only that one. Case-insensitive. */
   elementType?: string;
-  /** Substring match against element material names/layers/constituents, case-insensitive. */
+  /** Part of the material name. When one has exactly this name, only that one. Case-insensitive. */
   material?: string;
-  /** Substring match against spatial storey name, case-insensitive. */
+  /** Part of the storey name. When one has exactly this name, only that one. Case-insensitive. */
   storey?: string;
   /** Property name (`Prop` or `PsetName.Prop`), case-insensitive. */
   property?: string;
-  /** Expected value of `property` (substring/exact, case-insensitive). Empty = any non-empty value. */
+  /** Expected value of `property`, or part of it when none is exactly this. Empty = any non-empty value. */
   propertyValue?: string;
 }
 
@@ -56,7 +57,7 @@ export interface BudgetRule {
   unit: string;
   /** Item summary text. */
   summary: string;
-  /** Unit price (overridden by `sourceBudget` if `fromBc3Concept` is set and found). */
+  /** What one unit costs, with indirect costs. That of `fromBc3Concept` prevails when the open budget has it. */
   price: number;
   /** Optional concept key in an open BC3 budget that supplies price, summary, text, and breakdown. */
   fromBc3Concept?: string;
@@ -123,6 +124,10 @@ export interface RuleEvalSummary {
   quantity: number;
   amount: number;
   fromBc3: boolean;
+  /** Another rule before has the same item: its price, unit and text are the ones that count. */
+  sameItem: boolean;
+  /** Elements that another rule has already put in the same item. They are not counted twice. */
+  alreadyCounted: number;
   elements: RuleElementInput[];
 }
 
@@ -134,6 +139,10 @@ export interface RuleEvaluationOptions {
   currency?: string;
   /** Open BC3 budget supplying prices, long texts, and breakdowns when a rule references a concept. */
   sourceBudget?: Budget | null;
+  /** Those of `sourceBudget`: they say how its prices are read. */
+  sourceAmounts?: Pick<BudgetAmounts, 'basis'> | null;
+  /** To measure with, when it is for a budget that already has its own. */
+  decimals?: BudgetDecimals;
 }
 
 export interface RuleEvaluationResult {
@@ -149,41 +158,9 @@ export interface RuleEvaluationResult {
   duplicateGuidCount: number;
   /** Total unique elements considered (after GUID deduplication across models). */
   consideredCount: number;
-}
-
-export type RuleDiffStatus = 'changed' | 'added' | 'removed' | 'unchanged';
-
-export interface RuleDiffRow {
-  status: RuleDiffStatus;
-  itemId: string;
-  chapterCode: string;
-  chapterName: string;
-  code: string;
-  unit: string;
-  summary: string;
-  oldQuantity: number;
-  newQuantity: number;
-  quantityDelta: number;
-  unitPrice: number;
-  oldAmount: number;
-  newAmount: number;
-  amountDelta: number;
-  /** Number of hand-written lines (without GUID) preserved on this item. */
-  manualLinesKept: number;
-  /** Number of model-linked lines replaced/added. */
-  modelLinesCount: number;
-}
-
-export interface RuleUpdateDiff {
-  rows: RuleDiffRow[];
-  changedCount: number;
-  addedCount: number;
-  removedCount: number;
-  unchangedCount: number;
-  manualItemsPreserved: number;
-  oldPem: number;
-  newPem: number;
-  pemDelta: number;
+  /** GlobalIds of those elements, and the files that they come from. */
+  guids: ReadonlySet<string>;
+  files: ReadonlySet<string>;
 }
 
 export const UNIT_BY_RULE_MEASURE: Readonly<Record<RuleMeasure, string>> = {
@@ -197,13 +174,13 @@ export const UNIT_BY_RULE_MEASURE: Readonly<Record<RuleMeasure, string>> = {
 const MIN_DECIMALS = 3;
 const MAX_DECIMALS = 6;
 
-function decimalsFor(values: Iterable<number>): BudgetDecimals {
+function decimalsFor(values: Iterable<number>, prices: BudgetDecimals): BudgetDecimals {
   let smallest = 1;
   for (const v of values) if (v > 0 && v < smallest) smallest = v;
   const needed = Math.ceil(-Math.log10(smallest)) + 1;
   const decimals = Math.min(MAX_DECIMALS, Math.max(MIN_DECIMALS, needed));
   return {
-    ...DEFAULT_DECIMALS,
+    ...prices,
     units: 2,
     dimensions: decimals,
     quantity: decimals,
@@ -220,12 +197,37 @@ function todayDdMmYyyy(): string {
   );
 }
 
-function sanitizeCode(raw: string, fallback: string, maxLen = 20): string {
-  const cleaned = raw
-    .trim()
-    .replace(/#+$/g, '')
-    .replace(/[~|\\/\s]+/g, '_');
-  return cleaned.slice(0, maxLen) || fallback;
+const MAX_CODE = 20;
+
+/** The codes of the new budget. Each thing has its own, whatever is asked for. */
+class RuleCodes {
+  private readonly taken = new Set<string>();
+  private readonly given = new Map<string, string>();
+
+  /** The same asked for twice is the same code. `kind`: a chapter and an item are not the same thing. */
+  of(kind: string, asked: string, fallback: string): string {
+    const name = asked.trim() || fallback;
+    const key = `${kind} ${name}`;
+    let code = this.given.get(key);
+    if (code === undefined) {
+      // A percentage sign would make it a percentage; the rest has a meaning in the file.
+      const clean = name.replace(/[~|\\/#;%&\s\x00-\x1f]+/g, '_').replace(/^_+|_+$/g, '').slice(0, MAX_CODE);
+      code = this.free(clean && clean !== 'NUL' ? clean : fallback);
+      this.given.set(key, code);
+    }
+    return code;
+  }
+
+  free(base: string): string {
+    let code = base;
+    for (let n = 2; this.taken.has(code); n++) code = `${base.slice(0, MAX_CODE - 1 - String(n).length)}-${n}`;
+    this.taken.add(code);
+    return code;
+  }
+
+  has(code: string): boolean {
+    return this.taken.has(code);
+  }
 }
 
 /** Measures one element according to `measure` without ever inventing undeclared quantities. */
@@ -265,9 +267,14 @@ interface CompiledFilter {
   storey: string | null;
   property: string | null;
   propertyValue: string | null;
+  /** The names that some element has just like that. */
+  exact: Set<'elementType' | 'material' | 'storey' | 'propertyValue'>;
 }
 
-function compileFilter(filter: BudgetRuleFilter): CompiledFilter {
+/** `Muro 20 / PARTITIONING`: the names are apart. */
+const namesIn = (text: string): string[] => text.split(' / ').map((name) => name.trim());
+
+function compileFilter(filter: BudgetRuleFilter, elements: readonly NormalizedElement[]): CompiledFilter {
   const classesRaw = (filter.ifcClass ?? '')
     .split(/[,;|]+/)
     .map((s) => s.trim().toLowerCase())
@@ -276,14 +283,31 @@ function compileFilter(filter: BudgetRuleFilter): CompiledFilter {
     const t = (s ?? '').trim().toLowerCase();
     return t || null;
   };
-  return {
+  const compiled: CompiledFilter = {
     classes: classesRaw.length > 0 ? classesRaw : null,
     elementType: norm(filter.elementType),
     material: norm(filter.material),
     storey: norm(filter.storey),
     property: norm(filter.property),
-    propertyValue: norm(filter.propertyValue)
+    propertyValue: norm(filter.propertyValue),
+    exact: new Set()
   };
+  // Asking for `Planta 1` is not asking for `Planta 10`.
+  const { elementType, material, storey, propertyValue, exact } = compiled;
+  for (const el of elements) {
+    if (elementType && namesIn(el.type).includes(elementType)) exact.add('elementType');
+    if (material && namesIn(el.material).includes(material)) exact.add('material');
+    if (storey && el.storey === storey) exact.add('storey');
+    if (propertyValue && valuesOf(el, compiled.property).includes(propertyValue)) exact.add('propertyValue');
+  }
+  return compiled;
+}
+
+/** What the element says of a property, with its set or without it. */
+function valuesOf(el: NormalizedElement, property: string | null): string[] {
+  if (!property) return [];
+  const withSet = property.includes('.');
+  return el.propsLower.filter(([k]) => k === property || (!withSet && k.endsWith(`.${property}`))).map(([, v]) => v);
 }
 
 interface NormalizedElement {
@@ -344,75 +368,22 @@ function normalizeElements(elements: readonly RuleElementInput[]): {
 }
 
 function elementMatchesFilter(el: NormalizedElement, cf: CompiledFilter): boolean {
-  if (cf.classes && !cf.classes.includes(el.cls)) return false;
-  if (cf.elementType && !el.type.includes(cf.elementType)) return false;
-  if (cf.material && !el.material.includes(cf.material)) return false;
-  if (cf.storey && !el.storey.includes(cf.storey)) return false;
-  if (cf.property) {
-    let found = false;
-    const exactDot = cf.property.includes('.');
-    for (let i = 0; i < el.propsLower.length; i++) {
-      const [k, v] = el.propsLower[i];
-      const keyMatch = exactDot ? k === cf.property : k === cf.property || k.endsWith(`.${cf.property}`);
-      if (!keyMatch) continue;
-      if (cf.propertyValue === null) {
-        if (v !== '') {
-          found = true;
-          break;
-        }
-      } else if (v === cf.propertyValue || v.includes(cf.propertyValue)) {
-        found = true;
-        break;
-      }
-    }
-    if (!found) return false;
-  }
-  return true;
+  const { exact } = cf;
+  if (cf.classes && !cf.classes.some((c) => el.cls === c || el.cls === `${c}standardcase` || el.cls === `${c}elementedcase`)) return false;
+  if (cf.elementType && !(exact.has('elementType') ? namesIn(el.type).includes(cf.elementType) : el.type.includes(cf.elementType))) return false;
+  if (cf.material && !(exact.has('material') ? namesIn(el.material).includes(cf.material) : el.material.includes(cf.material))) return false;
+  if (cf.storey && !(exact.has('storey') ? el.storey === cf.storey : el.storey.includes(cf.storey))) return false;
+  if (!cf.property) return true;
+  const { propertyValue } = cf;
+  return valuesOf(el, cf.property).some((v) =>
+    propertyValue === null ? v !== '' : exact.has('propertyValue') ? v === propertyValue : v.includes(propertyValue)
+  );
 }
 
-/** Recursively copies a concept and all concepts referenced by its breakdown from `source` into `target`. */
-function copyConceptWithBreakdown(
-  source: Budget,
-  key: string,
-  target: Record<string, Concept>,
-  overrideCode?: string
-): Concept | null {
-  const src = conceptOf(source, key);
-  if (!src) return null;
-  const destKey = overrideCode ?? key;
-  const visited = new Set<string>();
-  const copySub = (k: string) => {
-    if (visited.has(k) || Object.hasOwn(target, k)) return;
-    visited.add(k);
-    const c = conceptOf(source, k);
-    if (!c) return;
-    target[k] = {
-      ...c,
-      prices: [...c.prices],
-      ...(c.dates ? { dates: [...c.dates] } : {}),
-      ...(c.aliases ? { aliases: [...c.aliases] } : {}),
-      breakdown: c.breakdown.map((b) => ({
-        ...b,
-        ...(b.percentCodes ? { percentCodes: [...b.percentCodes] } : {})
-      }))
-    };
-    for (const b of c.breakdown) copySub(b.code);
-  };
-  for (const b of src.breakdown) copySub(b.code);
-  const copied: Concept = {
-    ...src,
-    code: destKey,
-    prices: [...src.prices],
-    ...(src.dates ? { dates: [...src.dates] } : {}),
-    ...(src.aliases ? { aliases: [...src.aliases] } : {}),
-    breakdown: src.breakdown.map((b) => ({
-      ...b,
-      ...(b.percentCodes ? { percentCodes: [...b.percentCodes] } : {})
-    }))
-  };
-  target[destKey] = copied;
-  return copied;
-}
+/** The new budget is read as the standard says, and so are its prices. */
+const STANDARD: PriceBasis = { from: 'breakdown', addIndirect: true };
+
+const amountsIn = (budget: Budget, amounts: Pick<BudgetAmounts, 'basis'> | null | undefined) => amounts ?? budgetAmounts(budget);
 
 /**
  * Evaluates user-defined takeoff rules against model elements and builds a standard FIEBDC-3
@@ -426,7 +397,7 @@ export function evaluateBudgetRules(
 ): RuleEvaluationResult {
   const enabledRules = rules.filter((r) => r.enabled);
   const { items: normElements, duplicateGuidCount } = normalizeElements(elements);
-  const compiled = enabledRules.map((rule) => ({ rule, filter: compileFilter(rule.filter) }));
+  const compiled = enabledRules.map((rule) => ({ rule, filter: compileFilter(rule.filter, normElements) }));
 
   // First pass: match elements to rules and gather raw positive measured values to choose decimals.
   const matchedByRule: Array<{
@@ -470,22 +441,59 @@ export function evaluateBudgetRules(
     }
   }
 
-  const decimals = decimalsFor(rawValues);
+  const source = options.sourceBudget ?? null;
+  const sourceAmounts = source && amountsIn(source, options.sourceAmounts);
+  const sourceDirect = source && directCosts(source);
+  const decimals = options.decimals ?? decimalsFor(rawValues, source?.decimals ?? DEFAULT_DECIMALS);
   const date = options.date || todayDdMmYyyy();
-  const rootCodeClean = sanitizeCode(options.rootCode || 'OBRA', 'OBRA', 18);
+  // Chapters first: an item that asks for the code of one gets another.
+  const codes = new RuleCodes();
+  for (const { rule } of compiled) codes.of('chapter', rule.chapterCode, '01');
+  const rootCodeClean = codes.of('root', options.rootCode ?? '', 'OBRA');
+  const itemCodeOf = (rule: BudgetRule) => codes.of('item', rule.itemCode, 'P01');
+  /** Which concept of the open budget each item is. */
+  const sourceOf = new Map<string, string | null>();
+  for (const { rule } of compiled) {
+    const code = itemCodeOf(rule);
+    const key = rule.fromBc3Concept;
+    if (!sourceOf.has(code)) sourceOf.set(code, key && source && conceptOf(source, key) && !conceptOf(source, key)!.chapter ? key : null);
+  }
   const resolvedTitle = (options.title ?? '').trim() || normElements[0]?.raw.modelName || 'Presupuesto BIM';
   const currency = options.sourceBudget?.currency || options.currency || 'EUR';
 
   const concepts: Record<string, Concept> = {};
+  const wanted = new Map<string, number>();
+  const materials = new Map<string, string>();
+  /** A material of the open budget, with those that it is made of. An item may have taken its code. */
+  const materialOf = (key: string): string => {
+    const known = materials.get(key);
+    if (known !== undefined) return known;
+    const concept = source && conceptOf(source, key);
+    if (!concept) return key;
+    if (sourceOf.get(key) === key) return key;
+    const at = key.search(/[%&]/);
+    const code = !codes.has(key) ? codes.free(key) : at < 0 ? codes.free(key) : `${key.slice(0, at + 1)}${codes.free(key.slice(at + 1) || 'P')}`;
+    materials.set(key, code);
+    const { aliases: _, ...rest } = concept;
+    concepts[code] = { ...rest, code, breakdown: linesOf(concept) };
+    return code;
+  };
+  const linesOf = (concept: Concept) =>
+    concept.breakdown.map((l) => ({ ...l, code: materialOf(l.code), ...(l.percentCodes ? { percentCodes: l.percentCodes.map(materialOf) } : {}) }));
   const bimFileSet = new Set<string>();
   const unmeasurable: RuleUnmeasurableEntry[] = [];
   const perRule: RuleEvalSummary[] = [];
 
+  /** The lines of each rule that goes to the item, with its factor. */
+  interface ItemAcc {
+    code: string;
+    parts: Array<{ factor: number; lines: MeasurementLine[] }>;
+    elements: Set<string>;
+  }
   interface ChapterAcc {
     code: string;
     name: string;
-    itemsByCode: Map<string, BudgetItem>;
-    orderedItems: BudgetItem[];
+    itemsByCode: Map<string, ItemAcc>;
   }
   const chaptersByCode = new Map<string, ChapterAcc>();
   const orderedChapters: ChapterAcc[] = [];
@@ -493,7 +501,7 @@ export function evaluateBudgetRules(
   const ensureChapter = (code: string, name: string): ChapterAcc => {
     let ch = chaptersByCode.get(code);
     if (!ch) {
-      ch = { code, name: name || code, itemsByCode: new Map(), orderedItems: [] };
+      ch = { code, name: name || code, itemsByCode: new Map() };
       chaptersByCode.set(code, ch);
       orderedChapters.push(ch);
     }
@@ -502,45 +510,47 @@ export function evaluateBudgetRules(
 
   for (const bucket of matchedByRule) {
     const { rule } = bucket;
-    const chCode = sanitizeCode(rule.chapterCode || '01', '01', 18);
-    const itCode = sanitizeCode(rule.itemCode || rule.id, 'P01', 20);
+    const chCode = codes.of('chapter', rule.chapterCode, '01');
+    const itCode = itemCodeOf(rule);
+    const ch = ensureChapter(chCode, rule.chapterName);
+    const item = ch.itemsByCode.get(itCode) ?? { code: itCode, parts: [], elements: new Set<string>() };
+    ch.itemsByCode.set(itCode, item);
     const factor =
       typeof rule.factor === 'number' && Number.isFinite(rule.factor) && rule.factor > 0
         ? rule.factor
         : 1;
 
-    // Resolve concept from open BC3 if referenced, otherwise create fresh concept.
-    let fromBc3 = false;
-    let unit = (rule.unit || UNIT_BY_RULE_MEASURE[rule.measure]).trim() || UNIT_BY_RULE_MEASURE[rule.measure];
-    let summary = (rule.summary || itCode).trim();
-    let price = Number.isFinite(rule.price) ? rule.price : 0;
-
-    if (rule.fromBc3Concept && options.sourceBudget) {
-      const copied = copyConceptWithBreakdown(options.sourceBudget, rule.fromBc3Concept, concepts, itCode);
-      if (copied) {
-        fromBc3 = true;
-        if (!rule.unit && copied.unit) unit = copied.unit;
-        if (!rule.summary && copied.summary) summary = copied.summary;
-        if (copied.prices[0] !== undefined && Number.isFinite(copied.prices[0])) {
-          price = copied.prices[0];
-        }
-      }
+    const sameItem = wanted.has(itCode);
+    const fromKey = sourceOf.get(itCode) ?? null;
+    if (!sameItem) {
+      const from = fromKey !== null ? conceptOf(source!, fromKey)! : null;
+      const unit = rule.unit.trim() || from?.unit || UNIT_BY_RULE_MEASURE[rule.measure];
+      const summary = rule.summary.trim() || from?.summary || itCode;
+      const typed = Number.isFinite(rule.price) ? rule.price : 0;
+      wanted.set(itCode, (from && conceptPriceInfo(source!, sourceAmounts!, fromKey!, sourceDirect!).price) ?? typed);
+      if (from) {
+        const { aliases, missing: _, ...rest } = from;
+        concepts[itCode] = { ...rest, code: itCode, unit, summary, ...(aliases && itCode === from.code ? { aliases } : {}), breakdown: linesOf(from) };
+      } else concepts[itCode] = { code: itCode, unit, summary, prices: [typed], dates: [date], type: '0', breakdown: [] };
     }
 
     const lines: MeasurementLine[] = [];
     const includedEls: RuleElementInput[] = [];
-    // Guard against duplicate elements inside the same rule.
-    const seenInRule = new Set<string>();
+    let alreadyCounted = 0;
+    let tooSmall = 0;
 
-    for (const u of bucket.unmeasurable) unmeasurable.push(u);
+    for (const u of bucket.unmeasurable) unmeasurable.push({ ...u, itemCode: itCode });
 
     for (const { el, value } of bucket.measured) {
       const elKey = el.globalId.trim() || `${el.modelId}:${el.expressId}`;
-      if (seenInRule.has(elKey)) continue;
-      seenInRule.add(elKey);
+      if (item.elements.has(elKey)) {
+        alreadyCounted++;
+        continue;
+      }
 
       const rounded = roundTo(value, decimals.dimensions);
       if (rounded <= 0) {
+        tooSmall++;
         unmeasurable.push({
           ruleId: rule.id,
           ruleLabel: rule.name || rule.summary || rule.itemCode,
@@ -553,6 +563,7 @@ export function evaluateBudgetRules(
       }
 
       if (el.modelName.trim()) bimFileSet.add(el.modelName.trim());
+      item.elements.add(elKey);
       const guid = el.globalId.trim();
       const dims: LineDims =
         rule.measure === 'count' ? [1, null, null, null] : [1, rounded, null, null];
@@ -560,7 +571,8 @@ export function evaluateBudgetRules(
       lines.push({
         kind: 'normal',
         comment: el.name.trim() || `${el.ifcClass} ${el.expressId}`,
-        guids: guid ? [guid] : [],
+        // The file could not hold another one.
+        guids: isElementId(guid) ? [guid] : [],
         dims
       });
       includedEls.push(el);
@@ -572,96 +584,62 @@ export function evaluateBudgetRules(
     );
     const measuredQty = roundTo(rawMeasured, decimals.quantity);
     const finalQty = factor !== 1 ? roundTo(measuredQty * factor, decimals.quantity) : measuredQty;
-    const itemAmt = roundTo(finalQty * price, decimals.amount);
-
     perRule.push({
       ruleId: rule.id,
       chapterCode: chCode,
       itemCode: itCode,
-      summary,
-      unit,
+      summary: concepts[itCode].summary,
+      unit: concepts[itCode].unit,
       measure: rule.measure,
       factor,
-      price,
+      price: 0,
       matchedCount: bucket.matched.length,
       measuredCount: lines.length,
-      unmeasurableCount: bucket.matched.length - lines.length,
+      unmeasurableCount: bucket.unmeasurable.length + tooSmall,
       measuredQuantity: measuredQty,
       quantity: finalQty,
-      amount: itemAmt,
-      fromBc3,
+      amount: 0,
+      fromBc3: fromKey !== null,
+      sameItem,
+      alreadyCounted,
       elements: includedEls
     });
-
-    if (lines.length === 0) continue;
-
-    const ch = ensureChapter(chCode, rule.chapterName || chCode);
-    if (!Object.hasOwn(concepts, itCode)) {
-      concepts[itCode] = {
-        code: itCode,
-        unit,
-        summary,
-        prices: [price],
-        dates: [date],
-        type: '0',
-        breakdown: []
-      };
-    }
-
-    const existingItem = ch.itemsByCode.get(itCode);
-    if (existingItem) {
-      // Two rules targeting the same chapter+code merge their non-duplicate element lines.
-      const existingGuids = new Set(existingItem.lines.flatMap((l) => l.guids));
-      for (const l of lines) {
-        if (l.guids.length > 0 && l.guids.every((g) => existingGuids.has(g))) continue;
-        existingItem.lines.push(l);
-        for (const g of l.guids) existingGuids.add(g);
-      }
-      const mergedMeasured = roundTo(
-        existingItem.lines.reduce((s, l) => s + roundTo(lineValue(l) ?? 0, decimals.lineQuantity), 0),
-        decimals.quantity
-      );
-      const effFactor = existingItem.factor ?? 1;
-      existingItem.quantity = effFactor !== 1 ? roundTo(mergedMeasured * effFactor, decimals.quantity) : mergedMeasured;
-      if (effFactor !== 1) existingItem.measured = mergedMeasured;
-    } else {
-      const budgetItem: BudgetItem = {
-        id: `${chCode}/${itCode}`,
-        concept: itCode,
-        code: itCode,
-        chapter: false,
-        children: [],
-        quantity: finalQty,
-        ...(factor !== 1 ? { factor, measured: measuredQty } : {}),
-        lines
-      };
-      ch.itemsByCode.set(itCode, budgetItem);
-      ch.orderedItems.push(budgetItem);
-    }
+    if (lines.length > 0) item.parts.push({ factor, lines });
   }
+
+  const usedItems = new Set<string>();
+  /** One factor is that of the item; with several, each line has its own as another dimension. */
+  const itemFrom = (chapter: string, { code, parts }: ItemAcc): BudgetItem => {
+    usedItems.add(code);
+    const one = parts.every((p) => p.factor === parts[0].factor);
+    const lines = parts.flatMap((p) =>
+      one || p.factor === 1
+        ? p.lines
+        : p.lines.map((l): MeasurementLine => {
+            const by = roundTo(p.factor, decimals.dimensions);
+            return { ...l, dims: l.dims[1] === null ? [l.dims[0], by, null, null] : [l.dims[0], l.dims[1], by, null] };
+          })
+    );
+    const measured = roundTo(lines.reduce((sum, l) => sum + roundTo(lineValue(l) ?? 0, decimals.lineQuantity), 0), decimals.quantity);
+    const factor = one ? parts[0].factor : 1;
+    return {
+      id: `${encodeId(chapter)}/${encodeId(code)}`,
+      concept: code,
+      code,
+      chapter: false,
+      children: [],
+      quantity: factor !== 1 ? roundTo(measured * factor, decimals.quantity) : measured,
+      ...(factor !== 1 ? { factor, measured } : {}),
+      lines
+    };
+  };
 
   const rootChildren: BudgetItem[] = [];
   for (const ch of orderedChapters) {
-    if (ch.orderedItems.length === 0) continue;
-    concepts[ch.code] = {
-      code: ch.code,
-      unit: '',
-      summary: ch.name,
-      prices: [0],
-      dates: [date],
-      type: '0',
-      chapter: true,
-      breakdown: []
-    };
-    rootChildren.push({
-      id: ch.code,
-      concept: ch.code,
-      code: ch.code,
-      chapter: true,
-      children: ch.orderedItems,
-      quantity: 1,
-      lines: []
-    });
+    const children = [...ch.itemsByCode.values()].filter((i) => i.parts.length > 0).map((i) => itemFrom(ch.code, i));
+    if (children.length === 0) continue;
+    concepts[ch.code] = { code: ch.code, unit: '', summary: ch.name, prices: [0], dates: [date], type: '0', chapter: true, breakdown: [] };
+    rootChildren.push({ id: encodeId(ch.code), concept: ch.code, code: ch.code, chapter: true, children, quantity: 1, lines: [] });
   }
 
   concepts[rootCodeClean] = {
@@ -706,6 +684,25 @@ export function evaluateBudgetRules(
     rawRecords: []
   };
 
+  const costs = directCosts(budget);
+  const unitPrice = new Map<string, number>();
+  const priced: Array<[string, Concept]> = [];
+  for (const [key, asked] of wanted) {
+    const price = roundTo(asked, decimals.itemPrice);
+    unitPrice.set(key, price);
+    const direct = costs(key);
+    if (direct ? priceWithIndirect(direct, budget, STANDARD) !== price : price !== 0) priced.push([key, withPrice(budget, STANDARD, key, price, direct)]);
+  }
+  for (const [key, concept] of priced) {
+    concepts[key] = concept;
+    if (concept.breakdown.some(isAdjustment)) concepts[ADJUSTMENT] ??= (source && conceptOf(source, ADJUSTMENT)) ?? adjustmentConcept();
+  }
+  for (const key of wanted.keys()) if (!usedItems.has(key)) delete concepts[key];
+  for (const summary of perRule) {
+    summary.price = unitPrice.get(summary.itemCode)!;
+    summary.amount = roundTo(summary.quantity * summary.price, decimals.amount);
+  }
+
   const unmatched: RuleElementInput[] = [];
   const multiRule: RuleMultiMatchEntry[] = [];
   for (let ei = 0; ei < normElements.length; ei++) {
@@ -728,338 +725,9 @@ export function evaluateBudgetRules(
     unmeasurable,
     multiRule,
     duplicateGuidCount,
-    consideredCount: normElements.length
-  };
-}
-
-/**
- * Compares a newly evaluated rule budget against an existing budget so the user can inspect
- * item-by-item what changes, what is new, and what disappears BEFORE applying the update.
- * Preserves existing prices, texts, breakdowns, and hand-written (non-GUID) lines.
- */
-export function diffBudgetWithRules(
-  existingBudget: Budget,
-  existingAmounts: BudgetAmounts,
-  evalResult: RuleEvaluationResult
-): RuleUpdateDiff {
-  const newBudget = evalResult.budget;
-  const qtyDec = Math.max(Math.abs(existingBudget.decimals.quantity), Math.abs(newBudget.decimals.quantity));
-  const amtDec = Math.abs(existingBudget.decimals.amount);
-
-  const existingLeaves = leavesOf(existingBudget.root);
-  const existingById = new Map<string, BudgetItem>(existingLeaves.map((it) => [it.id, it]));
-  const existingByCode = new Map<string, BudgetItem[]>();
-  for (const it of existingLeaves) {
-    const list = existingByCode.get(it.code);
-    if (list) list.push(it);
-    else existingByCode.set(it.code, [it]);
-  }
-
-  const chapterNameByItemId = new Map<string, { code: string; name: string }>();
-  const indexChapters = (node: BudgetItem, chCode: string, chName: string) => {
-    if (node.chapter) {
-      const nextCode = node === existingBudget.root ? chCode : node.code;
-      const nextName = node === existingBudget.root ? chName : (titleOf(existingBudget, node.concept) || node.code);
-      for (const c of node.children) indexChapters(c, nextCode, nextName);
-    } else {
-      chapterNameByItemId.set(node.id, { code: chCode, name: chName });
-    }
-  };
-  indexChapters(existingBudget.root, existingBudget.root.code, titleOf(existingBudget, existingBudget.root.concept));
-
-  const newLeaves = leavesOf(newBudget.root);
-  const matchedExistingIds = new Set<string>();
-  const rows: RuleDiffRow[] = [];
-
-  for (const newItem of newLeaves) {
-    const newChCode = newItem.id.split('/')[0] ?? '';
-    const newChName = titleOf(newBudget, newChCode) || newChCode;
-    const newConcept = conceptOf(newBudget, newItem.concept);
-
-    // Match existing item by exact id first, else by unique code.
-    let oldItem = existingById.get(newItem.id);
-    if (!oldItem) {
-      const byCode = existingByCode.get(newItem.code) ?? [];
-      if (byCode.length === 1) oldItem = byCode[0];
-    }
-
-    if (oldItem) {
-      matchedExistingIds.add(oldItem.id);
-      const manualLines = oldItem.lines.filter((l) => l.guids.length === 0);
-      const manualQty = manualLines.reduce((s, l) => s + roundTo(lineValue(l) ?? 0, qtyDec), 0);
-      const modelMeasured = newItem.measured ?? newItem.quantity;
-      const combinedMeasured = roundTo(manualQty + modelMeasured, qtyDec);
-      const factor = oldItem.factor ?? newItem.factor ?? 1;
-      const newQty = factor !== 1 ? roundTo(combinedMeasured * factor, qtyDec) : combinedMeasured;
-      const oldQty = oldItem.quantity;
-      const unitPrice = existingAmounts.items.get(oldItem.id)?.price ?? (newConcept?.prices[0] ?? 0);
-      const oldAmt = existingAmounts.items.get(oldItem.id)?.amount ?? roundTo(oldQty * unitPrice, amtDec);
-      const newAmt = roundTo(newQty * unitPrice, amtDec);
-      const qtyDelta = roundTo(newQty - oldQty, qtyDec);
-      const status: RuleDiffStatus = Math.abs(qtyDelta) <= 10 ** -qtyDec ? 'unchanged' : 'changed';
-      const oldCh = chapterNameByItemId.get(oldItem.id);
-
-      rows.push({
-        status,
-        itemId: oldItem.id,
-        chapterCode: oldCh?.code ?? newChCode,
-        chapterName: oldCh?.name ?? newChName,
-        code: oldItem.code,
-        unit: conceptOf(existingBudget, oldItem.concept)?.unit || newConcept?.unit || '',
-        summary: titleOf(existingBudget, oldItem.concept) || newConcept?.summary || oldItem.code,
-        oldQuantity: oldQty,
-        newQuantity: newQty,
-        quantityDelta: qtyDelta,
-        unitPrice,
-        oldAmount: oldAmt,
-        newAmount: newAmt,
-        amountDelta: roundTo(newAmt - oldAmt, amtDec),
-        manualLinesKept: manualLines.length,
-        modelLinesCount: newItem.lines.length
-      });
-    } else {
-      const unitPrice = newConcept?.prices[0] ?? 0;
-      const newAmt = roundTo(newItem.quantity * unitPrice, amtDec);
-      rows.push({
-        status: 'added',
-        itemId: newItem.id,
-        chapterCode: newChCode,
-        chapterName: newChName,
-        code: newItem.code,
-        unit: newConcept?.unit ?? '',
-        summary: newConcept?.summary || newItem.code,
-        oldQuantity: 0,
-        newQuantity: newItem.quantity,
-        quantityDelta: newItem.quantity,
-        unitPrice,
-        oldAmount: 0,
-        newAmount: newAmt,
-        amountDelta: newAmt,
-        manualLinesKept: 0,
-        modelLinesCount: newItem.lines.length
-      });
-    }
-  }
-
-  // Existing items not produced by rules now:
-  // - If an existing item had GUID lines (came from model), its elements disappeared -> status 'removed' (unless it also has manual lines, then 'changed' down to manual lines!).
-  // - If an existing item had ONLY manual lines (no GUIDs at all), it is untouched and counted in `manualItemsPreserved`.
-  let manualItemsPreserved = 0;
-  for (const oldItem of existingLeaves) {
-    if (matchedExistingIds.has(oldItem.id)) continue;
-    const hasGuidLines = oldItem.lines.some((l) => l.guids.length > 0);
-    if (!hasGuidLines) {
-      manualItemsPreserved++;
-      continue;
-    }
-    const manualLines = oldItem.lines.filter((l) => l.guids.length === 0);
-    const manualQty = manualLines.reduce((s, l) => s + roundTo(lineValue(l) ?? 0, qtyDec), 0);
-    const factor = oldItem.factor ?? 1;
-    const newQty = manualLines.length > 0 ? roundTo(manualQty * factor, qtyDec) : 0;
-    const unitPrice = existingAmounts.items.get(oldItem.id)?.price ?? 0;
-    const oldAmt = existingAmounts.items.get(oldItem.id)?.amount ?? 0;
-    const newAmt = roundTo(newQty * unitPrice, amtDec);
-    const ch = chapterNameByItemId.get(oldItem.id);
-
-    rows.push({
-      status: manualLines.length > 0 ? 'changed' : 'removed',
-      itemId: oldItem.id,
-      chapterCode: ch?.code ?? '',
-      chapterName: ch?.name ?? '',
-      code: oldItem.code,
-      unit: conceptOf(existingBudget, oldItem.concept)?.unit ?? '',
-      summary: titleOf(existingBudget, oldItem.concept) || oldItem.code,
-      oldQuantity: oldItem.quantity,
-      newQuantity: newQty,
-      quantityDelta: roundTo(newQty - oldItem.quantity, qtyDec),
-      unitPrice,
-      oldAmount: oldAmt,
-      newAmount: newAmt,
-      amountDelta: roundTo(newAmt - oldAmt, amtDec),
-      manualLinesKept: manualLines.length,
-      modelLinesCount: 0
-    });
-  }
-
-  let changedCount = 0;
-  let addedCount = 0;
-  let removedCount = 0;
-  let unchangedCount = 0;
-  let deltaSum = 0;
-  for (const r of rows) {
-    if (r.status === 'changed') changedCount++;
-    else if (r.status === 'added') addedCount++;
-    else if (r.status === 'removed') removedCount++;
-    else unchangedCount++;
-    deltaSum += r.amountDelta;
-  }
-
-  const oldPem = existingAmounts.pem;
-  const pemDelta = roundTo(deltaSum, amtDec);
-  const newPem = roundTo(oldPem + pemDelta, amtDec);
-
-  return {
-    rows,
-    changedCount,
-    addedCount,
-    removedCount,
-    unchangedCount,
-    manualItemsPreserved,
-    oldPem,
-    newPem,
-    pemDelta
-  };
-}
-
-/**
- * Applies a rule evaluation update to `existingBudget`, returning a brand-new `Budget` that:
- * - Updates model-linked measurement lines for changed items while keeping hand-written (non-GUID) lines,
- * - Keeps all existing prices, breakdowns, long texts, `~K` rates, and `rawRecords`,
- * - Adds new items from rules into their target chapters,
- * - Removes model-only items whose elements disappeared (unless `keepRemoved` is true),
- * - Leaves purely hand-written items completely untouched.
- */
-export function applyRuleUpdate(
-  existingBudget: Budget,
-  evalResult: RuleEvaluationResult,
-  options?: { keepRemoved?: boolean }
-): Budget {
-  const newBudget = evalResult.budget;
-  const decimals: BudgetDecimals = {
-    ...existingBudget.decimals,
-    dimensions: Math.max(Math.abs(existingBudget.decimals.dimensions), Math.abs(newBudget.decimals.dimensions)),
-    quantity: Math.max(Math.abs(existingBudget.decimals.quantity), Math.abs(newBudget.decimals.quantity)),
-    lineQuantity: Math.max(Math.abs(existingBudget.decimals.lineQuantity), Math.abs(newBudget.decimals.lineQuantity))
-  };
-
-  // Clone concepts from existing budget (preserving prices, texts, breakdowns).
-  const concepts: Record<string, Concept> = {};
-  for (const key of Object.keys(existingBudget.concepts)) {
-    const c = conceptOf(existingBudget, key)!;
-    concepts[key] = {
-      ...c,
-      prices: [...c.prices],
-      ...(c.dates ? { dates: [...c.dates] } : {}),
-      ...(c.aliases ? { aliases: [...c.aliases] } : {}),
-      breakdown: c.breakdown.map((b) => ({
-        ...b,
-        ...(b.percentCodes ? { percentCodes: [...b.percentCodes] } : {})
-      }))
-    };
-  }
-
-  const newLeaves = leavesOf(newBudget.root);
-  const newById = new Map<string, BudgetItem>(newLeaves.map((it) => [it.id, it]));
-  const newByCode = new Map<string, BudgetItem[]>();
-  for (const it of newLeaves) {
-    const list = newByCode.get(it.code);
-    if (list) list.push(it);
-    else newByCode.set(it.code, [it]);
-  }
-  const consumedNewIds = new Set<string>();
-
-  const updateTree = (node: BudgetItem): BudgetItem | null => {
-    if (node.chapter) {
-      const nextChildren: BudgetItem[] = [];
-      for (const ch of node.children) {
-        const updated = updateTree(ch);
-        if (updated) nextChildren.push(updated);
-      }
-      return { ...node, children: nextChildren };
-    }
-
-    let match = newById.get(node.id);
-    if (!match) {
-      const byCode = newByCode.get(node.code) ?? [];
-      if (byCode.length === 1 && !consumedNewIds.has(byCode[0].id)) match = byCode[0];
-    }
-
-    const manualLines = node.lines.filter((l) => l.guids.length === 0).map((l) => ({ ...l, guids: [...l.guids], dims: [...l.dims] as LineDims }));
-    const hadGuidLines = node.lines.some((l) => l.guids.length > 0);
-
-    if (match) {
-      consumedNewIds.add(match.id);
-      const modelLines = match.lines.map((l) => ({ ...l, guids: [...l.guids], dims: [...l.dims] as LineDims }));
-      const combinedLines = [...manualLines, ...modelLines];
-      const combinedMeasured = roundTo(
-        combinedLines.reduce((s, l) => s + roundTo(lineValue(l) ?? 0, decimals.lineQuantity), 0),
-        decimals.quantity
-      );
-      const factor = node.factor ?? match.factor;
-      const effFactor = factor ?? 1;
-      const quantity = effFactor !== 1 ? roundTo(combinedMeasured * effFactor, decimals.quantity) : combinedMeasured;
-      return {
-        ...node,
-        quantity,
-        ...(effFactor !== 1 ? { factor: effFactor, measured: combinedMeasured } : { factor: undefined, measured: undefined }),
-        lines: combinedLines
-      };
-    }
-
-    if (!hadGuidLines) {
-      // Purely hand-written item: preserve untouched.
-      return { ...node, lines: manualLines };
-    }
-
-    // Model item disappeared: keep manual lines if any, else drop unless keepRemoved.
-    if (manualLines.length > 0) {
-      const measured = roundTo(
-        manualLines.reduce((s, l) => s + roundTo(lineValue(l) ?? 0, decimals.lineQuantity), 0),
-        decimals.quantity
-      );
-      const effFactor = node.factor ?? 1;
-      return {
-        ...node,
-        quantity: effFactor !== 1 ? roundTo(measured * effFactor, decimals.quantity) : measured,
-        ...(effFactor !== 1 ? { factor: effFactor, measured } : {}),
-        lines: manualLines
-      };
-    }
-    if (options?.keepRemoved) {
-      return { ...node, quantity: 0, measured: undefined, lines: [] };
-    }
-    return null;
-  };
-
-  const nextRoot = updateTree(existingBudget.root)!;
-
-  // Append newly added items from rules into matching or new top-level chapters.
-  const topByCode = new Map<string, BudgetItem>(nextRoot.children.filter((c) => c.chapter).map((c) => [c.code, c]));
-  for (const newCh of newBudget.root.children) {
-    for (const newItem of newCh.children) {
-      if (consumedNewIds.has(newItem.id)) continue;
-      copyConceptWithBreakdown(newBudget, newItem.concept, concepts);
-      let targetCh = topByCode.get(newCh.code);
-      if (!targetCh) {
-        copyConceptWithBreakdown(newBudget, newCh.concept, concepts);
-        targetCh = {
-          id: newCh.code,
-          concept: newCh.concept,
-          code: newCh.code,
-          chapter: true,
-          children: [],
-          quantity: 1,
-          lines: []
-        };
-        nextRoot.children.push(targetCh);
-        topByCode.set(newCh.code, targetCh);
-      }
-      targetCh.children.push({
-        ...newItem,
-        id: `${targetCh.id}/${newItem.code}`,
-        lines: newItem.lines.map((l) => ({ ...l, guids: [...l.guids], dims: [...l.dims] as LineDims }))
-      });
-    }
-  }
-
-  const bimFiles = [...new Set([...existingBudget.bimFiles, ...newBudget.bimFiles])].sort();
-  return {
-    ...existingBudget,
-    root: nextRoot,
-    concepts,
-    decimals,
-    bimFiles,
-    rawRecords: [...existingBudget.rawRecords]
+    consideredCount: normElements.length,
+    guids: new Set(normElements.map((e) => e.raw.globalId.trim()).filter(Boolean)),
+    files: new Set(normElements.map((e) => e.raw.modelName.trim()).filter(Boolean))
   };
 }
 

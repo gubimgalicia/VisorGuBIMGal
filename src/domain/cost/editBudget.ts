@@ -37,6 +37,14 @@ export type BudgetChange =
   | { do: 'quantity'; id: string; quantity: number }
   | { do: 'factor'; id: string; factor: number }
   | { do: 'lines'; id: string; lines: readonly MeasurementLine[] }
+  /** The model measured again, as one step: other lines, items that go and others that come. See `planRuleUpdate`. */
+  | {
+      do: 'measure';
+      items: ReadonlyArray<{ id: string; lines: readonly MeasurementLine[]; factor?: number }>;
+      gone: readonly string[];
+      added: ReadonlyArray<{ parent: string; clip: BudgetClip }>;
+      bimFiles: readonly string[];
+    }
   /** `created`: concepts that its lines name and the budget does not have yet. */
   | { do: 'breakdown'; key: string; lines: readonly BreakdownLine[]; created?: readonly Concept[] }
   | { do: 'add'; parent: string; at: number; chapter: boolean; code?: string; summary?: string; unit?: string; price?: number; quantity?: number }
@@ -586,12 +594,31 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
     case 'lines': {
       const item = itemAt(budget, change.id);
       if (item.chapter) refuse('notFound');
-      const lines = change.lines.map(cleanLine);
-      while (lines.length > 0 && isBlank(lines.at(-1)!)) lines.pop();
-      const before = item.measured ?? item.quantity;
-      // Without anything to add up, what was measured by hand stays. What the old lines gave goes with them.
-      const measured = hasSum(lines) ? sumOfLines(lines, budget) : hasSum(item.lines) ? 0 : before;
-      return done({ root: mapItem(budget, item.id, (i) => ({ ...measuredAs(i, measured, i.factor, budget), lines })) });
+      return done({ root: mapItem(budget, item.id, (i) => withLines(i, change.lines, i.factor, budget)) });
+    }
+
+    case 'measure': {
+      const next = new Map<BudgetItem, (typeof change.items)[number]>();
+      for (const of of change.items) {
+        const item = itemAt(budget, of.id);
+        if (item.chapter) refuse('notFound');
+        next.set(item, of);
+      }
+      const root = mapTree(budget.root, (item) => {
+        const of = next.get(item);
+        return of ? withLines(item, of.lines, of.factor, budget) : item;
+      });
+      let now: EditResult = done({ root, bimFiles: [...change.bimFiles] });
+      const then = (step: BudgetChange) => {
+        const after = editBudget({ budget: now.budget, amounts }, step);
+        now = { ...after, ids: joinIds(now.ids, after.ids), changed: new Set([...now.changed, ...after.changed]) };
+      };
+      if (change.gone.length > 0) then({ do: 'delete', ids: change.gone });
+      for (const { parent, clip } of change.added) {
+        const id = now.ids.moved.get(parent) ?? parent;
+        then({ do: 'insert', parent: id, at: itemAt(now.budget, id).children.length, clip });
+      }
+      return { ...now, select: undefined };
     }
 
     case 'breakdown': {
@@ -776,6 +803,14 @@ function measuredAs(item: BudgetItem, measured: number, factor: number | undefin
   const { factor: _, measured: __, ...rest } = item;
   if (factor === undefined || factor === 1) return { ...rest, quantity: measured };
   return { ...rest, quantity: roundTo(measured * factor, decimals.quantity), factor, measured };
+}
+
+function withLines(item: BudgetItem, next: readonly MeasurementLine[], factor: number | undefined, budget: Budget): BudgetItem {
+  const lines = next.map(cleanLine);
+  while (lines.length > 0 && isBlank(lines.at(-1)!)) lines.pop();
+  // Without anything to add up, what was measured by hand stays. What the old lines gave goes with them.
+  const measured = hasSum(lines) ? sumOfLines(lines, budget) : hasSum(item.lines) ? 0 : (item.measured ?? item.quantity);
+  return { ...measuredAs(item, measured, factor, budget), lines };
 }
 
 /** The key of what a line names: a concept that is here, or a code that nobody describes. */

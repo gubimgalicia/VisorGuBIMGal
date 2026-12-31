@@ -102,6 +102,7 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
 
   const alignmentState = useStore(alignmentStore);
   const setsState = useStore(selectionSetsStore);
+  const openBudget = useStore(budgetStore);
 
   const activeAlignmentEntry = createMemo(() => {
     const st = alignmentState();
@@ -819,8 +820,8 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
             models={readyModels()}
             spatialTrees={props.spatialTrees}
             kernel={props.kernel}
-            openBudget={budgetStore.getState().read?.budget ?? null}
-            openAmounts={budgetStore.getState().read?.amounts ?? null}
+            openBudget={openBudget().read?.budget ?? null}
+            openAmounts={openBudget().read?.amounts ?? null}
             defaultTitle={readyModels()[0]?.fileName.replace(/\.ifc$/i, '')}
             onSelectAndFrame={props.onSelectAndFrame}
             onIsolate={props.onIsolate}
@@ -829,6 +830,7 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
               const file = new File([bytes as Uint8Array<ArrayBuffer>], filename, { type: 'application/octet-stream' });
               void budgetStore.open(file);
             }}
+            onEdit={(change) => budgetStore.edit(change)}
             onClose={() => setRulesOpen(false)}
           />
         </Show>

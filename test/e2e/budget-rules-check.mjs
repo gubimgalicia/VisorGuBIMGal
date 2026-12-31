@@ -1,7 +1,7 @@
 // Browser E2E check for G2: rule-based budget creation from building-5d.ifc, diagnostics, 3D highlight,
 // Compare finding 0 differences, gl/en locales, 800x600 screen, and Escape key.
 // Usage: node budget-rules-check.mjs <gpu|gl2|none> <baseUrl> <outDir>
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, connect, sleep, applyMode } from './cdp.mjs';
@@ -80,7 +80,7 @@ try {
   await click(q('rules-add-btn'));
   await ev(`(() => {
     const cards = [...document.querySelectorAll('${q('rule-card')}')];
-    const setIn = (el, v, evName = 'input') => { el.value = v; el.dispatchEvent(new Event(evName, { bubbles: true })); };
+    const setIn = (el, v, evName = 'change') => { el.value = v; el.dispatchEvent(new Event(evName, { bubbles: true })); };
     setIn(cards[0].querySelector('${q('rule-filter-class')}'), 'IfcWall');
     setIn(cards[0].querySelector('${q('rule-item-code')}'), '03.01');
     setIn(cards[0].querySelector('${q('rule-item-summary')}'), 'Fábrica bloque');
@@ -148,6 +148,38 @@ try {
   await click('.tab-qto');
   await click(q('qto-rules-btn'));
   await waitFor(has('budget-rules-dialog'));
+  await waitFor(`${has('rules-tab-diff')}`, 20000);
+  const change = (testid, value) => ev(`(() => { const e = document.querySelector('${q(testid)}'); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+
+  // Typing: the field that has the focus is still the same one after the rule changes.
+  const typed = await ev(`(() => {
+    const e = document.querySelector('${q('rule-item-summary')}');
+    e.focus(); e.value = 'Otro texto'; e.dispatchEvent(new Event('change', { bubbles: true }));
+    return document.activeElement === e && e.isConnected;
+  })()`);
+  await click(q('rules-tab-diff'));
+  await waitFor(has('rules-diff-table'));
+  const nothing = await ev(`document.querySelector('${q('rules-apply-update')}').disabled`);
+  await click(q('rules-tab-rules'));
+  await change('rule-factor', '1,5');
+  await click(q('rules-tab-diff'));
+  await waitFor(`!document.querySelector('${q('rules-apply-update')}').disabled`);
+  writeFileSync(path.join(outDir, `rules-${mode}-diff.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const covered = await ev(`(() => {
+    const dialog = document.querySelector('${q('budget-rules-dialog')}');
+    const r = dialog.getBoundingClientRect();
+    let n = 0;
+    for (let x = r.left + 5; x < r.right; x += 20) for (let y = r.top + 5; y < r.bottom; y += 20) if (!dialog.contains(document.elementFromPoint(x, y))) n++;
+    return n;
+  })()`);
+  check('G2-7 nothing of the viewer is on top of the dialog', covered === 0, { covered });
+  const store = (what) => ev(`(async () => { const { budgetStore } = await import('/src/ui/stores/index.ts'); const s = budgetStore.getState(); return ${what}; })()`);
+  const before = await store('s.read.amounts.pem');
+  await click(q('rules-apply-update'));
+  await sleep(200);
+  const after = await store('[s.read.amounts.pem, s.past.length]');
+  const back = await store('(budgetStore.undoEdit(), budgetStore.getState().read.amounts.pem)');
+  check('G2-6 updating is one step of the same budget, and the fields keep the focus', typed && nothing && after[0] > before && after[1] === 1 && back === before, { typed, nothing, before, after, back });
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await sleep(150);
   check('G2-4 Escape closes rules dialog', !(await ev(has('budget-rules-dialog'))), {});

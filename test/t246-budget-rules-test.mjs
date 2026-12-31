@@ -17,12 +17,11 @@ const { parseBc3 } = await import('../src/domain/cost/bc3Read.ts');
 const { writeBc3 } = await import('../src/domain/cost/bc3Write.ts');
 const { compareBudgetWithModel } = await import('../src/domain/cost/compareQuantities.ts');
 const {
-  applyRuleUpdate,
-  diffBudgetWithRules,
   evaluateBudgetRules,
   parseRuleSetJson,
   serializeRuleSet
 } = await import('../src/domain/cost/budgetRules.ts');
+const { planRuleUpdate } = await import('../src/domain/cost/ruleUpdate.ts');
 const { leavesOf } = await import('../src/domain/cost/costLinks.ts');
 const { collectRuleElements } = await import('../src/ui/viewer/ruleElements.ts');
 
@@ -310,11 +309,11 @@ await test('never invents undeclared area/length, handles duplicate GUIDs across
   assert.equal(parseRuleSetJson('not json'), null);
 });
 
-await test('update diff & applyRuleUpdate show changed/added/removed items and preserve prices, texts, manual lines and manual items', () => {
+await test('planRuleUpdate shows changed/added/removed items and preserve prices, texts, manual lines and manual items', () => {
   const initialElements = [
-    makeEl(1, { globalId: 'W1', usableArea: 20 }),
-    makeEl(2, { globalId: 'W2', usableArea: 30 }),
-    makeEl(3, { globalId: 'F1', ifcClass: 'IfcFooting', volume: 4 })
+    makeEl(1, { globalId: '0W10000000000000000000', usableArea: 20 }),
+    makeEl(2, { globalId: '0W20000000000000000000', usableArea: 30 }),
+    makeEl(3, { globalId: '0F10000000000000000000', ifcClass: 'IfcFooting', volume: 4 })
   ];
   const rules = [
     {
@@ -377,12 +376,12 @@ await test('update diff & applyRuleUpdate show changed/added/removed items and p
 
   // Model changes: W2 grows 30 -> 40, F1 disappears, new Slab S1 (60 m²) appears!
   const nextElements = [
-    makeEl(1, { globalId: 'W1', usableArea: 20 }),
-    makeEl(2, { globalId: 'W2', usableArea: 40 }),
-    makeEl(4, { globalId: 'S1', ifcClass: 'IfcSlab', usableArea: 60 })
+    makeEl(1, { globalId: '0W10000000000000000000', usableArea: 20 }),
+    makeEl(2, { globalId: '0W20000000000000000000', usableArea: 40 }),
+    makeEl(4, { globalId: '0S10000000000000000000', ifcClass: 'IfcSlab', usableArea: 60 })
   ];
-  const nextEval = evaluateBudgetRules(nextElements, rules);
-  const diff = diffBudgetWithRules(existing, existingAmounts, nextEval);
+  const nextEval = evaluateBudgetRules(nextElements, rules, { sourceBudget: existing, sourceAmounts: existingAmounts, decimals: existing.decimals });
+  const diff = planRuleUpdate(existing, existingAmounts, nextEval);
 
   assert.equal(diff.changedCount, 1);
   assert.equal(diff.addedCount, 1);
@@ -396,7 +395,7 @@ await test('update diff & applyRuleUpdate show changed/added/removed items and p
   assert.equal(wallDiff.unitPrice, 65, 'edited price preserved');
   assert.equal(wallDiff.manualLinesKept, 1);
 
-  const updated = applyRuleUpdate(existing, nextEval);
+  const updated = diff.budget;
   const updatedWalls = leavesOf(updated.root).find((it) => it.code === '01.01');
   const updatedManual = leavesOf(updated.root).find((it) => it.code === '99.01');
   const updatedSlab = leavesOf(updated.root).find((it) => it.code === '02.01');

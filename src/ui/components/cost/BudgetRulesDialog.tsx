@@ -1,8 +1,7 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import type { BudgetAmounts } from '../../../domain/cost/amounts';
 import {
-  applyRuleUpdate,
-  diffBudgetWithRules,
   evaluateBudgetRules,
   parseRuleSetJson,
   RULE_MEASURES,
@@ -13,18 +12,23 @@ import {
   type RuleExclusionReason,
   type RuleMeasure
 } from '../../../domain/cost/budgetRules';
+import { pathTo, type BudgetChange, type EditRefusal } from '../../../domain/cost/editBudget';
+import { conceptPriceInfo } from '../../../domain/cost/priceBank';
+import { planRuleUpdate } from '../../../domain/cost/ruleUpdate';
 import { titleOf } from '../../../domain/cost/budgetRows';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import { writeBc3 } from '../../../domain/cost/bc3Write';
-import type { Budget } from '../../../domain/cost/types';
+import { conceptOf, type Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../../domain/kernel/KernelPort';
 import type { ElementRef, ModelId, ModelRecord } from '../../../domain/models/ModelRecord';
-import { formatFixed, t } from '../../i18n';
+import { formatFixed, getIntlLocale, t } from '../../i18n';
 import type { DisplayTarget } from '../../viewer/displayRule';
 import { collectRuleElements } from '../../viewer/ruleElements';
 import { AlertTriangle, Download, Focus, Plus, Trash2, Upload, X } from '../icons';
-import { formatMoney } from './costFormat';
+import { LazyRows } from '../LazyRows';
+import { formatMoney, formatPlain, parseAmount } from './costFormat';
+import { keepFocusInside } from './keepFocusInside';
 import styles from './BudgetRulesDialog.module.css';
 
 const STORAGE_KEY = 'gubim.budgetRules.v1';
@@ -42,6 +46,8 @@ export interface BudgetRulesDialogProps {
   onSaveFile: (options: SaveFileOptions) => Promise<boolean>;
   /** Receives the generated BC3 bytes and filename to open in `budgetStore.open`. */
   onOpenBudgetBytes: (bytes: Uint8Array, filename: string) => void;
+  /** Changes the open budget, as one step to undo. The reason, when it cannot be. */
+  onEdit: (change: BudgetChange) => EditRefusal | null;
   onClose: () => void;
 }
 
@@ -132,6 +138,9 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
   const [loading, setLoading] = createSignal(true);
   const [progress, setProgress] = createSignal<{ done: number; total: number }>({ done: 0, total: 0 });
   const [notice, setNotice] = createSignal<{ text: string; failed: boolean } | null>(null);
+  const [dropMissing, setDropMissing] = createSignal(false);
+  /** The rules that a file took the place of. */
+  const [replacedRules, setReplacedRules] = createSignal<BudgetRule[] | null>(null);
 
   // Persist rule changes automatically in the browser session.
   createEffect(() => {
@@ -162,16 +171,22 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
         console.error('Rule element collection:', err);
       }
     } finally {
-      if (abortCtrl === ctrl) abortCtrl = null;
-      setLoading(false);
+      // Another one may have begun after this.
+      if (abortCtrl === ctrl) {
+        abortCtrl = null;
+        setLoading(false);
+      }
     }
   };
 
   onMount(() => {
+    const opener = document.activeElement;
+    onCleanup(() => opener instanceof HTMLElement && opener.isConnected && opener.focus({ preventScroll: true }));
     dialogRef?.focus();
     void runCollect(includeHidden());
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Tab') keepFocusInside(e, dialogRef!);
+      else if (e.key === 'Escape') {
         e.stopPropagation();
         props.onClose();
       }
@@ -187,41 +202,46 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
     const b = props.openBudget;
     if (!b) return [];
     const seen = new Set<string>();
-    const out: Array<{ concept: string; code: string; summary: string; unit: string; price: number; chapterCode: string; chapterName: string }> = [];
-    for (const leaf of leavesOf(b.root)) {
-      if (seen.has(leaf.concept)) continue;
+    const amounts = props.openAmounts;
+    return leavesOf(b.root).flatMap((leaf) => {
+      if (seen.has(leaf.concept) || amounts?.percentItems.has(leaf.id)) return [];
       seen.add(leaf.concept);
-      const c = b.concepts[leaf.concept];
-      const chCode = leaf.id.split('/')[0] || '01';
-      out.push({
+      const chapter = pathTo(b.root, leaf.id).at(-2)!;
+      return [{
         concept: leaf.concept,
         code: leaf.code,
         summary: titleOf(b, leaf.concept) || leaf.code,
-        unit: c?.unit ?? '',
-        price: props.openAmounts?.items.get(leaf.id)?.price ?? (c?.prices[0] ?? 0),
-        chapterCode: chCode,
-        chapterName: titleOf(b, chCode) || chCode
-      });
-    }
-    return out;
+        unit: conceptOf(b, leaf.concept)?.unit ?? '',
+        price: amounts?.items.get(leaf.id)?.price ?? 0,
+        chapterCode: chapter.code,
+        chapterName: titleOf(b, chapter.concept) || chapter.code
+      }];
+    });
   });
 
-  const evaluation = createMemo(() =>
-    evaluateBudgetRules(elements(), rules(), {
-      title: title().trim(),
-      sourceBudget: props.openBudget ?? null
-    })
-  );
+  /** What the item of the open budget costs, which is what counts. Null when it is not there. */
+  const priceFromBc3 = (rule: BudgetRule): number | null =>
+    rule.fromBc3Concept && props.openBudget && props.openAmounts
+      ? conceptPriceInfo(props.openBudget, props.openAmounts, rule.fromBc3Concept).price
+      : null;
+
+  const source = () => ({ title: title().trim(), sourceBudget: props.openBudget ?? null, sourceAmounts: props.openAmounts ?? null });
+  const evaluation = createMemo(() => evaluateBudgetRules(elements(), rules(), source()));
 
   const summaryByRuleId = createMemo(() => new Map(evaluation().perRule.map((s) => [s.ruleId, s])));
 
   const updateDiff = createMemo(() => {
-    if (!props.openBudget || !props.openAmounts) return null;
-    return diffBudgetWithRules(props.openBudget, props.openAmounts, evaluation());
+    const { openBudget, openAmounts } = props;
+    if (!openBudget || !openAmounts || loading() || rules().length === 0) return null;
+    const measured = evaluateBudgetRules(elements(), rules(), { ...source(), decimals: openBudget.decimals });
+    return planRuleUpdate(openBudget, openAmounts, measured, { dropMissing: dropMissing() });
   });
 
   const currency = () => props.openBudget?.currency || 'EUR';
   const money = (v: number) => formatMoney(v, { currency: currency(), decimals: { amount: 2 } });
+
+  const signed = (v: number) => `${v > 0 ? '+' : ''}${money(v)}`;
+  const number = (text: string) => parseAmount(text, getIntlLocale());
 
   const patchRule = (id: string, patch: Partial<BudgetRule>) => {
     setRules((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -273,7 +293,9 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
       setNotice({ text: t('costTools.rules.invalidJsonError'), failed: true });
       return;
     }
+    setReplacedRules(rules().length > 0 ? rules() : null);
     setRules(parsed.rules);
+    if (replacedRules()) setNotice({ text: t('costTools.rules.importedNotice'), failed: false });
     if (parsed.name && !title().trim()) setTitle(parsed.name);
   };
 
@@ -302,9 +324,15 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
   };
 
   const handleApplyUpdate = () => {
-    if (!props.openBudget) return;
-    const updated = applyRuleUpdate(props.openBudget, evaluation());
-    emitAndOpen(updated);
+    const plan = updateDiff();
+    if (!plan?.change) return;
+    const { pemDelta } = plan;
+    const refusal = props.onEdit(plan.change);
+    setNotice(
+      refusal
+        ? { text: t(`cost.edit.no.${refusal}`), failed: true }
+        : { text: t('costTools.rules.updatedNotice', { delta: signed(pemDelta) }), failed: false }
+    );
   };
 
   const diffChangesCount = () => {
@@ -313,6 +341,7 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
   };
 
   return (
+    <Portal>
     <div
       class={styles.backdrop}
       onClick={(e) => {
@@ -433,6 +462,22 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
           {(n) => (
             <div class={`${styles.banner} ${n().failed ? '' : styles.bannerOk}`} role="status">
               <span>{n().text}</span>
+              <Show when={replacedRules()}>
+                {(before) => (
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    data-testid="rules-undo-import"
+                    onClick={() => {
+                      setRules(before());
+                      setReplacedRules(null);
+                      setNotice(null);
+                    }}
+                  >
+                    {t('costTools.rules.undoImport')}
+                  </button>
+                )}
+              </Show>
             </div>
           )}
         </Show>
@@ -488,17 +533,17 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
               when={rules().length > 0}
               fallback={<div class={styles.empty}>{t('costTools.rules.emptyRules')}</div>}
             >
-              <For each={rules()}>
+              <Index each={rules()}>
                 {(rule) => {
-                  const stat = () => summaryByRuleId().get(rule.id);
+                  const stat = () => summaryByRuleId().get(rule().id);
                   return (
                     <div class={styles.ruleCard} data-testid="rule-card">
                       <div class={styles.ruleHead}>
                         <label class={styles.checkLabel}>
                           <input
                             type="checkbox"
-                            checked={rule.enabled}
-                            onChange={(e) => patchRule(rule.id, { enabled: e.currentTarget.checked })}
+                            checked={rule().enabled}
+                            onChange={(e) => patchRule(rule().id, { enabled: e.currentTarget.checked })}
                           />
                           <span>{t('costTools.rules.colEnabled')}</span>
                         </label>
@@ -507,8 +552,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             <span>{t('costTools.rules.pickBc3Label')}</span>
                             <select
                               class="select"
-                              value={rule.fromBc3Concept ?? ''}
-                              onChange={(e) => applyBc3Concept(rule.id, e.currentTarget.value)}
+                              value={rule().fromBc3Concept ?? ''}
+                              onChange={(e) => applyBc3Concept(rule().id, e.currentTarget.value)}
                             >
                               <option value="">{t('costTools.rules.pickBc3New')}</option>
                               <For each={bc3Items()}>
@@ -527,7 +572,7 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                           aria-label={t('costTools.rules.deleteRuleLabel')}
                           title={t('costTools.rules.deleteRuleLabel')}
                           style={{ 'margin-left': 'auto' }}
-                          onClick={() => setRules((prev) => prev.filter((r) => r.id !== rule.id))}
+                          onClick={() => setRules((prev) => prev.filter((r) => r.id !== rule().id))}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -541,8 +586,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             class="input"
                             data-testid="rule-filter-class"
                             placeholder={t('costTools.rules.filterClassPlaceholder')}
-                            value={rule.filter.ifcClass ?? ''}
-                            onInput={(e) => patchFilter(rule.id, { ifcClass: e.currentTarget.value || undefined })}
+                            value={rule().filter.ifcClass ?? ''}
+                            onChange={(e) => patchFilter(rule().id, { ifcClass: e.currentTarget.value || undefined })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -551,8 +596,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             type="text"
                             class="input"
                             placeholder={t('costTools.rules.filterTypePlaceholder')}
-                            value={rule.filter.elementType ?? ''}
-                            onInput={(e) => patchFilter(rule.id, { elementType: e.currentTarget.value || undefined })}
+                            value={rule().filter.elementType ?? ''}
+                            onChange={(e) => patchFilter(rule().id, { elementType: e.currentTarget.value || undefined })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -561,8 +606,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             type="text"
                             class="input"
                             placeholder={t('costTools.rules.filterMaterialPlaceholder')}
-                            value={rule.filter.material ?? ''}
-                            onInput={(e) => patchFilter(rule.id, { material: e.currentTarget.value || undefined })}
+                            value={rule().filter.material ?? ''}
+                            onChange={(e) => patchFilter(rule().id, { material: e.currentTarget.value || undefined })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -571,8 +616,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             type="text"
                             class="input"
                             placeholder={t('costTools.rules.filterStoreyPlaceholder')}
-                            value={rule.filter.storey ?? ''}
-                            onInput={(e) => patchFilter(rule.id, { storey: e.currentTarget.value || undefined })}
+                            value={rule().filter.storey ?? ''}
+                            onChange={(e) => patchFilter(rule().id, { storey: e.currentTarget.value || undefined })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -581,8 +626,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             type="text"
                             class="input"
                             placeholder={t('costTools.rules.filterPropertyPlaceholder')}
-                            value={rule.filter.property ?? ''}
-                            onInput={(e) => patchFilter(rule.id, { property: e.currentTarget.value || undefined })}
+                            value={rule().filter.property ?? ''}
+                            onChange={(e) => patchFilter(rule().id, { property: e.currentTarget.value || undefined })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -591,8 +636,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             type="text"
                             class="input"
                             placeholder={t('costTools.rules.filterValuePlaceholder')}
-                            value={rule.filter.propertyValue ?? ''}
-                            onInput={(e) => patchFilter(rule.id, { propertyValue: e.currentTarget.value || undefined })}
+                            value={rule().filter.propertyValue ?? ''}
+                            onChange={(e) => patchFilter(rule().id, { propertyValue: e.currentTarget.value || undefined })}
                           />
                         </label>
                       </div>
@@ -603,8 +648,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                           <input
                             type="text"
                             class="input"
-                            value={rule.chapterCode}
-                            onInput={(e) => patchRule(rule.id, { chapterCode: e.currentTarget.value })}
+                            value={rule().chapterCode}
+                            onChange={(e) => patchRule(rule().id, { chapterCode: e.currentTarget.value })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -612,8 +657,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                           <input
                             type="text"
                             class="input"
-                            value={rule.chapterName}
-                            onInput={(e) => patchRule(rule.id, { chapterName: e.currentTarget.value })}
+                            value={rule().chapterName}
+                            onChange={(e) => patchRule(rule().id, { chapterName: e.currentTarget.value })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -622,8 +667,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             type="text"
                             class="input"
                             data-testid="rule-item-code"
-                            value={rule.itemCode}
-                            onInput={(e) => patchRule(rule.id, { itemCode: e.currentTarget.value })}
+                            value={rule().itemCode}
+                            onChange={(e) => patchRule(rule().id, { itemCode: e.currentTarget.value })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -632,8 +677,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             type="text"
                             class="input"
                             data-testid="rule-item-summary"
-                            value={rule.summary}
-                            onInput={(e) => patchRule(rule.id, { summary: e.currentTarget.value })}
+                            value={rule().summary}
+                            onChange={(e) => patchRule(rule().id, { summary: e.currentTarget.value })}
                           />
                         </label>
                         <label class={styles.field}>
@@ -641,10 +686,10 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                           <select
                             class="select"
                             data-testid="rule-measure"
-                            value={rule.measure}
+                            value={rule().measure}
                             onChange={(e) => {
                               const m = e.currentTarget.value as RuleMeasure;
-                              patchRule(rule.id, { measure: m, unit: UNIT_BY_RULE_MEASURE[m] });
+                              patchRule(rule().id, { measure: m, unit: UNIT_BY_RULE_MEASURE[m] });
                             }}
                           >
                             <For each={RULE_MEASURES}>
@@ -657,36 +702,39 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                           <input
                             type="text"
                             class="input"
-                            value={rule.unit}
-                            onInput={(e) => patchRule(rule.id, { unit: e.currentTarget.value })}
+                            value={rule().unit}
+                            onChange={(e) => patchRule(rule().id, { unit: e.currentTarget.value })}
                           />
                         </label>
                         <label class={styles.field}>
                           <span class={styles.fieldLabel}>{t('costTools.rules.factorLabel')}</span>
                           <input
-                            type="number"
-                            step="any"
-                            min="0.0001"
+                            type="text"
+                            inputmode="decimal"
                             class="input"
                             data-testid="rule-factor"
-                            value={rule.factor ?? 1}
+                            value={formatPlain(rule().factor ?? 1)}
                             onChange={(e) => {
-                              const v = Number(e.currentTarget.value);
-                              patchRule(rule.id, { factor: Number.isFinite(v) && v > 0 && v !== 1 ? v : undefined });
+                              const v = number(e.currentTarget.value);
+                              if (v !== null && v > 0) patchRule(rule().id, { factor: v !== 1 ? v : undefined });
+                              e.currentTarget.value = formatPlain(rule().factor ?? 1);
                             }}
                           />
                         </label>
                         <label class={styles.field}>
                           <span class={styles.fieldLabel}>{t('costTools.rules.priceLabel')}</span>
                           <input
-                            type="number"
-                            step="any"
+                            type="text"
+                            inputmode="decimal"
                             class="input"
                             data-testid="rule-price"
-                            value={rule.price}
+                            disabled={priceFromBc3(rule()) !== null}
+                            title={priceFromBc3(rule()) !== null ? t('costTools.rules.priceFromBc3') : undefined}
+                            value={formatPlain(priceFromBc3(rule()) ?? rule().price)}
                             onChange={(e) => {
-                              const v = Number(e.currentTarget.value);
-                              patchRule(rule.id, { price: Number.isFinite(v) ? v : 0 });
+                              const v = number(e.currentTarget.value);
+                              if (v !== null) patchRule(rule().id, { price: v });
+                              e.currentTarget.value = formatPlain(rule().price);
                             }}
                           />
                         </label>
@@ -704,6 +752,12 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                             <span>
                               {t('costTools.rules.colAmount')}: <strong class={styles.statStrong}>{money(s().amount)}</strong>
                             </span>
+                            <Show when={s().alreadyCounted > 0}>
+                              <span>{t('costTools.rules.alreadyCounted', { count: s().alreadyCounted })}</span>
+                            </Show>
+                            <Show when={s().sameItem}>
+                              <span class={styles.statWarn}>{t('costTools.rules.sameItem', { code: s().itemCode })}</span>
+                            </Show>
                             <Show when={s().unmeasurableCount > 0}>
                               <span class={styles.statWarn}>
                                 {t('costTools.rules.tabUnmeasurable', { count: s().unmeasurableCount })}
@@ -726,7 +780,7 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                     </div>
                   );
                 }}
-              </For>
+              </Index>
             </Show>
           </Show>
 
@@ -746,6 +800,9 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                 </button>
               </div>
               <div class={styles.diagList}>
+                <Show when={evaluation().unmatched.length > MAX_DIAG_ROWS}>
+                  <div class={styles.diagSub}>{t('costTools.rules.firstRows', { found: MAX_DIAG_ROWS, all: evaluation().unmatched.length })}</div>
+                </Show>
                 <For each={evaluation().unmatched.slice(0, MAX_DIAG_ROWS)}>
                   {(el) => (
                     <div
@@ -789,6 +846,9 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                 </button>
               </div>
               <div class={styles.diagList}>
+                <Show when={evaluation().unmeasurable.length > MAX_DIAG_ROWS}>
+                  <div class={styles.diagSub}>{t('costTools.rules.firstRows', { found: MAX_DIAG_ROWS, all: evaluation().unmeasurable.length })}</div>
+                </Show>
                 <For each={evaluation().unmeasurable.slice(0, MAX_DIAG_ROWS)}>
                   {(entry) => (
                     <div
@@ -838,6 +898,9 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                 </button>
               </div>
               <div class={styles.diagList}>
+                <Show when={evaluation().multiRule.length > MAX_DIAG_ROWS}>
+                  <div class={styles.diagSub}>{t('costTools.rules.firstRows', { found: MAX_DIAG_ROWS, all: evaluation().multiRule.length })}</div>
+                </Show>
                 <For each={evaluation().multiRule.slice(0, MAX_DIAG_ROWS)}>
                   {(entry) => (
                     <div
@@ -874,34 +937,42 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                       added: diff().addedCount,
                       removed: diff().removedCount,
                       unchanged: diff().unchangedCount,
-                      delta: money(diff().pemDelta)
+                      delta: signed(diff().pemDelta)
                     })}
                   </span>
                 </div>
+                <Show when={(props.openBudget?.bimFiles.length ?? 0) > 0 && diff().missingFiles.length > 0}>
+                  <div class={styles.banner} data-testid="rules-missing-files">
+                    <span>{t('costTools.rules.missingFiles', { files: diff().missingFiles.join(', ') })}</span>
+                    <label class={styles.checkLabel}>
+                      <input type="checkbox" checked={dropMissing()} onChange={(e) => setDropMissing(e.currentTarget.checked)} />
+                      <span>{t('costTools.rules.dropMissing')}</span>
+                    </label>
+                  </div>
+                </Show>
                 <div class={styles.diagSub}>
                   {t('costTools.rules.diffManualNote', { count: diff().manualItemsPreserved })}
                 </div>
-                <table class={styles.diffTable} data-testid="rules-diff-table">
-                  <thead>
-                    <tr>
-                      <th>{t('costTools.rules.itemCodeLabel')}</th>
-                      <th>{t('costTools.rules.summaryLabel')}</th>
-                      <th class={styles.num}>{t('costTools.rules.colOldQty')}</th>
-                      <th class={styles.num}>{t('costTools.rules.colNewQty')}</th>
-                      <th class={styles.num}>{t('costTools.rules.colDelta')}</th>
-                      <th>{t('costTools.rules.colStatus')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <For each={diff().rows}>
+                <div class={styles.diffTable} data-testid="rules-diff-table" data-lazy-scroll="">
+                    <div class={`${styles.diffRow} ${styles.diffHead}`}>
+                      <span>{t('costTools.rules.itemCodeLabel')}</span>
+                      <span>{t('costTools.rules.summaryLabel')}</span>
+                      <span class={styles.num}>{t('costTools.rules.colOldQty')}</span>
+                      <span class={styles.num}>{t('costTools.rules.colNewQty')}</span>
+                      <span class={styles.num}>{t('costTools.rules.colDelta')}</span>
+                      <span class={styles.num}>{t('costTools.rules.colAmount')}</span>
+                      <span>{t('costTools.rules.colStatus')}</span>
+                    </div>
+                    <LazyRows items={diff().rows} rowPx={26}>
                       {(r) => (
-                        <tr>
-                          <td>{r.code}</td>
-                          <td>{r.summary}</td>
-                          <td class={styles.num}>{fmtQty(r.oldQuantity)}</td>
-                          <td class={styles.num}>{fmtQty(r.newQuantity)}</td>
-                          <td class={styles.num}>{fmtQty(r.quantityDelta)}</td>
-                          <td
+                        <div role="listitem" class={styles.diffRow}>
+                          <span>{r.code}</span>
+                          <span title={r.summary}>{r.summary}</span>
+                          <span class={styles.num}>{fmtQty(r.oldQuantity)}</span>
+                          <span class={styles.num}>{fmtQty(r.newQuantity)}</span>
+                          <span class={styles.num}>{fmtQty(r.quantityDelta)}</span>
+                          <span class={styles.num}>{money(r.newAmount)}</span>
+                          <span
                             class={
                               r.status === 'changed'
                                 ? styles.badgeChanged
@@ -921,12 +992,11 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                                     ? 'costTools.rules.diffStatusRemoved'
                                     : 'costTools.rules.diffStatusUnchanged'
                             )}
-                          </td>
-                        </tr>
+                          </span>
+                        </div>
                       )}
-                    </For>
-                  </tbody>
-                </table>
+                    </LazyRows>
+                </div>
               </>
             )}
           </Show>
@@ -942,7 +1012,8 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
                 type="button"
                 class="btn btn-secondary btn-sm"
                 data-testid="rules-apply-update"
-                disabled={loading() || rules().length === 0}
+                disabled={!updateDiff()?.change}
+                title={updateDiff()?.change ? undefined : t('costTools.rules.nothingToUpdate')}
                 onClick={handleApplyUpdate}
               >
                 {t('costTools.rules.updateBudgetBtn')}
@@ -961,5 +1032,6 @@ export const BudgetRulesDialog: Component<BudgetRulesDialogProps> = (props) => {
         </div>
       </div>
     </div>
+    </Portal>
   );
 };
