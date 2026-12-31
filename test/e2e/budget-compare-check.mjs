@@ -147,10 +147,15 @@ try {
   // 800x600 viewport + gl and en locales
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
   await sleep(100);
-  const fits800 = await ev(`(() => {
+  // Under the model there is room for a few rows, and with all of the window for many.
+  const height = (least) => ev(`(() => {
     const r = document.querySelector('${q('budget-compare-panel')}').getBoundingClientRect();
-    return r.width <= 800 && r.left >= 0 && r.height > 120;
+    return r.width <= 800 && r.left >= 0 && r.height > ${least};
   })()`);
+  const docked = await height(80);
+  await click(q('budget-maximise'));
+  await sleep(100);
+  const fits800 = docked && (await height(200));
   await ev(`(async () => { const { setLocale } = await import('/src/ui/i18n/index.ts'); setLocale('gl'); return true; })()`);
   await sleep(80);
   const glTab = await text('budget-compare-budgets-tab');

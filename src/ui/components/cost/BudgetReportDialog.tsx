@@ -23,8 +23,13 @@ import {
 } from '../../../domain/cost/itemAttachments';
 import { budgetMargins } from '../../../domain/cost/itemCosts';
 import { buildSpecifications } from '../../../domain/cost/specifications';
+import { computeWasteSummary } from '../../../domain/cost/wasteManagement';
+import { computeCarbonSummary } from '../../../domain/cost/carbonFootprint';
+import { papersOf } from '../../../domain/cost/purchases';
+import { evaluateQualityPlan, qualityChecksOf } from '../../../domain/cost/qualityControl';
 import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
+import type { TopicName } from './budgetTools';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import {
   changeReportTemplates,
@@ -51,6 +56,8 @@ export interface BudgetReportDialogProps {
   budgetName?: string;
   certification?: Certification | null;
   previousCertification?: Certification | null;
+  certifications?: readonly Certification[];
+  topics?: readonly TopicName[];
   initialKind?: BudgetReportKind;
   onSaveFile: (options: SaveFileOptions) => Promise<boolean>;
   onClose: () => void;
@@ -70,7 +77,12 @@ const KIND_LABEL_KEY: Record<BudgetReportKind, `costTools.reports.${string}`> = 
   certification: 'costTools.reports.reportCertification',
   costs: 'costTools.reports.reportCosts',
   changeOrders: 'costTools.reports.reportChangeOrders',
-  specifications: 'costTools.reports.reportSpecifications'
+  specifications: 'costTools.reports.reportSpecifications',
+  waste: 'costTools.reports.reportWaste',
+  carbon: 'costTools.reports.reportCarbon',
+  quality: 'costTools.reports.reportQuality',
+  purchases: 'costTools.reports.reportPurchases',
+  invoices: 'costTools.reports.reportInvoices'
 };
 
 /** Transcodes PNG/WebP or oversized JPEG Blobs into a compact JPEG data URL (≤800px) for PDF `/DCTDecode`. */
@@ -149,6 +161,19 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   const bankState = useStore(priceBankStore);
   const readyBanks = createMemo(() =>
     bankState().banks.flatMap((b) => (b.status === 'ready' && b.read ? [{ name: b.name, budget: b.read.budget }] : []))
+  );
+  const hasWaste = createMemo(
+    () => computeWasteSummary({ budget: props.budget, amounts: props.amounts }, { banks: readyBanks() }).byLer.length > 0
+  );
+  const hasCarbon = createMemo(
+    () => computeCarbonSummary({ budget: props.budget, amounts: props.amounts }, { banks: readyBanks() }).totals.coveredItems > 0
+  );
+  const hasQuality = createMemo(() => qualityChecksOf(props.budget).length > 0);
+  const hasPurchases = createMemo(
+    () => papersOf(props.budget, 'requests').length > 0 || papersOf(props.budget, 'contracts').length > 0
+  );
+  const hasInvoices = createMemo(
+    () => papersOf(props.budget, 'deliveries').length > 0 || papersOf(props.budget, 'invoices').length > 0
   );
 
   // Prepare item attachment images & BC3 refs asynchronously for preview and PDF Worker export (A7)
@@ -354,8 +379,37 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
     if (kind() === 'certification' && !props.certification) return false;
     if (kind() === 'costs' && !hasCosts()) return false;
     if (kind() === 'changeOrders' && !hasOrders()) return false;
+    if (kind() === 'waste' && !hasWaste()) return false;
+    if (kind() === 'carbon' && !hasCarbon()) return false;
+    if (kind() === 'quality' && !hasQuality()) return false;
+    if (kind() === 'purchases' && !hasPurchases()) return false;
+    if (kind() === 'invoices' && !hasInvoices()) return false;
     return true;
   });
+
+  const qualitySummaryForReport = createMemo(() =>
+    kind() === 'quality'
+      ? evaluateQualityPlan({ budget: props.budget, amounts: props.amounts }, props.topics)
+      : null
+  );
+
+  const carbonSummaryForReport = createMemo(() =>
+    kind() === 'carbon'
+      ? computeCarbonSummary(
+          { budget: props.budget, amounts: props.amounts },
+          { banks: readyBanks(), chapterIds: chosenChapterIds() }
+        )
+      : null
+  );
+
+  const wasteSummaryForReport = createMemo(() =>
+    kind() === 'waste'
+      ? computeWasteSummary(
+          { budget: props.budget, amounts: props.amounts },
+          { locale: getIntlLocale(), banks: readyBanks(), chapterIds: chosenChapterIds() }
+        )
+      : null
+  );
 
   const specDocForReport = createMemo(() =>
     kind() === 'specifications'
@@ -389,7 +443,11 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       previousCertification: props.previousCertification ?? null,
       maxPages: PREVIEW_MAX_PAGES,
       template: draftTemplate(),
-      specificationsDoc: specDocForReport()
+      specificationsDoc: specDocForReport(),
+      wasteSummary: wasteSummaryForReport(),
+      carbonSummary: carbonSummaryForReport(),
+      qualitySummary: qualitySummaryForReport(),
+      certifications: props.certifications
     });
   });
 
@@ -441,7 +499,11 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
             ? { ...props.previousCertification, quantities: { ...props.previousCertification.quantities } }
             : null,
           template: draftTemplate(),
-          specificationsDoc: specDocForReport()
+          specificationsDoc: specDocForReport(),
+          wasteSummary: wasteSummaryForReport(),
+          carbonSummary: carbonSummaryForReport(),
+          qualitySummary: qualitySummaryForReport(),
+          certifications: props.certifications
         },
         abortCtrl.signal
       );
@@ -484,6 +546,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
           chapterIds: [...chosenChapterIds()],
           includeMeasurements: includeLines(),
           includeCosts: kind() === 'costs',
+          includePurchases: kind() === 'purchases' || kind() === 'invoices',
+          certifications: props.certifications,
           certification: props.certification ? { ...props.certification, quantities: { ...props.certification.quantities } } : null,
           previousCertification: props.previousCertification
             ? { ...props.previousCertification, quantities: { ...props.previousCertification.quantities } }
@@ -649,7 +713,12 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                       disabled={
                         (k === 'certification' && !props.certification) ||
                         (k === 'costs' && !hasCosts()) ||
-                        (k === 'changeOrders' && !hasOrders())
+                        (k === 'changeOrders' && !hasOrders()) ||
+                        (k === 'waste' && !hasWaste()) ||
+                        (k === 'carbon' && !hasCarbon()) ||
+                        (k === 'quality' && !hasQuality()) ||
+                        (k === 'purchases' && !hasPurchases()) ||
+                        (k === 'invoices' && !hasInvoices())
                       }
                     >
                       {t(KIND_LABEL_KEY[k] as 'costTools.reports.reportBudget')}

@@ -20,6 +20,9 @@ export function formatQuantity(value: number, budget: Pick<Budget, 'decimals'>):
 /** A figure as the file gives it, without zeros at the end. */
 export const formatPlain = (value: number): string => formatNumber(value, { maximumFractionDigits: 6 });
 
+/** A figure to be changed by hand: whole, and written so that `parseAmount` gives it back. `1.234` would be a thousand. */
+export const formatEditable = (value: number): string => formatNumber(value, { maximumFractionDigits: 12, useGrouping: false });
+
 /**
  * An amount as people write it: `1.234,5`, `1,234.5`, `1234.50 €`. Null when it is no number. Only a single
  * mark before three digits is doubtful, and then it is read as this language writes thousands.

@@ -160,6 +160,7 @@ import { createBudgetTools } from './ui/components/cost/budgetTools';
 import { createBudgetFiles } from './ui/components/cost/budgetFiles';
 import type { BudgetPlan, BudgetStep, LinkReport } from './ui/components/cost/BudgetPlanBar';
 import { createElementIndex, elementsOfItem, elementsOfSteps, itemColors, type ItemElements } from './ui/viewer/budgetElements';
+import { bcfStore } from './ui/stores/bcfStore';
 import { budgetStore } from './ui/stores/budgetStore';
 import type { CostLinksByStep } from './ui/stores/schedule4dStore';
 import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
@@ -551,6 +552,8 @@ export default function App() {
     return schedule && costs && (schedule.baseline?.currency ?? costs.currency) === costs.currency ? earnedValue(schedule, costs) : null;
   });
   /** For the cash flow of the budget: only while it is on screen, as it goes over every day of the plan. */
+  const bcfTopics = useStoreSelector(bcfStore, (s) => s.project.topics);
+  const bcfTopicNames = createMemo(() => bcfTopics().map(({ guid, title, topicStatus }) => ({ guid, title, topicStatus })));
   const planMonths = createMemo(
     (): readonly PlanMonth[] | null => {
       const { schedule } = schedule4dState();
@@ -994,6 +997,8 @@ export default function App() {
     allocation: costAllocation,
     earnedValue: planEarned,
     planMonths,
+    topics: bcfTopicNames,
+    addTopic: (topic) => bcfStore.addPendingTopic(topic),
     picked: () => displaySelectedElement()?.globalId || null,
     filePort
   });
@@ -1118,6 +1123,7 @@ export default function App() {
       picking: budgetTools.picking(),
       earnedValue: budgetTools.earnedValue(),
       planMonths: budgetTools.planMonths(),
+      topics: budgetTools.topics(),
       notice: budgetTools.notice(),
       locale: uiLocale()
     };
@@ -1197,6 +1203,8 @@ export default function App() {
         return budgetTools.stopComparing();
       case 'show-elements':
         return budgetTools.showElements(request.guids);
+      case 'add-topic':
+        return budgetTools.addTopic(request.topic);
       case 'picking':
         return budgetTools.setPicking(request.guids);
       case 'frame':

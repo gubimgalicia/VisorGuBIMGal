@@ -12,6 +12,7 @@ import {
 } from '../../../domain/cost/certification';
 import { elementFractions } from '../../../domain/cost/certifiedLines';
 import { compareBudgetWithModel, type ModelElementQuantities, type QuantityComparisonResult } from '../../../domain/cost/compareQuantities';
+import type { BcfTopic } from '../../../domain/bcf/bcfTypes';
 import type { PlanMonth } from '../../../domain/cost/cashFlow';
 import { leavesOf, type CostLinks } from '../../../domain/cost/costLinks';
 import type { CostAllocation } from '../../../domain/cost/costTasks';
@@ -41,6 +42,9 @@ export type Comparison =
   | { status: 'failed' };
 
 /** What the panel can do with the open budget, besides looking at it. */
+/** Without its pictures, which are heavy. */
+export type TopicName = Pick<BcfTopic, 'guid' | 'title' | 'topicStatus'>;
+
 export interface BudgetTools {
   hasModels: Accessor<boolean>;
   colors: Accessor<BudgetColors>;
@@ -65,6 +69,9 @@ export interface BudgetTools {
   earnedValue: Accessor<EarnedValue | null>;
   /** What the plan does in each month, in money. Null without a plan that is linked to the budget. */
   planMonths: Accessor<readonly PlanMonth[] | null>;
+  /** BCF issues of the project, to link the tests that fail. The viewer's window has them, and is the one that saves them. */
+  topics: Accessor<readonly TopicName[]>;
+  addTopic: (topic: BcfTopic) => void;
   /** Saves any binary or text file (e.g. PDF reports or Excel workbooks) through the host FilePort. */
   saveFile?: (options: SaveFileOptions) => Promise<boolean>;
   /** What the last file imported or saved had to say. */
@@ -149,6 +156,8 @@ export function createBudgetTools(host: {
   allocation: Accessor<CostAllocation | null>;
   earnedValue: Accessor<EarnedValue | null>;
   planMonths: Accessor<readonly PlanMonth[] | null>;
+  topics: Accessor<readonly TopicName[]>;
+  addTopic: (topic: BcfTopic) => void;
   /** GUID of the element selected in the 3D view. */
   picked: Accessor<string | null>;
   filePort: Pick<FilePort, 'saveFile'>;
@@ -415,6 +424,8 @@ export function createBudgetTools(host: {
     importCertification: (file) => void importCertification(file),
     earnedValue: host.earnedValue,
     planMonths: host.planMonths,
+    topics: host.topics,
+    addTopic: host.addTopic,
     exportCertification: (file) => void exportCertification(file),
     saveFile: (options) => host.filePort.saveFile(options),
     notice,

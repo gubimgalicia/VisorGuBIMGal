@@ -1,4 +1,4 @@
-import { en, es, gl, type I18nCatalogue } from '../../shared/i18n';
+import { catalogueOf, en, es, gl, type I18nCatalogue } from '../../shared/i18n';
 import { amountInWords } from './amountInWords';
 import {
   breakdownAmounts,
@@ -28,6 +28,20 @@ import {
   buildSpecifications,
   type SpecificationDocument
 } from './specifications';
+import {
+  computeWasteSummary,
+  wasteStudyOf,
+  type WasteSummary
+} from './wasteManagement';
+import {
+  carbonStudyOf,
+  computeCarbonSummary,
+  type CarbonSummary
+} from './carbonFootprint';
+import { contractProblems, contractsTotals, expectedTotal, paperTotals } from './contracts';
+import { certifiedPeriods, contractProgress, deliveryProblems, invoiceProblems, invoiceSums } from './invoices';
+import { compareQuotes, costsOfRequest, papersOf, supplierName } from './purchases';
+import { evaluateQualityPlan, type QualitySummary } from './qualityControl';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
 export type BudgetReportKind =
@@ -41,7 +55,12 @@ export type BudgetReportKind =
   | 'certification'
   | 'costs'
   | 'changeOrders'
-  | 'specifications';
+  | 'specifications'
+  | 'waste'
+  | 'carbon'
+  | 'quality'
+  | 'purchases'
+  | 'invoices';
 
 export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'measurements',
@@ -54,7 +73,12 @@ export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'certification',
   'costs',
   'changeOrders',
-  'specifications'
+  'specifications',
+  'waste',
+  'carbon',
+  'quality',
+  'purchases',
+  'invoices'
 ];
 
 export type ReportPaper = 'A4' | 'A3';
@@ -92,6 +116,14 @@ export interface BudgetReportOptions {
   template?: ReportTemplate | null;
   /** Optional pre-built Technical Specifications document (including open price banks — C1). */
   specificationsDoc?: SpecificationDocument | null;
+  /** Optional pre-computed Waste Management summary (C2). */
+  wasteSummary?: WasteSummary | null;
+  /** Optional pre-computed Carbon Footprint summary (C3). */
+  carbonSummary?: CarbonSummary | null;
+  /** Optional pre-computed Quality Control summary including live BCF statuses (C4). */
+  qualitySummary?: QualitySummary | null;
+  /** Optional full list of certifications (used by B4 `invoices` report for `certifiedPeriods`). */
+  certifications?: readonly Certification[];
 }
 
 export interface BudgetReportTotals {
@@ -1152,6 +1184,11 @@ function reportKindTitle(kind: BudgetReportKind, strings: ReportStrings): string
     case 'costs': return strings.reportCosts;
     case 'changeOrders': return strings.reportChangeOrders;
     case 'specifications': return strings.reportSpecifications;
+    case 'waste': return strings.reportWaste;
+    case 'carbon': return strings.reportCarbon;
+    case 'quality': return strings.reportQuality;
+    case 'purchases': return strings.reportPurchases;
+    case 'invoices': return strings.reportInvoices;
   }
 }
 
@@ -1407,6 +1444,750 @@ export function budgetReportToSvgPages(
     options.maxPages,
     tpl
   );
+
+  // --- 0A-quater. QUALITY CONTROL PLAN & RESULTS (C4) ----------------------
+  if (options.kind === 'quality') {
+    const summary = options.qualitySummary ?? evaluateQualityPlan({ budget, amounts });
+    const normLoc = (options.locale || 'es').trim().toLowerCase();
+    const qs = normLoc.startsWith('gl')
+      ? gl.costTools.quality
+      : normLoc.startsWith('en')
+        ? en.costTools.quality
+        : es.costTools.quality;
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 5;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [qs.kpiChecks, `${summary.totals.totalChecks} (${summary.totals.totalPlanned})`],
+        [qs.kpiExecuted, `${summary.totals.totalExecuted} / ${summary.totals.totalPlanned}`],
+        [qs.kpiCompliance, `${fmt.num(summary.totals.compliancePct, 1)}%`],
+        [qs.kpiFailed, `${summary.totals.failedCount} (BCF: ${summary.totals.openBcfCount})`],
+        [qs.kpiBudget, `${fmt.money(summary.totals.estimatedCost)} (${fmt.num(summary.totals.pemSharePercent, 2)}%)`]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.4), 2.4, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `1. ${qs.tabPlan}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (summary.checks.length === 0) {
+      emitPaginatedLines(doc, wrapText(qs.emptyPlan, doc.contentW - 2, 2.1), doc.pad + 1, 2.1, 3.2, PALETTE.inkMuted, { italic: true });
+    } else {
+      const colW = [16, doc.contentW - 16 - 20 - 32 - 14 - 14 - 22 - 22, 20, 32, 14, 14, 22, 22];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      if (doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, qs.colCode, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, qs.colTitle, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.7, qs.colItem, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.7, qs.colStandard, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, qs.colPlanned, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, qs.colExecuted, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[6] + 1, doc.y + 3.7, qs.colStatus, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[7] + colW[7] - 1, doc.y + 3.7, qs.colCost, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.4);
+      }
+      for (const row of summary.checks) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        const bg = row.status === 'nonConforming' ? '#fff7ed' : PALETTE.bg;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(row.check.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(row.check.title, colW[1] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.check.itemCode || '-', colW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(row.check.standard || '-', colW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, String(row.check.plannedCount), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, String(row.executedCount), 1.9, PALETTE.ink));
+        doc.push(textEl(xs[6] + 1, doc.y + 3.3, truncateText(qs.statuses[row.status], colW[6] - 2, 1.9), 1.9, row.status === 'nonConforming' ? PALETTE.warnInk : PALETTE.ink));
+        doc.push(rightTextEl(xs[7] + colW[7] - 1, doc.y + 3.3, fmt.money(row.estimatedCost), 1.9, PALETTE.ink));
+        doc.advance(4.8);
+      }
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, qs.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, String(summary.totals.totalPlanned), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, String(summary.totals.totalExecuted), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[7] + colW[7] - 1, doc.y + 3.7, fmt.money(summary.totals.estimatedCost), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    const allRes = summary.checks.flatMap((c) => c.results.map((r) => ({ check: c.check, r })));
+    if (doc.canContinue && allRes.length > 0 && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `2. ${qs.tabResults}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const rW = [16, 22, 18, doc.contentW - 16 - 22 - 18 - 26 - 26 - 22 - 22, 26, 26, 22, 22];
+      const rX: number[] = [];
+      let rx = doc.pad;
+      for (const cw of rW) { rX.push(rx); rx += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(rX[0] + 1, doc.y + 3.4, qs.colCode, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[1] + 1, doc.y + 3.4, qs.colLot, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[2] + 1, doc.y + 3.4, qs.colDate, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[3] + 1, doc.y + 3.4, qs.colLab, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[4] + 1, doc.y + 3.4, qs.colMeasured, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[5] + 1, doc.y + 3.4, qs.colRequired, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[6] + 1, doc.y + 3.4, qs.colStatus, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[7] + 1, doc.y + 3.4, qs.colBcf, 1.95, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const { check, r } of allRes) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        const bg = r.result.status === 'fail' ? '#fff7ed' : PALETTE.bg;
+        const bcfLabel = r.result.bcfTopicGuid ? (r.bcfStatus ?? r.result.bcfTopicGuid.slice(0, 8)) : '-';
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(rX[0] + 1, doc.y + 3.1, truncateText(check.code, rW[0] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(rX[1] + 1, doc.y + 3.1, truncateText(r.result.lot || '-', rW[1] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(rX[2] + 1, doc.y + 3.1, truncateText(r.result.date || '-', rW[2] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(rX[3] + 1, doc.y + 3.1, truncateText(r.result.lab || '-', rW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(rX[4] + 1, doc.y + 3.1, truncateText(r.result.measuredValue || '-', rW[4] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(rX[5] + 1, doc.y + 3.1, truncateText(r.result.requiredValue || '-', rW[5] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(rX[6] + 1, doc.y + 3.1, truncateText(qs.resultStatuses[r.result.status], rW[6] - 2, 1.85), 1.85, r.result.status === 'fail' ? PALETTE.warnInk : PALETTE.ink));
+        doc.push(textEl(rX[7] + 1, doc.y + 3.1, truncateText(bcfLabel, rW[7] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.advance(4.6);
+      }
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: summary.checks.length, totals };
+  }
+
+  // --- 0A-quinquies. PURCHASES & CONTRACTS REPORT (B2 + B3) ----------------
+  if (options.kind === 'purchases') {
+    const today = (options.header?.date ?? '').trim() || new Date().toISOString().slice(0, 10);
+    const readLite = { budget, amounts };
+    const requests = papersOf(budget, 'requests');
+    const contracts = papersOf(budget, 'contracts');
+    const cTotals = contractsTotals(budget);
+    const accent = tpl?.accentColor || PALETTE.accent;
+    const dStr = strings.doc;
+
+    doc.startFirstPage();
+
+    if (doc.ensureSpace(8)) {
+      const noteLines = wrapText(dStr.purchasesInternalNote, doc.contentW - 4, 2.0);
+      const boxH = noteLines.length * 3.0 + 3.0;
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, boxH, '#fff7ed', PALETTE.warnInk, 0.25));
+      emitPaginatedLines(doc, noteLines, doc.pad + 2, 2.0, 3.0, PALETTE.warnInk, { bold: true });
+      doc.advance(3.2);
+    }
+
+    // Section 1: Price Requests & Quote Comparisons (B2)
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `1. ${dStr.purchasesRequestsTitle}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (requests.length === 0) {
+      emitPaginatedLines(doc, [dStr.purchasesEmpty], doc.pad + 1, 2.1, 3.2, PALETTE.inkMuted, { italic: true });
+      doc.advance(2.5);
+    } else {
+      for (const [, req] of requests) {
+        if (!doc.canContinue || !doc.ensureSpace(12)) break;
+        const cmp = compareQuotes(readLite, req, today);
+        const costsHint = costsOfRequest(readLite, req);
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.chapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(doc.pad + 1.2, doc.y + 3.7, truncateText(`${req.number ? `#${req.number} ` : ''}${req.title || '-'} (${req.date || '-'})`, doc.contentW - 60, 2.15), 2.15, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(doc.pad + doc.contentW - 1.2, doc.y + 3.7, `${dStr.purchasesBest}: ${fmt.money(cmp.best.total)} | ${dStr.purchasesChosen}: ${fmt.money(cmp.chosen.total)}`, 2.0, PALETTE.ink));
+        doc.advance(5.4);
+
+        const qW = [doc.contentW - 16 - 26 - 26 - 28, 16, 26, 26, 28];
+        const qX: number[] = [];
+        let qx = doc.pad;
+        for (const cw of qW) { qX.push(qx); qx += cw; }
+        if (doc.ensureSpace(4.8)) {
+          doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.subChapterBg, PALETTE.grid, 0.16));
+          doc.push(textEl(qX[0] + 1, doc.y + 3.3, dStr.purchasesColSupplier, 1.95, PALETTE.ink, { bold: true }));
+          doc.push(rightTextEl(qX[1] + qW[1] - 1, doc.y + 3.3, dStr.purchasesRank, 1.95, PALETTE.ink, { bold: true }));
+          doc.push(rightTextEl(qX[2] + qW[2] - 1, doc.y + 3.3, dStr.purchasesColBase, 1.95, PALETTE.ink, { bold: true }));
+          doc.push(rightTextEl(qX[3] + qW[3] - 1, doc.y + 3.3, dStr.purchasesDiff, 1.95, PALETTE.ink, { bold: true }));
+          doc.push(textEl(qX[4] + 1, doc.y + 3.3, dStr.purchasesColProblems, 1.95, PALETTE.ink, { bold: true }));
+          doc.advance(4.8);
+        }
+        req.quotes.forEach((qt, idx) => {
+          if (!doc.canContinue || !doc.ensureSpace(4.6)) return;
+          const qSum = cmp.quotes[idx];
+          const flags = [
+            ...(qSum.missing > 0 ? [`-${qSum.missing}`] : []),
+            ...(qSum.zeros > 0 ? [`0x${qSum.zeros}`] : []),
+            ...(qSum.expired ? ['exp'] : [])
+          ].join(', ');
+          doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
+          doc.push(textEl(qX[0] + 1, doc.y + 3.1, truncateText(supplierName(budget, qt.supplier) || qt.supplier, qW[0] - 2, 1.9), 1.9, PALETTE.ink));
+          doc.push(rightTextEl(qX[1] + qW[1] - 1, doc.y + 3.1, qSum.rank === null ? '-' : String(qSum.rank), 1.9, PALETTE.ink, { bold: qSum.rank === 1 }));
+          doc.push(rightTextEl(qX[2] + qW[2] - 1, doc.y + 3.1, fmt.money(qSum.total), 1.9, PALETTE.ink));
+          doc.push(rightTextEl(qX[3] + qW[3] - 1, doc.y + 3.1, qSum.difference === null ? '-' : fmt.money(qSum.difference), 1.9, PALETTE.inkMuted));
+          doc.push(textEl(qX[4] + 1, doc.y + 3.1, truncateText(flags || '-', qW[4] - 2, 1.85), 1.85, flags ? PALETTE.warnInk : PALETTE.inkMuted));
+          doc.advance(4.6);
+        });
+        if (costsHint && doc.canContinue && doc.ensureSpace(4.0)) {
+          doc.push(textEl(doc.pad + 1.2, doc.y + 2.8, `${dStr.purchasesChosen}: ${costsHint.count} (${costsHint.left} / ${costsHint.twice})`, 1.85, PALETTE.inkMuted, { italic: true }));
+          doc.advance(4.0);
+        }
+        doc.advance(2.0);
+      }
+    }
+
+    // Section 2: Contracts & Purchase Orders (B3)
+    if (doc.canContinue && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `2. ${dStr.purchasesContractsTitle}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (contracts.length === 0) {
+      emitPaginatedLines(doc, [dStr.purchasesEmpty], doc.pad + 1, 2.1, 3.2, PALETTE.inkMuted, { italic: true });
+    } else {
+      const cW = [16, doc.contentW - 16 - 30 - 18 - 24 - 22 - 24 - 16, 30, 18, 24, 22, 24, 16];
+      const cX: number[] = [];
+      let cx = doc.pad;
+      for (const cw of cW) { cX.push(cx); cx += cw; }
+      if (doc.ensureSpace(5.2)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.2, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(cX[0] + 1, doc.y + 3.6, dStr.ordersColNumber, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(cX[1] + 1, doc.y + 3.6, dStr.ordersColTitle, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(cX[2] + 1, doc.y + 3.6, dStr.purchasesColSupplier, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(textEl(cX[3] + 1, doc.y + 3.6, dStr.purchasesColStatus, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cX[4] + cW[4] - 1, doc.y + 3.6, dStr.purchasesColBase, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cX[5] + cW[5] - 1, doc.y + 3.6, dStr.purchasesDiff, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cX[6] + cW[6] - 1, doc.y + 3.6, dStr.purchasesColDue, 1.95, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cX[7] + cW[7] - 1, doc.y + 3.6, dStr.purchasesColProblems, 1.95, PALETTE.ink, { bold: true }));
+        doc.advance(5.2);
+      }
+      for (const [, ct] of contracts) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        const sums = paperTotals(budget, ct);
+        const exp = expectedTotal(readLite, ct);
+        const probs = contractProblems(readLite, ct);
+        const diff = roundTo(exp.agreed - exp.expected, budget.decimals.amount);
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, probs.size > 0 ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(cX[0] + 1, doc.y + 3.3, truncateText(ct.number || '-', cW[0] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(cX[1] + 1, doc.y + 3.3, truncateText(ct.title || '-', cW[1] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(cX[2] + 1, doc.y + 3.3, truncateText(supplierName(budget, ct.supplier) || '-', cW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(cX[3] + 1, doc.y + 3.3, truncateText(catalogueOf(options.locale).cost.contracts.status[ct.status], cW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(rightTextEl(cX[4] + cW[4] - 1, doc.y + 3.3, fmt.money(sums.base), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(cX[5] + cW[5] - 1, doc.y + 3.3, fmt.money(diff), 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(cX[6] + cW[6] - 1, doc.y + 3.3, fmt.money(sums.due), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(cX[7] + cW[7] - 1, doc.y + 3.3, String(probs.size), 1.9, probs.size > 0 ? PALETTE.warnInk : PALETTE.inkMuted));
+        doc.advance(4.8);
+      }
+      if (doc.canContinue && doc.ensureSpace(12)) {
+        doc.advance(2.0);
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.2, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(doc.pad + 1.2, doc.y + 3.6, dStr.purchasesAgreed, 2.05, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(doc.pad + doc.contentW - 1.2, doc.y + 3.6, fmt.money(cTotals.agreed), 2.05, PALETTE.ink, { bold: true }));
+        doc.advance(5.2);
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.2, PALETTE.totalBg, PALETTE.border, 0.18));
+        doc.push(textEl(doc.pad + 1.2, doc.y + 3.6, dStr.purchasesPending, 2.05, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(doc.pad + doc.contentW - 1.2, doc.y + 3.6, fmt.money(cTotals.pending), 2.05, PALETTE.ink, { bold: true }));
+        doc.advance(5.2);
+      }
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: requests.length + contracts.length, totals };
+  }
+
+  // --- 0A-sexies. DELIVERIES & INVOICES REPORT (B4) ------------------------
+  if (options.kind === 'invoices') {
+    const today = (options.header?.date ?? '').trim() || new Date().toISOString().slice(0, 10);
+    const contracts = papersOf(budget, 'contracts');
+    const deliveries = papersOf(budget, 'deliveries');
+    const invoices = papersOf(budget, 'invoices');
+    const certList = options.certifications ?? (options.certification ? [options.certification] : []);
+    const periods = certifiedPeriods(budget, amounts, certList);
+    const recSums = invoiceSums(budget, 'received', today);
+    const issSums = invoiceSums(budget, 'issued', today);
+    const accent = tpl?.accentColor || PALETTE.accent;
+    const dStr = strings.doc;
+
+    doc.startFirstPage();
+
+    // Summary KPIs for received & issued invoices
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 5;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [`${dStr.purchasesReceived} (${dStr.purchasesColBase})`, fmt.money(recSums.base)],
+        [`${dStr.purchasesReceived} (${dStr.purchasesPaid})`, fmt.money(recSums.paid)],
+        [`${dStr.purchasesReceived} (${dStr.purchasesOverdue})`, fmt.money(recSums.overdue)],
+        [`${dStr.purchasesIssued} (${dStr.purchasesColBase})`, fmt.money(issSums.base)],
+        [dStr.purchasesKept, fmt.money(roundTo(recSums.kept + issSums.kept, budget.decimals.amount))]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.3), 2.3, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    // Section 1: Deliveries & Contract progress
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `1. ${dStr.purchasesDeliveriesTitle}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (contracts.length > 0 && doc.canContinue) {
+      const pW = [16, doc.contentW - 16 - 26 - 26 - 26 - 26, 26, 26, 26, 26];
+      const pX: number[] = [];
+      let px = doc.pad;
+      for (const cw of pW) { pX.push(px); px += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(pX[0] + 1, doc.y + 3.4, dStr.ordersColNumber, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(pX[1] + 1, doc.y + 3.4, dStr.ordersColTitle, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(pX[2] + pW[2] - 1, doc.y + 3.4, dStr.purchasesAgreed, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(pX[3] + pW[3] - 1, doc.y + 3.4, dStr.purchasesInvoiced, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(pX[4] + pW[4] - 1, doc.y + 3.4, dStr.purchasesPaid, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(pX[5] + pW[5] - 1, doc.y + 3.4, dStr.purchasesUnpaid, 1.9, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const [key, ct] of contracts) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        const prog = contractProgress(budget, key, ct);
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(pX[0] + 1, doc.y + 3.1, truncateText(ct.number || '-', pW[0] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(pX[1] + 1, doc.y + 3.1, truncateText(ct.title || '-', pW[1] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(pX[2] + pW[2] - 1, doc.y + 3.1, fmt.money(prog.base.ordered), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(pX[3] + pW[3] - 1, doc.y + 3.1, fmt.money(prog.base.invoiced), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(pX[4] + pW[4] - 1, doc.y + 3.1, fmt.money(prog.base.paid), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(pX[5] + pW[5] - 1, doc.y + 3.1, fmt.money(prog.base.left), 1.85, PALETTE.inkMuted));
+        doc.advance(4.6);
+      }
+      doc.advance(2.5);
+    }
+
+    if (deliveries.length > 0 && doc.canContinue) {
+      const dW = [20, 20, doc.contentW - 20 - 20 - 22 - 18, 22, 18];
+      const dX: number[] = [];
+      let dx = doc.pad;
+      for (const cw of dW) { dX.push(dx); dx += cw; }
+      if (doc.ensureSpace(4.8)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(dX[0] + 1, doc.y + 3.3, dStr.ordersColNumber, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(dX[1] + 1, doc.y + 3.3, dStr.ordersColDate, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(dX[2] + 1, doc.y + 3.3, dStr.purchasesColSupplier, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(dX[3] + dW[3] - 1, doc.y + 3.3, dStr.ordersColLines, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(dX[4] + dW[4] - 1, doc.y + 3.3, dStr.purchasesColProblems, 1.9, PALETTE.ink, { bold: true }));
+        doc.advance(4.8);
+      }
+      for (const [key, del] of deliveries) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        const probs = deliveryProblems(budget, key, del);
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, probs.count > 0 ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(dX[0] + 1, doc.y + 3.1, truncateText(del.number || '-', dW[0] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(dX[1] + 1, doc.y + 3.1, truncateText(del.date || '-', dW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(dX[2] + 1, doc.y + 3.1, truncateText(supplierName(budget, del.supplier) || '-', dW[2] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(dX[3] + dW[3] - 1, doc.y + 3.1, String(del.lines.length), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(dX[4] + dW[4] - 1, doc.y + 3.1, String(probs.count), 1.85, probs.count > 0 ? PALETTE.warnInk : PALETTE.inkMuted));
+        doc.advance(4.6);
+      }
+      doc.advance(3.0);
+    }
+
+    // Section 2: Invoices
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `2. ${dStr.purchasesInvoicesTitle}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+    if (invoices.length === 0) {
+      emitPaginatedLines(doc, [dStr.purchasesEmpty], doc.pad + 1, 2.1, 3.2, PALETTE.inkMuted, { italic: true });
+    } else {
+      const iW = [18, 18, doc.contentW - 18 - 18 - 18 - 22 - 20 - 22 - 14, 18, 22, 20, 22, 14];
+      const iX: number[] = [];
+      let ix = doc.pad;
+      for (const cw of iW) { iX.push(ix); ix += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(iX[0] + 1, doc.y + 3.4, dStr.ordersColNumber, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(iX[1] + 1, doc.y + 3.4, dStr.ordersColDate, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(iX[2] + 1, doc.y + 3.4, dStr.purchasesColSupplier, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(iX[3] + 1, doc.y + 3.4, dStr.purchasesColStatus, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(iX[4] + iW[4] - 1, doc.y + 3.4, dStr.purchasesColBase, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(iX[5] + iW[5] - 1, doc.y + 3.4, dStr.purchasesColVat, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(iX[6] + iW[6] - 1, doc.y + 3.4, dStr.purchasesColDue, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(iX[7] + iW[7] - 1, doc.y + 3.4, dStr.purchasesColProblems, 1.9, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const [key, inv] of invoices) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        const sums = paperTotals(budget, inv);
+        const probs = invoiceProblems(budget, key, inv, periods);
+        const party = inv.kind === 'issued' ? inv.customer || dStr.purchasesIssued : supplierName(budget, inv.supplier) || '-';
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, probs.count > 0 ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(iX[0] + 1, doc.y + 3.1, truncateText(inv.number || '-', iW[0] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(iX[1] + 1, doc.y + 3.1, truncateText(inv.date || '-', iW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(iX[2] + 1, doc.y + 3.1, truncateText(party, iW[2] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(iX[3] + 1, doc.y + 3.1, truncateText(catalogueOf(options.locale).cost.invoices.status[inv.status], iW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(rightTextEl(iX[4] + iW[4] - 1, doc.y + 3.1, fmt.money(sums.base), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(iX[5] + iW[5] - 1, doc.y + 3.1, fmt.money(sums.vat), 1.85, PALETTE.inkMuted));
+        doc.push(rightTextEl(iX[6] + iW[6] - 1, doc.y + 3.1, fmt.money(sums.due), 1.85, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(iX[7] + iW[7] - 1, doc.y + 3.1, String(probs.count), 1.85, probs.count > 0 ? PALETTE.warnInk : PALETTE.inkMuted));
+        doc.advance(4.6);
+      }
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: deliveries.length + invoices.length, totals };
+  }
+
+  // --- 0A-ter. CARBON FOOTPRINT & ENVIRONMENTAL IMPACTS (EN 15804 — C3) ----
+  if (options.kind === 'carbon') {
+    const summary =
+      options.carbonSummary ??
+      computeCarbonSummary({ budget, amounts }, { chapterIds: options.chapterIds });
+    const study = carbonStudyOf(budget);
+    const normLoc = (options.locale || 'es').trim().toLowerCase();
+    const cs = normLoc.startsWith('gl')
+      ? gl.costTools.carbon
+      : normLoc.startsWith('en')
+        ? en.costTools.carbon
+        : es.costTools.carbon;
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+
+    if (summary.totals.hasIndicativeReference && doc.ensureSpace(9)) {
+      const lines = wrapText(cs.referenceDisclaimer, doc.contentW - 4, 2.0);
+      const boxH = lines.length * 3.0 + 3.0;
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, boxH, '#fff7ed', PALETTE.warnInk, 0.25));
+      emitPaginatedLines(doc, lines, doc.pad + 2, 2.0, 3.0, PALETTE.warnInk, { bold: true });
+      doc.advance(3.5);
+    }
+
+    // KPI strip
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 5;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [cs.kpiGwp, `${fmt.num(summary.totals.gwpTonnesCo2e, 3)} t CO2e`],
+        [
+          cs.kpiIntensity,
+          summary.totals.gwpPerM2 !== null ? `${fmt.num(summary.totals.gwpPerM2, 2)} kg/m2` : '-'
+        ],
+        [cs.kpiEnergy, `${fmt.num(summary.totals.energyGj, 3)} GJ`],
+        [cs.kpiWater, `${fmt.num(summary.totals.waterM3, 3)} m3`],
+        [cs.kpiCoverage, `${fmt.num(summary.totals.coverageByItemsPct, 1)}% (${fmt.num(summary.totals.coverageByPemPct, 1)}% PEM)`]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.4), 2.4, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    // Section 1: Chapters table
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `1. ${cs.sectionChapters}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (summary.byChapter.length === 0) {
+      emitPaginatedLines(doc, wrapText(cs.emptySummary, doc.contentW - 2, 2.1), doc.pad + 1, 2.1, 3.2, PALETTE.inkMuted, { italic: true });
+      doc.advance(2);
+    } else {
+      const colW = [18, doc.contentW - 18 - 24 - 24 - 16 - 22 - 20, 24, 24, 16, 22, 20];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      const hRow = 5.4;
+      if (doc.ensureSpace(hRow + 5)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, hRow, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, cs.colChapter, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, cs.colSummary, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.7, cs.colPem, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.7, cs.colGwp, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, cs.colShare, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, cs.colEnergy, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, cs.colWater, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(hRow);
+      }
+
+      for (const ch of summary.byChapter) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(ch.code, colW[0] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ch.title, colW[1] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, fmt.money(ch.pemAmount), 1.95, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.num(ch.gwpKgCo2e, 2), 1.95, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, `${fmt.num(ch.shareGwpPct, 1)}%`, 1.95, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.num(ch.energyMj, 1), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.num(ch.waterM3, 3), 1.95, PALETTE.ink));
+        doc.advance(4.8);
+      }
+
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, cs.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.7, fmt.money(summary.totals.totalPem), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.7, fmt.num(summary.totals.gwpKgCo2e, 2), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, `${fmt.num(100, 1)}%`, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, fmt.num(summary.totals.energyMj, 1), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, fmt.num(summary.totals.waterM3, 3), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    // Section 2: Top emitting materials / hotspots
+    if (doc.canContinue && summary.byResource.length > 0 && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `2. ${cs.sectionResources}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const topRes = summary.byResource.slice(0, 15);
+      const rW = [22, doc.contentW - 22 - 22 - 26 - 18 - 28, 22, 26, 18, 28];
+      const rX: number[] = [];
+      let rx = doc.pad;
+      for (const cw of rW) { rX.push(rx); rx += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(rX[0] + 1, doc.y + 3.4, cs.colCode, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[1] + 1, doc.y + 3.4, cs.colSummary, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[2] + rW[2] - 1, doc.y + 3.4, cs.colQuantity, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[3] + rW[3] - 1, doc.y + 3.4, cs.colGwp, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[4] + rW[4] - 1, doc.y + 3.4, cs.colShare, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[5] + 1, doc.y + 3.4, cs.colSource, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const r of topRes) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(rX[0] + 1, doc.y + 3.1, truncateText(r.code, rW[0] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(rX[1] + 1, doc.y + 3.1, truncateText(r.summary, rW[1] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(rX[2] + rW[2] - 1, doc.y + 3.1, `${fmt.num(r.totalQuantity, 2)} ${r.unit}`, 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(rX[3] + rW[3] - 1, doc.y + 3.1, fmt.num(r.gwpKgCo2e, 2), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[4] + rW[4] - 1, doc.y + 3.1, `${fmt.num(r.shareGwpPct, 1)}%`, 1.9, PALETTE.inkMuted));
+        doc.push(textEl(rX[5] + 1, doc.y + 3.1, truncateText(cs.sources[r.source], rW[5] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.advance(4.6);
+      }
+      doc.advance(3.0);
+    }
+
+    // Section 3: Top BIM elements (when linked via GUID)
+    if (doc.canContinue && summary.byElement.length > 0 && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `3. ${cs.sectionElements}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const topEls = summary.byElement.slice(0, 15);
+      const eW = [46, doc.contentW - 46 - 26 - 18 - 22, 26, 18, 22];
+      const eX: number[] = [];
+      let ex = doc.pad;
+      for (const cw of eW) { eX.push(ex); ex += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(eX[0] + 1, doc.y + 3.4, cs.colGuid, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(eX[1] + 1, doc.y + 3.4, cs.colItems, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[2] + eW[2] - 1, doc.y + 3.4, cs.colGwp, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[3] + eW[3] - 1, doc.y + 3.4, cs.colShare, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[4] + eW[4] - 1, doc.y + 3.4, cs.colEnergy, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const el of topEls) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(eX[0] + 1, doc.y + 3.1, truncateText(el.guid, eW[0] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(eX[1] + 1, doc.y + 3.1, truncateText(el.itemCodes.join(', '), eW[1] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(eX[2] + eW[2] - 1, doc.y + 3.1, fmt.num(el.gwpKgCo2e, 2), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[3] + eW[3] - 1, doc.y + 3.1, `${fmt.num(el.shareOfModelGwpPct, 1)}%`, 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(eX[4] + eW[4] - 1, doc.y + 3.1, fmt.num(el.energyMj, 1), 1.9, PALETTE.ink));
+        doc.advance(4.6);
+      }
+      doc.advance(2.5);
+    }
+
+    if (doc.canContinue && study.methodologyNote.trim()) {
+      emitPaginatedLines(doc, wrapText(study.methodologyNote.trim(), doc.contentW - 2, 2.0), doc.pad + 1, 2.0, 3.1, PALETTE.inkMuted, { italic: true });
+    }
+
+    const pages = doc.finish();
+    return {
+      pages,
+      pageCount: pages.length,
+      truncated: doc.truncated,
+      itemCount: summary.byChapter.length,
+      totals
+    };
+  }
+
+  // --- 0A-bis. WASTE MANAGEMENT STUDY (RCD / RD 105/2008 — C2) ---------------
+  if (options.kind === 'waste') {
+    const summary =
+      options.wasteSummary ??
+      computeWasteSummary(
+        { budget, amounts },
+        { locale: options.locale, chapterIds: options.chapterIds }
+      );
+    const study = wasteStudyOf(budget);
+    const normLoc = (options.locale || 'es').trim().toLowerCase();
+    const ws = normLoc.startsWith('gl')
+      ? gl.costTools.waste
+      : normLoc.startsWith('en')
+        ? en.costTools.waste
+        : es.costTools.waste;
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+
+    // Summary KPI strip
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 5;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [ws.kpiWeight, `${fmt.num(summary.totals.weightT, 3)} t`],
+        [ws.kpiVolume, `${fmt.num(summary.totals.volumeM3, 3)} m3`],
+        [ws.kpiHazardous, `${fmt.num(summary.totals.hazardousT, 3)} t`],
+        [ws.kpiContainers, `${summary.totals.containers} (${fmt.num(study.containerM3, 1)} m3)`],
+        [ws.kpiCost, `${fmt.money(summary.totals.managementCost)} (${fmt.num(summary.totals.pemSharePercent, 2)}%)`]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.5), 2.5, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    // Section 1: LER quantities table
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `1. ${ws.sectionLer}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (summary.byLer.length === 0) {
+      emitPaginatedLines(doc, wrapText(ws.emptySummary, doc.contentW - 2, 2.2), doc.pad + 1, 2.2, 3.3, PALETTE.inkMuted, { italic: true });
+      doc.advance(2);
+    } else {
+      const colW = [18, doc.contentW - 18 - 26 - 26 - 18 - 18 - 22, 26, 26, 18, 18, 22];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      const hRow = 5.4;
+      if (doc.ensureSpace(hRow + 5)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, hRow, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ws.colLer, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, ws.colDescription, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.7, ws.colCategory, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.7, ws.colTreatment, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, ws.colVolume, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, ws.colWeight, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, ws.colCost, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(hRow);
+      }
+
+      for (const r of summary.byLer) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        const bg = r.hazardous ? '#fff7ed' : PALETTE.bg;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(r.ler, colW[0] - 2, 1.95), 1.95, r.hazardous ? PALETTE.warnInk : PALETTE.ink, { bold: r.hazardous }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(r.name, colW[1] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(ws.categories[r.category], colW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(ws.treatments[r.treatment], colW[3] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, fmt.num(r.volumeM3, 3), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.num(r.weightT, 3), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(r.cost), 1.95, PALETTE.ink));
+        doc.advance(4.8);
+      }
+
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ws.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, fmt.num(summary.totals.volumeM3, 3), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, fmt.num(summary.totals.weightT, 3), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, fmt.money(summary.totals.managementCost), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    // Section 2: RD 105/2008 Art. 5.5 on-site separation thresholds
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `2. ${ws.sectionSeparation}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const sCols = [doc.contentW - 28 - 28 - 44, 28, 28, 44];
+      const sX = [doc.pad, doc.pad + sCols[0], doc.pad + sCols[0] + 28, doc.pad + sCols[0] + 56];
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(sX[0] + 1, doc.y + 3.4, ws.colFraction, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(sX[1] + sCols[1] - 1, doc.y + 3.4, ws.colThreshold, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(sX[2] + sCols[2] - 1, doc.y + 3.4, ws.colEstimated, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(sX[3] + 1, doc.y + 3.4, ws.colObligation, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const c of summary.separationChecks) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, c.mandatory ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(sX[0] + 1, doc.y + 3.1, ws.fractions[c.fraction], 1.95, PALETTE.ink, { bold: c.mandatory }));
+        doc.push(rightTextEl(sX[1] + sCols[1] - 1, doc.y + 3.1, `${fmt.num(c.thresholdT, 1)} t`, 1.95, PALETTE.inkMuted));
+        doc.push(rightTextEl(sX[2] + sCols[2] - 1, doc.y + 3.1, `${fmt.num(c.actualT, 3)} t`, 1.95, PALETTE.ink, { bold: c.mandatory }));
+        doc.push(textEl(sX[3] + 1, doc.y + 3.1, c.mandatory ? ws.separationMandatory : ws.separationOptional, 1.95, c.mandatory ? PALETTE.warnInk : PALETTE.inkMuted, { bold: c.mandatory }));
+        doc.advance(4.6);
+      }
+      doc.advance(3.0);
+    }
+
+    // Sections 3-5: Study narrative clauses
+    const blocks: Array<[string, string]> = [
+      [`3. ${ws.sectionPrevention}`, study.preventionNotes.trim() || ws.defaultPrevention],
+      [`4. ${ws.sectionSeparationOps}`, study.separationNotes.trim() || ws.defaultSeparation],
+      [`5. ${ws.sectionDestination}`, study.destinationNotes.trim() || ws.defaultDestination]
+    ];
+    for (const [heading, body] of blocks) {
+      if (!doc.canContinue) break;
+      if (doc.ensureSpace(10)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.6, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(doc.pad + 1.5, doc.y + 3.9, heading, 2.3, PALETTE.ink, { bold: true }));
+        doc.advance(6.6);
+      }
+      for (const para of body.split(/\n{2,}/)) {
+        if (!doc.canContinue) break;
+        emitPaginatedLines(doc, wrapText(para.replace(/\n/g, ' '), doc.contentW - 2, 2.1), doc.pad + 1, 2.1, 3.2, PALETTE.ink);
+        doc.advance(1.2);
+      }
+      doc.advance(1.5);
+    }
+
+    const pages = doc.finish();
+    return {
+      pages,
+      pageCount: pages.length,
+      truncated: doc.truncated,
+      itemCount: summary.byLer.length,
+      totals
+    };
+  }
 
   // --- 0A. TECHNICAL SPECIFICATIONS ("PLIEGO DE CONDICIONES" — C1) ---------
   if (options.kind === 'specifications') {

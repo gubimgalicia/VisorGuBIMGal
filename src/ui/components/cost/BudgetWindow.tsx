@@ -109,6 +109,8 @@ export const BudgetWindow: Component = () => {
     exportCertification: (file) => ask({ do: 'export-certification', ...file }),
     earnedValue: createMemo(() => state().earnedValue),
     planMonths: createMemo(() => state().planMonths),
+    topics: createMemo(() => state().topics),
+    addTopic: (topic) => ask({ do: 'add-topic', topic }),
     saveFile: (file) =>
       new Promise((done, fail) => {
         const id = `${from}-${++fileCount}`;

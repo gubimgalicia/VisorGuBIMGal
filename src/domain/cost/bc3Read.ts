@@ -1,4 +1,5 @@
 import { isBc3AttachmentRecord } from './bc3Attachments';
+import { isBc3EnvironmentalRecord } from './bc3Environmental';
 import { isBc3ParametricRecord } from './parametricPrices';
 import { isBc3SpecRecord } from './bc3Specs';
 import { decodeBc3, type Bc3Charset } from './charset';
@@ -289,7 +290,12 @@ class Reader {
       }
       default:
         this.raw.push(`${fields.join('|')}|`);
-        if (!isBc3AttachmentRecord(fields[0]) && !isBc3ParametricRecord(fields[0]) && !isBc3SpecRecord(fields[0])) {
+        if (
+          !isBc3AttachmentRecord(fields[0]) &&
+          !isBc3EnvironmentalRecord(fields[0], fields.slice(2).join('|')) &&
+          !isBc3ParametricRecord(fields[0]) &&
+          !isBc3SpecRecord(fields[0])
+        ) {
           this.warnings.add('unusedRecords', this.record, `~${fields[0].trim()} ${(fields[1] ?? '').trim()}`);
         }
     }

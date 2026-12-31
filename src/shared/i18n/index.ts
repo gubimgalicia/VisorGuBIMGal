@@ -122,6 +122,12 @@ export function t<K extends I18nKey>(key: K, ...args: ParamsFor<K>): string {
  * Changes the active UI locale, synchronizes `<html lang="...">` and `document.title`,
  * and notifies subscribers.
  */
+/** All the texts in the language of a document, which may not be that of the screen. */
+export function catalogueOf(locale: string | undefined): I18nCatalogue {
+  const id = (locale || 'es').trim().toLowerCase();
+  return id.startsWith('gl') ? gl : id.startsWith('en') ? en : es;
+}
+
 export function setLocale(locale: LocaleId): void {
   const catalogue = CATALOGUES[locale] ?? CATALOGUES[DEFAULT_LOCALE];
   const title = lookupEntry(catalogue, 'app.documentTitle');

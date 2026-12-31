@@ -2,6 +2,9 @@ import type { IdChange } from './budgetPatch';
 import { cleanOrder, followOrder, isNumber, type ChangeOrder } from './orderData';
 import type { Bc3Charset } from './charset';
 import { cleanCashTerms, cleanChart, cleanContract, cleanDelivery, cleanExpense, cleanInvoice, cleanRequest, cleanSupplier, followExpense, followPurchase, type AccountChart, type CashTerms, type Contract, type Delivery, type Expense, type Invoice, type PriceRequest, type Supplier } from './purchaseData';
+import { cleanWasteRules, cleanWasteStudy, type WasteRule, type WasteStudyConfig } from './wasteData';
+import { cleanCarbonStudy, cleanEnvironmentalFactor, type CarbonStudyMeta, type EnvironmentalFactor } from './carbonData';
+import { cleanQualityCheck, followQualityCheck, type QualityCheck } from './qualityData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /** A contractor bid stored alongside the base budget in `Budget.extras.offers` (A2). */
@@ -80,6 +83,16 @@ export interface ExtraTables {
   cash: CashTerms;
   /** One row. See `accounting.ts`. */
   accounts: AccountChart;
+  /** Construction & demolition waste generation rules by concept (C2). */
+  waste: readonly WasteRule[];
+  /** Waste management study metadata and standalone lines (C2). */
+  wasteStudy: WasteStudyConfig;
+  /** Environmental / carbon footprint factors by concept (C3). */
+  environmental: EnvironmentalFactor;
+  /** Carbon footprint study metadata (C3). */
+  carbonStudy: CarbonStudyMeta;
+  /** Quality control plan checks, test results and BCF non-conformity links (C4). */
+  quality: QualityCheck;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -191,7 +204,12 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   expenses: { by: 'own', clean: cleanExpense, follow: followExpense },
   finals: { by: 'item', clean: (raw) => (isNumber(raw) ? raw : null) },
   cash: { by: 'own', clean: cleanCashTerms },
-  accounts: { by: 'own', clean: cleanChart }
+  accounts: { by: 'own', clean: cleanChart },
+  waste: { by: 'concept', clean: cleanWasteRules, copied: true },
+  wasteStudy: { by: 'own', clean: cleanWasteStudy },
+  environmental: { by: 'concept', clean: cleanEnvironmentalFactor, copied: true },
+  carbonStudy: { by: 'own', clean: cleanCarbonStudy },
+  quality: { by: 'own', clean: cleanQualityCheck, follow: followQualityCheck }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
 export const isExtraTable = (name: string): name is ExtraTable => Object.hasOwn(TABLES, name);
