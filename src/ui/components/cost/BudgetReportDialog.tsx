@@ -9,9 +9,21 @@ import {
 } from '../../../domain/cost/budgetReport';
 import { titleOf } from '../../../domain/cost/budgetRows';
 import type { Certification } from '../../../domain/cost/certification';
+import {
+  createDefaultReportTemplate,
+  DEFAULT_TEMPLATE_ID,
+  parseReportTemplateJson,
+  serializeReportTemplate,
+  type ReportTemplate
+} from '../../../domain/cost/reportTemplates';
 import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import {
+  loadReportTemplates,
+  saveReportTemplates,
+  type TemplateSaveFailureReason
+} from '../../../infrastructure/cost/reportTemplateStorage';
 import {
   generateBudgetExcelInWorker,
   generateBudgetPdfInWorker
@@ -19,6 +31,8 @@ import {
 import { getIntlLocale, t } from '../../i18n';
 import { findUnencodablePdfChars } from '../../viewer/budgetPdf';
 import { AlertTriangle, ChevronLeft, ChevronRight, FileSpreadsheet, Printer, X } from '../icons';
+import { keepFocusInside } from './keepFocusInside';
+import { ReportTemplateEditor } from './ReportTemplateEditor';
 import styles from './BudgetReportDialog.module.css';
 
 export interface BudgetReportDialogProps {
@@ -79,6 +93,135 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   const [includeLongText, setIncludeLongText] = createSignal(true);
   const [includeLines, setIncludeLines] = createSignal(true);
 
+  // Saved & editable report templates (A6)
+  const initialStored = loadReportTemplates();
+  const initialActive =
+    initialStored.templates.find((tpl) => tpl.id === initialStored.activeId) ??
+    createDefaultReportTemplate();
+  const [sidebarTab, setSidebarTab] = createSignal<'report' | 'template'>('report');
+  const [savedTemplates, setSavedTemplates] = createSignal<ReportTemplate[]>(initialStored.templates);
+  const [activeTemplateId, setActiveTemplateId] = createSignal<string>(initialActive.id);
+  const [draftTemplate, setDraftTemplate] = createSignal<ReportTemplate>(initialActive);
+  const [templateNotSaved, setTemplateNotSaved] = createSignal<TemplateSaveFailureReason | null>(null);
+
+  const persistTemplates = (list: ReportTemplate[], activeId: string | null) => {
+    const res = saveReportTemplates(list, activeId);
+    if (res.ok) setTemplateNotSaved(null);
+    else setTemplateNotSaved(res.reason);
+    return res.ok;
+  };
+
+  const selectTemplateById = (id: string) => {
+    if (id === DEFAULT_TEMPLATE_ID) {
+      const def = createDefaultReportTemplate();
+      setActiveTemplateId(DEFAULT_TEMPLATE_ID);
+      setDraftTemplate(def);
+      persistTemplates(savedTemplates(), null);
+      setPageIdx(0);
+      return;
+    }
+    const found = savedTemplates().find((tpl) => tpl.id === id);
+    if (!found) return;
+    setActiveTemplateId(found.id);
+    setDraftTemplate({
+      ...found,
+      header: { ...found.header },
+      footer: { ...found.footer },
+      columns: { ...found.columns },
+      columnLabels: { ...found.columnLabels },
+      texts: { ...found.texts }
+    });
+    if (found.paper) setPaper(found.paper);
+    if (found.orientation) setOrientation(found.orientation);
+    persistTemplates(savedTemplates(), found.id);
+    setPageIdx(0);
+  };
+
+  const handleSaveTemplate = (asNew: boolean) => {
+    const cur = draftTemplate();
+    const isNew = asNew || cur.id === DEFAULT_TEMPLATE_ID;
+    const id = isNew ? `tpl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}` : cur.id;
+    const name = cur.name.trim() || t('costTools.reportTemplates.namePlaceholder');
+    const saved: ReportTemplate = {
+      ...cur,
+      id,
+      name,
+      paper: paper(),
+      orientation: orientation(),
+      updatedAt: todayIsoUtc()
+    };
+    const nextList = isNew
+      ? [...savedTemplates(), saved]
+      : savedTemplates().some((x) => x.id === id)
+        ? savedTemplates().map((x) => (x.id === id ? saved : x))
+        : [...savedTemplates(), saved];
+    setSavedTemplates(nextList);
+    setActiveTemplateId(id);
+    setDraftTemplate(saved);
+    const ok = persistTemplates(nextList, id);
+    if (ok) setFeedback({ text: t('costTools.reportTemplates.savedNotice', { name }), failed: false });
+  };
+
+  const handleDeleteTemplate = () => {
+    const id = activeTemplateId();
+    if (id === DEFAULT_TEMPLATE_ID) return;
+    const nextList = savedTemplates().filter((x) => x.id !== id);
+    setSavedTemplates(nextList);
+    setActiveTemplateId(DEFAULT_TEMPLATE_ID);
+    setDraftTemplate(createDefaultReportTemplate());
+    persistTemplates(nextList, null);
+    setFeedback({ text: t('costTools.reportTemplates.deletedNotice'), failed: false });
+    setPageIdx(0);
+  };
+
+  const handleResetTemplate = () => {
+    setActiveTemplateId(DEFAULT_TEMPLATE_ID);
+    setDraftTemplate(createDefaultReportTemplate());
+    setPageIdx(0);
+  };
+
+  const handleExportTemplateJson = async () => {
+    const tpl = { ...draftTemplate(), paper: paper(), orientation: orientation() };
+    const stem = sanitizeStem(tpl.name || 'plantilla-informe');
+    const filename = `${stem}.json`;
+    const bytes = new TextEncoder().encode(serializeReportTemplate(tpl));
+    const saved = await props.onSaveFile({
+      defaultName: filename,
+      content: bytes,
+      mimeType: 'application/json',
+      filterName: t('costTools.reportTemplates.jsonFilterName'),
+      extensions: ['json']
+    });
+    if (saved) setFeedback({ text: t('costTools.reportTemplates.exportedNotice', { name: filename }), failed: false });
+  };
+
+  const handleImportTemplateJson = (jsonText: string) => {
+    const parsed = parseReportTemplateJson(jsonText);
+    if (!parsed) {
+      setFeedback({ text: t('costTools.reportTemplates.importError'), failed: true });
+      return;
+    }
+    const id =
+      parsed.id === DEFAULT_TEMPLATE_ID || savedTemplates().some((x) => x.id === parsed.id)
+        ? `tpl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+        : parsed.id;
+    const imported: ReportTemplate = {
+      ...parsed,
+      id,
+      name: parsed.name || t('costTools.reportTemplates.namePlaceholder'),
+      updatedAt: todayIsoUtc()
+    };
+    const nextList = [...savedTemplates(), imported];
+    setSavedTemplates(nextList);
+    setActiveTemplateId(imported.id);
+    setDraftTemplate(imported);
+    if (imported.paper) setPaper(imported.paper);
+    if (imported.orientation) setOrientation(imported.orientation);
+    persistTemplates(nextList, imported.id);
+    setFeedback({ text: t('costTools.reportTemplates.importedNotice', { name: imported.name }), failed: false });
+    setPageIdx(0);
+  };
+
   const topChapters = createMemo(() => props.budget.root.children);
   const [selectedChapters, setSelectedChapters] = createSignal<ReadonlySet<string>>(
     new Set(props.budget.root.children.map((c) => c.id))
@@ -91,6 +234,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   let dialogRef: HTMLDivElement | undefined;
 
   onMount(() => {
+    const opener = document.activeElement;
+    onCleanup(() => opener instanceof HTMLElement && opener.isConnected && opener.focus({ preventScroll: true }));
     dialogRef?.focus();
     const onWindowKeyDown = (e: KeyboardEvent) => handleKeyDown(e);
     window.addEventListener('keydown', onWindowKeyDown, true);
@@ -157,7 +302,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       includeMeasurementLines: includeLines(),
       certification: props.certification ?? null,
       previousCertification: props.previousCertification ?? null,
-      maxPages: PREVIEW_MAX_PAGES
+      maxPages: PREVIEW_MAX_PAGES,
+      template: draftTemplate()
     });
   });
 
@@ -204,7 +350,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
           certification: props.certification ? { ...props.certification, quantities: { ...props.certification.quantities } } : null,
           previousCertification: props.previousCertification
             ? { ...props.previousCertification, quantities: { ...props.previousCertification.quantities } }
-            : null
+            : null,
+          template: draftTemplate()
         },
         abortCtrl.signal
       );
@@ -275,6 +422,10 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
 
   const handleKeyDown = (e: KeyboardEvent) => {
     e.stopPropagation();
+    if (e.key === 'Tab' && dialogRef) {
+      keepFocusInside(e, dialogRef);
+      return;
+    }
     if (e.key === 'Escape') {
       if (busy()) cancelBusy();
       else props.onClose();
@@ -324,6 +475,68 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
 
         <div class={styles.body}>
           <div class={styles.sidebar}>
+            <div class={styles.sidebarTabs} role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab() === 'report'}
+                class={`btn btn-xs ${sidebarTab() === 'report' ? 'btn-primary' : 'btn-secondary'}`}
+                data-testid="report-tab-report"
+                onClick={() => setSidebarTab('report')}
+              >
+                {t('costTools.reportTemplates.tabReport')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab() === 'template'}
+                class={`btn btn-xs ${sidebarTab() === 'template' ? 'btn-primary' : 'btn-secondary'}`}
+                data-testid="report-tab-template"
+                onClick={() => setSidebarTab('template')}
+              >
+                {t('costTools.reportTemplates.tabTemplate')}
+              </button>
+            </div>
+
+            <label class={styles.field}>
+              <span class={styles.label}>{t('costTools.reportTemplates.templateLabel')}</span>
+              <select
+                class="select"
+                data-testid="report-template-select"
+                value={activeTemplateId()}
+                disabled={busy() !== null}
+                onChange={(e) => selectTemplateById(e.currentTarget.value)}
+              >
+                <option value={DEFAULT_TEMPLATE_ID}>{t('costTools.reportTemplates.defaultName')}</option>
+                <For each={savedTemplates()}>
+                  {(tpl) => <option value={tpl.id}>{tpl.name}</option>}
+                </For>
+              </select>
+            </label>
+
+            <Show
+              when={sidebarTab() === 'report'}
+              fallback={
+                <ReportTemplateEditor
+                  template={draftTemplate()}
+                  isSaved={savedTemplates().some((x) => x.id === activeTemplateId())}
+                  disabled={busy() !== null}
+                  onChange={(next) => {
+                    setDraftTemplate(next);
+                    setPageIdx(0);
+                  }}
+                  onSave={() => handleSaveTemplate(false)}
+                  onSaveAsNew={() => handleSaveTemplate(true)}
+                  onDelete={handleDeleteTemplate}
+                  onReset={handleResetTemplate}
+                  onExportJson={() => void handleExportTemplateJson()}
+                  onImportJson={handleImportTemplateJson}
+                  onLogoError={() =>
+                    setFeedback({ text: t('costTools.reportTemplates.logoError'), failed: true })
+                  }
+                />
+              }
+            >
             <label class={styles.field}>
               <span class={styles.label}>{t('costTools.reports.reportLabel')}</span>
               <select
@@ -505,6 +718,7 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                 </div>
               </div>
             </Show>
+            </Show>
           </div>
 
           <div class={styles.previewPane}>
@@ -565,6 +779,21 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                   })}
                 </span>
               </div>
+            </Show>
+
+            <Show when={templateNotSaved()}>
+              {(reason) => (
+                <div class={styles.banner} role="alert" data-testid="report-template-not-saved">
+                  <AlertTriangle size={14} />
+                  <span>
+                    {t(
+                      reason() === 'quota'
+                        ? 'costTools.reportTemplates.notSavedQuota'
+                        : 'costTools.reportTemplates.notSavedUnavailable'
+                    )}
+                  </span>
+                </div>
+              )}
             </Show>
 
             <Show when={feedback()}>
