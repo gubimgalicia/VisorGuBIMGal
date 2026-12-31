@@ -224,6 +224,78 @@ try {
   const sum = whole.lines.reduce((n, l) => n + Math.round(l.quantity * l.price * 100) / 100, 0);
   check('PU12 the offer chosen for the whole work is a contract for what it charges', !noOffer && whole.supplier === 'Constructora' && near(sum, whole.net), { noOffer, sum, net: whole.net, lines: whole.lines.length });
 
+  // --- Delivery notes and invoices ----------------------------------------------------
+  const pick = (p, id, key) => p.ev(`document.querySelector('[data-testid="${id}"][data-key="${key}"]').click(), true`);
+  const problems = () => main.ev(`[...document.querySelectorAll('[data-testid="line-problem"], [data-testid="paper-problems"] li')].map((e) => e.dataset.kind)`);
+  const lineField = (line, field) => `[data-testid="checked-line"][data-line="${line}"] [data-field="${field}"]`;
+  await pick(main, 'contract', 'c1');
+  await main.waitFor(has('contract-deliver'));
+  await main.click('contract-deliver');
+  await main.waitFor(`document.activeElement?.dataset.testid === 'delivery-number'`);
+  await main.type('A1');
+  await main.key('Tab');
+  await until(`x.deliveries.d1.number === 'A1'`);
+  await write(main, lineField(0, 'quantity'), '3');
+  await until(`x.deliveries.d1.lines[0].quantity === 3`);
+  await main.click('delivery-new');
+  await until(`!!x.deliveries.d2`);
+  await main.waitFor(`document.querySelector('${q('delivery-contract')}')?.value === ''`);
+  await write(main, q('delivery-contract'), 'c1');
+  await until(`x.deliveries.d2.lines.length === 1`);
+  const rest = (await extras()).deliveries.d2;
+  await write(main, lineField(0, 'quantity'), '2');
+  await main.waitFor(has('line-problem'));
+  const tooMuch = await problems();
+  await main.shot('delivery');
+  await main.click('delivery-remove');
+  await until(`!x.deliveries.d2`);
+  check('PU13 a delivery note has what is left of the contract, and more than that is said', rest.supplier === 's2' && rest.lines[0].quantity === 1 && tooMuch.join() === 'overOrdered', { rest, tooMuch });
+
+  await view(main, 'invoices');
+  await main.click('invoice-new-received');
+  await main.waitFor(has('invoice-form'));
+  await write(main, q('invoice-contract'), 'c1');
+  await main.waitFor(has('invoice-note'));
+  await pick(main, 'invoice-note', 'd1');
+  await until(`x.invoices.i1.deliveries.length === 1 && x.invoices.i1.lines[0].quantity === 3`);
+  const bill = (await extras()).invoices.i1;
+  const sums = [await main.text('invoice-base'), await main.text('invoice-total'), await main.text('invoice-due-amount')];
+  const clean = await problems();
+  check('PU14 an invoice of a delivery note has its lines, at the agreed price, and nothing to say', bill.supplier === 's2' && bill.lines.length === 3 && bill.retention === 5 && clean.length === 0 && sums[0].includes('5.457,00') && sums[1].includes('6.602,97') && sums[2].includes('6.330,12'), { sums, clean, bill });
+  await write(main, lineField(0, 'price'), '10');
+  await write(main, lineField(1, 'quantity'), '271');
+  await write(main, '[data-testid="invoice-form"] [data-field="stated"]', '6602,97');
+  await until(`x.invoices.i1.stated === 6602.97 && x.invoices.i1.lines[1].quantity === 271`);
+  const wrong = await problems();
+  await main.shot('invoice');
+  await main.click('invoice-refill');
+  await until(`x.invoices.i1.lines[0].price === 9`);
+  const right = await problems();
+  await write(main, q('invoice-status'), 'paid');
+  await until(`x.invoices.i1.status === 'paid' && !!x.invoices.i1.paid`);
+  const closed = await main.ev(`!document.querySelector('[data-testid="checked-line"] input') && document.querySelector('${q('invoice-remove')}').disabled`);
+  await view(main, 'contracts');
+  await pick(main, 'contract', 'c1');
+  await main.waitFor(has('contract-paid'));
+  const progress = [await main.text('contract-invoiced'), await main.text('contract-paid'), await main.text('contract-left')];
+  await main.shot('contract-progress');
+  check('PU15 what does not agree is said, the lines come back, and the contract knows what is paid', wrong.join() === 'stated,price,overOrdered,overDelivered' && right.length === 0 && closed && progress[0].includes('5.457,00') && progress[1].includes('5.457,00') && progress[2].includes('9,00'), { wrong, right, closed, progress });
+
+  const certified = await store(`(() => { const item = s.read.budget.extras.contracts.c2.lines[0]; const done = b.putCertification({ number: 1, date: '2026-12-31', quantities: { [item.ref]: item.quantity } }); return { done, ref: item.ref }; })()`);
+  await view(main, 'invoices');
+  await main.click('invoice-new-issued');
+  await main.waitFor(`document.activeElement?.dataset.testid === 'invoice-certification'`);
+  await write(main, q('invoice-certification'), '1');
+  await until(`x.invoices.i2.certification === 1 && x.invoices.i2.lines.length === 1`);
+  const issued = (await extras()).invoices.i2;
+  const none = await problems();
+  await write(main, lineField(0, 'quantity'), '2');
+  await main.waitFor(has('paper-problems'));
+  const twice = await problems();
+  await write(main, lineField(0, 'quantity'), '1');
+  await until(`x.invoices.i2.lines[0].quantity === 1`);
+  check('PU16 an invoice to the client is for what was certified, and more than that is said', issued.lines[0].price > 0 && none.length === 0 && twice.join() === 'overCertified', { certified, issued, none, twice });
+
   // --- In its own window, small, after a reload ------------------------------------
   await sleep(1500);
   await main.ev('window.__old = true');
@@ -231,7 +303,7 @@ try {
   await main.waitFor(`!window.__old && !!window.__gubim_dev__ && !!document.querySelector('.tab-s4d')`);
   await isOpen();
   const again = await extras();
-  check('PU5 all of it is there after a reload', again.requests?.q1?.quotes.length === 2 && Object.keys(again.contracts).length === 2 && Object.keys(again.suppliers).length === 3 && Object.keys(again.costs).length === 2, again);
+  check('PU5 all of it is there after a reload', again.requests?.q1?.quotes.length === 2 && Object.keys(again.contracts).length === 2 && Object.keys(again.deliveries).length === 1 && again.invoices.i2.certification === 1 && Object.keys(again.suppliers).length === 3 && Object.keys(again.costs).length === 2, again);
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
   await main.waitFor(has('s4d-open-budget'));
   await main.click('s4d-open-budget');
@@ -254,7 +326,15 @@ try {
   await own.waitFor(has('contract-form'));
   await own.shot('contract-small');
   fits.contracts = await fitsIn(own, 'contract-form', 'contract-remove');
-  // MORE-SMALL
+  await view(own, 'deliveries');
+  await own.waitFor(has('delivery-form'));
+  fits.deliveries = await fitsIn(own, 'delivery-form', 'delivery-remove');
+  await view(own, 'invoices');
+  await own.waitFor(has('invoice-form'));
+  await pick(own, 'invoice', 'i1');
+  await own.waitFor(has('invoice-note'));
+  await own.shot('invoice-small');
+  fits.invoices = await fitsIn(own, 'invoice-form', 'invoice-remove');
   check('PU6 the window writes for both, and every view fits in 800 by 600', Object.values(fits).every(isIn), fits);
   const texts = {};
   for (const locale of ['gl', 'en', 'es']) {

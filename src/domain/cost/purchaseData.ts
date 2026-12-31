@@ -215,3 +215,98 @@ export function cleanContract(raw: unknown): Contract | null {
     }
   );
 }
+
+// --- Delivery notes and invoices ----------------------------------------------------
+
+export interface DeliveryLine extends PurchaseLine {
+  /** `ContractLine.id` of what was ordered. */
+  of?: string;
+}
+
+/** What has come, as the note that came with it says. */
+export interface Delivery {
+  number: string;
+  date: string;
+  supplier: string | null;
+  contract: string | null;
+  note: string;
+  lines: readonly DeliveryLine[];
+}
+
+export const INVOICE_STATUSES = ['pending', 'approved', 'paid', 'rejected'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+export interface InvoiceLine extends DeliveryLine {
+  price: number;
+}
+
+export interface Invoice {
+  /** Received from a supplier, or issued to the client. */
+  kind: 'received' | 'issued';
+  number: string;
+  date: string;
+  due: string;
+  /** Of one received. */
+  supplier: string | null;
+  contract: string | null;
+  /** Keys of the delivery notes that it charges. */
+  deliveries: readonly string[];
+  /** Of one issued: who pays it, and the number of the certification that it charges. */
+  customer: string;
+  taxId: string;
+  certification: number | null;
+  status: InvoiceStatus;
+  /** When it was paid. */
+  paid: string;
+  /** The total with VAT that is written in the paper, to check it. */
+  stated: number | null;
+  vat: number;
+  retention: number;
+  note: string;
+  lines: readonly InvoiceLine[];
+}
+
+function cleanDeliveryLine(raw: unknown): DeliveryLine | null {
+  const line = cleanPurchaseLine(raw);
+  return line && isRecord(raw) && typeof raw.of === 'string' ? { ...line, of: raw.of } : line;
+}
+
+function cleanInvoiceLine(raw: unknown): InvoiceLine | null {
+  const line = cleanDeliveryLine(raw);
+  return line && isRecord(raw) && isNumber(raw.price) ? { ...line, price: raw.price } : null;
+}
+
+export function cleanDelivery(raw: unknown): Delivery | null {
+  const lines = isRecord(raw) ? cleanPurchaseLines(raw.lines, cleanDeliveryLine) : null;
+  if (!lines || !isRecord(raw)) return null;
+  return { number: textOf(raw.number), date: dateOf(raw.date), supplier: idOf(raw.supplier), contract: idOf(raw.contract), note: textOf(raw.note), lines };
+}
+
+export function cleanInvoice(raw: unknown): Invoice | null {
+  if (!isRecord(raw) || (raw.kind !== 'received' && raw.kind !== 'issued') || !INVOICE_STATUSES.includes(raw.status as InvoiceStatus)) return null;
+  if (!isPercent(raw.vat) || !isPercent(raw.retention) || (raw.stated !== null && !isNumber(raw.stated))) return null;
+  if (raw.certification !== null && !(Number.isInteger(raw.certification) && (raw.certification as number) > 0)) return null;
+  if (!Array.isArray(raw.deliveries) || !raw.deliveries.every((d) => typeof d === 'string')) return null;
+  const lines = cleanPurchaseLines(raw.lines, cleanInvoiceLine);
+  return (
+    lines && {
+      kind: raw.kind,
+      number: textOf(raw.number),
+      date: dateOf(raw.date),
+      due: dateOf(raw.due),
+      supplier: idOf(raw.supplier),
+      contract: idOf(raw.contract),
+      deliveries: [...new Set(raw.deliveries as string[])],
+      customer: textOf(raw.customer),
+      taxId: textOf(raw.taxId),
+      certification: raw.certification as number | null,
+      status: raw.status as InvoiceStatus,
+      paid: dateOf(raw.paid),
+      stated: raw.stated as number | null,
+      vat: raw.vat,
+      retention: raw.retention,
+      note: textOf(raw.note),
+      lines
+    }
+  );
+}

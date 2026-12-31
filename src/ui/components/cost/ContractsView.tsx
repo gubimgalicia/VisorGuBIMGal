@@ -1,8 +1,9 @@
 import { createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
-import { contractOfOffer, contractProblems, contractsTotals, expectedTotal, isLocked, newContract, paperTotals, sameContractNumber, type ContractProblem } from '../../../domain/cost/contracts';
+import { contractOfOffer, contractProblems, contractsTotals, expectedTotal, isAgreed, isLocked, newContract, paperTotals, sameContractNumber, type ContractProblem } from '../../../domain/cost/contracts';
 import { offersOf } from '../../../domain/cost/contractorOffers';
+import { contractProgress } from '../../../domain/cost/invoices';
 import { CONTRACT_STATUSES, type Contract, type ContractLine, type ContractStatus } from '../../../domain/cost/purchaseData';
-import { lineAmount, namedBy, nextKey, supplierName } from '../../../domain/cost/purchases';
+import { lineAmount, lineIdsNamed, namedBy, nextKey, supplierName } from '../../../domain/cost/purchases';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import { readBudgetInWorker } from '../../../infrastructure/cost/budgetReader';
 import { t } from '../../i18n';
@@ -10,6 +11,9 @@ import { Plus, Trash2 } from '../icons';
 import edit from './BudgetEdit.module.css';
 import orders from './ChangeOrdersPanel.module.css';
 import { formatMoney } from './costFormat';
+import { openDelivery } from './DeliveriesView';
+import { numberText } from './editText';
+import { openReceived } from './InvoicesView';
 import { createPapers, Field, Figure, focusSoon, LineAdder, LineCells, LineRows, NoteField, NumberField, PaperList, PercentField, priceText, signedMoney, SupplierField, type Purchases } from './purchaseParts';
 import styles from './Purchases.module.css';
 
@@ -116,12 +120,20 @@ const ContractForm: Component<{ on: Purchases; at: string; contract: Contract }>
   const problems = createMemo(() => contractProblems(read(), props.contract));
   const expected = createMemo(() => expectedTotal(read(), props.contract));
   const used = () => namedBy(budget(), 'contracts', props.at);
+  const progress = createMemo(() => contractProgress(budget(), props.at, props.contract));
+  const has = (which: 'delivered' | 'invoiced') => progress()[which].size > 0;
+  const isStarted = () => has('delivered') || has('invoiced');
+  const doneText = (id: string) =>
+    [
+      ...(has('delivered') ? [t('cost.contracts.delivered', { quantity: numberText(progress().delivered.get(id) ?? 0) })] : []),
+      ...(has('invoiced') ? [t('cost.contracts.invoicedQuantity', { quantity: numberText(progress().invoiced.get(id) ?? 0) })] : [])
+    ].join(' · ');
   /** Nobody signs a paper with nothing in it, or with nobody on the other side. */
   const canSign = () => props.contract.supplier !== null && props.contract.lines.length > 0;
   const problemText = (problem: ContractProblem): string => {
     if (problem.kind === 'gone') return t('cost.purchases.gone');
     if (problem.kind === 'unit') return t('cost.contracts.otherUnit', { unit: problem.unit });
-    return t('cost.contracts.over', { bought: priceText(problem.bought), budget: priceText(problem.budget) });
+    return t('cost.contracts.over', { bought: numberText(problem.bought), budget: numberText(problem.budget) });
   };
   return (
     <section class={orders.form} data-lazy-scroll aria-label={t(`cost.contracts.one.${props.contract.kind}`, { number: props.contract.number })} data-testid="contract-form">
@@ -189,6 +201,11 @@ const ContractForm: Component<{ on: Purchases; at: string; contract: Contract }>
                       <Trash2 size={12} />
                     </button>
                   </div>
+                  <Show when={isStarted()}>
+                    <p class={edit.hint} data-testid="contract-line-done">
+                      {doneText(line().id)}
+                    </p>
+                  </Show>
                   <Show when={problems().get(line().id)}>
                     {(problem) => (
                       <p class={edit.problem} data-testid="contract-line-problem">
@@ -203,7 +220,7 @@ const ContractForm: Component<{ on: Purchases; at: string; contract: Contract }>
         </div>
       </Show>
       <Show when={!locked()} fallback={<p class={edit.hint}>{t('cost.contracts.locked')}</p>}>
-        <LineAdder on={props.on} lines={props.contract.lines} onAdd={(lines) => change({ lines: [...props.contract.lines, ...lines.map((l) => ({ ...l, price: 0 }))] })} />
+        <LineAdder on={props.on} lines={props.contract.lines} named={lineIdsNamed(budget(), 'contracts', props.at)} onAdd={(lines) => change({ lines: [...props.contract.lines, ...lines.map((l) => ({ ...l, price: 0 }))] })} />
       </Show>
 
       <div class={orders.bar}>
@@ -213,6 +230,11 @@ const ContractForm: Component<{ on: Purchases; at: string; contract: Contract }>
           <Figure label={t('cost.contracts.total')} value={money(sums().total)} testid="contract-total" />
           <Show when={sums().retention !== 0}>
             <Figure label={t('cost.contracts.kept')} value={money(sums().retention)} />
+          </Show>
+          <Show when={used() > 0}>
+            <Figure label={t('cost.contracts.invoiced')} title={t('cost.contracts.invoicedTitle')} value={money(progress().base.invoiced)} testid="contract-invoiced" />
+            <Figure label={t('cost.contracts.paid')} value={money(progress().base.paid)} testid="contract-paid" />
+            <Figure label={t('cost.contracts.left')} value={money(progress().base.left)} bad={progress().base.left < 0} testid="contract-left" />
           </Show>
           <Show when={expected().unknown < props.contract.lines.length}>
             <Figure
@@ -229,6 +251,14 @@ const ContractForm: Component<{ on: Purchases; at: string; contract: Contract }>
         <p class={edit.hint}>{t('cost.contracts.star')}</p>
       </Show>
       <div class={orders.bar}>
+        <Show when={isAgreed(props.contract.status)}>
+          <button type="button" class="btn btn-secondary btn-xs" title={t('cost.deliveries.fromContractTitle')} data-testid="contract-deliver" onClick={() => openDelivery(props.on, props.at)}>
+            {t('cost.deliveries.create')}
+          </button>
+          <button type="button" class="btn btn-secondary btn-xs" title={t('cost.invoices.fromContractTitle')} data-testid="contract-invoice" onClick={() => openReceived(props.on, props.at)}>
+            {t('cost.invoices.createReceived')}
+          </button>
+        </Show>
         <button type="button" class="btn btn-ghost btn-xs" data-testid="contract-remove" disabled={used() > 0 || (locked() && props.contract.status !== 'cancelled')} onClick={() => props.on.put('contracts', props.at, null)}>
           <Trash2 size={12} />
           <span>{t(`cost.contracts.remove.${props.contract.kind}`)}</span>
