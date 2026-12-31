@@ -1,5 +1,24 @@
 import type { IdChange } from './budgetPatch';
+import type { Bc3Charset } from './charset';
 import { conceptOf, type Budget, type BudgetItem } from './types';
+
+/** A contractor bid stored alongside the base budget in `Budget.extras.offers` (A2). */
+export interface ContractorOffer {
+  /** Contractor / bidder display name. */
+  name: string;
+  /** Original filename when imported from disk. */
+  fileName: string;
+  /** ISO date (YYYY-MM-DD) of the offer. */
+  date: string;
+  /** Optional notes (conditions, validity, exclusions). */
+  notes?: string;
+  /** True when this offer is marked as the chosen / awarded bid. */
+  selected?: boolean;
+  /** Explicit BC3 charset override if auto-detection was overridden. */
+  charset?: Bc3Charset;
+  /** The contractor's offered budget as a BC3 Blob. */
+  bc3: Blob;
+}
 
 /**
  * What belongs to a budget and a BC3 file has no place for. It is part of the `Budget`, in tables, so it is undone,
@@ -14,6 +33,8 @@ export interface ExtraTables {
   costs: number;
   /** Files that other tables name by the key of their row. */
   files: { name: string; data: Blob };
+  /** Contractor bids compared against the base budget (A2). */
+  offers: ContractorOffer;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -38,6 +59,24 @@ interface TableRules<T> {
 }
 
 const isRecord = (raw: unknown): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+const OFFER_CHARSETS = new Set<string>(['ANSI', '850', '437', 'UTF-8']);
+
+function cleanOffer(raw: unknown): ContractorOffer | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.name !== 'string' || raw.name.trim() === '') return null;
+  if (typeof raw.fileName !== 'string' || typeof raw.date !== 'string') return null;
+  if (!(raw.bc3 instanceof Blob)) return null;
+  const offer: ContractorOffer = {
+    name: raw.name.trim(),
+    fileName: raw.fileName,
+    date: raw.date,
+    bc3: raw.bc3
+  };
+  if (typeof raw.notes === 'string' && raw.notes.trim() !== '') offer.notes = raw.notes;
+  if (raw.selected === true) offer.selected = true;
+  if (typeof raw.charset === 'string' && OFFER_CHARSETS.has(raw.charset)) offer.charset = raw.charset as Bc3Charset;
+  return offer;
+}
 
 export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } = {
   costs: {
@@ -48,6 +87,10 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   files: {
     by: 'own',
     clean: (raw) => (isRecord(raw) && typeof raw.name === 'string' && raw.data instanceof Blob ? { name: raw.name, data: raw.data } : null)
+  },
+  offers: {
+    by: 'own',
+    clean: cleanOffer
   }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
