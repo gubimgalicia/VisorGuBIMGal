@@ -43,20 +43,25 @@ function viewer(hub, id, store = createBudgetStore(reader)) {
   const extra = { comparison: null, steps: null, marked: [], asked: [], open: [], docked: 0 };
   const transport = B.budgetHostTransport(id, hub);
   const collect = () => {
-    const { source, read, undo, history, ...s } = store.getState();
-    if (read && !keys.has(read)) keys.set(read, `${Math.random()}`);
+    const { source, read, base, undo, history, past, future, ...s } = store.getState();
+    if (base && !keys.has(base)) keys.set(base, `${Math.random()}`);
     return {
-      ...s, key: read ? keys.get(read) : null, source: read && source, canGoBack: undo !== null, certificationSteps: history.length,
+      ...s, key: base ? keys.get(base) : null, source: read && source, canGoBack: undo !== null, certificationSteps: history.length, undoSteps: past.length, redoSteps: future.length, saving: false, fileNotice: null, picked: null,
       marked: extra.marked, steps: extra.steps, linking: false, linkReport: null, canUndoLinks: false, elements: null, hasModels: false,
       colors: 'item', comparison: extra.comparison, canPropose: false, notice: null, locale: 'gl'
     };
   };
   const host = B.createBudgetHost({
     transport, collect,
+    draft: () => store.draft()?.patch ?? null,
     act(r) {
       extra.asked.push(r);
       if (r.do === 'select') store.select(r.id);
       else if (r.do === 'open') void store.open(r.file);
+      else if (r.do === 'edit') {
+        if (store.getState().revision === r.from) store.edit(r.change, r.to);
+      } else if (r.do === 'undo-edit') store.undoEdit();
+      else if (r.do === 'redo-edit') store.redoEdit();
       else if (r.do === 'undo-certification') store.undoCertification();
       else if (r.do === 'remove-certification') store.removeCertification(r.number);
       else if (r.do === 'edit-certification') {
@@ -385,6 +390,49 @@ await test('the channel outlives a reload of the tab, but a copy of the tab gets
   delete globalThis.sessionStorage;
   assert.ok(openWindowChannelId().id, 'blocked storage is no error');
   delete globalThis.window;
+});
+
+await test('what is changed in the window is at once in it and then in the viewer, and the same', async () => {
+  const { v, w } = await pair({});
+  v.store.putCertification(cert(1, { 'A/P': 40 }));
+  await until(() => w.state().certifications.length === 1, 'the certification');
+  w.panel.select('A/P');
+  assert.equal(w.panel.edit({ do: 'code', key: 'A', code: '01' }), null);
+  assert.equal(w.panel.edit({ do: 'price', id: '01/P', price: 12 }), null);
+  assert.equal(w.panel.edit({ do: 'price', id: 'A/P', price: 12 }), 'notFound');
+  assert.equal(w.state().read.amounts.pem, 2200);
+  assert.deepEqual(w.state().certifications[0].quantities, { '01/P': 40 });
+  assert.equal(w.state().selectedId, '01/P');
+  await until(() => v.store.getState().read.amounts.pem === 2200, 'the viewer');
+  await until(() => w.state().past.length === 2 && w.state().effect.certified, 'what the viewer says');
+  const same = () => {
+    assert.deepEqual(w.state().read.budget, v.store.getState().read.budget);
+    assert.equal(w.state().read.amounts.pem, v.store.getState().read.amounts.pem);
+    assert.equal(w.state().revision, v.store.getState().revision);
+    assert.deepEqual(w.state().certifications, [...v.store.getState().certifications]);
+    assert.equal(w.state().behind, false);
+  };
+  same();
+  w.panel.undoEdit();
+  w.panel.undoEdit();
+  await until(() => w.state().revision === null, 'undone');
+  same();
+  w.panel.redoEdit();
+  await until(() => w.state().revision !== null, 'done again');
+  same();
+});
+
+await test('the viewer and the window change it at the same time: both end with what the viewer has', async () => {
+  const { v, w, hub, id } = await pair({});
+  v.store.edit({ do: 'price', id: 'A/Q', price: 7 });
+  w.panel.edit({ do: 'price', id: 'A/P', price: 12 });
+  await until(() => w.state().revision === v.store.getState().revision && !w.state().behind, 'the same revision');
+  assert.deepEqual(w.state().read.budget, v.store.getState().read.budget);
+  assert.equal(w.state().read.amounts.pem, 1700);
+  // And a window that opens now begins with the changes.
+  const other = budgetWindow(hub, id);
+  await until(() => other.state().read, 'the other window');
+  assert.equal(other.state().read.amounts.pem, 1700);
 });
 
 console.log(`t242: ${passed} passed`);

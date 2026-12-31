@@ -5,6 +5,7 @@ import type { ItemElements } from '../../viewer/budgetElements';
 import { BudgetPanel } from '../cost/BudgetPanel';
 import type { BudgetPlan } from '../cost/BudgetPlanBar';
 import type { BudgetPanelStore } from '../cost/budgetBridge';
+import type { BudgetFiles } from '../cost/budgetFiles';
 import type { BudgetTools } from '../cost/budgetTools';
 import shellStyles from '../../styles/WorkspaceShell.module.css';
 import styles from './GanttDock.module.css';
@@ -28,6 +29,7 @@ export const GanttDock: Component<{
   budgetStore: BudgetPanelStore;
   budgetPlan: BudgetPlan | null;
   budgetTools: BudgetTools;
+  budgetFiles: BudgetFiles;
   /** Items of the element selected in the 3D view. */
   markedItems: readonly string[];
   budgetNotice: string | null;
@@ -161,6 +163,7 @@ export const GanttDock: Component<{
               elements={props.itemElements}
               plan={props.budgetPlan}
               tools={props.budgetTools}
+              files={props.budgetFiles}
               onFrame={() => props.onFrameItem()}
               onIsolate={() => props.onIsolateItem()}
               maximised={props.place.maximised}

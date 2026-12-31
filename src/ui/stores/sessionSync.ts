@@ -4,6 +4,7 @@ import {
   type PersistedUiPrefs,
   type SessionPersistence
 } from '../../infrastructure/storage/sessionDb';
+import type { BudgetMove } from '../../domain/cost/budgetStep';
 import { changesBetween, everyChange, withChanges, type CertificationChange } from '../../domain/cost/certificationSync';
 import { bcfStore, type BcfStore } from './bcfStore';
 import { budgetStore, type BudgetStore } from './budgetStore';
@@ -38,6 +39,8 @@ type TabMessage =
   /** I have just opened this budget: who has it? */
   | { kind: 'open'; print: string }
   | { kind: 'changes'; print: string; changes: CertificationChange[] }
+  /** The budget itself was changed: `print` is what it was before. */
+  | { kind: 'edit'; print: string; move: BudgetMove }
   /** The next session will open this one, or none. */
   | { kind: 'stored'; print: string | null; name: string };
 
@@ -79,6 +82,10 @@ function printOf(file: Blob): Promise<string> {
   }
   return print;
 }
+
+/** A budget that was changed is not the one of the file, nor the same one changed in another way. */
+const nameOf = async (file: Blob, revision: string | null): Promise<string> => named(await printOf(file), revision);
+const named = (print: string, revision: string | null) => (revision === null ? print : `${print}+${revision}`);
 
 let clearing = false;
 const cancelHooks = new Set<() => void>();
@@ -153,6 +160,8 @@ export function startSessionSync(
   let lastScheduleDate = stores.schedule4d?.getState().activeDate ?? '';
   let lastSchedulePreset = stores.schedule4d?.getState().visualPreset ?? 'status';
   let lastBudgetSource = stores.budget?.getState().source ?? null;
+  let lastRevision = stores.budget?.getState().revision ?? null;
+  let lastSaved = stores.budget?.getState().saved ?? null;
   /** What storage has, so that opening the session does not write the same file again. */
   let storedBudget: PersistedBudgetData | null = null;
   let lastCertifications = stores.budget?.getState().certifications ?? null;
@@ -190,20 +199,24 @@ export function startSessionSync(
   /** With `now`, the page is closing: there is no time to look at what another tab may have stored. */
   const saveBudget = async (now: boolean): Promise<void> => {
     const budget = stores.budget!;
-    const { source } = budget.getState();
-    const mine = source && (now ? print : await printOf(source.file));
+    const { source, revision } = budget.getState();
+    const mine = source && (now ? print && named(print, revision) : await nameOf(source.file, revision));
+    const isSame = () => budget.getState().source === source && budget.getState().revision === revision;
     if (source && !now) {
       const stored = await persistence.loadBudget();
       // Saved while the page was closing, it may have no print.
-      const print = stored && (stored.print ?? (await printOf(stored.file)));
-      if (stored && print === mine && !clearing && budget.getState().source === source) {
+      const print = stored && (stored.print ?? (await nameOf(stored.file, stored.draft?.revision ?? null)));
+      if (stored && print === mine && !clearing && isSame()) {
         receive(everyChange(stored.certifications ?? [], new Map(stored.clock)));
       }
     }
-    if (clearing || budget.getState().source !== source) return;
+    // Another change meanwhile has its own save on the way.
+    if (clearing || !isSame()) return;
+    const draft = source && budget.draft();
     const saved = await persistence.saveBudget(
       source && {
         ...source,
+        ...(draft ? { draft } : {}),
         certifications: [...budget.getState().certifications],
         clock: [...clock],
         ...(mine ? { print: mine } : {})
@@ -294,12 +307,17 @@ export function startSessionSync(
     lastSchedulePreset = st.visualPreset;
     schedule('schedule4d');
   });
-  const unsubBudget = stores.budget?.subscribe(({ source, reading }) => {
+  const unsubBudget = stores.budget?.subscribe(({ source, reading, revision, saved, move }) => {
     // A file opened while the session loads must not be replaced by the one of last time.
     if (!hydrated && reading !== null) dirty.budget = true;
     const { certifications } = stores.budget!.getState();
     const changed = certifications !== lastCertifications;
-    if (source === lastBudgetSource && !changed) return;
+    const wasRevision = lastRevision;
+    const isEdit = source === lastBudgetSource && revision !== wasRevision;
+    const wasSaved = saved !== lastSaved;
+    if (source === lastBudgetSource && !changed && !isEdit && !wasSaved) return;
+    lastRevision = revision;
+    lastSaved = saved;
     const before = lastCertifications ?? [];
     const sameFile = source?.file === lastBudgetSource?.file;
     lastBudgetSource = source;
@@ -307,9 +325,11 @@ export function startSessionSync(
     if (receiving) return;
     const stored = storedBudget;
     storedBudget = null;
-    const asStored = Boolean(stored && source?.file === stored.file && source.charset === stored.charset);
+    const asStored = Boolean(stored && source?.file === stored.file && source.charset === stored.charset && revision === (stored.draft?.revision ?? null));
     let changes: CertificationChange[] = [];
-    if (sameFile) changes = changesBetween(before, certifications, clock);
+    // With other names for the items, the certifications say what they did.
+    if (isEdit) changes = [];
+    else if (sameFile) changes = changesBetween(before, certifications, clock);
     else {
       clock = new Map(asStored ? stored!.clock : []);
       print = null;
@@ -319,11 +339,14 @@ export function startSessionSync(
       void printOf(source.file).then((found) => {
         if (disposed || stores.budget!.getState().source?.file !== source.file) return;
         print = found;
+        if (isEdit && move && move.from === wasRevision && move.to === revision) {
+          tabs?.post({ kind: 'edit', print: named(found, wasRevision), move });
+        }
         if (!sameFile) {
-          tabs?.post({ kind: 'open', print: found });
+          tabs?.post({ kind: 'open', print: named(found, revision) });
           changes = everyChange(certifications, clock);
         }
-        if (changes.length > 0) tabs?.post({ kind: 'changes', print: found, changes });
+        if (changes.length > 0) tabs?.post({ kind: 'changes', print: named(found, revision), changes });
       });
     }
     if (!asStored) schedule('budget');
@@ -341,11 +364,29 @@ export function startSessionSync(
     if (!budget || !source || clearing || disposed) return;
     if (message.kind === 'stored') {
       if (message.print === null) schedule('budget');
-      else void printOf(source.file).then((mine) => budget.setElsewhere(mine === message.print ? null : message.name));
+      else {
+        void nameOf(source.file, budget.getState().revision).then((mine) => budget.setElsewhere(mine === message.print ? null : message.name));
+      }
       return;
     }
-    void printOf(source.file).then((mine) => {
-      if (mine !== message.print || budget.getState().source?.file !== source.file) return;
+    void printOf(source.file).then((file) => {
+      if (budget.getState().source?.file !== source.file) return;
+      // Of now: several messages may come together.
+      let mine = named(file, budget.getState().revision);
+      if (mine !== message.print) return;
+      if (message.kind === 'edit') {
+        receiving = true;
+        try {
+          if (!budget.receiveEdit(message.move)) return;
+        } finally {
+          receiving = false;
+        }
+        mine = named(file, message.move.to);
+        // What was certified here while the change was on its way, which spoke of the budget of before.
+        const changes = everyChange(budget.getState().certifications, clock);
+        if (changes.length > 0) tabs.post({ kind: 'changes', print: mine, changes });
+        return;
+      }
       if (message.kind === 'changes') receive(message.changes);
       else {
         const changes = everyChange(budget.getState().certifications, clock);
@@ -407,8 +448,8 @@ export function startSessionSync(
     const other = dirty.budget && (Boolean(open?.source) || open?.reading != null);
     if (budget && !closed && !other) {
       storedBudget = budget;
-      void stores.budget?.hydrate(budget, budget.certifications);
-    } else if (budget && other) stores.budget?.remember(budget, budget.certifications ?? []);
+      void stores.budget?.hydrate(budget, budget.certifications, budget.draft);
+    } else if (budget && other) stores.budget?.remember(budget, budget.certifications ?? [], budget.draft);
     // Persist any edits that happened before async IndexedDB hydration finished.
     if (dirty.views) schedule('views');
     if (dirty.bcf) schedule('bcf');

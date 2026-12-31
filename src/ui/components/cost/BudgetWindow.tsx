@@ -8,6 +8,7 @@ import windowStyles from '../gantt/GanttChart.module.css';
 import { createWindowLink } from '../windowLink';
 import { budgetWindowTransport, createBudgetMirror } from './budgetBridge';
 import { BudgetPanel } from './BudgetPanel';
+import type { BudgetFiles } from './budgetFiles';
 import type { BudgetPlan } from './BudgetPlanBar';
 import type { BudgetTools } from './budgetTools';
 
@@ -90,6 +91,15 @@ export const BudgetWindow: Component = () => {
     dismissNotice: () => ask({ do: 'dismiss-notice' })
   };
 
+  const files: BudgetFiles = {
+    saving: createMemo(() => state().saving),
+    save: () => ask({ do: 'save' }),
+    create: (title) => ask({ do: 'create', title }),
+    notice: createMemo(() => state().fileNotice),
+    dismissNotice: () => ask({ do: 'dismiss-file-notice' }),
+    picked: createMemo(() => state().picked)
+  };
+
   /** Without this, a file dropped here would take the place of the page. */
   const drop = (event: DragEvent) => {
     event.preventDefault();
@@ -122,6 +132,7 @@ export const BudgetWindow: Component = () => {
             elements={state().elements}
             plan={plan()}
             tools={tools}
+            files={files}
             marked={state().marked}
             onFrame={() => ask({ do: 'frame' })}
             onIsolate={() => ask({ do: 'isolate' })}

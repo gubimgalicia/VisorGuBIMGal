@@ -47,8 +47,16 @@ Si hace falta tocar un archivo del otro, se hace lo mínimo y se anota en §6. G
 
 - **Edición (C2).** `editBudget.ts`, en el dominio y sin estado: recibe un `Budget` y un cambio, y devuelve otro `Budget` sin tocar el primero. Los importes salen siempre de `budgetAmounts`. El store lo ofrece como `budgetStore.edit(…)`, con deshacer y rehacer.
 - **`BudgetItem.id` es la ruta de códigos.** La usan los enlaces con tareas (`cost_links`), las certificaciones y la selección. Si un cambio renombra, mueve o borra, el editor devuelve también los ids viejos y los nuevos, y todo cambia en un solo paso de deshacer.
-- **Un presupuesto editado es otro archivo.** Las pestañas se reconocen por la huella de los bytes (`docs/21` §6). C2 decide cómo se guarda lo editado sin romper eso ni perder certificaciones, y lo escribe aquí.
-- **Bancos (G4).** Una función del dominio da los conceptos que hay que copiar de un presupuesto a otro (la partida, su descomposición y sus textos) y qué hacer si el código ya existe con otro precio. No cambia nada: lo inserta `budgetStore.edit`.
+- **Un presupuesto editado es su archivo, lo que cambia y una revisión** (decidido en C2, a revisar por Nick):
+  - `budgetStore.source` no cambia nunca: es el archivo que se abrió. `base` es ese presupuesto leído, y `read` es el de ahora, con los cambios.
+  - Cada cambio da una `revision` nueva, que no se repite. Deshacer vuelve a la de antes; `null` es el archivo tal cual. **Dos pestañas tienen el mismo presupuesto si coinciden la huella del archivo y la revisión** (`huella+revisión`): solo entonces comparten certificaciones.
+  - En la sesión se guarda el archivo y un solo `draft`: `{ revision, saved, patch, pem }`. `patch` (`budgetPatch.ts`) es la diferencia entera con el archivo. Al volver se aplica y se comprueba el PEM: si no coincide, se abre el archivo sin cambios y se avisa. El historial de deshacer no se guarda.
+  - Entre pestañas viaja la diferencia de cada cambio (`edit`). La que está en la revisión de la que parte la aplica y sigue igual que la otra. Si las dos cambian a la vez, cada una sigue con lo suyo, se guarda la última y la otra avisa.
+  - `revision !== saved` es «sin guardar en BC3». El navegador lo conserva igual.
+- **Para cambiar el presupuesto (G3 y G4):** `props.store.edit(cambio)`, que devuelve `null` o el motivo por el que no se puede (`EditRefusal`, con su texto en `cost.edit.no`). Los cambios están en `BudgetChange` (`editBudget.ts`). Nunca se cambia `read` por otro camino.
+  - Lo que nombre partidas por su `id` tiene que seguir a los cambios de código. Las certificaciones y los enlaces con tareas ya lo hacen, en el mismo paso y al deshacer. Un dato nuevo por partida (acopios, contradictorios, previsión) tiene que ir dentro de `Certification`, o pasar por `movedCertifications` (`budgetStep.ts`) o por `budgetStore.onRename`.
+  - **G3:** editar un precio cambia lo que valen las certificaciones que ya hay, también las futuras cerradas. Hoy solo se avisa («La certificación n.º 1 pasa de… a…»). Una cerrada tiene que guardar sus precios, y borrar o renombrar sus partidas no puede cambiar su importe.
+- **Bancos (G4).** Una función del dominio da los conceptos que hay que copiar de un presupuesto a otro (la partida, su descomposición y sus textos) y qué hacer si el código ya existe con otro precio. No cambia nada: lo inserta `budgetStore.edit`. Ya existen: `clipOf(presupuesto, ids)` da las partidas con todo lo que necesitan, `conflictsOf(presupuesto, clip)` los códigos que ya están con otros datos, y `edit({ do: 'insert', parent, at, clip, conflict: 'keep' | 'rename' })` las inserta.
 - **Reglas (G2).** Producen un `Budget` normal, con un GUID por línea, que se abre con `budgetStore.open` a partir de `writeBc3`, como en B4. Actualizar enseña antes qué va a cambiar.
 - **Certificación cerrada (G3).** Campo opcional `closed` en `Certification`. Una cerrada no cambia por ningún camino: ni a mano, ni al proponer, ni al importar, ni desde otra pestaña.
 - **Dinero.** Nadie escribe otro redondeo ni otro cálculo: `roundTo`, `lineValue`, `budgetAmounts`, `amountsOfQuantities`, `certifiedPem`. Lo escrito a mano, con `parseAmount`; en pantalla, con `costFormat.ts`.
@@ -81,3 +89,22 @@ Formato: `fecha — id — commit — qué, y qué queda sin probar`.
   - Tests: `t241`, `t242`; navegador: `budget-window-check` (`window`).
   - Sin probar: la ventana en la aplicación de escritorio (`desktop-check` cierra las ventanas abiertas) y dos pantallas reales.
   - Siguen fallando sin avisar al guardar: vistas, BCF, reglas de colisiones, conjuntos de selección, preferencias de pantalla y la escena 3D (esta, solo en la consola). Pendiente de lo que decida Nick.
+- **2026-12-31 — C2 — el de este cambio** — Hecho. Nick no estaba para aprobar el plan: queda aquí para que lo revise.
+  - **Pantallas.** El panel es el mismo, con un botón «Editar»; sin pulsarlo no se puede cambiar nada. Al editar:
+    - Tabla como una hoja de cálculo: flechas, Intro o escribir para cambiar, Tab, Escape. Se cambian el código, la unidad, el resumen, la medición y el precio.
+    - Barra: partida, capítulo, subcapítulo, duplicar, subir, bajar, cortar, copiar, pegar, borrar, deshacer, rehacer, «Ajustar importe» y «Datos generales» (título, moneda y porcentajes).
+    - Detalle: líneas de medición con fórmulas (`=a*b`) y GUID, pegado desde Excel, descomposición, factor y texto.
+    - «Nuevo» crea un presupuesto vacío. «Guardar BC3» dice si hay algo sin guardar (Ctrl+S).
+    - Abajo se ve qué ha hecho el último cambio con el PEM y con la última certificación.
+  - **Decisiones.** El precio de una partida con descomposición se cambia con una última línea `%AJUSTE`, para que el precio siga siendo la suma de sus líneas. Se pregunta antes de borrar algo certificado o enlazado, o un capítulo que está en varios sitios. Al guardar, el archivo se vuelve a leer y se comparan los importes; si alguno no coincide, se avisa y sigue «sin guardar».
+  - **Archivos nuevos.** Dominio: `editBudget`, `budgetPatch`, `budgetStep`, `conceptIndex`, `adjustBudget`, `saveBudget`. Pantalla: `tableEditing`, `editGrid`, `editText`, `EditBar`, `EditDialogs`, `BudgetEditRow`, `LinesEditor`, `BreakdownEditor`, `budgetFiles`.
+  - **Tests:** `t243` (cambios, al azar con deshacer, guardar y volver a leer, y BC3 reales), `t244` (store, plan, sesión, pestañas, archivo), `t245` (pegar), `t242` (ventana); navegador: `budget-edit-check` (`edit`).
+  - **Límites:**
+    - Cambiar el código de una partida rompe el enlace de los elementos que la nombran en su propiedad `BC3` del IFC. Los GUID de las líneas no se pierden.
+    - Dos pestañas, o el visor y su ventana, que cambian el presupuesto en el mismo instante: en las pestañas gana la última que se guarda, con aviso; en la ventana se queda lo del visor, sin aviso.
+    - Con varios precios por concepto (zonas o fechas) solo se cambia el primero.
+    - No se pueden cambiar los decimales del presupuesto.
+    - Ajustar 60.000 partidas tarda unos 2 s, con la pantalla parada.
+    - Al descargar en el navegador no se sabe si el archivo llegó al disco: se da por guardado.
+    - Añadir un GUID desde el modelo es de uno en uno: el del elemento elegido.
+  - **Sin probar:** la aplicación de escritorio, pegar desde un Excel real (se ha probado el mismo texto), abrir lo guardado en otro programa de presupuestos, y un lector de pantalla.

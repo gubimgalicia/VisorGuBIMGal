@@ -1,17 +1,23 @@
 import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import { breakdownAmounts } from '../../../domain/cost/amounts';
 import { titleOf } from '../../../domain/cost/budgetRows';
+import { usesOf } from '../../../domain/cost/editBudget';
 import { lineValue, roundTo } from '../../../domain/cost/measurement';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { conceptOf, type BudgetItem, type MeasurementLine } from '../../../domain/cost/types';
-import { t } from '../../i18n';
+import { getIntlLocale, t } from '../../i18n';
 import type { ItemElements } from '../../viewer/budgetElements';
 import { Eye, Focus, X } from '../icons';
 import { LazyRows } from '../LazyRows';
 import styles from './BudgetPanel.module.css';
 import type { BudgetPlan } from './BudgetPlanBar';
 import { ItemTasks } from './ItemTasks';
-import { formatMoney, formatPlain, formatQuantity } from './costFormat';
+import edit from './BudgetEdit.module.css';
+import { BreakdownEditor } from './BreakdownEditor';
+import { formatMoney, formatPlain, formatQuantity, parseAmount } from './costFormat';
+import { numberText } from './editText';
+import { LinesEditor } from './LinesEditor';
+import type { BudgetEditor } from './tableEditing';
 
 type Tab = 'measurement' | 'breakdown' | 'text' | 'tasks';
 
@@ -46,16 +52,21 @@ export const BudgetItemDetail: Component<{
   /** Null: no model is open, or they are being looked for. */
   elements: ItemElements | null;
   plan: BudgetPlan | null;
+  /** Null: it is only looked at. */
+  editor: BudgetEditor | null;
   onFrame: () => void;
   onIsolate: () => void;
   onClose: () => void;
 }> = (props) => {
   const budget = () => props.read.budget;
   const concept = () => conceptOf(budget(), props.item.concept);
+  const isPercent = () => props.read.amounts.percentItems.has(props.item.id);
+  /** Its price, its text and its breakdown are the same in all of them. */
+  const places = createMemo(() => (props.editor ? usesOf(budget(), props.item.concept).places : 1));
   const tabs = createMemo((): Tab[] => [
     ...(props.item.chapter ? [] : (['measurement'] as const)),
-    ...((concept()?.breakdown.length ?? 0) > 0 ? (['breakdown'] as const) : []),
-    ...(concept()?.text ? (['text'] as const) : []),
+    ...((concept()?.breakdown.length ?? 0) > 0 || (props.editor && !props.item.chapter && !isPercent()) ? (['breakdown'] as const) : []),
+    ...(concept()?.text || props.editor ? (['text'] as const) : []),
     ...(props.plan && !props.item.chapter ? (['tasks'] as const) : [])
   ]);
   const [chosen, setChosen] = createSignal<Tab>('measurement');
@@ -124,6 +135,11 @@ export const BudgetItemDetail: Component<{
           </div>
         )}
       </Show>
+      <Show when={places() > 1}>
+        <p class={edit.hint} data-testid="budget-places">
+          {t('cost.edit.places', { count: places() })}
+        </p>
+      </Show>
       <Show when={tabs().length > 0} fallback={<p class={styles.none}>{t('cost.noDetail')}</p>}>
         <div class={styles.tabs} role="group" aria-label={t('cost.detail')}>
           <For each={tabs()}>
@@ -152,10 +168,24 @@ export const BudgetItemDetail: Component<{
             )}
           </Show>
           <Show when={tab() === 'text'}>
-            <p class={styles.text}>{concept()?.text}</p>
+            <Show when={props.editor} fallback={<p class={styles.text}>{concept()?.text}</p>}>
+              {(editor) => (
+                <textarea
+                  class={`input ${edit.longText}`}
+                  aria-label={t('cost.tabText')}
+                  data-testid="budget-long-text"
+                  value={concept()?.text ?? ''}
+                  onChange={(event) => editor().run({ do: 'concept', key: props.item.concept, fields: { text: event.currentTarget.value } })}
+                />
+              )}
+            </Show>
           </Show>
           <Show when={tab() === 'measurement'}>
-            <Show when={lines().length > 0} fallback={<p class={styles.none}>{t('cost.onlyTotal')}</p>}>
+            <Show when={props.editor}>{(editor) => <LinesEditor item={props.item} budget={budget()} editor={editor()} />}</Show>
+            <Show when={!props.editor && lines().length === 0}>
+              <p class={styles.none}>{t('cost.onlyTotal')}</p>
+            </Show>
+            <Show when={!props.editor && lines().length > 0}>
               <div class={`${styles.line} ${styles.head}`} aria-hidden="true">
                 <span>{t('cost.colComment')}</span>
                 <span class={styles.num}>{t('cost.colUnits')}</span>
@@ -181,7 +211,28 @@ export const BudgetItemDetail: Component<{
                 )}
               </LazyRows>
             </Show>
-            <Show when={props.item.factor !== undefined}>
+            <Show when={props.editor}>
+              {(editor) => (
+                <label class={styles.foot}>
+                  <span>{t('cost.factor')}</span>
+                  <input
+                    type="text"
+                    inputmode="decimal"
+                    class={`input ${edit.foot}`}
+                    data-testid="budget-factor"
+                    value={numberText(props.item.factor ?? 1)}
+                    onChange={(event) => {
+                      const text = event.currentTarget.value;
+                      const factor = parseAmount(text, getIntlLocale());
+                      if (factor === null) editor().say(t('cost.edit.notNumber', { text }));
+                      else editor().run({ do: 'factor', id: props.item.id, factor });
+                      event.currentTarget.value = numberText(props.item.factor ?? 1);
+                    }}
+                  />
+                </label>
+              )}
+            </Show>
+            <Show when={!props.editor && props.item.factor !== undefined}>
               <p class={styles.foot}>
                 <span>{t('cost.factor')}</span>
                 <span class={styles.num}>{formatPlain(props.item.factor ?? 1)}</span>
@@ -197,6 +248,10 @@ export const BudgetItemDetail: Component<{
           <Show when={breakdown()}>
             {(shown) => (
               <>
+                <Show
+                  when={!props.editor}
+                  fallback={<BreakdownEditor concept={props.item.concept} parts={shown().lines} budget={budget()} editor={props.editor!} money={partial} />}
+                >
                 <div class={`${styles.part} ${styles.head}`} aria-hidden="true">
                   <span>{t('cost.colCode')}</span>
                   <span>{t('cost.colSummary')}</span>
@@ -219,6 +274,7 @@ export const BudgetItemDetail: Component<{
                     </div>
                   )}
                 </LazyRows>
+                </Show>
                 <Show when={indirect() !== 0}>
                   <p class={styles.foot}>
                     <span>{t('cost.indirect', { rate: formatPlain(budget().rates.indirect) })}</span>
@@ -229,7 +285,7 @@ export const BudgetItemDetail: Component<{
                   <span>{t('cost.colPrice')}</span>
                   <span class={styles.num}>{money(price())}</span>
                 </p>
-                <Show when={roundTo(shown().direct + indirect(), budget().decimals.itemPrice) !== price()}>
+                <Show when={shown().lines.length > 0 && roundTo(shown().direct + indirect(), budget().decimals.itemPrice) !== price()}>
                   <p class={styles.none} data-testid="budget-written-price">
                     {t('cost.writtenPrice', { sum: money(shown().direct + indirect()) })}
                   </p>

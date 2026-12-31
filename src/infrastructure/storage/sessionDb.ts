@@ -1,4 +1,5 @@
 import { cleanCertifications, type Certification } from '../../domain/cost/certification';
+import type { BudgetDraft } from '../../domain/cost/budgetStep';
 import type { Bc3Charset } from '../../domain/cost/charset';
 import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/selectionSets';
 import {
@@ -106,8 +107,10 @@ export interface PersistedBudgetData {
   certifications?: Certification[];
   /** When each one last changed, those removed included: another tab may have the same budget. */
   clock?: Array<[number: number, at: number]>;
-  /** Of the bytes of the file. */
+  /** Of the bytes of the file, and the revision when it was changed. */
   print?: string;
+  /** What was changed since the file was opened. */
+  draft?: BudgetDraft;
 }
 
 export interface LoadedSession {
@@ -354,6 +357,16 @@ export function sanitizeSelectionSetsPayload(raw: unknown): PersistedSelectionSe
 
 const CHARSETS: ReadonlySet<unknown> = new Set<Bc3Charset>(['ANSI', '850', '437', 'UTF-8']);
 
+/** Only its outline: who puts the changes back also looks at what they add up to. */
+const isDraft = (raw: unknown): raw is BudgetDraft =>
+  isRecord(raw) &&
+  typeof raw.revision === 'string' &&
+  (raw.saved === null || typeof raw.saved === 'string') &&
+  typeof raw.pem === 'number' &&
+  isRecord(raw.patch) &&
+  isRecord(raw.patch.fields) &&
+  Array.isArray(raw.patch.concepts);
+
 export function sanitizeBudgetPayload(raw: unknown): PersistedBudgetData | null {
   const data = unwrapEnvelope(raw);
   if (!isRecord(data) || typeof data.name !== 'string' || !(data.file instanceof Blob)) return null;
@@ -365,7 +378,8 @@ export function sanitizeBudgetPayload(raw: unknown): PersistedBudgetData | null 
     ...(Array.isArray(data.clock)
       ? { clock: data.clock.filter((e): e is [number, number] => Array.isArray(e) && Number.isInteger(e[0]) && Number.isFinite(e[1])) }
       : {}),
-    ...(typeof data.print === 'string' ? { print: data.print } : {})
+    ...(typeof data.print === 'string' ? { print: data.print } : {}),
+    ...(isDraft(data.draft) ? { draft: data.draft } : {})
   };
 }
 

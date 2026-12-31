@@ -154,9 +154,11 @@ import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domai
 import { linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
 import { certificationCurveSamples } from './domain/cost/certification';
 import { createBudgetTools } from './ui/components/cost/budgetTools';
+import { createBudgetFiles } from './ui/components/cost/budgetFiles';
 import type { BudgetPlan, BudgetStep, LinkReport } from './ui/components/cost/BudgetPlanBar';
 import { createElementIndex, elementsOfItem, elementsOfSteps, itemColors, type ItemElements } from './ui/viewer/budgetElements';
 import { budgetStore } from './ui/stores/budgetStore';
+import type { CostLinksByStep } from './ui/stores/schedule4dStore';
 import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
 import { sessionPersistence } from './infrastructure/storage/sessionDb';
 import type {
@@ -970,6 +972,13 @@ export default function App() {
     filePort
   });
 
+  const budgetFiles = createBudgetFiles({
+    store: budgetStore,
+    filePort,
+    picked: () => displaySelectedElement()?.globalId || null
+  });
+  // The tasks name the items of the budget: a new code is new for them too.
+  budgetStore.onRename((move, token, restore) => schedule4dStore.renameCostItems(move.ids, token, restore as CostLinksByStep | undefined));
   // The user has painted the model in another way: the budget does not go on saying that it is its colours.
   createEffect(
     on(
@@ -1042,7 +1051,7 @@ export default function App() {
     const state = budgetStore.getState();
     const plan = budgetPlan();
     return {
-      key: keyOfBudget(state.read),
+      key: keyOfBudget(state.base),
       source: state.read && state.source,
       reading: state.reading,
       error: state.error,
@@ -1055,6 +1064,16 @@ export default function App() {
       shown: state.shown,
       canGoBack: state.undo !== null,
       certificationSteps: state.history.length,
+      revision: state.revision,
+      saved: state.saved,
+      move: state.move,
+      effect: state.effect,
+      editsLost: state.editsLost,
+      undoSteps: state.past.length,
+      redoSteps: state.future.length,
+      saving: budgetFiles.saving(),
+      fileNotice: budgetFiles.notice(),
+      picked: budgetFiles.picked(),
       marked: markedItems(),
       steps: plan && budgetSteps(),
       linking: plan?.busy ?? false,
@@ -1085,6 +1104,22 @@ export default function App() {
         return budgetStore.dismissError();
       case 'select':
         return budgetStore.select(request.id);
+      case 'edit':
+        // Another tab may have changed the budget meanwhile. The window will see it when it hears the answer.
+        if (budgetStore.getState().revision === request.from) budgetStore.edit(request.change, request.to);
+        return;
+      case 'undo-edit':
+        return budgetStore.undoEdit();
+      case 'redo-edit':
+        return budgetStore.redoEdit();
+      case 'dismiss-effect':
+        return budgetStore.dismissEffect();
+      case 'save':
+        return budgetFiles.save();
+      case 'create':
+        return budgetFiles.create(request.title);
+      case 'dismiss-file-notice':
+        return budgetFiles.dismissNotice();
       case 'charset':
         return void budgetStore.setCharset(request.charset);
       case 'select-certification':
@@ -1137,6 +1172,7 @@ export default function App() {
     transport: budgetHostTransport(windowChannel.id),
     collect: () => untrack(collectBudget),
     act: (request) => untrack(() => actOnBudget(request)),
+    draft: () => budgetStore.draft()?.patch ?? null,
     onDock: dockBudget,
     onOpen: (open) => {
       setBudgetDetached(open);
@@ -3554,6 +3590,7 @@ export default function App() {
           onDetachBudget={detachBudget}
           budgetPlan={budgetPlan()}
           budgetTools={budgetTools}
+          budgetFiles={budgetFiles}
           onFrameItem={() => void handleFrameMatches(itemElements()?.matches ?? {})}
           onIsolateItem={isolateItem}
           snapshot={ganttHostSnapshot()}

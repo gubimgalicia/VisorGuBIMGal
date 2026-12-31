@@ -1,3 +1,4 @@
+import type { IdChange } from '../../domain/cost/budgetPatch';
 import { t } from '../i18n';
 import { removeSteps } from '../components/gantt/ganttBulk';
 import { createStore } from './createStore';
@@ -74,6 +75,8 @@ export interface Schedule4dState {
 }
 
 const MAX_HISTORY = 50;
+
+export type CostLinksByStep = ReadonlyMap<string, readonly StepCostLink[]>;
 
 function presetVisualFlags(preset: Visual4dPreset): Pick<
   Schedule4dState,
@@ -162,6 +165,8 @@ export function createSchedule4dStore() {
   const store = createStore<Schedule4dState>(initialSchedule4dState);
   let undoStack: Array<ConstructionSchedule | null> = [];
   let redoStack: Array<ConstructionSchedule | null> = [];
+  /** The plans to go back to, as they were before the items of the budget changed their names. */
+  const renamedFrom = new WeakMap<ConstructionSchedule, { token: object; schedule: ConstructionSchedule }>();
   /** Undo steps there were just after the last import: with fewer, its plan is gone. */
   let importedAt = 0;
 
@@ -418,6 +423,54 @@ export function createSchedule4dStore() {
           return links ? { ...s, cost_links: links.length > 0 ? links.map((l) => ({ ...l })) : undefined } : s;
         })
       });
+    },
+
+    /**
+     * The items of the budget have other names. It is not a step to undo: the plan is the same, and so are the
+     * ones to go back to, or going back would bring links to nothing. Returns the links that the plan of now
+     * loses, to give them back in `restore` if the items come back. `token` is the same both ways.
+     */
+    renameCostItems({ moved }: IdChange, token: object, restore?: CostLinksByStep): CostLinksByStep {
+      const lost = new Map<string, StepCostLink[]>();
+      const rename = (schedule: ConstructionSchedule, isNow: boolean): ConstructionSchedule => {
+        let changed = false;
+        const steps = schedule.steps.map((step) => {
+          const links = step.cost_links ?? [];
+          const back = (isNow && restore?.get(step.id)) || [];
+          if (back.length === 0 && !links.some((l) => moved.has(l.item_id))) return step;
+          changed = true;
+          const kept: StepCostLink[] = [];
+          for (const link of links) {
+            const item_id = moved.has(link.item_id) ? moved.get(link.item_id)! : link.item_id;
+            if (item_id !== null) kept.push({ ...link, item_id });
+            else if (isNow) lost.set(step.id, [...(lost.get(step.id) ?? []), link]);
+          }
+          const known = new Set(kept.map((l) => l.item_id));
+          kept.push(...back.filter((l) => !known.has(l.item_id)));
+          return { ...step, cost_links: kept.length > 0 ? kept : undefined };
+        });
+        return changed ? { ...schedule, steps } : schedule;
+      };
+      const past = (schedule: ConstructionSchedule | null) => {
+        if (!schedule) return null;
+        const before = renamedFrom.get(schedule);
+        if (before?.token === token) return before.schedule;
+        const next = rename(schedule, false);
+        if (next !== schedule) renamedFrom.set(next, { token, schedule });
+        return next;
+      };
+      undoStack = undoStack.map(past);
+      redoStack = redoStack.map(past);
+      const { schedule } = store.getState();
+      let next = schedule && rename(schedule, true);
+      if (schedule && next !== schedule) {
+        // Untouched meanwhile, it is the same plan again and not a copy with its links in another order.
+        const before = renamedFrom.get(schedule);
+        if (before?.token === token) next = before.schedule;
+        else renamedFrom.set(next!, { token, schedule });
+      }
+      if (next !== schedule) store.setState({ schedule: next });
+      return lost;
     },
 
     setCalendar(calendar: WorkCalendar): void {

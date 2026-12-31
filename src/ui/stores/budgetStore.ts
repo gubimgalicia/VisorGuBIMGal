@@ -1,6 +1,9 @@
 import { certifiedPem, type Certification } from '../../domain/cost/certification';
 import { leavesOf } from '../../domain/cost/costLinks';
+import { diffBudgets, type BudgetPatch } from '../../domain/cost/budgetPatch';
+import { backwards, movedCertifications, newRevision, readWith, stepOf, type BudgetDraft, type BudgetMove, type BudgetStep, type LostQuantities } from '../../domain/cost/budgetStep';
 import type { Bc3Charset } from '../../domain/cost/charset';
+import { EditError, type BudgetChange, type EditRefusal } from '../../domain/cost/editBudget';
 import type { BudgetReadResult, ReadBudget } from '../../domain/cost/readBudget';
 import { conceptOf, type Budget } from '../../domain/cost/types';
 import { readBudgetInWorker } from '../../infrastructure/cost/budgetReader';
@@ -16,8 +19,23 @@ export interface BudgetSource {
 
 export interface BudgetState {
   source: BudgetSource | null;
-  /** The budget of `source`. */
+  /** The budget of `source`, with the changes that were made to it. */
   read: ReadBudget | null;
+  /** As it was opened. `source` never changes: what is kept is that file and what is different. */
+  base: ReadBudget | null;
+  /** Names what `read` has now. Null: the same as the file. */
+  revision: string | null;
+  /** The revision that the user has in a BC3 file. */
+  saved: string | null;
+  /** The last change, for the other windows and tabs. */
+  move: BudgetMove | null;
+  /** The changes, the last one at the end, and those undone. Not kept between sessions. */
+  past: readonly BudgetStep[];
+  future: readonly BudgetStep[];
+  /** What the last change did to the money. */
+  effect: EditEffect | null;
+  /** The changes of last time could not be put back: this is the file as it was opened. */
+  editsLost: boolean;
   /** Name of the file being read. */
   reading: string | null;
   /** The last file that could not be read. The budget before it stays. */
@@ -31,7 +49,7 @@ export interface BudgetState {
   certification: number | null;
   /** What the certifications were before each change, the last one at the end. Not kept between sessions. */
   history: readonly CertificationMoment[];
-  /** The budget that another file, or closing it, took away with its certifications. */
+  /** The budget that another file, or closing it, took away with its certifications or its changes. */
   undo: Partial<BudgetState> | null;
   /** What happened to the certifications of the budget in `undo`. */
   replaced: Replaced | null;
@@ -39,6 +57,13 @@ export interface BudgetState {
   elsewhere: string | null;
   /** How many times something outside the panel has asked to see an item. */
   shown: number;
+}
+
+export interface EditEffect {
+  before: number;
+  now: number;
+  /** The last certification, when what it is worth is another figure now. */
+  certified: { number: number; before: number; now: number } | null;
 }
 
 export interface Replaced {
@@ -54,8 +79,9 @@ export interface Replaced {
 type CertificationMoment = Pick<BudgetState, 'certifications' | 'certification'>;
 
 const MAX_HISTORY = 50;
+const MAX_STEPS = 100;
 
-const EMPTY: BudgetState = { source: null, read: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null, history: [], undo: null, replaced: null, elsewhere: null, shown: 0 };
+const EMPTY: BudgetState = { source: null, read: null, base: null, revision: null, saved: null, move: null, past: [], future: [], effect: null, editsLost: false, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null, history: [], undo: null, replaced: null, elsewhere: null, shown: 0 };
 
 type Reader = (bytes: Uint8Array, charset: Bc3Charset | undefined, signal: AbortSignal) => Promise<BudgetReadResult>;
 
@@ -81,7 +107,16 @@ export function withCertification(
   return [...others, next].sort((a, b) => a.number - b.number);
 }
 
-type Before = Pick<BudgetState, 'source' | 'read' | 'certifications' | 'certification' | 'history'>;
+type Before = Pick<BudgetState, 'source' | 'read' | 'base' | 'revision' | 'saved' | 'past' | 'future' | 'certifications' | 'certification' | 'history'>;
+
+/** Tells whoever has the names of the items that they are others. The plan answers with the links it loses. */
+type Renaming = (move: BudgetMove, token: object, restore: unknown) => unknown;
+
+/** What went away with some items, to give it back with them. */
+interface Memory {
+  quantities: LostQuantities;
+  links: unknown;
+}
 
 /** The open budget. Kept apart from the plan: either is of use without the other. */
 export function createBudgetStore(reader: Reader = readBudgetInWorker) {
@@ -90,13 +125,13 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
   /** The budget of last time, until it has been read. If it never is, its certifications are still here. */
   let restoring: Before | null = null;
   const present = (): Before => {
-    const { source, read, certifications, certification, history } = store.getState();
-    return source || !restoring ? { source, read, certifications, certification, history } : restoring;
+    const { source, read, base, revision, saved, past, future, certifications, certification, history } = store.getState();
+    return source || !restoring ? { source, read, base, revision, saved, past, future, certifications, certification, history } : restoring;
   };
-  /** What to give back if a budget with certifications goes away: nothing else has them. */
+  /** What to give back if a budget with certifications, or changes that no file has, goes away. */
   const lost = (): Pick<BudgetState, 'undo' | 'replaced'> => {
     const now = present();
-    if (now.certifications.length > 0 && now.source) return { undo: now, replaced: { kept: false, adoptable: false } };
+    if ((now.certifications.length > 0 || now.revision !== now.saved) && now.source) return { undo: now, replaced: { kept: false, adoptable: false } };
     const { undo, replaced } = store.getState();
     return { undo, replaced };
   };
@@ -123,7 +158,7 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
   /** The last file asked for wins, whichever ends first. */
   const load = async (
     source: Pick<BudgetSource, 'name' | 'charset'> & { file: { arrayBuffer(): Promise<ArrayBuffer> } },
-    kept?: readonly Certification[]
+    kept?: { certifications: readonly Certification[]; draft: BudgetDraft | null }
   ) => {
     current?.abort();
     const mine = (current = new AbortController());
@@ -148,13 +183,24 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
     const now = store.getState();
     const before = present();
     restoring = null;
-    const opened = { ...EMPTY, source: { name: source.name, file, charset: source.charset }, read: result.value };
+    const draft = kept?.draft;
+    const drafted = draft ? readDraft(result.value, draft) : null;
+    const opened = {
+      ...EMPTY,
+      source: { name: source.name, file, charset: source.charset },
+      read: drafted ?? result.value,
+      base: result.value,
+      ...(drafted ? { revision: draft!.revision, saved: draft!.saved } : {}),
+      editsLost: Boolean(draft) && !drafted
+    };
     const { undo, replaced } = now;
     // The same file with another charset is the same budget, certified or not.
     if (kept !== undefined || now.source?.file === file) {
-      const certifications = kept ?? now.certifications;
+      const certifications = kept?.certifications ?? now.certifications;
       const certification = now.certification ?? certifications.at(-1)?.number ?? null;
       store.setState({ ...opened, certifications, certification, history: now.history, undo, replaced });
+    } else if (before.certifications.length === 0 && before.revision !== before.saved && before.source) {
+      store.setState({ ...opened, undo: before, replaced: { kept: false, adoptable: false } });
     } else if (before.certifications.length === 0 || !before.source) {
       store.setState({ ...opened, undo, replaced });
     } else if (before.read && sameProject(before.read.budget, result.value.budget)) {
@@ -167,23 +213,148 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
     }
   };
 
+  let renaming: Renaming = () => undefined;
+  const memories = new WeakMap<object, Memory>();
+  /** The original of each certification that a step changed: undoing it gives back that one, and not a copy. */
+  const originals = new WeakMap<Certification, { token: object; certification: Certification }>();
+  /** The same step both ways has the same one. */
+  const tokens = new WeakMap<BudgetPatch, object>();
+
+  /** Takes the open budget to `read`, with everything that names its items, as a single step. */
+  const go = (read: ReadBudget, step: BudgetStep, stacks: Pick<BudgetState, 'past' | 'future'>): void => {
+    const now = store.getState();
+    // Going back gives what the change took away, and going forward again what going back did.
+    let token = tokens.get(step.patch) ?? tokens.get(step.back);
+    if (!token) token = {};
+    tokens.set(step.patch, token);
+    tokens.set(step.back, token);
+    const memory = memories.get(token);
+    const { moved } = step.ids;
+    const last = now.certifications.at(-1);
+    const before = last && now.read ? certifiedPem(now.read.budget, now.read.amounts, last) : 0;
+    let { certifications, history } = now;
+    let lost: LostQuantities = new Map();
+    if (moved.size > 0 || memory) {
+      const seen = new Map<Certification, Certification>();
+      const move = (list: readonly Certification[], isNow: boolean): readonly Certification[] =>
+        list.map((c) => {
+          const known = seen.get(c);
+          if (known) return known;
+          const original = originals.get(c);
+          let next = c;
+          if (original?.token === token) next = original.certification;
+          else {
+            const result = movedCertifications([c], step.ids, isNow ? memory?.quantities : undefined);
+            next = result.list[0];
+            if (isNow) lost = new Map([...lost, ...result.lost]);
+            if (next !== c) originals.set(next, { token, certification: c });
+          }
+          seen.set(c, next);
+          return next;
+        });
+      const same = (a: readonly Certification[], b: readonly Certification[]) => (a.every((c, i) => c === b[i]) ? a : b);
+      certifications = same(certifications, move(certifications, true));
+      history = history.map((moment) => ({ ...moment, certifications: same(moment.certifications, move(moment.certifications, false)) }));
+    }
+    const links = moved.size > 0 || memory?.links ? renaming(step, token, memory?.links) : undefined;
+    memories.set(token, { quantities: lost, links });
+    const current = certifications.at(-1);
+    const after = current ? certifiedPem(read.budget, read.amounts, current) : 0;
+    const { selectedId } = now;
+    const renamed = selectedId !== null && moved.has(selectedId) ? moved.get(selectedId)! : selectedId;
+    store.setState({
+      read,
+      revision: step.to,
+      move: { from: step.from, to: step.to, patch: step.patch, ids: step.ids },
+      ...stacks,
+      certifications,
+      history,
+      effect: {
+        before: now.read?.amounts.pem ?? 0,
+        now: read.amounts.pem,
+        certified: last && current && before !== after ? { number: current.number, before, now: after } : null
+      },
+      selectedId: step.select ?? renamed
+    });
+  };
+  /** One step back or forward. */
+  const travel = (from: 'past' | 'future'): void => {
+    const { read, base, past, future } = store.getState();
+    const step = (from === 'past' ? past : future).at(-1);
+    if (!read || !step) return;
+    const way = from === 'past' ? { ...backwards(step), select: undefined } : step;
+    // The file itself, with what it says about its own total.
+    const next = way.to === null ? base : readWith(read, way.patch);
+    if (!next) return;
+    go(next, way, from === 'past' ? { past: past.slice(0, -1), future: [...future, step] } : { past: [...past, step], future: future.slice(0, -1) });
+  };
+
   return {
     ...store,
+
+    /** Whoever keeps names of items hears here, in the same step, that they change. */
+    onRename(hear: Renaming): void {
+      renaming = hear;
+    },
+
+    /** Changes the budget. The reason, when it cannot be. `to` is the revision that whoever asks has given it. */
+    edit(change: BudgetChange, to = newRevision()): EditRefusal | null {
+      const { read, revision, past } = store.getState();
+      if (!read) return 'notFound';
+      try {
+        const next = stepOf(read, change, revision, to);
+        if (next) go(next.read, next.step, { past: [...past, next.step].slice(-MAX_STEPS), future: [] });
+        return null;
+      } catch (err) {
+        if (err instanceof EditError) return err.reason;
+        throw err;
+      }
+    },
+
+    undoEdit: () => travel('past'),
+    redoEdit: () => travel('future'),
+
+    /** Another tab with the same budget changed it. False when this one no longer has that revision. */
+    receiveEdit({ from, to, patch, ids }: BudgetMove): boolean {
+      const { read, base, revision, past } = store.getState();
+      if (!read || !base || revision !== from) return false;
+      const next = to === null ? base : readWith(read, patch);
+      if (!next) return false;
+      const step: BudgetStep = { from, to, patch, ids, back: diffBudgets(next.budget, read.budget) };
+      go(next, step, { past: [...past, step].slice(-MAX_STEPS), future: [] });
+      return true;
+    },
+
+    /** The changes since the file, for the session and the budget window. Null when there are none. */
+    draft(): BudgetDraft | null {
+      const { read, base, revision, saved } = store.getState();
+      if (!read || !base || revision === null) return null;
+      return { revision, saved, patch: diffBudgets(base.budget, read.budget), pem: read.amounts.pem };
+    },
+
+    /** The user has a file with that revision. */
+    markSaved(saved: string | null): void {
+      store.setState({ saved });
+    },
+
+    dismissEffect(): void {
+      store.setState({ effect: null, editsLost: false });
+    },
 
     open: (file: { name: string; arrayBuffer(): Promise<ArrayBuffer> }): Promise<void> =>
       load({ name: file.name, file, charset: null }),
 
     /** From the session of last time. */
-    hydrate: (source: BudgetSource, certifications: readonly Certification[] = []): Promise<void> => {
-      restoring = beforeOf(source, certifications);
-      return load(source, certifications);
+    hydrate: (source: BudgetSource, certifications: readonly Certification[] = [], draft: BudgetDraft | null = null): Promise<void> => {
+      restoring = beforeOf(source, certifications, draft);
+      return load(source, { certifications, draft });
     },
 
     /** Another file was opened before the one of last time: its certifications wait, in case they are wanted. */
-    remember(source: BudgetSource, certifications: readonly Certification[]): void {
-      if (certifications.length === 0) return;
+    remember(source: BudgetSource, certifications: readonly Certification[], draft: BudgetDraft | null = null): void {
+      if (certifications.length === 0 && (!draft || draft.revision === draft.saved)) return;
       const { read, undo } = store.getState();
-      restoring = beforeOf(source, certifications);
+      restoring = beforeOf(source, certifications, draft);
       if (!read || undo) return;
       const waiting = restoring;
       restoring = null;
@@ -269,8 +440,9 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       else {
         // It was never read in this session.
         store.setState(waiting);
-        restoring = beforeOf(undo.source, undo.certifications ?? []);
-        void load(undo.source, undo.certifications ?? []);
+        const draft = waitingDrafts.get(undo.source) ?? null;
+        restoring = beforeOf(undo.source, undo.certifications ?? [], draft);
+        void load(undo.source, { certifications: undo.certifications ?? [], draft });
       }
     },
 
@@ -280,8 +452,9 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
 
     /** Reads the open file again. Null lets the reader decide. */
     async setCharset(charset: Bc3Charset | null): Promise<void> {
-      const { source } = store.getState();
-      if (source) await load({ ...source, charset });
+      const { source, revision, past, future } = store.getState();
+      // The changes speak of the names that the items have now.
+      if (source && revision === null && past.length === 0 && future.length === 0) await load({ ...source, charset });
     },
 
     select(selectedId: string | null): void {
@@ -320,13 +493,35 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
   };
 }
 
-const beforeOf = (source: BudgetSource, certifications: readonly Certification[]): Before => ({
-  source: { name: source.name, file: source.file, charset: source.charset },
-  read: null,
-  certifications,
-  certification: certifications.at(-1)?.number ?? null,
-  history: []
-});
+/** Null when they do not give what they gave: they are of another file, or they were damaged. */
+function readDraft(base: ReadBudget, { patch, pem }: BudgetDraft): ReadBudget | null {
+  try {
+    const read = readWith(base, patch);
+    return read?.amounts.pem === pem ? read : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The changes of a budget that has not been read in this session. */
+const waitingDrafts = new WeakMap<BudgetSource, BudgetDraft>();
+
+function beforeOf(from: BudgetSource, certifications: readonly Certification[], draft: BudgetDraft | null): Before {
+  const source = { name: from.name, file: from.file, charset: from.charset };
+  if (draft) waitingDrafts.set(source, draft);
+  return {
+    source,
+    read: null,
+    base: null,
+    revision: draft?.revision ?? null,
+    saved: draft?.saved ?? null,
+    past: [],
+    future: [],
+    certifications,
+    certification: certifications.at(-1)?.number ?? null,
+    history: []
+  };
+}
 
 export type BudgetStore = ReturnType<typeof createBudgetStore>;
 
