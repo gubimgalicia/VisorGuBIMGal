@@ -7,13 +7,14 @@ import {
 } from './amounts';
 import {
   evaluateCertification,
+  originalId,
   type Certification,
   type CertificationItemRow,
   type CertificationSummary
 } from './certification';
 import { lineValue, roundTo } from './measurement';
 import { titleOf } from './budgetRows';
-import { conceptOf, type Budget, type BudgetItem, type Concept } from './types';
+import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
 export type BudgetReportKind =
   | 'measurements'
@@ -937,6 +938,9 @@ class ReportPaginator {
   }
 }
 
+/** The chapter at the top that an item is in, or was. */
+const chapterOf = (row: CertificationItemRow): string => (row.gone ? originalId(row.itemId) : row.itemId).split('/')[0];
+
 function reportKindTitle(kind: BudgetReportKind, strings: ReportStrings): string {
   switch (kind) {
     case 'measurements': return strings.reportMeasurements;
@@ -1802,8 +1806,7 @@ export function budgetReportToSvgPages(
   const filteredRows: CertificationItemRow[] = isFullSelection
     ? certSummary.rows
     : certSummary.rows.filter((r) => {
-        const topId = r.itemId.split('/')[0];
-        return selectedIds.has(topId);
+        return selectedIds.has(chapterOf(r));
       });
 
   let runPrev = 0;
@@ -1841,10 +1844,10 @@ export function budgetReportToSvgPages(
   for (let i = 0; i < filteredRows.length && doc.canContinue; i++) {
     const row = filteredRows[i];
     // By its place: two chapters may have the same code.
-    const chapter = row.itemId.slice(0, row.itemId.lastIndexOf('/') + 1);
+    const chapter = row.gone ? strings.doc.goneItems : row.itemId.slice(0, row.itemId.lastIndexOf('/') + 1);
     if (i === 0 || chapter !== currentChapter) {
       currentChapter = chapter;
-      const chLabel = `${row.chapterCode}  ${row.chapterName}`;
+      const chLabel = row.gone ? strings.doc.goneItems : `${row.chapterCode}  ${row.chapterName}`;
       if (!doc.ensureSpace(10.0)) break;
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.2, PALETTE.chapterBg, PALETTE.border, 0.16));
       doc.push(textEl(doc.pad + 1.0, doc.y + 3.6, truncateText(chLabel, doc.contentW - 2, 2.25, true), 2.25, PALETTE.ink, { bold: true }));
@@ -1886,18 +1889,22 @@ export function budgetReportToSvgPages(
     const cumPem = isFullSelection ? certSummary.cumulativePem : roundTo(runCum, amtDec);
     const periodPem = isFullSelection ? certSummary.periodPem : roundTo(cumPem - prevPem, amtDec);
 
-    const ratesFor = (pem: number) => {
+    const { previous: ratesThen, cumulative: ratesNow } = certSummary.rates;
+    const ratesFor = (pem: number, rates: BudgetRates) => {
       const part = (amount: number, pct: number) => roundTo((amount * pct) / 100, amtDec);
-      const ov = part(pem, budget.rates.overhead);
-      const pr = part(pem, budget.rates.profit);
+      const ov = part(pem, rates.overhead);
+      const pr = part(pem, rates.profit);
       const pec = roundTo(pem + ov + pr, amtDec);
-      const disc = part(pec, budget.rates.discount);
+      const disc = part(pec, rates.discount);
       const net = roundTo(pec - disc, amtDec);
-      const vat = part(net, budget.rates.vat);
+      const vat = part(net, rates.vat);
       return { pem, ov, pr, pec, disc, net, vat, total: roundTo(net + vat, amtDec) };
     };
-    const rPrev = ratesFor(prevPem);
-    const rCum = ratesFor(cumPem);
+    const rPrev = ratesFor(prevPem, ratesThen);
+    const rCum = ratesFor(cumPem, ratesNow);
+    /** Each certification has its own rates once it is closed: when they differ, both are said. */
+    const applied = (key: keyof BudgetRates) => ratesThen[key] !== 0 || ratesNow[key] !== 0;
+    const said = (key: keyof BudgetRates) => [...new Set([ratesThen[key], ratesNow[key]])].map((rate) => fmt.plain(rate)).join(' / ');
     const rPer = {
       pem: periodPem,
       ov: roundTo(rCum.ov - rPrev.ov, amtDec),
@@ -1912,21 +1919,21 @@ export function budgetReportToSvgPages(
     const sumRows: Array<{ label: string; prev: number; per: number; cum: number; bold?: boolean; hi?: boolean }> = [
       { label: strings.doc.pem, prev: rPrev.pem, per: rPer.pem, cum: rCum.pem, bold: true }
     ];
-    if (budget.rates.overhead !== 0) {
-      sumRows.push({ label: strings.doc.overhead.replace('{rate}', fmt.plain(budget.rates.overhead)), prev: rPrev.ov, per: rPer.ov, cum: rCum.ov });
+    if (applied('overhead')) {
+      sumRows.push({ label: strings.doc.overhead.replace('{rate}', said('overhead')), prev: rPrev.ov, per: rPer.ov, cum: rCum.ov });
     }
-    if (budget.rates.profit !== 0) {
-      sumRows.push({ label: strings.doc.profit.replace('{rate}', fmt.plain(budget.rates.profit)), prev: rPrev.pr, per: rPer.pr, cum: rCum.pr });
+    if (applied('profit')) {
+      sumRows.push({ label: strings.doc.profit.replace('{rate}', said('profit')), prev: rPrev.pr, per: rPer.pr, cum: rCum.pr });
     }
     if (rCum.pec !== rCum.pem || rPrev.pec !== rPrev.pem) {
       sumRows.push({ label: strings.doc.pec, prev: rPrev.pec, per: rPer.pec, cum: rCum.pec, bold: true });
     }
-    if (budget.rates.discount !== 0) {
-      sumRows.push({ label: strings.doc.discount.replace('{rate}', fmt.plain(budget.rates.discount)), prev: -rPrev.disc, per: -rPer.disc, cum: -rCum.disc });
+    if (applied('discount')) {
+      sumRows.push({ label: strings.doc.discount.replace('{rate}', said('discount')), prev: -rPrev.disc, per: -rPer.disc, cum: -rCum.disc });
       sumRows.push({ label: strings.doc.netAfterDiscount, prev: rPrev.net, per: rPer.net, cum: rCum.net, bold: true });
     }
-    if (budget.rates.vat !== 0) {
-      sumRows.push({ label: strings.doc.vat.replace('{rate}', fmt.plain(budget.rates.vat)), prev: rPrev.vat, per: rPer.vat, cum: rCum.vat });
+    if (applied('vat')) {
+      sumRows.push({ label: strings.doc.vat.replace('{rate}', said('vat')), prev: rPrev.vat, per: rPer.vat, cum: rCum.vat });
     }
     sumRows.push({ label: strings.doc.grandTotal, prev: rPrev.total, per: rPer.total, cum: rCum.total, bold: true, hi: true });
 

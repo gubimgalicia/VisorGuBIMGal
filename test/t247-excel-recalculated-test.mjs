@@ -14,6 +14,8 @@ const { budgetReportToSvgPages } = await import('../src/domain/cost/budgetReport
 const { MAX_FORMULA_LENGTH } = await import('../src/domain/spreadsheet/xlsxWriter.ts');
 const { roundTo } = await import('../src/domain/cost/measurement.ts');
 const { readBudget } = await import('../src/domain/cost/readBudget.ts');
+const { closeCertification } = await import('../src/domain/cost/certification.ts');
+const { movedCertifications } = await import('../src/domain/cost/budgetStep.ts');
 const E = await import('../src/domain/cost/editBudget.ts');
 
 let passed = 0;
@@ -230,7 +232,8 @@ await test('any budget, whole or in part, with its certifications', async () => 
     const r = random(seed);
     let now = open(PERCENTS);
     const n = (d = 2) => roundTo((r.next() - 0.15) * 10 ** r.int(4), d);
-    for (let i = 0; i < 12; i++) {
+    let certifications = [];
+    const edit = () => {
       const items = [...now.amounts.items.keys()].filter((id) => id !== now.budget.root.id);
       const leaves = leavesIn(now.budget.root).filter((l) => !now.amounts.percentItems.has(l.id));
       const id = r.of(leaves)?.id ?? '';
@@ -245,23 +248,30 @@ await test('any budget, whole or in part, with its certifications', async () => 
         { do: 'factor', id, factor: r.of([1, 1.05, 0.333]) },
         { do: 'lines', id, lines: Array.from({ length: 1 + r.int(6) }, line) },
         { do: 'add', parent: chapter.id, at: r.int(4), chapter: r.next() < 0.3, price: n(), quantity: n() },
+        { do: 'delete', ids: [r.of(items)] },
         { do: 'move', ids: [r.of(items)], parent: chapter.id, at: r.int(3) },
         { do: 'general', rates: { discount: r.int(9), vat: r.of([10, 21, 0]), overhead: r.of([13, 0, 9.5]) } }
       ]);
       try {
-        const { budget } = E.editBudget(now, change);
+        const { budget, ids } = E.editBudget(now, change);
         now = { ...now, budget, amounts: budgetAmounts(budget, now.amounts.basis) };
+        certifications = movedCertifications(certifications, ids).list;
       } catch (err) {
         if (!(err instanceof E.EditError)) throw err;
       }
-    }
+    };
+    for (let i = 0; i < 12; i++) edit();
     const certified = (number, part) => ({
       number, date: '2027-01-31',
       quantities: Object.fromEntries(leavesIn(now.budget.root).filter(() => r.next() < 0.7).map((l) => [l.id, now.amounts.percentItems.has(l.id) ? roundTo(l.quantity * part, 3) : roundTo(l.quantity * part, 2)]))
     });
+    certifications = [certified(1, 0.3), certified(2, 0.8)];
+    // Closed or not, and with other changes after that.
+    for (let i = 0; i < r.int(3); i++) certifications = certifications.map((c, n) => (n === i ? closeCertification(now.budget, now.amounts, c) : c));
+    for (let i = 0; i < r.int(6); i++) edit();
     const chapters = now.budget.root.children.filter(() => r.next() < 0.7).map((c) => c.id);
     const options = {
-      certification: certified(2, 0.8), previousCertification: r.next() < 0.7 ? certified(1, 0.3) : null,
+      certification: certifications[1], previousCertification: r.next() < 0.7 ? certifications[0] : null,
       ...(r.next() < 0.5 && chapters.length > 0 ? { chapterIds: chapters } : {}), includeMeasurements: r.next() < 0.8
     };
     formulas += check(now, options, `seed ${seed}`);

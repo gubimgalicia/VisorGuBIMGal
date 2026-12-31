@@ -37,8 +37,11 @@ export type BudgetChange =
   /** `created`: concepts that its lines name and the budget does not have yet. */
   | { do: 'breakdown'; key: string; lines: readonly BreakdownLine[]; created?: readonly Concept[] }
   | { do: 'add'; parent: string; at: number; chapter: boolean; code?: string; summary?: string; unit?: string; price?: number; quantity?: number }
-  /** `conflict`: what to do with a concept that is here with the same code and says something else. */
-  | { do: 'insert'; parent: string; at: number; clip: BudgetClip; conflict?: 'keep' | 'rename' }
+  /**
+   * `conflict`: what to do with a concept that is here with the same code and says something else.
+   * `price`: what one unit of its only item costs, whatever its breakdown adds up to.
+   */
+  | { do: 'insert'; parent: string; at: number; clip: BudgetClip; conflict?: 'keep' | 'rename'; price?: number }
   | { do: 'move'; ids: readonly string[]; parent: string; at: number }
   | { do: 'duplicate' | 'delete'; ids: readonly string[] }
   | { do: 'general'; rates?: Partial<BudgetRates>; currency?: string };
@@ -302,7 +305,7 @@ function recordWith(raw: string, from: string, to: string): string {
 const isAdjustment = (line: BreakdownLine) => line.code === ADJUSTMENT;
 
 /** The direct cost that gives this price, with as few decimals as possible. */
-function directFor(price: number, budget: Budget, basis: PriceBasis, finest: number): number {
+export function directFor(price: number, budget: Budget, basis: PriceBasis, finest: number): number {
   const about = basis.addIndirect ? price / (1 + budget.rates.indirect / 100) : price;
   const first = Math.abs(budget.decimals.breakdownAmount);
   let best = roundTo(about, first);
@@ -645,6 +648,14 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
         return { ...item, concept: key, code, ...(percentCodes ? { percentCodes } : {}), children: item.children.map(copy) };
       };
       const items = change.clip.items.map((i) => fresh(copy(i)));
+      if (change.price !== undefined) {
+        const key = items.length === 1 && !items[0].chapter ? items[0].concept : refuse('notFound');
+        const price = roundTo(finite(change.price), budget.decimals.itemPrice);
+        const now = { ...budget, concepts: concepts.all };
+        const next = withPrice(now, basis, key, price, directCosts(now)(key));
+        concepts.set(key, next);
+        if (next.breakdown.some(isAdjustment) && !conceptOf(budget, ADJUSTMENT)) concepts.set(ADJUSTMENT, adjustmentConcept());
+      }
       const above = pathTo(budget.root, change.parent).map((i) => i.concept);
       const inside = (item: BudgetItem): boolean => above.includes(item.concept) || item.children.some(inside);
       if (items.some(inside)) refuse('cycle');

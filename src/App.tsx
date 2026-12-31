@@ -151,7 +151,7 @@ import { buildWindowUrl, openWindowChannelId } from './domain/windowBridge';
 import { titleOf, findItem } from './domain/cost/budgetRows';
 import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
 import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
-import { linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
+import { earnedValue, linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
 import { certificationCurveSamples } from './domain/cost/certification';
 import { createBudgetTools } from './ui/components/cost/budgetTools';
 import { createBudgetFiles } from './ui/components/cost/budgetFiles';
@@ -540,6 +540,12 @@ export default function App() {
       unlinked: allocation.unlinked,
       certified: certificationCurveSamples(read.budget, read.amounts, certifications())
     };
+  });
+  /** Only in one currency: what was earned in another says nothing of this budget. */
+  const planEarned = createMemo(() => {
+    const { schedule } = schedule4dState();
+    const costs = planCosts();
+    return schedule && costs && (schedule.baseline?.currency ?? costs.currency) === costs.currency ? earnedValue(schedule, costs) : null;
   });
   const [ganttNotice, setGanttNotice] = createSignal<GanttHostSnapshot['notice']>(null);
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
@@ -969,6 +975,7 @@ export default function App() {
     kernel,
     schedule: () => schedule4dState().schedule,
     allocation: costAllocation,
+    earnedValue: planEarned,
     filePort
   });
 
@@ -1087,6 +1094,7 @@ export default function App() {
       colors: budgetTools.colors(),
       comparison: budgetTools.comparison(),
       canPropose: budgetTools.propose() !== null,
+      earnedValue: budgetTools.earnedValue(),
       notice: budgetTools.notice(),
       locale: uiLocale()
     };

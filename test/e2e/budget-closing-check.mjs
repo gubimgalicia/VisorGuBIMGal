@@ -52,6 +52,19 @@ const q = (id) => `[data-testid="${id}"]`;
 const has = (id) => `!!document.querySelector('${q(id)}')`;
 const click = (selector) => ev(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
 const text = (id) => ev(`document.querySelector('${q(id)}')?.textContent ?? null`);
+const key = async (name, code) => {
+  for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code });
+};
+/** What the field has after typing, one key at a time, in whatever has the keyboard. */
+const typeIn = async (id, what) => {
+  await ev(`(() => { const el = document.querySelector('${q(id)}'); el.focus(); el.select(); return true; })()`);
+  for (const char of what) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: char, text: char });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: char });
+    await sleep(15);
+  }
+  return ev(`document.querySelector('${q(id)}').value`);
+};
 const setFile = async (selector, filePath) => {
   const { root } = await cdp.send('DOM.getDocument');
   const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
@@ -81,10 +94,19 @@ try {
   await ev(`(() => {
     const setIn = (sel, v) => { const el = document.querySelector(sel); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
     setIn('${q('new-price-summary')}', 'Precio contradictorio ensayo');
-    setIn('${q('new-price-price')}', '250');
     setIn('${q('new-price-qty')}', '2');
     return true;
   })()`);
+  // Without a price nor a breakdown there is nothing to insert, and it says why in words.
+  await click(q('new-price-submit'));
+  const refused = await text('new-price-error');
+  await click(q('new-price-add-res'));
+  await waitFor(has('new-price-res'));
+  // Letter by letter, as a person does: the field has to keep the keyboard.
+  const typedYield = await typeIn('new-price-res-yield', '0,5');
+  const typedPrice = await typeIn('new-price-res-price', '30,25');
+  await ev(`(() => { const el = document.querySelector('${q('new-price-price')}'); el.value = '250'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  check('G3-1a what is typed in a line of the breakdown stays, and a refusal is said in words', typedYield === '0,5' && typedPrice === '30,25' && /número/.test(refused ?? ''), { typedYield, typedPrice, refused });
   await click(q('new-price-submit'));
   await waitFor(`!${has('new-price-dialog')}`);
   await waitFor(has('cert-new-prices-split'));
@@ -98,12 +120,16 @@ try {
   await waitFor(has('acopio-row'));
   await ev(`(() => {
     const setCh = (sel, v) => { const el = document.querySelector(sel); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
-    setCh('${q('acopio-delivered')}', '10');
-    setCh('${q('acopio-used')}', '3');
-    setCh('${q('acopio-price')}', '100');
+    setCh('${q('acopio-deliveredQty')}', '10');
+    setCh('${q('acopio-usedQty')}', '3');
+    setCh('${q('acopio-unitPrice')}', '100');
     return true;
   })()`);
   await sleep(100);
+  const description = await typeIn('acopio-description', 'Acero B500');
+  await key('Tab', 9);
+  const kept = await ev(`document.querySelector('${q('acopio-description')}').value + '|' + document.activeElement?.dataset.testid`);
+  check('G3-2a the description of an acopio is typed in one go, and Tab goes to the next field', description === 'Acero B500' && kept === 'Acero B500|acopio-unit', { description, kept });
   const acopioBal = await text('acopios-balance');
   check('G3-2 acopios calculates remaining stock (7 x 100 = 700)', acopioBal.includes('700,00'), { acopioBal });
 
@@ -113,6 +139,23 @@ try {
   await click(q('cert-close-btn'));
   await waitFor(has('cert-closed-badge'));
   const locked = await ev(`!!document.querySelector('${q('cert-quantity-locked')}') && !document.querySelector('${q('cert-quantity')}')`);
+  // The item has another code and price now: what was closed is the same, and nothing goes before it.
+  const store = `(await import('/src/ui/stores/budgetStore.ts')).budgetStore`;
+  await ev(`(async () => { const s = ${store}; s.edit({ do: 'code', key: '01.01', code: 'EXC' }); s.edit({ do: 'price', id: '01/EXC', price: 999 }); return true; })()`);
+  await click(q('cert-add'));
+  await waitFor(`!${has('cert-closed-badge')}`);
+  await ev(`(() => { const el = document.querySelector('${q('cert-number-input')}'); el.value = '1'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  const two = await ev(`(async () => ${store}.getState().certifications.map((c) => c.number).join())()`);
+  await click(q('cert-remove'));
+  await waitFor(has('cert-closed-badge'));
+  check('G3-3a a new certification does not take the number of a closed one', two === '1,2', { two });
+  await ev(`(async () => { const s = ${store}; s.undoEdit(); s.undoEdit(); return true; })()`);
+  await click(q('cert-reopen-btn'));
+  await waitFor(has('reopen-confirm-dialog'));
+  const focusInside = await ev(`document.querySelector('${q('reopen-confirm-dialog')}').contains(document.activeElement)`);
+  await key('Escape', 27);
+  await waitFor(`!${has('reopen-confirm-dialog')}`);
+  check('G3-3b the question takes the keyboard, and Esc leaves it closed', focusInside && (await ev(has('cert-closed-badge'))), { focusInside });
   await click(q('cert-reopen-btn'));
   await waitFor(has('reopen-confirm-dialog'));
   await click(q('reopen-confirm-btn'));

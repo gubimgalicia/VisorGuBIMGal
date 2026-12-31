@@ -5,6 +5,7 @@ import {
   certifiedPem,
   evaluateCertification,
   matchCertification,
+  nextQuantities,
   proposeCertificationFromProgress,
   type Bc3CertificationLimit,
   type Certification
@@ -17,6 +18,7 @@ import type { ColorSchemeResult } from '../../../domain/display/displayTypes';
 import type { FilePort, SaveFileOptions } from '../../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../../domain/kernel/KernelPort';
 import type { ModelId, ModelRecord } from '../../../domain/models/ModelRecord';
+import type { EarnedValue } from '../../../domain/schedule4d/earnedValue';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
 import type { ConstructionSchedule } from '../../../domain/schedule4d/types';
 import { readBudgetInWorker } from '../../../infrastructure/cost/budgetReader';
@@ -55,7 +57,7 @@ export interface BudgetTools {
   importCertification: (file: File) => void;
   exportCertification: (file: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[]; bc3Limitations?: readonly Bc3CertificationLimit[] }) => void;
   /** Earned value of the 4D plan when available (for G3 final cost forecast EAC). */
-  earnedValue?: Accessor<import('../../../domain/schedule4d/earnedValue').EarnedValue | null>;
+  earnedValue: Accessor<EarnedValue | null>;
   /** Saves any binary or text file (e.g. PDF reports or Excel workbooks) through the host FilePort. */
   saveFile?: (options: SaveFileOptions) => Promise<boolean>;
   /** What the last file imported or saved had to say. */
@@ -138,6 +140,7 @@ export function createBudgetTools(host: {
   kernel: Pick<KernelPort, 'getElementDetails' | 'elementMesh'>;
   schedule: Accessor<ConstructionSchedule | null>;
   allocation: Accessor<CostAllocation | null>;
+  earnedValue: Accessor<EarnedValue | null>;
   filePort: Pick<FilePort, 'saveFile'>;
 }): BudgetTools & { scheme: Accessor<ColorSchemeResult | null> } {
   const { store, read, links } = host;
@@ -297,7 +300,9 @@ export function createBudgetTools(host: {
         return;
       }
       // Nothing is replaced: it takes the next number when its own is in use.
-      const taken = certifications().some((c) => c.number === found.certification.number);
+      const lastClosed = certifications().filter((c) => c.closed).at(-1)?.number ?? 0;
+      // Nor does it go before a closed one, which counts from the one before it.
+      const taken = found.certification.number < lastClosed || certifications().some((c) => c.number === found.certification.number);
       const number = taken ? nextNumber() : found.certification.number;
       const certification = { ...found.certification, number };
       store.putCertification(certification);
@@ -366,11 +371,12 @@ export function createBudgetTools(host: {
         number: nextNumber(),
         date: host.schedule()?.status_date ?? todayIsoUtc(),
         // They are cumulative: the next one starts where the last one ended (never copying `closed`).
-        quantities: { ...last?.quantities },
+        quantities: nextQuantities(last?.quantities ?? {}),
         ...(last?.materialsOnSite ? { materialsOnSite: last.materialsOnSite.map((m) => ({ ...m })) } : {})
       });
     },
     importCertification: (file) => void importCertification(file),
+    earnedValue: host.earnedValue,
     exportCertification: (file) => void exportCertification(file),
     saveFile: (options) => host.filePort.saveFile(options),
     notice,

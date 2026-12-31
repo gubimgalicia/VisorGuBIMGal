@@ -2,7 +2,7 @@ import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import type { FileNotice } from './budgetFiles';
 import type { BudgetPatch } from '../../../domain/cost/budgetPatch';
 import { movedCertifications, newRevision, readWith, stepOf, type BudgetMove } from '../../../domain/cost/budgetStep';
-import type { Certification, ClosedCertificationSnapshot, MaterialOnSite } from '../../../domain/cost/certification';
+import type { Bc3CertificationLimit, Certification, ClosedCertificationSnapshot, MaterialOnSite } from '../../../domain/cost/certification';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import { EditError, type BudgetChange, type EditRefusal } from '../../../domain/cost/editBudget';
 import type { ItemQuantityComparison, QuantityComparisonResult } from '../../../domain/cost/compareQuantities';
@@ -10,6 +10,7 @@ import type { BudgetReadResult, ReadBudget } from '../../../domain/cost/readBudg
 import { createBridge, type BridgeTransport, type ChannelFactory } from '../../../domain/windowBridge';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import type { LocaleId } from '../../../shared/i18n';
+import type { EarnedValue } from '../../../domain/schedule4d/earnedValue';
 import { withCertification, type BudgetSource, type BudgetState } from '../../stores/budgetStore';
 import { createStore } from '../../stores/createStore';
 import type { ItemElements } from '../../viewer/budgetElements';
@@ -55,7 +56,7 @@ export interface BudgetPanelStore {
   adoptCertifications(): void;
   dismissError(): void;
   selectCertification(number: number): void;
-  /** False when the new number is taken. */
+  /** False when it cannot be: see `certificationRefusal`. */
   putCertification(next: Certification, was: number | null): boolean;
   removeCertification(number: number): void;
   undoCertification(): void;
@@ -93,6 +94,7 @@ export interface BudgetHostState extends Omit<BudgetPanelState, 'read' | 'source
   colors: BudgetColors;
   comparison: Comparison | null;
   canPropose: boolean;
+  earnedValue: EarnedValue | null;
   notice: { text: string; failed: boolean } | null;
   locale: LocaleId;
 }
@@ -119,7 +121,7 @@ export type BudgetRequest =
   | { do: 'edit-certification'; edit: CertificationEdit }
   | { do: 'add-certification' | 'propose' | 'dismiss-notice' }
   | { do: 'import-certification'; file: File }
-  | { do: 'export-certification'; bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }
+  | { do: 'export-certification'; bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[]; bc3Limitations?: readonly Bc3CertificationLimit[] }
   | { do: 'save-file'; id: string; file: SaveFileOptions }
   | { do: 'colors'; colors: BudgetColors }
   | { do: 'compare' | 'stop-comparing' }
@@ -320,7 +322,7 @@ const NOTHING: BudgetHostState = {
   key: null, source: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null,
   replaced: null, elsewhere: null, shown: 0, canGoBack: false, certificationSteps: 0,
   revision: null, saved: null, effect: null, editsLost: false, undoSteps: 0, redoSteps: 0, move: null, saving: false, fileNotice: null, savedFile: null, picked: null, marked: [], steps: null, linking: false,
-  linkReport: null, canUndoLinks: false, elements: null, hasModels: false, colors: 'item', comparison: null, canPropose: false,
+  linkReport: null, canUndoLinks: false, elements: null, hasModels: false, colors: 'item', comparison: null, canPropose: false, earnedValue: null,
   notice: null, locale: 'es'
 };
 

@@ -103,7 +103,8 @@ export const BudgetWindow: Component = () => {
     addCertification: () => ask({ do: 'add-certification' }),
     importCertification: (file) => ask({ do: 'import-certification', file }),
     // The viewer's window saves it: on the desktop only that one can.
-    exportCertification: ({ bytes, filename, warnings }) => ask({ do: 'export-certification', bytes, filename, warnings }),
+    exportCertification: (file) => ask({ do: 'export-certification', ...file }),
+    earnedValue: createMemo(() => state().earnedValue),
     saveFile: (file) =>
       new Promise((done, fail) => {
         const id = `${from}-${++fileCount}`;

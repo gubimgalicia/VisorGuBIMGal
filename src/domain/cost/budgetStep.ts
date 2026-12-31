@@ -1,6 +1,6 @@
 import { amountsAfter } from './amounts';
 import { applyPatch, diffBudgets, inverseIds, renamedKeys, type BudgetPatch, type IdChange } from './budgetPatch';
-import type { Certification } from './certification';
+import { renamedClosed, type Certification } from './certification';
 import { editBudget, type BudgetChange } from './editBudget';
 import type { ReadBudget } from './readBudget';
 
@@ -55,7 +55,10 @@ export const backwards = ({ from, to, patch, back, ids }: BudgetStep): BudgetSte
 /** What some certifications lost with the items that went away, by number. */
 export type LostQuantities = ReadonlyMap<number, Record<string, number>>;
 
-/** The certifications with the names of now, and what they lose. Closed certifications keep their frozen amounts intact. */
+/**
+ * The certifications with the names of now, and what they lose. The closed ones lose nothing: they keep what they
+ * have of the items that go away, under a name that no other item can take.
+ */
 export function movedCertifications(
   list: readonly Certification[],
   ids: IdChange,
@@ -65,10 +68,14 @@ export function movedCertifications(
   if (ids.moved.size === 0 && !restore?.size) return { list, lost };
   let changed = false;
   const next = list.map((c) => {
-    // Closed certifications are immutable: renaming/deleting items in the budget must never alter them.
-    if (c.closed) return c;
     const gone: Record<string, number> = {};
     const back = restore?.get(c.number);
+    if (c.closed) {
+      const renamed = renamedClosed(c, ids, gone, back);
+      if (Object.keys(gone).length > 0) lost.set(c.number, gone);
+      changed ||= renamed !== c;
+      return renamed;
+    }
     let quantities = renamedKeys(c.quantities, ids, gone);
     if (back) quantities = { ...back, ...quantities };
     if (Object.keys(gone).length > 0) lost.set(c.number, gone);

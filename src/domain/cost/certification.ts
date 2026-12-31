@@ -1,5 +1,5 @@
 import { isValidIsoDate, type ScheduleStep } from '../schedule4d/types';
-import { amountsOfQuantities, type BudgetAmounts, type ItemAmount } from './amounts';
+import { amountsOfQuantities, budgetAmounts, type BudgetAmounts, type ItemAmount } from './amounts';
 import { parseBc3, type Bc3Warning } from './bc3Read';
 import { writeBc3, type Bc3WriteWarning } from './bc3Write';
 import type { Bc3Charset } from './charset';
@@ -7,7 +7,9 @@ import { leavesOf } from './costLinks';
 import type { DatedCostSample } from './costSchedule';
 import type { CostAllocation } from './costTasks';
 import { roundTo } from './measurement';
-import { conceptOf, type Budget, type BudgetItem, type BudgetRates } from './types';
+import { put, type IdChange } from './budgetPatch';
+import { directFor } from './editBudget';
+import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
 /** Frozen snapshot captured when a certification is closed so later price/budget edits never alter it. */
 export interface ClosedCertificationSnapshot {
@@ -209,6 +211,119 @@ export function canReopenCertification(
   return lastClosed !== null && lastClosed === number;
 }
 
+export type CertificationRefusal =
+  /** There is one with that number. */
+  | 'taken'
+  /** What is closed is not changed: only the last one can be opened again. */
+  | 'closed'
+  /** One before it is open, and could still change what this one has of its own. */
+  | 'earlierOpen'
+  /** It would go before a closed one. */
+  | 'beforeClosed';
+
+const lastClosedOf = (list: readonly Certification[]): number => Math.max(0, ...list.filter((c) => c.closed).map((c) => c.number));
+
+/**
+ * Why `next` cannot be in the place of number `was`, or be added. A closed certification says how much is new
+ * since the one before, so everything before it is closed too: that is what these rules keep.
+ */
+export function certificationRefusal(list: readonly Certification[], next: Certification, was: number | null): CertificationRefusal | null {
+  const now = was === null ? undefined : list.find((c) => c.number === was);
+  if (now?.closed) {
+    const reopened =
+      !next.closed && canReopenCertification(list, now.number) &&
+      next.number === now.number && next.date === now.date && next.quantities === now.quantities;
+    if (!reopened) return 'closed';
+  }
+  const others = list.filter((c) => c.number !== was);
+  if (others.some((c) => c.number === next.number)) return 'taken';
+  if (next.number < lastClosedOf(others)) return 'beforeClosed';
+  if (next.closed && others.some((c) => !c.closed && c.number < next.number)) return 'earlierOpen';
+  return null;
+}
+
+/** An open one with a closed one after it stays, for the same reason. */
+export function canRemoveCertification(list: readonly Certification[], number: number): boolean {
+  return !list.find((c) => c.number === number)?.closed && number >= lastClosedOf(list);
+}
+
+// --- Items that are gone -----------------------------------------------------
+
+/**
+ * Goes before the name of an item that is no longer in the budget, in the closed certifications that have it.
+ * No item can be called so (see `encodeId`): another one with its code will not take what was certified.
+ */
+const GONE = '%-';
+/** The name that an item had, when it is one that is gone. */
+export const originalId = (id: string): string => {
+  let name = id;
+  while (name.startsWith(GONE)) name = name.slice(GONE.length);
+  return name;
+};
+export const isGoneItem = (id: string): boolean => id.startsWith(GONE);
+
+/** The code of an item, out of its name. */
+function codeIn(id: string): string {
+  const last = originalId(id).split('/').at(-1)!.replace(/#\d+$/, '');
+  return last.replace(/%([0-9a-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/** What a new certification starts from: they are cumulative, but what is gone has nothing to go on with. */
+export function nextQuantities(quantities: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(Object.entries(quantities).filter(([id]) => !isGoneItem(id)));
+}
+
+/**
+ * A closed certification after its items change their names. Only the names change: not one figure does.
+ * `gone`: takes note of what was certified of the items that go away. `back`: those that come back.
+ */
+export function renamedClosed(
+  cert: Certification,
+  { moved }: IdChange,
+  gone: Record<string, number>,
+  back?: Record<string, number>
+): Certification {
+  const { closed, quantities } = cert;
+  if (!closed) return cert;
+  const ids = new Set([...Object.keys(quantities), ...Object.keys(closed.amounts), ...Object.keys(closed.prices)]);
+  // The last one that went away with that name is the first to come back.
+  const returning = new Map<string, string>();
+  for (const id of ids) {
+    if (!isGoneItem(id)) continue;
+    const name = originalId(id);
+    if (back && Object.hasOwn(back, name) && id.length > (returning.get(name)?.length ?? 0)) returning.set(name, id);
+  }
+  const names = new Map<string, string | null>();
+  const used = new Set([...ids].filter((id) => isGoneItem(id) && returning.get(originalId(id)) !== id));
+  for (const [name, id] of returning) names.set(id, name);
+  for (const id of ids) {
+    if (isGoneItem(id) || !moved.has(id)) continue;
+    const now = moved.get(id)!;
+    if (now !== null) {
+      names.set(id, now);
+      continue;
+    }
+    const counts = Object.hasOwn(quantities, id) || (Object.hasOwn(closed.amounts, id) && closed.amounts[id] !== 0);
+    let mark: string | null = null;
+    if (counts) {
+      gone[id] = Object.hasOwn(quantities, id) ? quantities[id] : 0;
+      mark = GONE + id;
+      while (used.has(mark)) mark = GONE + mark;
+      used.add(mark);
+    }
+    names.set(id, mark);
+  }
+  if (names.size === 0) return cert;
+  const renamed = (values: Record<string, number>): Record<string, number> =>
+    Object.fromEntries(
+      Object.entries(values).flatMap(([id, value]) => {
+        const name = names.has(id) ? names.get(id)! : id;
+        return name === null ? [] : [[name, value] as const];
+      })
+    );
+  return { ...cert, quantities: renamed(quantities), closed: { ...closed, prices: renamed(closed.prices), amounts: renamed(closed.amounts) } };
+}
+
 /** Reopens the last closed certification, or returns null when it is not eligible. */
 export function reopenCertification(
   certifications: readonly Certification[],
@@ -223,6 +338,10 @@ export function reopenCertification(
 
 export interface CertificationItemRow {
   itemId: string;
+  /** Key in `Budget.concepts`. Empty when the item is gone. */
+  concept: string;
+  /** No longer in the budget: only a closed certification knows of it. It is after all the others. */
+  gone?: boolean;
   code: string;
   chapterCode: string;
   chapterName: string;
@@ -256,6 +375,8 @@ export interface CertificationSummary {
   overallFraction: number;
   /** True when evaluated from the frozen closing snapshot. */
   closed: boolean;
+  /** Those of the budget or, in what is closed, those of that day. */
+  rates: { previous: BudgetRates; cumulative: BudgetRates };
   /** Cumulative and period materials-on-site ("acopios") net stock balance. */
   acopiosPrevious: number;
   acopiosCumulative: number;
@@ -421,8 +542,10 @@ export function evaluateCertification(
   const rows: CertificationItemRow[] = [];
   const fractionByItemId = new Map<string, number>();
 
+  // In what is closed, the quantity that the item has now means nothing.
   const quantityIn = (of: Certification | null | undefined) => (item: BudgetItem) =>
-    certified(ownQty(of?.quantities, item.id), item, qtyDec);
+    of?.closed ? ownQty(of.quantities, item.id) : certified(ownQty(of?.quantities, item.id), item, qtyDec);
+  const frozen = (of: Certification | null | undefined, id: string) => ownQty(of?.closed?.amounts, id);
   const now = cert.closed ? null : certifiedAmounts(budget, amounts, cert.quantities);
   const before = previous?.closed ? null : certifiedAmounts(budget, amounts, previous?.quantities);
   const previousPem = previous?.closed ? previous.closed.pem : before!.get(budget.root.id)!.amount;
@@ -433,6 +556,7 @@ export function evaluateCertification(
     chapterCode: string;
     chapterName: string;
   }
+  const known = new Set<string>();
   const rootConcept = conceptOf(budget, budget.root.concept);
   const stack: Frame[] = [
     {
@@ -462,15 +586,12 @@ export function evaluateCertification(
     const cumulativeQuantity = quantityIn(cert)(item);
     const periodQuantity = roundTo(cumulativeQuantity - previousQuantity, qtyDec);
 
-    const previousAmount = previous?.closed
-      ? (Object.hasOwn(previous.closed.amounts, item.id) ? previous.closed.amounts[item.id] : 0)
-      : before!.get(item.id)!.amount;
+    known.add(item.id);
+    const previousAmount = previous?.closed ? frozen(previous, item.id) : before!.get(item.id)!.amount;
     const unitPrice = cert.closed
       ? (Object.hasOwn(cert.closed.prices, item.id) ? cert.closed.prices[item.id] : (itemAmt?.price ?? 0))
       : now!.get(item.id)!.price;
-    const cumulativeAmount = cert.closed
-      ? (Object.hasOwn(cert.closed.amounts, item.id) ? cert.closed.amounts[item.id] : 0)
-      : now!.get(item.id)!.amount;
+    const cumulativeAmount = cert.closed ? frozen(cert, item.id) : now!.get(item.id)!.amount;
     const periodAmount = roundTo(cumulativeAmount - previousAmount, amtDec);
 
     const [part, whole] = amounts.percentItems.has(item.id)
@@ -482,6 +603,7 @@ export function evaluateCertification(
 
     rows.push({
       itemId: item.id,
+      concept: item.concept,
       code: item.code,
       chapterCode,
       chapterName,
@@ -497,6 +619,35 @@ export function evaluateCertification(
       periodQuantity,
       periodAmount,
       fraction: Number.isFinite(rawFraction) ? rawFraction : 0
+    });
+  }
+
+  // What was closed of items that are no longer there is still part of its total.
+  for (const id of new Set([previous, cert].flatMap((c) => Object.keys(c?.closed?.amounts ?? {})))) {
+    if (known.has(id)) continue;
+    const quantities = [previous, cert].map((c) => (c?.closed ? ownQty(c.quantities, id) : 0));
+    const [previousAmount, cumulativeAmount] = [frozen(previous, id), frozen(cert, id)];
+    if (quantities.every((q) => q === 0) && previousAmount === 0 && cumulativeAmount === 0) continue;
+    const code = codeIn(id);
+    rows.push({
+      itemId: id,
+      concept: '',
+      gone: true,
+      code,
+      chapterCode: '',
+      chapterName: '',
+      summary: code,
+      unit: '',
+      unitPrice: ownQty((cert.closed ?? previous?.closed)?.prices, id),
+      budgetQuantity: 0,
+      budgetAmount: 0,
+      previousQuantity: quantities[0],
+      previousAmount,
+      cumulativeQuantity: quantities[1],
+      cumulativeAmount,
+      periodQuantity: roundTo(quantities[1] - quantities[0], qtyDec),
+      periodAmount: roundTo(cumulativeAmount - previousAmount, amtDec),
+      fraction: 0
     });
   }
 
@@ -529,6 +680,10 @@ export function evaluateCertification(
     periodTotal,
     overallFraction,
     closed: Boolean(cert.closed),
+    rates: {
+      previous: previous?.closed?.rates ?? (previous ? budget.rates : (cert.closed?.rates ?? budget.rates)),
+      cumulative: cert.closed?.rates ?? budget.rates
+    },
     acopiosPrevious,
     acopiosCumulative,
     acopiosPeriod,
@@ -695,6 +850,7 @@ export function exportCertificationBc3(
 ): ExportedCertification {
   const qtyDec = budget.decimals.quantity;
   const bc3Date = isoToBc3Date(cert.date);
+  const { closed } = cert;
   const certAmounts = certifiedAmounts(budget, amounts, cert.quantities);
 
   const cloneTree = (item: BudgetItem): BudgetItem => {
@@ -752,6 +908,7 @@ export function exportCertificationBc3(
 
   const certBudget: Budget = {
     ...budget,
+    ...(cert.closed ? { rates: { ...cert.closed.rates } } : {}),
     kind: 'certification',
     header: {
       ...budget.header,
@@ -768,9 +925,12 @@ export function exportCertificationBc3(
     rawRecords: [...budget.rawRecords]
   };
 
+  if (closed) pricedAsClosed(certBudget, amounts, cert, closed);
+  const closedPems = closed ? amountsOfQuantities(certBudget, budgetAmounts(certBudget, amounts.basis), (item) => item.quantity) : null;
+
   const updateChapterPrices = (item: BudgetItem) => {
     if (!item.chapter) return;
-    const amt = certAmounts.get(item.id)?.amount ?? 0;
+    const amt = (closedPems ?? certAmounts).get(item.id)?.amount ?? 0;
     const c = conceptOf(certBudget, item.concept);
     if (c) c.prices = [amt];
     for (const child of item.children) updateChapterPrices(child);
@@ -797,6 +957,40 @@ export function exportCertificationBc3(
     bc3Limitations,
     bc3Budget: certBudget
   };
+}
+
+/**
+ * Leaves in a budget to be written the prices of the day that a certification was closed, and the items that
+ * have gone since then: what is read back adds up to what was closed.
+ */
+function pricedAsClosed(budget: Budget, amounts: BudgetAmounts, cert: Certification, closed: ClosedCertificationSnapshot): void {
+  const { basis } = amounts;
+  const priced = (concept: Concept, price: number): Concept => ({
+    ...concept,
+    prices: [directFor(price, budget, basis, 6)],
+    breakdown: []
+  });
+  const seen = new Set<string>();
+  for (const item of leavesOf(budget.root)) {
+    seen.add(item.id);
+    const concept = conceptOf(budget, item.concept);
+    if (!concept || amounts.percentItems.has(item.id) || !Object.hasOwn(closed.prices, item.id)) continue;
+    if (ownQty(cert.quantities, item.id) === 0 || closed.prices[item.id] === amounts.items.get(item.id)?.price) continue;
+    put(budget.concepts, item.concept, priced(concept, closed.prices[item.id]));
+  }
+  for (const [id, amount] of Object.entries(closed.amounts)) {
+    if (seen.has(id) || amount === 0) continue;
+    const quantity = ownQty(cert.quantities, id);
+    const price = ownQty(closed.prices, id);
+    const base = codeIn(id).replace(/[%&]/g, '_') || 'X';
+    let code = base;
+    for (let n = 2; Object.hasOwn(budget.concepts, code); n++) code = `${base.slice(0, 19 - String(n).length)}-${n}`;
+    // Of a percentage only its amount can be written: what it was a part of may be gone too.
+    const whole = roundTo(quantity * price, budget.decimals.amount) !== amount;
+    const concept: Concept = { code, unit: '', summary: code, prices: [], breakdown: [] };
+    put(budget.concepts, code, priced(concept, whole ? amount : price));
+    budget.root.children.push({ id: code, concept: code, code, chapter: false, children: [], quantity: whole ? 1 : quantity, lines: [] });
+  }
 }
 
 /** Converts cumulative certifications into sorted `DatedCostSample[]` for B8's `costCurve` overlay. */

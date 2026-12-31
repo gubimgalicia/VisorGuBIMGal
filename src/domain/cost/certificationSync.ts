@@ -68,7 +68,15 @@ export function withChanges(
     if (existing?.closed) {
       if (at <= knownAt) continue;
       if (value === null) continue;
-      if (value.closed) continue; // Already closed: another tab's closed snapshot does not overwrite ours.
+      if (value.closed) {
+        // The same closing with other names for its items is taken. Another closing never takes the place of ours.
+        const { at: day, pem, total } = existing.closed;
+        if (value.closed.at !== day || value.closed.pem !== pem || value.closed.total !== total) continue;
+        clock.set(number, at);
+        values.set(number, value);
+        changed = true;
+        continue;
+      }
       const snapshotList = [...values.values()].sort((a, b) => a.number - b.number);
       const isExplicitReopen =
         canReopenCertification(snapshotList, number) &&

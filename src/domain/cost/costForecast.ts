@@ -76,7 +76,8 @@ export interface NewPriceSpec {
   unit: string;
   summary: string;
   text?: string;
-  price: number;
+  /** Null: what its breakdown adds up to. */
+  price: number | null;
   quantity: number;
   certificationNumber: number;
   date?: string;
@@ -85,19 +86,22 @@ export interface NewPriceSpec {
 
 /**
  * Prepares a `BudgetClip` for a new price ("precio contradictorio") marked with its originating
- * certification number and breakdown, ready to insert through `budgetStore.edit({ do: 'insert', ... })`.
+ * certification number and breakdown, ready to insert through `budgetStore.edit({ do: 'insert', ... })`,
+ * with `price` when there is one: the breakdown may add up to something else.
  */
 export function prepareNewPriceClip(
   spec: NewPriceSpec
-): { clip: BudgetClip; code: string } | { error: 'badCode' | 'badNumber' } {
+): { clip: BudgetClip; code: string } | { error: 'badCode' | 'takenCode' | 'badNumber' } {
   const code = cleanCode(spec.code);
   if (!code) return { error: 'badCode' };
-  if (!Number.isFinite(spec.price) || !Number.isFinite(spec.quantity)) return { error: 'badNumber' };
+  const rows = spec.breakdown ?? [];
+  if (!Number.isFinite(spec.quantity) || (spec.price === null ? rows.length === 0 : !Number.isFinite(spec.price))) return { error: 'badNumber' };
+  let direct = 0;
 
   const concepts: Record<string, Concept> = {};
   const breakdown: BreakdownLine[] = [];
 
-  for (const row of spec.breakdown ?? []) {
+  for (const row of rows) {
     const resCode = cleanCode(row.code);
     if (!resCode) return { error: 'badCode' };
     if (!Number.isFinite(row.yield) || !Number.isFinite(row.price)) return { error: 'badNumber' };
@@ -111,6 +115,9 @@ export function prepareNewPriceClip(
         breakdown: []
       };
     }
+    // One code has one price, here and in the file: the other would be lost. It cannot be made of itself either.
+    if (concepts[resCode].prices[0] !== row.price || resCode === code) return { error: 'takenCode' };
+    direct += row.yield * row.price;
     breakdown.push({ code: resCode, factor: 1, yield: row.yield });
   }
 
@@ -119,7 +126,7 @@ export function prepareNewPriceClip(
     unit: cleanText(spec.unit || 'u'),
     summary: cleanText(spec.summary || code),
     ...(spec.text?.trim() ? { text: spec.text.trim() } : {}),
-    prices: [spec.price],
+    prices: [spec.price ?? roundTo(direct, 6)],
     type: '0',
     breakdown,
     contradictory: {

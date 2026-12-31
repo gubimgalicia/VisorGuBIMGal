@@ -15,11 +15,12 @@ import {
 import { titleOf } from './budgetRows';
 import {
   evaluateCertification,
+  originalId,
   type Certification,
   type CertificationItemRow
 } from './certification';
 import { lineValue, roundTo } from './measurement';
-import { conceptOf, type Budget, type BudgetItem, type MeasurementLine } from './types';
+import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type MeasurementLine } from './types';
 
 export interface BudgetExcelOptions {
   locale: string;
@@ -916,11 +917,12 @@ export function buildBudgetExcelSheets(
         style: 'money'
       };
 
-      const prevAmtFormula = isPercent
+      // What is closed has the prices of that day, and column E those of now.
+      const prevAmtFormula = options.previousCertification?.closed ? null : isPercent
         ? targetRows && `ROUND(${buildSumFormula('H', targetRows, amtDec)}*G${excelRow},${amtDec})`
         : `ROUND(G${excelRow}*E${excelRow},${amtDec})`;
 
-      const cumAmtFormula = isPercent
+      const cumAmtFormula = cert.closed ? null : isPercent
         ? targetRows && `ROUND(${buildSumFormula('J', targetRows, amtDec)}*I${excelRow},${amtDec})`
         : `ROUND(I${excelRow}*E${excelRow},${amtDec})`;
 
@@ -954,6 +956,34 @@ export function buildBudgetExcelSheets(
       emitCertNode(selectedChapters[i], budget.root.children, budget.root.children.indexOf(selectedChapters[i]), 0);
     }
 
+    // What was closed of items that are no longer in the budget, as one more chapter.
+    const inside = new Set(selectedChapters.map((c) => c.id));
+    const wholeWork = selectedChapters.length === budget.root.children.length;
+    const gone = certSummary.rows.filter((r) => r.gone && (wholeWork || inside.has(originalId(r.itemId).split('/')[0])));
+    if (gone.length > 0) {
+      const blank: XlsxCellInput[] = new Array<XlsxCellInput>(13).fill({ value: '', style: 'chapter' });
+      blank[2] = { value: doc.goneItems, style: 'chapter' };
+      const rowIdx = certRows.push(blank) - 1;
+      const childRows: number[] = [];
+      for (const r of gone) {
+        const n = certRows.length + 2;
+        childRows.push(n);
+        const quantity = (value: number): XlsxCellInput => ({ value, style: 'quantity' });
+        const money = (value: number): XlsxCellInput => ({ value, style: 'money' });
+        certRows.push([
+          r.code, r.unit, r.summary, quantity(0), { value: r.unitPrice, style: 'price' }, money(0),
+          quantity(r.previousQuantity), money(r.previousAmount), quantity(r.cumulativeQuantity), money(r.cumulativeAmount),
+          { formula: `ROUND(I${n}-G${n},${qtyDec})`, value: r.periodQuantity, style: 'quantity' },
+          { formula: `ROUND(J${n}-H${n},${amtDec})`, value: r.periodAmount, style: 'money' },
+          { value: 0, style: 'percent' }
+        ]);
+      }
+      const sum = (key: 'previousAmount' | 'cumulativeAmount' | 'periodAmount') => roundTo(gone.reduce((s, r) => s + r[key], 0), amtDec);
+      const all = { bAmt: 0, pAmt: sum('previousAmount'), cAmt: sum('cumulativeAmount'), perAmt: sum('periodAmount') };
+      certChapterPatches.push({ rowIdx, childRows, ...all });
+      certTopChapters.push({ excelRow: rowIdx + 2, ...all });
+    }
+
     for (const p of certChapterPatches) {
       const r = certRows[p.rowIdx];
       r[5] = { formula: buildSumFormula('F', p.childRows, amtDec), value: p.bAmt, style: 'chapterMoney' };
@@ -976,28 +1006,32 @@ export function buildBudgetExcelSheets(
     const cumPemVal = isFull ? certSummary.cumulativePem : roundTo(certTopChapters.reduce((s, c) => s + c.cAmt, 0), amtDec);
     const perPemVal = isFull ? certSummary.periodPem : roundTo(cumPemVal - prevPemVal, amtDec);
 
-    const applyRates = (pem: number) => {
+    const applyRates = (pem: number, rates: BudgetRates) => {
       const part = (amount: number, pct: number) => roundTo((amount * pct) / 100, amtDec);
-      const ov = part(pem, budget.rates.overhead);
-      const pr = part(pem, budget.rates.profit);
+      const ov = part(pem, rates.overhead);
+      const pr = part(pem, rates.profit);
       const pec = roundTo(pem + ov + pr, amtDec);
-      const disc = part(pec, budget.rates.discount);
+      const disc = part(pec, rates.discount);
       const net = roundTo(pec - disc, amtDec);
-      const vat = part(net, budget.rates.vat);
+      const vat = part(net, rates.vat);
       return { pem, ov, pr, pec, disc, net, vat, total: roundTo(net + vat, amtDec) };
     };
-    const rB = applyRates(totals.pem);
-    const rP = applyRates(prevPemVal);
-    const rC = applyRates(cumPemVal);
+    const { previous: ratesThen, cumulative: ratesNow } = certSummary.rates;
+    const rB = applyRates(totals.pem, budget.rates);
+    const rP = applyRates(prevPemVal, ratesThen);
+    const rC = applyRates(cumPemVal, ratesNow);
+    const applied = (key: keyof BudgetRates) => [budget.rates, ratesThen, ratesNow].some((rates) => rates[key] !== 0);
+    /** Column D has the rate of the budget: what was closed with another one has no formula. */
+    const ofRate = (key: keyof BudgetRates, rates: BudgetRates, formula: string) => (rates[key] === budget.rates[key] ? formula : undefined);
 
     const pushCertTotal = (
       label: string,
       rateFraction: number | null,
       fF: string,
       vF: number,
-      fH: string,
+      fH: string | undefined,
       vH: number,
-      fJ: string,
+      fJ: string | undefined,
       vJ: number,
       style: 'subtotal' | 'total'
     ): number => {
@@ -1041,26 +1075,26 @@ export function buildBudgetExcelSheets(
     const cPecH = [`H${cPemRow}`];
     const cPecJ = [`J${cPemRow}`];
 
-    if (budget.rates.overhead !== 0) {
+    if (applied('overhead')) {
       const r = certRows.length + 2;
       pushCertTotal(
         doc.overhead.replace('{rate}', String(budget.rates.overhead)),
         budget.rates.overhead / 100,
         `ROUND(F${cPemRow}*D${r},${amtDec})`, rB.ov,
-        `ROUND(H${cPemRow}*D${r},${amtDec})`, rP.ov,
-        `ROUND(J${cPemRow}*D${r},${amtDec})`, rC.ov,
+        ofRate('overhead', ratesThen, `ROUND(H${cPemRow}*D${r},${amtDec})`), rP.ov,
+        ofRate('overhead', ratesNow, `ROUND(J${cPemRow}*D${r},${amtDec})`), rC.ov,
         'subtotal'
       );
       cPecF.push(`F${r}`); cPecH.push(`H${r}`); cPecJ.push(`J${r}`);
     }
-    if (budget.rates.profit !== 0) {
+    if (applied('profit')) {
       const r = certRows.length + 2;
       pushCertTotal(
         doc.profit.replace('{rate}', String(budget.rates.profit)),
         budget.rates.profit / 100,
         `ROUND(F${cPemRow}*D${r},${amtDec})`, rB.pr,
-        `ROUND(H${cPemRow}*D${r},${amtDec})`, rP.pr,
-        `ROUND(J${cPemRow}*D${r},${amtDec})`, rC.pr,
+        ofRate('profit', ratesThen, `ROUND(H${cPemRow}*D${r},${amtDec})`), rP.pr,
+        ofRate('profit', ratesNow, `ROUND(J${cPemRow}*D${r},${amtDec})`), rC.pr,
         'subtotal'
       );
       cPecF.push(`F${r}`); cPecH.push(`H${r}`); cPecJ.push(`J${r}`);
@@ -1079,14 +1113,14 @@ export function buildBudgetExcelSheets(
         : cPemRow;
 
     let cBaseRow = cPecRow;
-    if (budget.rates.discount !== 0) {
+    if (applied('discount')) {
       const dr = certRows.length + 2;
       pushCertTotal(
         doc.discount.replace('{rate}', String(budget.rates.discount)),
         budget.rates.discount / 100,
         `ROUND(F${cPecRow}*D${dr},${amtDec})`, rB.disc,
-        `ROUND(H${cPecRow}*D${dr},${amtDec})`, rP.disc,
-        `ROUND(J${cPecRow}*D${dr},${amtDec})`, rC.disc,
+        ofRate('discount', ratesThen, `ROUND(H${cPecRow}*D${dr},${amtDec})`), rP.disc,
+        ofRate('discount', ratesNow, `ROUND(J${cPecRow}*D${dr},${amtDec})`), rC.disc,
         'subtotal'
       );
       cBaseRow = pushCertTotal(
@@ -1100,14 +1134,14 @@ export function buildBudgetExcelSheets(
     }
 
     let cVatRow: number | null = null;
-    if (budget.rates.vat !== 0) {
+    if (applied('vat')) {
       const vr = certRows.length + 2;
       cVatRow = pushCertTotal(
         doc.vat.replace('{rate}', String(budget.rates.vat)),
         budget.rates.vat / 100,
         `ROUND(F${cBaseRow}*D${vr},${amtDec})`, rB.vat,
-        `ROUND(H${cBaseRow}*D${vr},${amtDec})`, rP.vat,
-        `ROUND(J${cBaseRow}*D${vr},${amtDec})`, rC.vat,
+        ofRate('vat', ratesThen, `ROUND(H${cBaseRow}*D${vr},${amtDec})`), rP.vat,
+        ofRate('vat', ratesNow, `ROUND(J${cBaseRow}*D${vr},${amtDec})`), rC.vat,
         'subtotal'
       );
     }

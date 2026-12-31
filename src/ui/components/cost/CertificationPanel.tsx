@@ -29,6 +29,8 @@ export interface CertificationPanelProps {
   onChange?: (next: Certification) => boolean | void;
   /** What was not taken as it was written. Null when it was. */
   onSay?: (text: string | null) => void;
+  /** Number of the last closed certification: none goes before it. */
+  lastClosed?: number;
   onImportFile?: (file: File) => void;
   onExport?: (payload: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[]; bc3Limitations?: readonly Bc3CertificationLimit[] }) => void;
   onSelectItem?: (itemId: string) => void;
@@ -77,7 +79,7 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
     const number = Math.max(1, Math.trunc(Number(input.value) || 1));
     if (number !== props.certification.number) {
       const taken = props.onChange?.({ ...props.certification, number }) === false;
-      say(taken ? t('cost.certTaken', { number }) : null);
+      say(taken ? t(number < (props.lastClosed ?? 0) ? 'costTools.closing.beforeClosed' : 'cost.certTaken', { number }) : null);
     }
     input.value = String(props.certification.number);
   };
@@ -208,23 +210,25 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
           <Show when={props.onExport}>
             <button
               type="button"
-              class="btn btn-secondary btn-xs"
+              class="btn btn-ghost btn-icon"
+              title={t('costTools.certification.exportBtn')}
+              aria-label={t('costTools.certification.exportBtn')}
               data-testid="cert-export-btn"
               onClick={handleExport}
             >
-              <Download size={12} />
-              <span>{t('costTools.certification.exportBtn')}</span>
+              <Download size={14} />
             </button>
           </Show>
           <Show when={props.onColorByCertification}>
             <button
               type="button"
-              class="btn btn-secondary btn-xs"
+              class="btn btn-ghost btn-icon"
+              title={t('costTools.certification.color3dBtn')}
+              aria-label={t('costTools.certification.color3dBtn')}
               data-testid="cert-color-btn"
               onClick={() => props.onColorByCertification?.(summary().fractionByItemId)}
             >
-              <Palette size={12} />
-              <span>{t('costTools.certification.color3dBtn')}</span>
+              <Palette size={14} />
             </button>
           </Show>
           <Show when={props.onClose}>
@@ -314,7 +318,7 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
                 <div
                   class={styles.tableRow}
                   role="listitem"
-                  onClick={() => props.onSelectItem?.(row().itemId)}
+                  onClick={() => !row().gone && props.onSelectItem?.(row().itemId)}
                 >
                   <span class={styles.codeCell} title={row().code}>
                     {row().code}
@@ -324,8 +328,8 @@ export const CertificationPanel: Component<CertificationPanelProps> = (props) =>
                       {row().summary}
                     </button>
                     <span class={styles.summarySub} title={row().chapterName}>
-                      {row().chapterName}
-                      <Show when={conceptOf(props.budget, row().code)?.contradictory}>
+                      {row().gone ? t('costTools.closing.goneItem') : row().chapterName}
+                      <Show when={conceptOf(props.budget, row().concept)?.contradictory}>
                         {(contra) => ` · ${t('costTools.closing.newPriceBadge', { number: contra().certificationNumber })}`}
                       </Show>
                     </span>

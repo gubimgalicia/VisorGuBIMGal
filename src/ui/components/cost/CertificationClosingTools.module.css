@@ -100,49 +100,7 @@
   color: var(--text-secondary);
 }
 
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  background: rgba(2, 6, 23, 0.72);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-3);
-}
-
-.dialog {
-  width: min(620px, 100%);
-  max-height: min(90vh, 660px);
-  background: var(--surface-panel);
-  color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-modal);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.dialogHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-4);
-  background: var(--surface-elevated);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.dialogTitle {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-}
-
-.dialogBody {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: var(--space-3) var(--space-4);
+.form {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -165,13 +123,69 @@
   color: var(--text-secondary);
 }
 
-.dialogFoot {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+.resource {
+  display: grid;
+  grid-template-columns: 70px 110px minmax(90px, 1fr) 44px 60px 70px 28px;
+  gap: 4px;
+}
+
+.resource > * {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .resource {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}
+
+.forecastRow {
+  display: grid;
+  grid-template-columns: 80px minmax(150px, 1fr) repeat(5, 96px) 150px;
+  min-width: 900px;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.forecastRow > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.forecastRow:hover {
   background: var(--surface-elevated);
-  border-top: 1px solid var(--border-subtle);
+}
+
+.forecastHead {
+  position: sticky;
+  top: 0;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-weight: 600;
+  cursor: default;
+}
+
+.forecastName {
+  display: flex;
+  gap: 4px;
+}
+
+.forecastItem {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .err {

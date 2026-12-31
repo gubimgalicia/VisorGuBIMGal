@@ -1,9 +1,11 @@
 import { createSignal, For, Match, onCleanup, Show, Switch, type Component } from 'solid-js';
 import type { BudgetReportKind } from '../../../domain/cost/budgetReport';
 import {
+  canRemoveCertification,
   canReopenCertification,
   closeCertification,
   isCertificationClosed,
+  isGoneItem,
   reopenCertification
 } from '../../../domain/cost/certification';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
@@ -197,7 +199,8 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
   /** Written for another version of the budget: they count for nothing until they are looked at. */
   const strange = () => {
     const known = new Set(leavesOf(props.read.budget.root).map((item) => item.id));
-    return Object.keys(tools.certification()?.quantities ?? {}).filter((id) => !known.has(id)).length;
+    // Of what is gone, a closed one says so itself, in its list.
+    return Object.keys(tools.certification()?.quantities ?? {}).filter((id) => !known.has(id) && !isGoneItem(id)).length;
   };
   /** What the certification did not take as it was written. */
   const [said, setSaid] = createSignal<string | null>(null);
@@ -210,6 +213,9 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
     const cur = tools.certification();
     return Boolean(cur?.closed && canReopenCertification(tools.certifications(), cur.number));
   };
+  const lastClosed = () => tools.certifications().filter((c) => c.closed).at(-1)?.number ?? 0;
+  const earlierOpen = () => tools.certifications().some((c) => !c.closed && c.number < (tools.certification()?.number ?? 0));
+  const canRemove = () => canRemoveCertification(tools.certifications(), tools.certification()?.number ?? 0);
   const handleCloseCert = () => {
     const cur = tools.certification();
     if (!cur || cur.closed) return;
@@ -248,7 +254,7 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
                 class={styles.iconBtn}
                 title={t('cost.certRemove')}
                 aria-label={t('cost.certRemove')}
-                disabled={currentClosed()}
+                disabled={!canRemove()}
                 data-testid="cert-remove"
                 onClick={() => props.store.removeCertification(current().number)}
               >
@@ -261,6 +267,8 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
                     type="button"
                     class="btn btn-secondary btn-xs"
                     data-testid="cert-close-btn"
+                    disabled={earlierOpen()}
+                    title={earlierOpen() ? t('costTools.closing.earlierOpen') : undefined}
                     onClick={handleCloseCert}
                   >
                     <span>{t('costTools.closing.closeBtn')}</span>
@@ -306,9 +314,15 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
           <Plus size={12} />
           <span>{t('cost.certAdd')}</span>
         </button>
-        <button type="button" class="btn btn-secondary btn-xs" data-testid="cert-import" onClick={() => fileRef.click()}>
-          <Upload size={12} />
-          <span>{t('costTools.certification.importBtn')}</span>
+        <button
+          type="button"
+          class={styles.iconBtn}
+          title={t('costTools.certification.importBtn')}
+          aria-label={t('costTools.certification.importBtn')}
+          data-testid="cert-import"
+          onClick={() => fileRef.click()}
+        >
+          <Upload size={14} />
         </button>
         <Show when={tools.certification()}>
           <button
@@ -340,6 +354,7 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
           tools={props.tools}
           read={props.read}
           budgetName={props.budgetName}
+          compact
           initialKind={tools.certification() ? 'certification' : 'budget'}
         />
     </div>
@@ -416,6 +431,7 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
                     certification={current()}
                     previous={tools.previous()}
                     onChange={(next) => props.store.putCertification(next, current().number)}
+                    onSay={setSaid}
                   />
                 </>
               </Match>
@@ -442,6 +458,7 @@ export const CertificationsView: Component<{ store: BudgetPanelStore; tools: Bud
                   budgetName={props.budgetName}
                   onProposeFromProgress={tools.propose() ? () => tools.propose()?.() : undefined}
                   onChange={(next) => props.store.putCertification(next, current().number)}
+                  lastClosed={lastClosed()}
                   onSay={setSaid}
                   onExport={(file) => tools.exportCertification(file)}
                   onSelectItem={(id) => props.store.select(id)}
