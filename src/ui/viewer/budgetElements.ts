@@ -89,6 +89,12 @@ export function elementsOfItem(
   const newestFirst = [...all.filter(([id]) => !hidden.has(id)), ...all.filter(([id]) => hidden.has(id))];
   const missing = new Set<string>();
   let byProperty = false;
+  const guidsOf = new Map<ModelId, Map<number, string>>();
+  const guidOf = (modelId: ModelId, { byGuid }: ModelElements, expressId: number): string | undefined => {
+    let names = guidsOf.get(modelId);
+    if (!names) guidsOf.set(modelId, (names = new Map([...byGuid].map(([guid, id]) => [id, guid]))));
+    return names.get(expressId);
+  };
   for (const leaf of leavesOf(item)) {
     let any = false;
     for (const guid of links.guids.get(leaf.id) ?? []) {
@@ -100,8 +106,12 @@ export function elementsOfItem(
     }
     if (any) continue;
     // A model exported again may have other GUIDs. The property is still there.
-    for (const [modelId, elements] of models) {
+    const seen = new Set<string>();
+    for (const [modelId, elements] of newestFirst) {
       for (const expressId of elements.byCode.get(leaf.code) ?? []) {
+        const guid = guidOf(modelId, elements, expressId);
+        if (guid !== undefined && seen.has(guid)) continue;
+        if (guid !== undefined) seen.add(guid);
         add(modelId, expressId);
         byProperty = true;
       }
