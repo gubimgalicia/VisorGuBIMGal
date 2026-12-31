@@ -158,8 +158,8 @@ export function priceRevision({ budget, amounts }: Read, certifications: readonl
     const was = Math.max(0, whole - floor);
     whole = sumOf(budget, [whole, net]);
     const isFree = since !== '' && date > since;
-    // What is done in the first year is not revised, nor is what is taken off it later.
-    if (!isFree) floor = Math.max(floor, whole);
+    // What is done in the first year is not revised: what it comes to at its end, corrections included.
+    if (!isFree) floor = Math.max(exempt, whole);
     const own = Object.hasOwn(terms.own, number) ? terms.own[number] : {};
     const revisable = own.amount ?? (isFree ? sumOf(budget, [Math.max(0, whole - floor), -was]) : 0);
     const month = own.month ?? monthOf(date);
@@ -189,11 +189,12 @@ const revisionInvoiced = (budget: Budget, except?: string): number => sumOf(budg
 
 /**
  * What an invoice of that certification has to charge for the revision: that of its work, and what the others up to it
- * have changed since they were charged. When a later one has charged already, it went up to that one.
+ * have changed since they were charged. When a later one has charged already, it went up to that one. One that does not
+ * say its certification may be of any of them: it counts against all.
  */
 export function revisionToInvoice(budget: Budget, revision: Revision | null, certification: number, own?: string): number {
   if (!revision) return 0;
-  const upTo = issuedOf(budget, own).reduce((max, i) => (i.lines.some((l) => l.revision) ? Math.max(max, i.certification ?? 0) : max), certification);
+  const upTo = issuedOf(budget, own).reduce((max, i) => (i.lines.some((l) => l.revision) ? Math.max(max, i.certification ?? Infinity) : max), certification);
   return sumOf(budget, [...revision.periods.flatMap((p) => (p.number <= upTo ? [p.amount] : [])), -revisionInvoiced(budget, own)]);
 }
 

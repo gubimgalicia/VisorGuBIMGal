@@ -1,4 +1,5 @@
 import { writeXlsxWorkbook, type XlsxCellInput } from '../spreadsheet/xlsxWriter';
+import { directCosts } from './amounts';
 import { extraOf, extraTable, type ExtraRow, type ExtraTables } from './budgetExtras';
 import { collectBudgetResources, type AggregatedResource } from './budgetReport';
 import { titleOf } from './budgetRows';
@@ -112,7 +113,10 @@ export function expectedOf({ budget, amounts }: Pick<ReadBudget, 'budget' | 'amo
   if (line.ref === null) return null;
   if (line.kind === 'material') {
     const concept = conceptOf(budget, line.ref);
-    return concept && isSameUnit(concept.unit, line.unit) && concept.prices[0] ? { price: roundTo(concept.prices[0], budget.decimals.simplePrice), from: 'budget' } : null;
+    if (!concept || !isSameUnit(concept.unit, line.unit)) return null;
+    const made = concept.breakdown.length > 0 ? directCosts(budget)(line.ref) : null;
+    const price = made ? roundTo(made, budget.decimals.auxiliaryPrice) : roundTo(concept.prices[0] ?? 0, budget.decimals.simplePrice);
+    return price ? { price, from: 'budget' } : null;
   }
   const item = workOf(budget, line.ref);
   if (!item || !isSameUnit(conceptOf(budget, item.concept)?.unit ?? '', line.unit)) return null;

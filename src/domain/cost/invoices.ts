@@ -277,13 +277,13 @@ export function invoiceProblems(budget: Budget, key: string, invoice: Invoice, p
   const upTo = invoicesOf(budget, invoice.contract).filter(([other, i]) => other !== key && isUpTo(i, other, invoice, key)).map(([, i]) => i);
   const now = quantitiesOf(contract, [...upTo, invoice]);
   const { delivered, byDelivery } = contractProgress(budget, invoice.contract, contract);
-  // With its notes, it is what they brought; without them, all that has come against all that has been invoiced.
-  const [come, asked] = notes.length > 0 ? [quantitiesOf(contract, notes.map(([, n]) => n)), quantitiesOf(contract, [invoice])] : [delivered, now];
+  // With its notes, it is what they brought. And always, all that has come against all that has been invoiced.
+  const against = [...(notes.length > 0 ? [[quantitiesOf(contract, notes.map(([, n]) => n)), quantitiesOf(contract, [invoice])]] : []), [delivered, now]];
   const lines = lineProblems(contract, invoice.lines, now, (line, from) => {
-    const [has, wants] = [come.get(from.id) ?? 0, asked.get(from.id) ?? 0];
-    const past = byDelivery && from.kind !== 'other' && line.quantity > 0 && wants > has + EPSILON;
+    const found = against.map(([come, asked]) => [come.get(from.id) ?? 0, asked.get(from.id) ?? 0]).find(([has, wants]) => wants > has + EPSILON);
+    const past = byDelivery && from.kind !== 'other' && line.quantity > 0 && found;
     return [
-      ...(past ? [{ kind: 'overDelivered', delivered: has, now: wants } as const] : []),
+      ...(past ? [{ kind: 'overDelivered', delivered: past[0], now: past[1] } as const] : []),
       ...(line.price !== from.price ? [{ kind: 'price', agreed: from.price } as const] : [])
     ];
   });

@@ -168,7 +168,8 @@ export function booksOf(budget: Budget, from: string, to: string): Books {
     if (isHere) {
       if (number.trim() === '') say('noNumber');
       else {
-        const same = `${partyKey(invoice)}/${isReceived ? '' : 'own'}/${number.trim().toLowerCase()}`;
+        // Ours have one numbering, whoever they are for.
+        const same = `${isReceived ? `from/${partyKey(invoice)}` : 'own'}/${number.trim().toLowerCase()}`;
         if (seen.has(same)) say('twice');
         seen.add(same);
       }
@@ -239,7 +240,7 @@ const cell = (text: string): string => {
 /** The entries, one line for each account, as spreadsheets of here read them: `;`, decimal comma and `dd/mm/yyyy`. */
 export function entriesCsv(books: Books, labels: BookLabels, decimals: number): string {
   const { entry } = labels;
-  const amount = (value: number) => (value === 0 ? '' : value.toFixed(Math.max(0, decimals)).replace('.', ','));
+  const amount = (value: number) => (value === 0 ? '' : value.toFixed(Math.abs(decimals)).replace('.', ','));
   const rows = [
     [entry.number, entry.date, entry.account, entry.concept, entry.document, entry.debit, entry.credit].map(cell),
     ...books.entries.flatMap((e) => e.lines.map((l) => [String(e.number), dayText(e.date), l.account, cell(labels.concept(e)), cell(e.document), amount(l.debit), amount(l.credit)]))
