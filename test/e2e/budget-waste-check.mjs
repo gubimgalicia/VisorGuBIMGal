@@ -34,7 +34,7 @@ const check = (id, ok, detail) => {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${JSON.stringify(detail)}`);
 };
 
-const port = 9780 + ({ gpu: 1, gl2: 2, none: 3 }[mode] ?? 9);
+const port = 9810 + ({ gpu: 1, gl2: 2, none: 3 }[mode] ?? 9);
 const { proc, wsUrl } = await launch({
   port,
   profileDir: path.resolve(outDir, `profile-waste-${mode}`)

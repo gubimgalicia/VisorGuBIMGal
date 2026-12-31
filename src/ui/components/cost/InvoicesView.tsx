@@ -17,6 +17,8 @@ import styles from './Purchases.module.css';
 
 const LIST = '70px 90px 85px minmax(100px, 1fr) 80px 110px 75px';
 type Periods = ReadonlyMap<number, number>;
+/** Its lines as they are in the paper. What each one is for is said somewhere else. */
+const written = ({ lines }: Invoice): string => JSON.stringify(lines.map(({ to: _, ...line }) => line));
 
 /** What can be invoiced of that contract, or an empty one. */
 export function openReceived(on: Purchases, contract: string | null): void {
@@ -109,7 +111,7 @@ const InvoiceForm: Component<{ on: Purchases; at: string; invoice: Invoice; peri
   const filled = (from: Pick<Invoice, 'contract' | 'deliveries' | 'certification'>): Invoice =>
     received() ? newReceived(budget(), props.invoice.date, from.contract, from.deliveries, props.at) : certified(from.certification);
   /** Nobody has written in its lines: they are those that came by themselves. */
-  const untouched = () => props.invoice.lines.length === 0 || JSON.stringify(props.invoice.lines) === JSON.stringify(filled(props.invoice).lines);
+  const untouched = () => props.invoice.lines.length === 0 || written(props.invoice) === written(filled(props.invoice));
 
   const setContract = (key: string | null) => {
     const next = filled({ ...props.invoice, contract: key, deliveries: [] });

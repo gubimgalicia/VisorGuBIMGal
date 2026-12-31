@@ -26,6 +26,7 @@ import { EditBar, EditStatus } from './EditBar';
 import { EditDialogs, NewBudgetDialog } from './EditDialogs';
 import { ChangeOrdersPanel } from './ChangeOrdersPanel';
 import { PurchasesPanel } from './PurchasesPanel';
+import { ResultsPanel } from './ResultsPanel';
 import { CostCell, CostToolDialog, formatK, KCell, MarginBar, MarginCells } from './MarginCells';
 import { PriceSetsDialog, setName } from './PriceSetsDialog';
 import { createTableEditing, type EditColumn } from './tableEditing';
@@ -39,12 +40,12 @@ const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
   'quantityMismatch', 'yieldMismatch', 'chapterQuantity', 'badFormula', 'looseChapter', 'priceMismatch'
 ]);
 
-type BudgetView = 'items' | 'compare' | 'certify' | 'orders' | 'purchases';
-const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify', 'orders', 'purchases'];
+type BudgetView = 'items' | 'compare' | 'certify' | 'orders' | 'purchases' | 'results';
+const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify', 'orders', 'purchases', 'results'];
 /** A price bank has nothing to change nor to buy. */
-const ONLY_OF_WORKS: readonly BudgetView[] = ['orders', 'purchases'];
+const ONLY_OF_WORKS: readonly BudgetView[] = ['orders', 'purchases', 'results'];
 const COLUMN_LABELS = { code: 'cost.colCode', unit: 'cost.colUnit', summary: 'cost.colSummary', quantity: 'cost.colQuantity', price: 'cost.colPrice', cost: 'cost.margins.colCost', k: 'cost.margins.colK' } as const;
-const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify', orders: 'cost.orders.view', purchases: 'cost.purchases.view' } as const;
+const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify', orders: 'cost.orders.view', purchases: 'cost.purchases.view', results: 'cost.results.view' } as const;
 
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
 export const BudgetPanel: Component<{
@@ -657,6 +658,9 @@ export const BudgetPanel: Component<{
                   </Match>
                   <Match when={view() === 'purchases'}>
                     <PurchasesPanel store={props.store} tools={props.tools} read={now()} selectedId={state().selectedId} canUndo={state().past.length > 0} budgetName={state().source?.name ?? ''} />
+                  </Match>
+                  <Match when={view() === 'results'}>
+                    <ResultsPanel store={props.store} tools={props.tools} read={now()} selectedId={state().selectedId} canUndo={state().past.length > 0} budgetName={state().source?.name ?? ''} />
                   </Match>
                 </Switch>
               </div>

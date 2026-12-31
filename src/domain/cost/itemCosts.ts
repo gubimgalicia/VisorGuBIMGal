@@ -34,20 +34,23 @@ export const costOf = (budget: Budget, item: Pick<BudgetItem, 'concept'>): numbe
 export const kOf = (sale: number, cost: number): number | null => (cost > 0 && sale >= 0 ? sale / cost : null);
 export const marginOf = ({ sale, cost }: Pick<ItemMargin, 'sale' | 'cost'>, { decimals }: Pick<Budget, 'decimals'>): number => roundTo(sale - cost, decimals.amount);
 
+/** The costs as prices of the budget, to work amounts out of them. A percentage has the price of what it applies to. */
+export function costPrices({ budget, amounts: { percentItems } }: ReadAmounts): Pick<BudgetAmounts, 'items' | 'percentItems'> {
+  const items = new Map<string, ItemAmount>();
+  for (const item of leavesOf(budget.root)) {
+    const cost = percentItems.has(item.id) ? 0 : costOf(budget, item);
+    if (cost !== undefined) items.set(item.id, { price: cost, amount: 0 });
+  }
+  return { items, percentItems };
+}
+
 /** Of every item, every chapter and the whole. Null when nothing has a cost. A percentage costs that part of what its items cost. */
 export function budgetMargins({ budget, amounts }: ReadAmounts): BudgetMargins | null {
   if (!budget.extras?.costs) return null;
-  const { percentItems } = amounts;
-  const prices = new Map<string, ItemAmount>();
-  const known = new Set<string>();
-  for (const item of leavesOf(budget.root)) {
-    const cost = percentItems.has(item.id) ? 0 : costOf(budget, item);
-    if (cost === undefined) continue;
-    known.add(item.id);
-    prices.set(item.id, { price: cost, amount: 0 });
-  }
+  const prices = costPrices({ budget, amounts });
+  const known = prices.items;
   const quantityOf = (item: BudgetItem) => (known.has(item.id) ? item.quantity : 0);
-  const costs = amountsOfQuantities(budget, { items: prices, percentItems }, quantityOf);
+  const costs = amountsOfQuantities(budget, prices, quantityOf);
   const sales = amountsOfQuantities(budget, amounts, quantityOf);
 
   const items = new Map<string, ItemMargin>();

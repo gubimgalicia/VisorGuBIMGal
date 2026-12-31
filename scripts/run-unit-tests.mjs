@@ -125,6 +125,7 @@ const TESTS = [
   'test/t269-contracts-test.mjs',
   'test/t270-invoices-test.mjs',
   'test/t271-round-three-review-test.mjs',
+  'test/t272-work-results-test.mjs',
   'test/t303-contractor-offers-test.mjs',
   'test/t304-attachments-and-round2-reports-test.mjs',
   'test/t305-parametric-prices-test.mjs',
