@@ -99,22 +99,28 @@ export function buildSumFormula(col: string, rows: readonly number[], roundDecim
 
 const PERCENT_MARK = /[%&]/;
 
-/** Finds the Excel rows of preceding sibling items that a percentage item applies to (mirrors `RunningSum.baseOf`). */
+/**
+ * Finds the Excel rows of preceding sibling items that a percentage item applies to (mirrors `RunningSum.baseOf`).
+ * Null when some of them is not in the workbook: a report of only some chapters.
+ */
 function percentTargetRows(
   siblings: readonly BudgetItem[],
   targetIndex: number,
   rowByItemId: ReadonlyMap<string, number>
-): number[] {
+): number[] | null {
   const target = siblings[targetIndex];
   const code = target.code;
   const namedRows: number[] = [];
+  let missing = false;
   for (let i = 0; i < targetIndex; i++) {
     const sib = siblings[i];
     if (sib.percentCodes?.includes(code)) {
       const r = rowByItemId.get(sib.id);
       if (r !== undefined) namedRows.push(r);
+      else missing = true;
     }
   }
+  if (missing) return null;
   if (namedRows.length > 0) return namedRows;
   if (!PERCENT_MARK.test(code)) return [];
   const prefix = code.slice(0, code.search(PERCENT_MARK));
@@ -124,40 +130,73 @@ function percentTargetRows(
     if (prefix === '' || sib.code.startsWith(prefix)) {
       const r = rowByItemId.get(sib.id);
       if (r !== undefined) prefixRows.push(r);
+      else return null;
     }
   }
   return prefixRows;
 }
 
-/** Translates a safe FIEBDC-3 measurement formula (`a..d`, `P`, `ABS`, `INT`, `ROUND`, `SQRT`) into Excel syntax. */
+/**
+ * Translates a FIEBDC-3 measurement formula into Excel syntax. It must be one that `evaluateFormula` can
+ * calculate. Null for what Excel does in another way, such as the angles in degrees.
+ *
+ * Excel puts the sign before the power (`-2^2` is 4 there, and -4 in a BC3), so every sign goes in brackets
+ * with what it applies to; its `INT` rounds negative numbers down, where the format cuts the decimals.
+ */
 function translateBc3FormulaToExcel(formula: string, row: number, cols: [string, string, string, string]): string | null {
-  const tokens = formula.match(/(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[A-Za-z]+\d*|[-+*/^(),]|\S/g);
-  if (!tokens || tokens.length === 0) return null;
-  const out: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (/^(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(tok) || /^[-+*/^(),]$/.test(tok)) {
-      out.push(tok);
-      continue;
+  const tokens = formula.match(/(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[A-Za-z]+\d*|[-+*/^(),]|\S/g) ?? [];
+  let at = 0;
+  let known = true;
+  const chain = (next: () => string, ...marks: string[]): string => {
+    let out = next();
+    while (marks.includes(tokens[at])) out += tokens[at++] + next();
+    return out;
+  };
+  const sum = (): string => chain(product, '+', '-');
+  const product = (): string => chain(signed, '*', '/');
+  const signed = (): string => {
+    let minus = false;
+    for (; tokens[at] === '-' || tokens[at] === '+'; at++) if (tokens[at] === '-') minus = !minus;
+    const value = chain(exponent, '^');
+    return minus ? `(-(${value}))` : value;
+  };
+  const exponent = (): string => {
+    const sign = tokens[at] === '-' || tokens[at] === '+' ? tokens[at++] : '';
+    return sign === '-' ? `(-${atom()})` : atom();
+  };
+  const atom = (): string => {
+    const token = tokens[at++] ?? '';
+    if (/^[\d.]/.test(token)) return token;
+    if (token === '(') {
+      const value = sum();
+      at++;
+      return `(${value})`;
     }
-    const upper = tok.toUpperCase();
-    if (upper === 'P') {
-      out.push('3.1415926');
-      continue;
+    const name = token.toUpperCase();
+    if (tokens[at] === '(') {
+      at++;
+      const args = [sum()];
+      while (tokens[at] === ',') {
+        at++;
+        args.push(sum());
+      }
+      at++;
+      if (name === 'ABS' || name === 'SQRT') return `${name}(${args[0]})`;
+      if (name === 'INT') return `TRUNC(${args[0]})`;
+      if (name === 'ROUND') return `ROUND(${args[0]},ABS(${args[1]}))`;
+      known = false;
+      return '';
     }
-    if (upper.length === 1 && 'ABCD'.includes(upper) && tokens[i + 1] !== '(') {
-      const col = cols['ABCD'.indexOf(upper)];
-      out.push(`IF(${col}${row}="",0,${col}${row})`);
-      continue;
+    if (name === 'P') return '3.1415926';
+    const col = cols['ABCD'.indexOf(name)];
+    if (name.length !== 1 || col === undefined) {
+      known = false;
+      return '';
     }
-    if ((upper === 'ABS' || upper === 'INT' || upper === 'ROUND' || upper === 'SQRT') && tokens[i + 1] === '(') {
-      out.push(upper);
-      continue;
-    }
-    // Trig functions or unknown tokens: fall back to cached literal value to avoid degree/radian mismatch.
-    return null;
-  }
-  return out.join('');
+    return `IF(${col}${row}="",0,${col}${row})`;
+  };
+  const out = sum();
+  return known && at === tokens.length ? out : null;
 }
 
 function hasAnyFactor(chapters: readonly BudgetItem[]): boolean {
@@ -182,7 +221,8 @@ function measurementLineFormula(
     const d = Math.abs(lineQtyDec);
     return `IF(COUNT(D${excelRow}:G${excelRow})=0,0,ROUND(IF(D${excelRow}="",1,D${excelRow})*IF(E${excelRow}="",1,E${excelRow})*IF(F${excelRow}="",1,F${excelRow})*IF(G${excelRow}="",1,G${excelRow}),${d}))`;
   }
-  if (ml.kind === 'formula' && ml.formula) {
+  // One that cannot be calculated counts as zero, and Excel would refuse the whole file for it.
+  if (ml.kind === 'formula' && ml.formula && lineValue(ml) !== null) {
     const xl = translateBc3FormulaToExcel(ml.formula, excelRow, ['D', 'E', 'F', 'G']);
     if (xl) return `ROUND(${xl},${Math.abs(lineQtyDec)})`;
   }
@@ -260,7 +300,6 @@ export function buildBudgetExcelSheets(
       let partialStartIdx = 0;
       let partialAcc = 0;
       let cumAcc = 0;
-      const firstLineExcelRow = measRows.length + 2;
 
       for (const ml of node.lines) {
         const excelRow = measRows.length + 2;
@@ -329,8 +368,15 @@ export function buildBudgetExcelSheets(
       const totalExcelRow = measRows.length + 2;
       const matchesLines =
         normalRows.length > 0 &&
-        firstLineExcelRow <= totalExcelRow &&
+        roundTo(expectedMeasured, 8) === expectedMeasured &&
         Math.abs(sumLines - expectedMeasured) <= 2 * 10 ** -qtyDec + 1e-9;
+
+      // The file may round its lines in another way, or write more decimals than it says: that difference
+      // stays, or the money would not be the same.
+      const dec = roundTo(expectedMeasured, qtyDec) === expectedMeasured ? qtyDec : 8;
+      const gap = roundTo(expectedMeasured - sumLines, dec);
+      const lineSum = buildSumFormula('H', normalRows, qtyDec);
+      const sumOfLines = gap === 0 ? lineSum : `ROUND(${lineSum}${gap > 0 ? '+' : '-'}${Math.abs(gap).toFixed(dec)},${dec})`;
 
       measRows.push([
         '',
@@ -342,7 +388,7 @@ export function buildBudgetExcelSheets(
         '',
         '',
         matchesLines
-          ? { formula: buildSumFormula('H', normalRows, qtyDec), value: expectedMeasured, style: 'quantity' }
+          ? { formula: sumOfLines, value: expectedMeasured, style: 'quantity' }
           : { value: expectedMeasured, style: 'quantity' }
       ]);
       if (matchesLines) {
@@ -408,9 +454,10 @@ export function buildBudgetExcelSheets(
     const measRow = measTotalRowByItemId.get(node.id);
     const measRef = measRow !== undefined ? `${quoteSheet(measSheetName)}!I${measRow}` : null;
 
+    const targets = isPercent ? percentTargetRows(siblings, indexInSiblings, budgetRowByItemId) : [];
     const priceCell: XlsxCellInput = isPercent
       ? {
-          formula: buildSumFormula(colAmt, percentTargetRows(siblings, indexInSiblings, budgetRowByItemId), amtDec),
+          ...(targets ? { formula: buildSumFormula(colAmt, targets, amtDec) } : {}),
           value: itemAmt.price,
           style: 'money'
         }
@@ -439,7 +486,9 @@ export function buildBudgetExcelSheets(
       const qtyCell: XlsxCellInput = isPercent
         ? { value: node.quantity, style: 'percent' }
         : {
-            formula: `ROUND(${colMeasured}${excelRow}*${colFactor}${excelRow},${qtyDec})`,
+            ...(roundTo(measuredVal * factorVal, qtyDec) === node.quantity
+              ? { formula: `ROUND(${colMeasured}${excelRow}*${colFactor}${excelRow},${qtyDec})` }
+              : {}),
             value: node.quantity,
             style: 'quantity'
           };
@@ -479,7 +528,7 @@ export function buildBudgetExcelSheets(
   };
 
   for (let i = 0; i < selectedChapters.length; i++) {
-    emitBudgetNode(selectedChapters[i], selectedChapters, i, 0);
+    emitBudgetNode(selectedChapters[i], budget.root.children, budget.root.children.indexOf(selectedChapters[i]), 0);
   }
 
   // Patch chapter subtotal formulas now that all children have row indices.
@@ -856,7 +905,7 @@ export function buildBudgetExcelSheets(
         : { value: bQty, style: isPercent ? 'percent' : 'quantity' };
 
       const unitPriceCell: XlsxCellInput = isPercent
-        ? { formula: buildSumFormula('F', targetRows, amtDec), value: bPrice, style: 'money' }
+        ? { ...(targetRows ? { formula: buildSumFormula('F', targetRows, amtDec) } : {}), value: bPrice, style: 'money' }
         : bRow !== undefined
           ? { formula: `${quotedBudget}!${colPrice}${bRow}`, value: bPrice, style: 'price' }
           : { value: bPrice, style: 'price' };
@@ -868,11 +917,11 @@ export function buildBudgetExcelSheets(
       };
 
       const prevAmtFormula = isPercent
-        ? `ROUND(${buildSumFormula('H', targetRows, amtDec)}*G${excelRow},${amtDec})`
+        ? targetRows && `ROUND(${buildSumFormula('H', targetRows, amtDec)}*G${excelRow},${amtDec})`
         : `ROUND(G${excelRow}*E${excelRow},${amtDec})`;
 
       const cumAmtFormula = isPercent
-        ? `ROUND(${buildSumFormula('J', targetRows, amtDec)}*I${excelRow},${amtDec})`
+        ? targetRows && `ROUND(${buildSumFormula('J', targetRows, amtDec)}*I${excelRow},${amtDec})`
         : `ROUND(I${excelRow}*E${excelRow},${amtDec})`;
 
       const pctFormula = isPercent
@@ -887,9 +936,9 @@ export function buildBudgetExcelSheets(
         unitPriceCell,
         budgetAmtCell,
         { value: prevQty, style: isPercent ? 'percent' : 'quantity' },
-        { formula: prevAmtFormula, value: prevAmt, style: 'money' },
+        { formula: prevAmtFormula ?? undefined, value: prevAmt, style: 'money' },
         { value: cumQty, style: isPercent ? 'percent' : 'quantity' },
-        { formula: cumAmtFormula, value: cumAmt, style: 'money' },
+        { formula: cumAmtFormula ?? undefined, value: cumAmt, style: 'money' },
         { formula: `ROUND(I${excelRow}-G${excelRow},${qtyDec})`, value: perQty, style: isPercent ? 'percent' : 'quantity' },
         { formula: `ROUND(J${excelRow}-H${excelRow},${amtDec})`, value: perAmt, style: 'money' },
         { formula: pctFormula, value: frac, style: 'percent' }
@@ -902,7 +951,7 @@ export function buildBudgetExcelSheets(
     };
 
     for (let i = 0; i < selectedChapters.length; i++) {
-      emitCertNode(selectedChapters[i], selectedChapters, i, 0);
+      emitCertNode(selectedChapters[i], budget.root.children, budget.root.children.indexOf(selectedChapters[i]), 0);
     }
 
     for (const p of certChapterPatches) {
@@ -1088,7 +1137,8 @@ export function buildBudgetExcelSheets(
         money: numberFormatForDecimals(budget.decimals.amount, budget.currency),
         price: numberFormatForDecimals(budget.decimals.itemPrice, budget.currency),
         quantity: numberFormatForDecimals(budget.decimals.quantity),
-        percent: '0.0%'
+        // With one decimal, 1.25 % would be seen as 1.3 %.
+        percent: '0.0##%'
       }
     }
   };

@@ -39,6 +39,8 @@ export const BudgetReportsButtons: Component<{
   read: ReadBudget;
   budgetName: string;
   initialKind?: BudgetReportKind;
+  /** Only the icon of the dialog, which has the Excel button too. */
+  compact?: boolean;
 }> = (props) => {
   const [open, setOpen] = createSignal(false);
   const [quickBusy, setQuickBusy] = createSignal(false);
@@ -80,14 +82,18 @@ export const BudgetReportsButtons: Component<{
     <>
       <button
         type="button"
-        class="btn btn-secondary btn-xs"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
         title={t('costTools.reports.openTitle')}
+        aria-label={t('costTools.reports.openTitle')}
         data-testid="budget-reports-open"
         onClick={() => setOpen(true)}
       >
-        <Printer size={12} />
-        <span>{t('costTools.reports.openBtn')}</span>
+        <Printer size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.reports.openBtn')}</span>
+        </Show>
       </button>
+      <Show when={!props.compact}>
       <button
         type="button"
         class="btn btn-secondary btn-xs"
@@ -99,6 +105,7 @@ export const BudgetReportsButtons: Component<{
         <FileSpreadsheet size={12} />
         <span>{t('costTools.reports.quickExcelBtn')}</span>
       </button>
+      </Show>
       <Show when={open()}>
         <BudgetReportDialog
           budget={props.read.budget}

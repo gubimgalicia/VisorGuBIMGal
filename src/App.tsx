@@ -972,6 +972,8 @@ export default function App() {
     filePort
   });
 
+  /** What came of the last file that the budget window asked to save. */
+  const [savedFile, setSavedFile] = createSignal<BudgetHostState['savedFile']>(null);
   const budgetFiles = createBudgetFiles({
     store: budgetStore,
     filePort,
@@ -1073,6 +1075,7 @@ export default function App() {
       redoSteps: state.future.length,
       saving: budgetFiles.saving(),
       fileNotice: budgetFiles.notice(),
+      savedFile: savedFile(),
       picked: budgetFiles.picked(),
       marked: markedItems(),
       steps: plan && budgetSteps(),
@@ -1144,6 +1147,13 @@ export default function App() {
         return budgetTools.importCertification(request.file);
       case 'export-certification':
         return budgetTools.exportCertification(request);
+      case 'save-file': {
+        const { id } = request;
+        return void budgetTools.saveFile!(request.file).then(
+          (saved) => setSavedFile({ id, saved }),
+          (err: unknown) => setSavedFile({ id, saved: false, error: err instanceof Error ? err.message : String(err) })
+        );
+      }
       case 'colors':
         return budgetTools.setColors(request.colors);
       case 'compare':

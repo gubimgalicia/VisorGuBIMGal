@@ -181,6 +181,19 @@ try {
   await main.waitFor(`true`);
   check('BW6 the comparison with the model is asked for and shown in the window', /\d/.test(compared), { compared });
 
+  // A report made in the window: the viewer saves it, because on the desktop only that one can.
+  const watch = "window.__saved = []; const make = URL.createObjectURL; URL.createObjectURL = (blob) => { window.__saved.push([blob.type, blob.size]); return make.call(URL, blob); }; true";
+  for (const p of [main, win]) await p.ev(watch);
+  await win.click('budget-reports-open');
+  await win.waitFor(has('budget-report-dialog'));
+  await win.click('report-export-excel');
+  const inMain = await main.waitFor('window.__saved.length ? window.__saved : null');
+  await win.waitFor(`!document.querySelector('${q('report-export-excel')}').disabled`);
+  const saidThere = await win.ev(`document.querySelector('${q('budget-report-dialog')}').textContent`);
+  const inWin = await win.ev('window.__saved');
+  await win.click('report-close');
+  check('BW16 a report of the window is saved by the viewer, and the window says so', inMain.length === 1 && inMain[0][1] > 1000 && inWin.length === 0 && /\.xlsx/.test(saidThere), { inMain, inWin });
+
   // Certifications: this window, the viewer and another tab with the same budget.
   await win.click('budget-view-certify');
   await win.waitFor(has('cert-add'));
