@@ -10,6 +10,7 @@ import {
   DEFAULT_DECIMALS,
   type BreakdownLine,
   type Budget,
+  type BudgetDecimals,
   type BudgetItem,
   type BudgetRates,
   type Concept,
@@ -69,6 +70,8 @@ export type BudgetChange =
   | { do: 'move'; ids: readonly string[]; parent: string; at: number }
   | { do: 'duplicate' | 'delete'; ids: readonly string[] }
   | { do: 'general'; rates?: Partial<BudgetRates>; currency?: string }
+  /** How each figure is rounded. The quantities are added up again. See `budgetDecimals.ts`. */
+  | { do: 'decimals'; decimals: Partial<BudgetDecimals> }
   /** What a BC3 has no place for. See `budgetExtras.ts`. */
   | { do: 'extras'; rows: readonly ExtraRow[] };
 
@@ -868,6 +871,24 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       return done({ rates: saysTheSame(rates, budget.rates) ? budget.rates : rates, ...(currency !== undefined ? { currency } : {}) });
     }
 
+    case 'decimals': {
+      const decimals = { ...budget.decimals };
+      for (const [name, value] of Object.entries(change.decimals)) {
+        if (value === undefined) continue;
+        if (!Object.hasOwn(decimals, name) || !Number.isInteger(value) || Math.abs(value) > 10) refuse('badNumber');
+        decimals[name as keyof BudgetDecimals] = value;
+      }
+      if (saysTheSame(decimals, budget.decimals)) return { budget, ids: NO_IDS, changed: concepts.changed };
+      const next = { ...budget, decimals };
+      const root = mapTree(budget.root, (item) => {
+        // A percentage is a part, and has the decimals that it needs.
+        if (item.chapter || amounts.percentItems.has(item.id)) return item;
+        const now = measuredAs(item, remeasured(item, budget, next), item.factor, next);
+        return saysTheSame(now, item) ? item : now;
+      });
+      return done({ decimals, root });
+    }
+
     case 'extras': {
       const rows = change.rows.map(([table, key, value]) => {
         if (!isExtraTable(table)) return refuse('notFound');
@@ -895,6 +916,23 @@ function measuredAs(item: BudgetItem, measured: number, factor: number | undefin
   const { factor: _, measured: __, ...rest } = item;
   if (factor === undefined || factor === 1) return { ...rest, quantity: measured };
   return { ...rest, quantity: roundTo(measured * factor, decimals.quantity), factor, measured };
+}
+
+/** The measurement with other decimals, before the factor. What was written by hand is rounded. */
+function remeasured(item: BudgetItem, before: Budget, after: Budget): number {
+  const { quantity, lineQuantity } = after.decimals;
+  const now = item.measured ?? item.quantity;
+  const same = quantity === before.decimals.quantity;
+  if (same && lineQuantity === before.decimals.lineQuantity) return now;
+  // The sum of lines that cannot be worked out here is the one of the file.
+  if (hasSum(item.lines) && item.lines.every((l) => lineValue(l) !== null)) {
+    // A file may write more decimals than it says. Rounding what is rounded would not be the sum of its lines.
+    const written = (/\.(\d+)$/.exec(String(now))?.[1] ?? '').length;
+    if (now === sumOfLines(item.lines, { decimals: { ...before.decimals, quantity: written } })) return sumOfLines(item.lines, after);
+    const exact = item.lines.reduce((sum, l) => sum + lineValue(l)!, 0);
+    if (!same && now === roundTo(exact, written)) return roundTo(exact, quantity);
+  }
+  return same ? now : roundTo(now, quantity);
 }
 
 function withLines(item: BudgetItem, next: readonly MeasurementLine[], factor: number | undefined, budget: Budget): BudgetItem {

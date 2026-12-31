@@ -1106,6 +1106,29 @@ export const es = {
       fromBreakdown: 'Sale de su descomposición',
       tableHint: 'Flechas o Intro para pasar de una fila a otra. Un precio con descomposición sale de sus líneas y no se escribe aquí.'
     },
+    decimals: {
+      open: 'Decimales…',
+      openTitle: 'Con cuántos decimales se redondea cada cifra',
+      title: 'Decimales del presupuesto',
+      field: {
+        itemPrice: 'Precio de partida',
+        simplePrice: 'Precio de material o mano de obra',
+        auxiliaryPrice: 'Precio auxiliar',
+        breakdownAmount: 'Importe en la descomposición',
+        amount: 'Importes y totales',
+        quantity: 'Medición de la partida',
+        lineQuantity: 'Cada línea de medición',
+        yield: 'Rendimiento',
+        factor: 'Factor',
+        units: 'Unidades (uds.)',
+        dimensions: 'Longitud, anchura y altura'
+      },
+      choose: 'Elige otros decimales para ver cuánto cambia el total. No cambia nada hasta que pulses «Aplicar».',
+      difference: 'Diferencia',
+      items: 'Partidas que cambian: {prices} de precio, {quantities} de medición, {amounts} de importe.',
+      cut: { one: '{count} medición escrita a mano pierde decimales. Solo vuelven al deshacer.', other: '{count} mediciones escritas a mano pierden decimales. Solo vuelven al deshacer.' },
+      hint: 'Los precios, las dimensiones y los rendimientos escritos se conservan enteros: se redondean al calcular. Las certificaciones cerradas no cambian.'
+    },
     margins: {
       show: 'Costes',
       showTitle: 'Ver el coste de cada partida, el coeficiente K y el margen',

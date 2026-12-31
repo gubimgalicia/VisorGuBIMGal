@@ -78,6 +78,9 @@ export const EditBar: Component<{ table: TableEditing; store: BudgetPanelStore; 
         <Settings2 size={12} />
         <span>{t('cost.edit.general')}</span>
       </button>
+      <button type="button" class="btn btn-secondary btn-xs" title={t('cost.decimals.openTitle')} data-testid="budget-decimals" onClick={() => props.table.setDialog({ kind: 'decimals' })}>
+        {t('cost.decimals.open')}
+      </button>
     </div>
   );
 };

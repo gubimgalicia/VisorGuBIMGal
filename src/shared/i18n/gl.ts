@@ -1106,6 +1106,29 @@ export const gl: I18nCatalogue = {
       fromBreakdown: 'Sae da súa descomposición',
       tableHint: 'Frechas ou Intro para pasar dunha fila a outra. Un prezo con descomposición sae das súas liñas e non se escribe aquí.'
     },
+    decimals: {
+      open: 'Decimais…',
+      openTitle: 'Con cantos decimais se arredonda cada cifra',
+      title: 'Decimais do orzamento',
+      field: {
+        itemPrice: 'Prezo de partida',
+        simplePrice: 'Prezo de material ou man de obra',
+        auxiliaryPrice: 'Prezo auxiliar',
+        breakdownAmount: 'Importe na descomposición',
+        amount: 'Importes e totais',
+        quantity: 'Medición da partida',
+        lineQuantity: 'Cada liña de medición',
+        yield: 'Rendemento',
+        factor: 'Factor',
+        units: 'Unidades (uds.)',
+        dimensions: 'Lonxitude, largura e altura'
+      },
+      choose: 'Elixe outros decimais para ver canto cambia o total. Non cambia nada ata que premas «Aplicar».',
+      difference: 'Diferenza',
+      items: 'Partidas que cambian: {prices} de prezo, {quantities} de medición, {amounts} de importe.',
+      cut: { one: '{count} medición escrita á man perde decimais. Só volven ao desfacer.', other: '{count} medicións escritas á man perden decimais. Só volven ao desfacer.' },
+      hint: 'Os prezos, as dimensións e os rendementos escritos consérvanse enteiros: arredóndanse ao calcular. As certificacións pechadas non cambian.'
+    },
     margins: {
       show: 'Custos',
       showTitle: 'Ver o custo de cada partida, o coeficiente K e a marxe',

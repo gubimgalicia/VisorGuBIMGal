@@ -756,7 +756,7 @@ export const BudgetPanel: Component<{
                 {cursorText()}
               </p>
               <EditStatus table={table} state={state()} read={now()} />
-              <EditDialogs table={table} read={now()} selectedId={state().selectedId} />
+              <EditDialogs table={table} read={now()} selectedId={state().selectedId} certifications={state().certifications} />
               <Show when={tool() && costs()}>
                 <CostToolDialog store={props.store} read={now()} selectedId={state().selectedId} onClose={() => setTool(false)} />
               </Show>
