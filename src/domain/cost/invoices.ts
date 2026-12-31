@@ -3,7 +3,7 @@ import { certifiedPem, type Certification } from './certification';
 import { isAgreed, paperTotals, roundQuantity } from './contracts';
 import { roundTo } from './measurement';
 import type { Contract, ContractLine, Delivery, DeliveryLine, Invoice, InvoiceLine, PurchaseLine } from './purchaseData';
-import { isSameUnit, papersOf, sumOf } from './purchases';
+import { isSameUnit, lineAmount, papersOf, sumOf } from './purchases';
 import { extraOf } from './budgetExtras';
 import type { Budget } from './types';
 
@@ -146,16 +146,24 @@ export function certifiedPeriods(budget: Budget, amounts: BudgetAmounts, certifi
   );
 }
 
-export const newIssued = (budget: Budget, date: string, certification: number | null = null, amount = 0, summary = '', vat = budget.rates.vat): Invoice => ({
+const issuedLine = (id: string, summary: string, price: number): InvoiceLine => ({ id, kind: 'other', ref: null, code: '', unit: '', summary, quantity: 1, price });
+export const revisionLine = (id: string, summary: string, price: number): InvoiceLine => ({ ...issuedLine(id, summary, price), revision: true });
+
+/** `revision`: what its prices have gone up or down. See `revisionToInvoice`. */
+export const newIssued = (budget: Budget, date: string, certification: number | null = null, amount = 0, summary = '', vat = budget.rates.vat, revision?: { amount: number; summary: string }): Invoice => ({
   ...NO_INVOICE, kind: 'issued', date, certification, vat,
-  lines: certification === null ? [] : [{ id: 'l1', kind: 'other', ref: null, code: '', unit: '', summary, quantity: 1, price: amount }]
+  lines: certification === null ? [] : [issuedLine('l1', summary, amount), ...(revision && revision.amount !== 0 ? [revisionLine('l2', revision.summary, revision.amount)] : [])]
 });
+
+/** What an invoice charges for the work, without the revision of its prices. Before VAT. */
+export const workBase = (budget: Budget, { lines }: Pick<Invoice, 'lines'>): number => sumOf(budget, lines.flatMap((l) => (l.revision ? [] : [lineAmount(budget, l.quantity, l.price)])));
+const isOnlyRevision = ({ lines }: Pick<Invoice, 'lines'>): boolean => lines.length > 0 && lines.every((l) => l.revision);
 
 /** What is left to charge of a certification, without counting that invoice. */
 export const leftToInvoice = (budget: Budget, periods: ReadonlyMap<number, number>, certification: number, own: string): number =>
   sumOf(budget, [
     periods.get(certification) ?? 0,
-    ...papersOf(budget, 'invoices').flatMap(([key, i]) => (key !== own && i.kind === 'issued' && i.certification === certification && counts(i) ? [-paperTotals(budget, i).base] : []))
+    ...papersOf(budget, 'invoices').flatMap(([key, i]) => (key !== own && i.kind === 'issued' && i.certification === certification && counts(i) ? [-workBase(budget, i)] : []))
   ]);
 
 // --- Against what was ordered ---------------------------------------------------------------
@@ -239,7 +247,7 @@ export function invoiceProblems(budget: Budget, key: string, invoice: Invoice, p
   const received = invoice.kind === 'received';
   const contract = !received || invoice.contract === null ? undefined : extraOf(budget, 'contracts', invoice.contract);
   const paper = received ? contractPaperProblems(contract, invoice.supplier) : [];
-  const { base, total } = paperTotals(budget, invoice);
+  const { total } = paperTotals(budget, invoice);
   if (counts(invoice) && others.some(([, i]) => (!received || i.supplier === invoice.supplier) && sameNumber(i.number, invoice.number))) paper.push({ kind: 'sameNumber' });
   if (invoice.due !== '' && invoice.date !== '' && invoice.due < invoice.date) paper.push({ kind: 'dueBefore' });
   if (invoice.stated !== null && roundTo(invoice.stated, budget.decimals.amount) !== total) paper.push({ kind: 'stated', stated: invoice.stated, total });
@@ -247,10 +255,10 @@ export function invoiceProblems(budget: Budget, key: string, invoice: Invoice, p
   if (!received) {
     if (invoice.certification !== null) {
       const certified = periods.get(invoice.certification);
-      const same = others.filter(([, i]) => i.certification === invoice.certification).map(([, i]) => paperTotals(budget, i).base);
-      const invoiced = sumOf(budget, [...same, base]);
+      const same = others.filter(([, i]) => i.certification === invoice.certification).map(([, i]) => workBase(budget, i));
+      const invoiced = sumOf(budget, [...same, workBase(budget, invoice)]);
       if (certified === undefined) paper.push({ kind: 'certificationGone' });
-      else if (counts(invoice) && invoiced !== certified) paper.push({ kind: invoiced > certified ? 'overCertified' : 'underCertified', certified, invoiced });
+      else if (counts(invoice) && !isOnlyRevision(invoice) && invoiced !== certified) paper.push({ kind: invoiced > certified ? 'overCertified' : 'underCertified', certified, invoiced });
     }
     return withCount(paper, new Map());
   }

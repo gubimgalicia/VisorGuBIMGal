@@ -3,8 +3,9 @@ import { extraOf } from './budgetExtras';
 import type { Certification } from './certification';
 import { isAgreed, paperTotals } from './contracts';
 import { leavesOf } from './costLinks';
-import { addDays, counts } from './invoices';
+import { addDays, counts, workBase } from './invoices';
 import { roundTo } from './measurement';
+import { priceRevision } from './priceRevision';
 import { CASH, type CashTerms } from './purchaseData';
 import { lineAmount, papersOf, sumOf } from './purchases';
 import type { ReadBudget } from './readBudget';
@@ -32,7 +33,9 @@ export interface CashMovement {
     | 'cost'
     /** What is certified and not invoiced, and what is still to be certified. */
     | 'certified'
-    | 'sale';
+    | 'sale'
+    /** What the prices of what is certified have changed, and is not invoiced. */
+    | 'revision';
   /** `late`: it should have been paid already, so it is counted today. */
   state: 'done' | 'owed' | 'late' | 'forecast';
   /** Of the row that it comes from. */
@@ -128,10 +131,10 @@ export function cashFlow(
   let issued = 0;
   for (const [key, invoice] of papersOf(budget, 'invoices')) {
     if (!counts(invoice)) continue;
-    const { base, due, retention } = paperTotals(budget, invoice);
+    const { due, retention } = paperTotals(budget, invoice);
     const isIssued = invoice.kind === 'issued';
     const sign = isIssued ? 1 : -1;
-    if (isIssued) issued += base;
+    if (isIssued) issued += workBase(budget, invoice);
     const days = isIssued ? terms.clientDays : terms.supplierDays;
     const expected = invoice.due || addDays(invoice.date, days);
     const when = invoice.status === 'paid' ? { date: invoice.paid || expected, state: 'done' as const } : pending(expected);
@@ -192,7 +195,9 @@ export function cashFlow(
     const toCertify = Math.max(0, sumOf(budget, [all, -Math.max(now, issued)]));
     const lastDate = [...certifications].sort((a, b) => a.number - b.number).at(-1)?.date ?? '';
     const release = releaseOf(end);
-    expect('certified', certified, soon(addDays(lastDate, terms.clientDays) || addDays(today, terms.clientDays)), vat, terms.clientRetention, release);
+    const whenCertified = soon(addDays(lastDate, terms.clientDays) || addDays(today, terms.clientDays));
+    expect('certified', certified, whenCertified, vat, terms.clientRetention, release);
+    expect('revision', priceRevision(read, certifications)?.pending ?? 0, whenCertified, vat, terms.clientRetention, release);
     spread(rest, toCertify, terms.clientDays, (base, date) => expect('sale', base, date, vat, terms.clientRetention, release));
   }
 

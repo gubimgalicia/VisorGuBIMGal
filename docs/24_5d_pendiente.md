@@ -19,7 +19,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 - [x] **A9. Precios paramétricos**: elegir opciones y obtener la partida ya hecha. Hecho: ver «Estado».
 - [x] **A10. Medir sobre planos** DXF, DWG, PDF o imagen: longitudes, áreas y recuentos que pasan a líneas de medición. Hecho: ver «Estado».
 - [x] **A11. Cambiar los decimales** del presupuesto, viendo antes cuánto cambia el total. Hecho: ver «Estado».
-- [ ] **A12. Revisión de precios** con fórmulas e índices oficiales, aplicada a las certificaciones.
+- [x] **A12. Revisión de precios** con fórmulas e índices oficiales, aplicada a las certificaciones. Hecho: ver «Estado».
 
 ## B. Control de costes durante la obra
 
@@ -39,7 +39,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 - [x] **C4. Control de calidad**: plan de ensayos, resultados y seguimiento. *Ya hay:* incidencias BCF. Hecho: ver «Estado».
 - [ ] **C5. Estudio de seguridad y salud**, con su presupuesto y sus documentos.
 - [ ] **C6. Manual de uso y mantenimiento**, con un plan enlazado a los elementos del modelo.
-- [ ] **C7. Varios usuarios a la vez**, con permisos e historial. *Necesita:* un servidor, que hoy el visor no tiene: hay que decidirlo antes.
+- [ ] **C7. Varios usuarios a la vez**, con permisos e historial. *Necesita:* un servidor, que hoy el visor no tiene: hay que decidirlo antes. Decisión de Nick (2026-12-31): queda para más adelante.
 - [ ] **C8. Asistente con IA** para consultar y cambiar el presupuesto. *Necesita:* decidir qué datos pueden salir del equipo.
 
 ## Reparto
@@ -253,6 +253,17 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
   - **Informes.** Los estados de contratos y facturas salen en su idioma, y los títulos sin los códigos de estas tareas.
   - **Límites.** La separación en obra se comprueba solo con los umbrales del RD 105/2008; la Ley 7/2022 pide separar varias fracciones sin umbral, así que «Por debajo del umbral» no quiere decir que no haga falta. No se leen los residuos de los paramétricos, ni se acumula el LER de un componente que no lo tiene. El volumen de `~X` es el del material, sin esponjamiento. Un factor en otra unidad se importa y cuenta, con aviso. El Excel general lleva las hojas de residuos, huella y calidad si hay datos: conviene mirarlo antes de enviarlo. A 800×600 y bajo el modelo, la barra ocupa tres líneas y queda poco sitio: se maximiza o se abre en su ventana. Los informes de B5, B6 y B7 no están hechos.
   - **Sin probar**: un BC3 real con `~R`, los archivos en otros programas, la aplicación de escritorio y una obra real.
+
+- **2026-12-31 — A12 — el de este cambio** — Revisión de precios con fórmulas e índices oficiales. Tests: `t276` y `revision` (navegador).
+  - **Uso.** Pestaña «Revisión de precios» en «Resultado». Se elige la fórmula y se escribe en «Condiciones» el día en que se firmó el contrato. Por certificación salen lo certificado, la parte que se revisa, el coeficiente Kt y la revisión; al elegir una se ve el cálculo material a material. El mes de la obra y la parte que se revisa se pueden escribir a mano.
+  - **Fórmulas.** Las 81 de obras del Real Decreto 1359/2011, anexo II, capítulos 1 a 8, sacadas del texto del BOE (`priceFormulas.ts`), o una propia del pliego.
+  - **Índices.** Los de materiales del INE (tabla 8381), de enero de 2012 a junio de 2026 (`priceIndices.ts`). `node scripts/update-price-indices.mjs` los pone al día: salen cada tres meses, conviene pasarlo antes de cada versión. En el visor se añaden pegando la tabla de la orden del BOE.
+  - **Reglas.** Ley 9/2017, artículos 103 a 105, y Real Decreto 1098/2001, artículo 106: no se revisan el primer 20 % ni el primer año (dos, hasta mayo de 2023); si falta el índice del mes se usa el último publicado, se dice que es provisional, y la diferencia queda pendiente cuando sale el bueno. Se aplica a lo que se cobra antes de IVA, con la baja.
+  - **Facturas.** Al facturar una certificación, su revisión va en otra línea, con lo que haya cambiado de las anteriores. «Facturar lo pendiente» hace una solo con la revisión. Esa línea (`InvoiceLine.revision`) no cuenta como obra: ni en los avisos de la factura ni en lo que falta por certificar. La previsión del flujo de caja incluye la revisión pendiente.
+  - **Dónde está.** `priceRevision(leído, certificaciones)`, en `priceRevision.ts`: `periods`, `total`, `provisional`, `invoiced` y `pending`. Tablas nuevas `revision` (una fila) e `indices` (una por mes), en `revisionData.ts`.
+  - **Límites.** Una sola fórmula por contrato: no se divide el presupuesto en parciales. Si una certificación tiene obra de antes y de después del primer año, se cuenta entera, con aviso. Si tiene varios meses, usa los índices del último, con aviso. No se comprueba si hubo retraso (artículo 104): se escribe el mes que toque. La certificación final no usa la media de los coeficientes. Los acopios no se revisan. No está la revisión excepcional de 2022, ni la mano de obra ni los índices anteriores a diciembre de 2011. La norma no dice cuántos decimales lleva Kt: se proponen 4 y se cambian. La revisión no cuenta en el beneficio de «Coste real», ni la futura en el flujo de caja. Una línea de revisión borrada y escrita a mano cuenta como obra.
+  - **Para los informes (Gemini).** `priceRevision` da todo; con `provisional` distinto de cero el informe tiene que decirlo.
+  - **Sin probar**: la aplicación de escritorio y una obra real con su revisión ya aprobada.
 
 ### Gemini
 - **2026-12-31 — A1 — `7a94321`** — Comparación entre dos presupuestos BC3. Función pura de dominio `compareBudgets` en `src/domain/cost/compareBudgets.ts` (reutilizable por A2 y B1; recibe dos `{ budget, amounts }`, empareja por ruta exacta `id` y luego partidas movidas por código/sinónimo, calcula diferencias de medición, precio, importe, efecto medición/precio, porcentajes, deducciones, capítulos y subcapítulos y totales PEM/GG/BI/PEC/Baja/IVA/Total, avisos de moneda/porcentajes/decimales/banco, y exportación a `.xlsx`). Pantalla `BudgetComparePanel.tsx` integrada en `CompareView` (`BudgetToolViews.tsx`) con vista por capítulos y por partidas virtualizada (`LazyRows`), inversión A ↔ B, filtros, búsqueda, selección de partida en el presupuesto abierto, teclado y 800×600, en `es`/`gl`/`en`. Tests: `t300-compare-budgets-test.mjs` (10/10) y `bcompare` (`test/e2e/budget-compare-check.mjs`, 4/4) + regresión `budget` (25/25). Sin probar: ventana desacoplada del presupuesto, aplicación de escritorio, abrir el `.xlsx` exportado en Excel/Calc reales, ni comparación en navegador de dos archivos reales de >50.000 partidas (sí probada en dominio con 20.000 partidas). Nada necesario de Claude para A1 (no se tocaron archivos suyos).

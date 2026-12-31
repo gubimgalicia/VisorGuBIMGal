@@ -2,6 +2,7 @@ import { createMemo, For, Show, type Component } from 'solid-js';
 import { extraOf } from '../../../domain/cost/budgetExtras';
 import { paperTotals } from '../../../domain/cost/contracts';
 import { addDays, certifiedPeriods, invoiceProblems, invoiceSums, isOverdue, leftToInvoice, linkedLines, newIssued, newReceived, NO_INVOICE } from '../../../domain/cost/invoices';
+import { priceRevision, revisionToInvoice, type Revision } from '../../../domain/cost/priceRevision';
 import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from '../../../domain/cost/purchaseData';
 import { nextKey, nextNumber, papersOf, supplierName } from '../../../domain/cost/purchases';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -36,6 +37,7 @@ export const InvoicesView: Component<{ on: Purchases }> = (props) => {
   const money = (value: number) => formatMoney(value, budget());
   const today = todayIsoUtc();
   const periods = createMemo<Periods>(() => certifiedPeriods(budget(), read().amounts, props.on.tools.certifications()));
+  const revision = createMemo(() => priceRevision(read(), props.on.tools.certifications()));
   const received = createMemo(() => invoiceSums(budget(), 'received', today));
   const issued = createMemo(() => invoiceSums(budget(), 'issued', today));
   const createIssued = () => {
@@ -88,13 +90,13 @@ export const InvoicesView: Component<{ on: Purchases }> = (props) => {
         }}
       </PaperList>
       <Show when={key()} keyed>
-        {(at) => <Show when={papers().get(at)}>{(one) => <InvoiceForm on={props.on} at={at} invoice={one()} periods={periods()} />}</Show>}
+        {(at) => <Show when={papers().get(at)}>{(one) => <InvoiceForm on={props.on} at={at} invoice={one()} periods={periods()} revision={revision()} />}</Show>}
       </Show>
     </>
   );
 };
 
-const InvoiceForm: Component<{ on: Purchases; at: string; invoice: Invoice; periods: Periods }> = (props) => {
+const InvoiceForm: Component<{ on: Purchases; at: string; invoice: Invoice; periods: Periods; revision: Revision | null }> = (props) => {
   const budget = () => props.on.read().budget;
   const money = (value: number) => formatMoney(value, budget());
   const received = () => props.invoice.kind === 'received';
@@ -106,7 +108,8 @@ const InvoiceForm: Component<{ on: Purchases; at: string; invoice: Invoice; peri
 
   const certified = (number: number | null): Invoice => {
     const closed = props.on.tools.certifications().find((c) => c.number === number)?.closed;
-    return newIssued(budget(), props.invoice.date, number, number === null ? 0 : leftToInvoice(budget(), props.periods, number, props.at), t('cost.invoices.certificationLine', { number: number ?? 0 }), closed?.rates.vat);
+    const revision = { amount: number === null ? 0 : revisionToInvoice(budget(), props.revision, number, props.at), summary: t('cost.revision.line') };
+    return newIssued(budget(), props.invoice.date, number, number === null ? 0 : leftToInvoice(budget(), props.periods, number, props.at), t('cost.invoices.certificationLine', { number: number ?? 0 }), closed?.rates.vat, revision);
   };
   const filled = (from: Pick<Invoice, 'contract' | 'deliveries' | 'certification'>): Invoice =>
     received() ? newReceived(budget(), props.invoice.date, from.contract, from.deliveries, props.at) : certified(from.certification);

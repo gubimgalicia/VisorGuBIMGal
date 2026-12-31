@@ -8,9 +8,10 @@ import { CashFlowView } from './CashFlowView';
 import { ExpensesView } from './ExpensesView';
 import { LooseCostsView } from './LooseCostsView';
 import { createPurchases, type PurchasesProps } from './purchaseParts';
+import { RevisionView } from './RevisionView';
 import { WorkResultsView } from './WorkResultsView';
 
-const TABS = ['items', 'loose', 'expenses', 'cash', 'accounting'] as const;
+const TABS = ['items', 'loose', 'expenses', 'cash', 'revision', 'accounting'] as const;
 
 /** How the work is going in money: what it costs, against what it was going to cost and what it is sold for. */
 export const ResultsPanel: Component<PurchasesProps> = (props) => {
@@ -52,6 +53,9 @@ export const ResultsPanel: Component<PurchasesProps> = (props) => {
         </Match>
         <Match when={tab() === 'cash'}>
           <CashFlowView on={on} results={results()} />
+        </Match>
+        <Match when={tab() === 'revision'}>
+          <RevisionView on={on} />
         </Match>
         <Match when={tab() === 'accounting'}>
           <AccountingView on={on} />

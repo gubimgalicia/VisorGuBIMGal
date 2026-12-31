@@ -242,6 +242,8 @@ export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 export interface InvoiceLine extends DeliveryLine {
   price: number;
+  /** Of one issued: it is the revision of the prices, and no work. See `priceRevision.ts`. */
+  revision?: true;
 }
 
 export interface Invoice {
@@ -280,7 +282,7 @@ function cleanDeliveryLine(raw: unknown): DeliveryLine | null {
 
 function cleanInvoiceLine(raw: unknown): InvoiceLine | null {
   const line = cleanDeliveryLine(raw);
-  return line && isRecord(raw) && isNumber(raw.price) ? { ...line, price: raw.price } : null;
+  return line && isRecord(raw) && isNumber(raw.price) ? { ...line, price: raw.price, ...(raw.revision === true ? { revision: true as const } : {}) } : null;
 }
 
 export function cleanDelivery(raw: unknown): Delivery | null {
