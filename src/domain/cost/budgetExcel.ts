@@ -23,6 +23,7 @@ import {
 import { linesOf } from './certifiedLines';
 import { ordersOf, ordersTotals, tryOrder } from './changeOrders';
 import { computeWasteSummary } from './wasteManagement';
+import { computeCarbonSummary } from './carbonFootprint';
 import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
 import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
 import { leavesOf } from './costLinks';
@@ -44,6 +45,8 @@ export interface BudgetExcelOptions {
   includeChangeOrders?: boolean;
   /** Include the Waste Management sheet when the budget has waste data (C2). Default true. */
   includeWaste?: boolean;
+  /** Include the Carbon Footprint sheet when the budget has environmental factors (C3). Default true. */
+  includeCarbon?: boolean;
   /** Include the Measurements sheet (default true). */
   includeMeasurements?: boolean;
 }
@@ -1583,6 +1586,53 @@ export function buildBudgetExcelSheets(
         ],
         rows: wasteRows,
         colWidths: [14, 38, 18, 18, 12, 13, 13, 10, 15],
+        freezeRow: 1
+      });
+    }
+  }
+
+  // Optional sheet: Carbon footprint & environmental impacts (C3)
+  if (options.includeCarbon !== false) {
+    const carbonSum = computeCarbonSummary({ budget, amounts }, { chapterIds: options.chapterIds });
+    if (carbonSum.totals.coveredItems > 0) {
+      const norm = (options.locale || 'es').trim().toLowerCase();
+      const cs = norm.startsWith('gl') ? gl.costTools.carbon : norm.startsWith('en') ? en.costTools.carbon : es.costTools.carbon;
+      const carbonRows: XlsxCellInput[][] = [
+        ...carbonSum.byChapter.map((c): XlsxCellInput[] => [
+          c.code,
+          c.title,
+          { value: c.pemAmount, style: 'money' },
+          { value: c.gwpKgCo2e, style: 'quantity' },
+          { value: c.shareGwpPct / 100, style: 'percent' },
+          { value: c.energyMj, style: 'number' },
+          { value: c.waterM3, style: 'quantity' },
+          { value: c.acidificationKgSo2e, style: 'quantity' }
+        ]),
+        [
+          { value: cs.totalLabel, style: 'total' },
+          '',
+          { value: carbonSum.totals.totalPem, style: 'totalMoney' },
+          { value: carbonSum.totals.gwpKgCo2e, style: 'total' },
+          { value: 1, style: 'totalPercent' },
+          { value: carbonSum.totals.energyMj, style: 'total' },
+          { value: carbonSum.totals.waterM3, style: 'total' },
+          { value: carbonSum.totals.acidificationKgSo2e, style: 'total' }
+        ]
+      ];
+      sheets.push({
+        name: doc.sheetCarbon.slice(0, 31),
+        headers: [
+          cs.colChapter,
+          cs.colSummary,
+          cs.colPem,
+          cs.colGwp,
+          cs.colShare,
+          cs.colEnergy,
+          cs.colWater,
+          cs.colAcid
+        ],
+        rows: carbonRows,
+        colWidths: [14, 38, 16, 15, 12, 14, 14, 14],
         freezeRow: 1
       });
     }

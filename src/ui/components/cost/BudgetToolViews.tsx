@@ -16,10 +16,11 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, Box, FileSpreadsheet, FileText, FolderTree, Plus, Printer, Ruler, Sliders, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, Box, FileSpreadsheet, FileText, FolderTree, Globe, Plus, Printer, Ruler, Sliders, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
+import { CarbonFootprintDialog } from './CarbonFootprintDialog';
 import { OfferComparePanel } from './OfferComparePanel';
 import { ParametricPriceDialog } from './ParametricPriceDialog';
 import { PlanMeasureDialog } from './PlanMeasureDialog';
@@ -297,6 +298,46 @@ export const WasteManagementButton: Component<{
       <Show when={open()}>
         <WasteManagementDialog
           store={props.store}
+          read={props.read}
+          budgetName={props.budgetName}
+          onSaveFile={saveFile}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </Show>
+  );
+};
+
+/** Button + dialog for Carbon Footprint & Environmental Impacts (C3 — EN 15804). */
+export const CarbonFootprintButton: Component<{
+  store: BudgetPanelStore;
+  tools: BudgetTools;
+  read: ReadBudget;
+  budgetName: string;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const saveFile = (options: SaveFileOptions) =>
+    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
+  return (
+    <Show when={props.read.budget.kind !== 'priceBank'}>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.carbon.openTitle')}
+        aria-label={t('costTools.carbon.openTitle')}
+        data-testid="carbon-open"
+        onClick={() => setOpen(true)}
+      >
+        <Globe size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.carbon.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <CarbonFootprintDialog
+          store={props.store}
+          tools={props.tools}
           read={props.read}
           budgetName={props.budgetName}
           onSaveFile={saveFile}

@@ -24,6 +24,7 @@ import {
 import { budgetMargins } from '../../../domain/cost/itemCosts';
 import { buildSpecifications } from '../../../domain/cost/specifications';
 import { computeWasteSummary } from '../../../domain/cost/wasteManagement';
+import { computeCarbonSummary } from '../../../domain/cost/carbonFootprint';
 import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import { todayIsoUtc } from '../../../domain/schedule4d/schedule';
@@ -72,7 +73,8 @@ const KIND_LABEL_KEY: Record<BudgetReportKind, `costTools.reports.${string}`> = 
   costs: 'costTools.reports.reportCosts',
   changeOrders: 'costTools.reports.reportChangeOrders',
   specifications: 'costTools.reports.reportSpecifications',
-  waste: 'costTools.reports.reportWaste'
+  waste: 'costTools.reports.reportWaste',
+  carbon: 'costTools.reports.reportCarbon'
 };
 
 /** Transcodes PNG/WebP or oversized JPEG Blobs into a compact JPEG data URL (≤800px) for PDF `/DCTDecode`. */
@@ -154,6 +156,9 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
   );
   const hasWaste = createMemo(
     () => computeWasteSummary({ budget: props.budget, amounts: props.amounts }, { banks: readyBanks() }).byLer.length > 0
+  );
+  const hasCarbon = createMemo(
+    () => computeCarbonSummary({ budget: props.budget, amounts: props.amounts }, { banks: readyBanks() }).totals.coveredItems > 0
   );
 
   // Prepare item attachment images & BC3 refs asynchronously for preview and PDF Worker export (A7)
@@ -360,8 +365,18 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
     if (kind() === 'costs' && !hasCosts()) return false;
     if (kind() === 'changeOrders' && !hasOrders()) return false;
     if (kind() === 'waste' && !hasWaste()) return false;
+    if (kind() === 'carbon' && !hasCarbon()) return false;
     return true;
   });
+
+  const carbonSummaryForReport = createMemo(() =>
+    kind() === 'carbon'
+      ? computeCarbonSummary(
+          { budget: props.budget, amounts: props.amounts },
+          { banks: readyBanks(), chapterIds: chosenChapterIds() }
+        )
+      : null
+  );
 
   const wasteSummaryForReport = createMemo(() =>
     kind() === 'waste'
@@ -405,7 +420,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       maxPages: PREVIEW_MAX_PAGES,
       template: draftTemplate(),
       specificationsDoc: specDocForReport(),
-      wasteSummary: wasteSummaryForReport()
+      wasteSummary: wasteSummaryForReport(),
+      carbonSummary: carbonSummaryForReport()
     });
   });
 
@@ -458,7 +474,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
             : null,
           template: draftTemplate(),
           specificationsDoc: specDocForReport(),
-          wasteSummary: wasteSummaryForReport()
+          wasteSummary: wasteSummaryForReport(),
+          carbonSummary: carbonSummaryForReport()
         },
         abortCtrl.signal
       );
@@ -667,7 +684,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                         (k === 'certification' && !props.certification) ||
                         (k === 'costs' && !hasCosts()) ||
                         (k === 'changeOrders' && !hasOrders()) ||
-                        (k === 'waste' && !hasWaste())
+                        (k === 'waste' && !hasWaste()) ||
+                        (k === 'carbon' && !hasCarbon())
                       }
                     >
                       {t(KIND_LABEL_KEY[k] as 'costTools.reports.reportBudget')}

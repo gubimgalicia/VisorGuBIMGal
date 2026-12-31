@@ -33,6 +33,11 @@ import {
   wasteStudyOf,
   type WasteSummary
 } from './wasteManagement';
+import {
+  carbonStudyOf,
+  computeCarbonSummary,
+  type CarbonSummary
+} from './carbonFootprint';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
 export type BudgetReportKind =
@@ -47,7 +52,8 @@ export type BudgetReportKind =
   | 'costs'
   | 'changeOrders'
   | 'specifications'
-  | 'waste';
+  | 'waste'
+  | 'carbon';
 
 export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'measurements',
@@ -61,7 +67,8 @@ export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'costs',
   'changeOrders',
   'specifications',
-  'waste'
+  'waste',
+  'carbon'
 ];
 
 export type ReportPaper = 'A4' | 'A3';
@@ -101,6 +108,8 @@ export interface BudgetReportOptions {
   specificationsDoc?: SpecificationDocument | null;
   /** Optional pre-computed Waste Management summary (C2). */
   wasteSummary?: WasteSummary | null;
+  /** Optional pre-computed Carbon Footprint summary (C3). */
+  carbonSummary?: CarbonSummary | null;
 }
 
 export interface BudgetReportTotals {
@@ -1162,6 +1171,7 @@ function reportKindTitle(kind: BudgetReportKind, strings: ReportStrings): string
     case 'changeOrders': return strings.reportChangeOrders;
     case 'specifications': return strings.reportSpecifications;
     case 'waste': return strings.reportWaste;
+    case 'carbon': return strings.reportCarbon;
   }
 }
 
@@ -1417,6 +1427,188 @@ export function budgetReportToSvgPages(
     options.maxPages,
     tpl
   );
+
+  // --- 0A-ter. CARBON FOOTPRINT & ENVIRONMENTAL IMPACTS (EN 15804 — C3) ----
+  if (options.kind === 'carbon') {
+    const summary =
+      options.carbonSummary ??
+      computeCarbonSummary({ budget, amounts }, { chapterIds: options.chapterIds });
+    const study = carbonStudyOf(budget);
+    const normLoc = (options.locale || 'es').trim().toLowerCase();
+    const cs = normLoc.startsWith('gl')
+      ? gl.costTools.carbon
+      : normLoc.startsWith('en')
+        ? en.costTools.carbon
+        : es.costTools.carbon;
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+
+    if (summary.totals.hasIndicativeReference && doc.ensureSpace(9)) {
+      const lines = wrapText(cs.referenceDisclaimer, doc.contentW - 4, 2.0);
+      const boxH = lines.length * 3.0 + 3.0;
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, boxH, '#fff7ed', PALETTE.warnInk, 0.25));
+      emitPaginatedLines(doc, lines, doc.pad + 2, 2.0, 3.0, PALETTE.warnInk, { bold: true });
+      doc.advance(3.5);
+    }
+
+    // KPI strip
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 5;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [cs.kpiGwp, `${fmt.num(summary.totals.gwpTonnesCo2e, 3)} t CO2e`],
+        [
+          cs.kpiIntensity,
+          summary.totals.gwpPerM2 !== null ? `${fmt.num(summary.totals.gwpPerM2, 2)} kg/m2` : '-'
+        ],
+        [cs.kpiEnergy, `${fmt.num(summary.totals.energyGj, 3)} GJ`],
+        [cs.kpiWater, `${fmt.num(summary.totals.waterM3, 3)} m3`],
+        [cs.kpiCoverage, `${fmt.num(summary.totals.coverageByItemsPct, 1)}% (${fmt.num(summary.totals.coverageByPemPct, 1)}% PEM)`]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.4), 2.4, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    // Section 1: Chapters table
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `1. ${cs.sectionChapters}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (summary.byChapter.length === 0) {
+      emitPaginatedLines(doc, wrapText(cs.emptySummary, doc.contentW - 2, 2.1), doc.pad + 1, 2.1, 3.2, PALETTE.inkMuted, { italic: true });
+      doc.advance(2);
+    } else {
+      const colW = [18, doc.contentW - 18 - 24 - 24 - 16 - 22 - 20, 24, 24, 16, 22, 20];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      const hRow = 5.4;
+      if (doc.ensureSpace(hRow + 5)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, hRow, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, cs.colChapter, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, cs.colSummary, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.7, cs.colPem, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.7, cs.colGwp, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, cs.colShare, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, cs.colEnergy, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, cs.colWater, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(hRow);
+      }
+
+      for (const ch of summary.byChapter) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(ch.code, colW[0] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ch.title, colW[1] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, fmt.money(ch.pemAmount), 1.95, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.num(ch.gwpKgCo2e, 2), 1.95, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, `${fmt.num(ch.shareGwpPct, 1)}%`, 1.95, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.num(ch.energyMj, 1), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.num(ch.waterM3, 3), 1.95, PALETTE.ink));
+        doc.advance(4.8);
+      }
+
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, cs.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.7, fmt.money(summary.totals.totalPem), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.7, fmt.num(summary.totals.gwpKgCo2e, 2), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, '100,0%', 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, fmt.num(summary.totals.energyMj, 1), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, fmt.num(summary.totals.waterM3, 3), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    // Section 2: Top emitting materials / hotspots
+    if (doc.canContinue && summary.byResource.length > 0 && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `2. ${cs.sectionResources}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const topRes = summary.byResource.slice(0, 15);
+      const rW = [22, doc.contentW - 22 - 22 - 26 - 18 - 28, 22, 26, 18, 28];
+      const rX: number[] = [];
+      let rx = doc.pad;
+      for (const cw of rW) { rX.push(rx); rx += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(rX[0] + 1, doc.y + 3.4, cs.colCode, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[1] + 1, doc.y + 3.4, cs.colSummary, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[2] + rW[2] - 1, doc.y + 3.4, cs.colQuantity, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[3] + rW[3] - 1, doc.y + 3.4, cs.colGwp, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[4] + rW[4] - 1, doc.y + 3.4, cs.colShare, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(rX[5] + 1, doc.y + 3.4, cs.colSource, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const r of topRes) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(rX[0] + 1, doc.y + 3.1, truncateText(r.code, rW[0] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(rX[1] + 1, doc.y + 3.1, truncateText(r.summary, rW[1] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(rX[2] + rW[2] - 1, doc.y + 3.1, `${fmt.num(r.totalQuantity, 2)} ${r.unit}`, 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(rX[3] + rW[3] - 1, doc.y + 3.1, fmt.num(r.gwpKgCo2e, 2), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(rX[4] + rW[4] - 1, doc.y + 3.1, `${fmt.num(r.shareGwpPct, 1)}%`, 1.9, PALETTE.inkMuted));
+        doc.push(textEl(rX[5] + 1, doc.y + 3.1, truncateText(cs.sources[r.source], rW[5] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.advance(4.6);
+      }
+      doc.advance(3.0);
+    }
+
+    // Section 3: Top BIM elements (when linked via GUID)
+    if (doc.canContinue && summary.byElement.length > 0 && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `3. ${cs.sectionElements}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const topEls = summary.byElement.slice(0, 15);
+      const eW = [46, doc.contentW - 46 - 26 - 18 - 22, 26, 18, 22];
+      const eX: number[] = [];
+      let ex = doc.pad;
+      for (const cw of eW) { eX.push(ex); ex += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(eX[0] + 1, doc.y + 3.4, cs.colGuid, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(eX[1] + 1, doc.y + 3.4, cs.colItems, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[2] + eW[2] - 1, doc.y + 3.4, cs.colGwp, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[3] + eW[3] - 1, doc.y + 3.4, cs.colShare, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[4] + eW[4] - 1, doc.y + 3.4, cs.colEnergy, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const el of topEls) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(eX[0] + 1, doc.y + 3.1, truncateText(el.guid, eW[0] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(eX[1] + 1, doc.y + 3.1, truncateText(el.itemCodes.join(', '), eW[1] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(eX[2] + eW[2] - 1, doc.y + 3.1, fmt.num(el.gwpKgCo2e, 2), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(eX[3] + eW[3] - 1, doc.y + 3.1, `${fmt.num(el.shareOfModelGwpPct, 1)}%`, 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(eX[4] + eW[4] - 1, doc.y + 3.1, fmt.num(el.energyMj, 1), 1.9, PALETTE.ink));
+        doc.advance(4.6);
+      }
+      doc.advance(2.5);
+    }
+
+    if (doc.canContinue && study.methodologyNote.trim()) {
+      emitPaginatedLines(doc, wrapText(study.methodologyNote.trim(), doc.contentW - 2, 2.0), doc.pad + 1, 2.0, 3.1, PALETTE.inkMuted, { italic: true });
+    }
+
+    const pages = doc.finish();
+    return {
+      pages,
+      pageCount: pages.length,
+      truncated: doc.truncated,
+      itemCount: summary.byChapter.length,
+      totals
+    };
+  }
 
   // --- 0A-bis. WASTE MANAGEMENT STUDY (RCD / RD 105/2008 — C2) ---------------
   if (options.kind === 'waste') {
