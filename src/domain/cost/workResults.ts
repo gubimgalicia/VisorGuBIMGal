@@ -72,6 +72,8 @@ export interface WorkResults {
   loose: readonly LooseCost[];
   /** Of no item: what is spent, and what is agreed and still to come. */
   unassigned: { spent: number; left: number };
+  /** Of what the items will have cost, what nobody has agreed yet. */
+  open: number;
   /** By contract or order, before VAT: what has come and is not charged, and what is still to come. */
   ahead: ReadonlyMap<string, { delivered: number; left: number }>;
   /** Lines that have been delivered and have no agreed price: what they cost is not here yet. */
@@ -88,6 +90,8 @@ interface Money {
   spent: number[];
   /** Agreed for this very item, or for this chapter, and not charged yet. */
   left: number[];
+  /** Agreed for something that the item needs, and not charged yet. */
+  within: number[];
   /** How much of the item is agreed with somebody. */
   covered: number;
   /** By material: how much there is, and what it cost. */
@@ -201,7 +205,7 @@ export function workResults(read: Read, certifications: readonly Certification[]
   const money = new Map<string, Money>();
   const of = (id: string): Money => {
     let found = money.get(id);
-    if (!found) money.set(id, (found = { spent: [], left: [], covered: 0, materials: new Map() }));
+    if (!found) money.set(id, (found = { spent: [], left: [], within: [], covered: 0, materials: new Map() }));
     return found;
   };
   const costs = new Map<string, ItemCost[]>();
@@ -286,17 +290,19 @@ export function workResults(read: Read, certifications: readonly Certification[]
     });
     const whole = sumOf(budget, lefts);
     const already = sumOf(budget, unlinked.get(key) ?? []);
-    const still = whole > 0 && already > 0 ? Math.max(0, whole - already) / whole : 1;
+    const still = whole > 0 && already > 0 ? shareOut(roundTo(Math.max(0, whole - already), decimals), lefts, decimals) : lefts;
     contract.lines.forEach((line, i) => {
-      const left = roundTo(lefts[i] * still, decimals);
+      const left = still[i];
       if (left === 0) return;
       toCome.push(left);
       const payer = payerOf(line);
       const isWork = line.kind === 'work' && payer !== null && payer === line.ref;
       if (payer === null) {
-        // What the items need of a material is in what they were going to cost.
-        if (line.kind !== 'material' || line.ref === null || usersOf(line.ref).length === 0) lost.left.push(left);
+        const among = line.kind === 'material' && line.ref !== null ? usersOf(line.ref) : [];
+        if (among.length === 0) lost.left.push(left);
+        else shareOut(left, among.map((u) => u.quantity), decimals).forEach((part, n) => of(among[n].id).within.push(part));
       } else if (isWork || !workOf(budget, payer)) of(payer).left.push(left);
+      else of(payer).within.push(left);
     });
     if (come.length > 0 || toCome.length > 0) aheadOf.set(key, { delivered: sumOf(budget, come), left: sumOf(budget, toCome) });
   }
@@ -330,6 +336,7 @@ export function workResults(read: Read, certifications: readonly Certification[]
   const doneSale = amountsOfQuantities(budget, amounts, doneQuantity);
   const at = (from: ReadonlyMap<string, { amount: number }>, id: string) => from.get(id)?.amount ?? 0;
 
+  const open: number[] = [];
   const resultOf = (item: BudgetItem): WorkResult => {
     const { id } = item;
     const own = money.get(id);
@@ -350,22 +357,29 @@ export function workResults(read: Read, certifications: readonly Certification[]
         stockPlanned += useful * (conceptOf(budget, code)?.prices[0] ?? 0);
       }
     }
+    // What is ordered for it is in what it was going to cost, until there is more of it.
+    const within = sumOf(budget, own?.within ?? []);
     const written = extraOf(budget, 'finals', id);
     let final: number | null;
     if (written !== undefined) final = Math.max(written, spent);
     else if (own && own.covered > 0) {
       const uncovered = quantity > 0 ? Math.max(0, roundQuantity(quantity - own.covered)) : 0;
       const cost = costOf(budget, item);
-      final = uncovered > 0 && cost === undefined ? null : sumOf(budget, [spent, ...own.left, uncovered > 0 ? lineAmount(budget, uncovered, cost!) : 0]);
+      final = uncovered > 0 && cost === undefined ? null : sumOf(budget, [spent, ...own.left, Math.max(within, uncovered > 0 ? lineAmount(budget, uncovered, cost!) : 0)]);
     } else {
       const agreed = own?.left ?? [];
-      if (!hasCost) final = quantity === 0 || (quantity === done && spent !== 0) ? sumOf(budget, [spent, ...agreed]) : null;
+      if (!hasCost) final = quantity === 0 || (quantity === done && spent !== 0) ? sumOf(budget, [spent, ...agreed, within]) : null;
       else {
         const whole = at(finalCost, id);
         // Without both what is done and what it has cost, one says nothing of the other: it costs what it was going to, or more.
-        const left = done === 0 || spent === 0 ? (whole > 0 ? Math.max(0, whole - spent) : whole) : whole - at(doneCost, id);
-        final = sumOf(budget, [spent, ...agreed, left > 0 && done !== 0 && spent !== 0 ? Math.max(0, left - stockPlanned) : left]);
+        const left = done === 0 || spent === 0 ? (whole > 0 ? Math.max(0, whole - spent) : Math.min(0, whole - spent)) : whole - at(doneCost, id);
+        const rest = left > 0 && done !== 0 && spent !== 0 ? Math.max(0, left - stockPlanned) : left;
+        final = sumOf(budget, [spent, ...agreed, within > 0 ? Math.max(within, rest) : rest]);
       }
+    }
+    if (final !== null) {
+      const rest = sumOf(budget, [final, -spent, ...(own?.left ?? []).map((n) => -n), -within]);
+      open.push(final < 0 ? Math.min(0, rest) : Math.max(0, rest));
     }
     const sold = doneOf.get(id)?.cumulativeAmount ?? 0;
     // What was closed keeps its price: only the rest is sold at that of now.
@@ -423,6 +437,7 @@ export function workResults(read: Read, certifications: readonly Certification[]
     costs,
     loose,
     unassigned,
+    open: sumOf(budget, open),
     ahead: aheadOf,
     unpriced,
     silent,

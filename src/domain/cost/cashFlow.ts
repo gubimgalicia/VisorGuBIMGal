@@ -163,7 +163,6 @@ export function cashFlow(
       shareOut(base, months.map((m) => m.amount), decimals).forEach((amount, i) => each(amount, addDays(lastDay(months[i].month), days)));
     };
 
-    let agreed = 0;
     for (const [key, { delivered, left }] of results.ahead) {
       const contract = extraOf(budget, 'contracts', key);
       if (!contract) continue;
@@ -172,13 +171,11 @@ export function cashFlow(
       const release = releaseOf(contract.end || end);
       expect('delivered', -delivered, addDays(today, days), vat, retention, release, key);
       if (!isAgreed(contract.status)) continue;
-      agreed += left;
       const months = isAhead(contract.end) ? evenly(start > today && start <= contract.end ? start : today, contract.end) : rest;
       spread(months, -left, days, (base, date) => expect('contract', base, date, vat, retention, release, key));
     }
     const whole = results.items.get(budget.root.id)!;
-    const others = sumOf(budget, [whole.final ?? whole.spent, -whole.spent, -agreed]);
-    spread(rest, -Math.max(0, others), terms.supplierDays, (base, date) => expect('cost', base, date, terms.costVat, 0, ''));
+    spread(rest, -Math.max(0, results.open), terms.supplierDays, (base, date) => expect('cost', base, date, terms.costVat, 0, ''));
 
     const { vat } = budget.rates;
     const net = (pem: number) => {

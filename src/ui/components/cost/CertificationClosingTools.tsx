@@ -462,7 +462,7 @@ export const FinalForecastView: Component<{
         </div>
         <LazyRows items={forecast().rows} rowPx={27}>
           {(r) => (
-            <div role="listitem" class={styles.forecastRow} data-testid="forecast-row" onClick={() => props.onSelectItem?.(r.itemId)}>
+            <div role="listitem" class={styles.forecastRow} data-testid="forecast-row" onClick={() => !r.gone && props.onSelectItem?.(r.itemId)}>
               <span title={r.code}>{r.code}</span>
               <span class={styles.forecastName}>
                 <button type="button" class={styles.forecastItem} title={r.summary}>

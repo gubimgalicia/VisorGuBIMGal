@@ -152,6 +152,8 @@ export type ForecastDataSource = 'budget' | 'certification' | 'modelComparison' 
 
 export interface ItemForecastRow {
   itemId: string;
+  /** It is no longer in the budget: only what was closed of it is left. */
+  gone?: boolean;
   code: string;
   chapterCode: string;
   summary: string;
@@ -310,13 +312,17 @@ export function computeFinalCostForecast(
   // Evaluate exact forecasted amounts through `amountsOfQuantities` (percentage items & rounding match budgetAmounts!).
   const forecastMap = amountsOfQuantities(budget, amounts, (item) => forecastQtyById.get(item.id) ?? item.quantity);
 
+  // What is closed keeps its price: only the rest is worth that of now.
+  const certifiedNow = certSummary && amountsOfQuantities(budget, amounts, (item) => certRowById.get(item.id)?.cumulativeQuantity ?? 0);
+  const keptIn = (id: string, amount: number) => (certifiedNow ? roundTo(amount - (certifiedNow.get(id)?.amount ?? 0), amtDec) : 0);
+
   const rows: ItemForecastRow[] = [];
   for (const item of leavesOf(budget.root)) {
     const isPercent = amounts.percentItems.has(item.id);
     const isNewPrice = split.newPriceItemIds.has(item.id);
     const bAmt = amounts.items.get(item.id)?.amount ?? 0;
     const cRow = certRowById.get(item.id);
-    const fAmt = forecastMap.get(item.id)?.amount ?? bAmt;
+    const fAmt = roundTo((forecastMap.get(item.id)?.amount ?? bAmt) + (cRow ? keptIn(item.id, cRow.cumulativeAmount) : 0), amtDec);
     const fQty = forecastQtyById.get(item.id) ?? item.quantity;
 
     const certifiedQuantity = cRow ? cRow.cumulativeQuantity : null;
@@ -351,8 +357,22 @@ export function computeFinalCostForecast(
     });
   }
 
-  const forecastPem = forecastMap.get(budget.root.id)!.amount;
+  // What was closed of items that are no longer there is still charged.
+  for (const row of certSummary?.rows ?? []) {
+    if (!row.gone || row.cumulativeAmount === 0) continue;
+    rows.push({
+      itemId: row.itemId, gone: true, code: row.code, chapterCode: '', summary: row.summary, unit: '',
+      isNewPrice: false, isPercentItem: false, isOverCertified: false,
+      budgetQuantity: 0, budgetAmount: 0,
+      certifiedQuantity: row.cumulativeQuantity, certifiedAmount: row.cumulativeAmount,
+      modelDeltaQuantity: null, remainingQuantity: 0, remainingAmount: 0,
+      forecastQuantity: row.cumulativeQuantity, forecastAmount: row.cumulativeAmount,
+      deviation: row.cumulativeAmount, sources: ['certification']
+    });
+  }
+
   const certifiedPem = certSummary ? certSummary.cumulativePem : null;
+  const forecastPem = roundTo(forecastMap.get(budget.root.id)!.amount + (certifiedPem === null ? 0 : keptIn(budget.root.id, certifiedPem)), amtDec);
   const remainingPem = certifiedPem !== null ? roundTo(forecastPem - certifiedPem, amtDec) : forecastPem;
 
   const part = (amount: number, pct: number) => roundTo((amount * pct) / 100, amtDec);
