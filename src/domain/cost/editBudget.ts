@@ -20,6 +20,9 @@ export interface BudgetClip {
   concepts: Record<string, Concept>;
 }
 
+/** How to resolve a concept conflict when inserting a clip from another budget or price bank. */
+export type InsertConflict = 'keep' | 'rename' | 'replace';
+
 /** One change of a budget, as plain data. */
 export type BudgetChange =
   /** Of a chapter, an item, a material or the work itself. */
@@ -41,7 +44,7 @@ export type BudgetChange =
    * `conflict`: what to do with a concept that is here with the same code and says something else.
    * `price`: what one unit of its only item costs, whatever its breakdown adds up to.
    */
-  | { do: 'insert'; parent: string; at: number; clip: BudgetClip; conflict?: 'keep' | 'rename'; price?: number }
+  | { do: 'insert'; parent: string; at: number; clip: BudgetClip; conflict?: InsertConflict | Readonly<Record<string, InsertConflict>>; price?: number }
   | { do: 'move'; ids: readonly string[]; parent: string; at: number }
   | { do: 'duplicate' | 'delete'; ids: readonly string[] }
   | { do: 'general'; rates?: Partial<BudgetRates>; currency?: string };
@@ -640,14 +643,24 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
 
     case 'insert': {
       const parent = chapterAt(change.parent);
-      const names = bring(budget, concepts, change.clip, parent, change.conflict ?? 'rename');
+      const conflict = change.conflict ?? 'rename';
+      const actionOf = (key: string): InsertConflict => (typeof conflict === 'string' ? conflict : (conflict[key] ?? 'rename'));
+      const here = new Set(parent.children.map((c) => c.concept));
+      const { names, replacedKeys } = bring(budget, concepts, change.clip, parent, actionOf);
+      for (const key of replacedKeys) {
+        const lines = concepts.all[key]?.breakdown ?? [];
+        if (lines.length === 0) continue;
+        const inside = pick({ concepts: concepts.all }, ...lines.map((l) => l.code));
+        if (Object.hasOwn(inside, key) || lines.some((l) => l.code === key)) refuse('cycle');
+      }
       const copy = (item: BudgetItem): BudgetItem => {
         const key = names.get(item.concept) ?? item.concept;
         const { code } = concepts.all[key] ?? refuse('notFound');
         const percentCodes = item.percentCodes?.map((c) => names.get(c) ?? c);
         return { ...item, concept: key, code, ...(percentCodes ? { percentCodes } : {}), children: item.children.map(copy) };
       };
-      const items = change.clip.items.map((i) => fresh(copy(i)));
+      const toInsert = change.clip.items.filter((i) => !(!i.chapter && here.has(i.concept) && replacedKeys.has(i.concept)));
+      const items = toInsert.map((i) => fresh(copy(i)));
       if (change.price !== undefined) {
         const key = items.length === 1 && !items[0].chapter ? items[0].concept : refuse('notFound');
         const price = roundTo(finite(change.price), budget.decimals.itemPrice);
@@ -659,6 +672,12 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
       const above = pathTo(budget.root, change.parent).map((i) => i.concept);
       const inside = (item: BudgetItem): boolean => above.includes(item.concept) || item.children.some(inside);
       if (items.some(inside)) refuse('cycle');
+      if (replacedKeys.size > 0) followed();
+      if (items.length === 0) {
+        const first = change.clip.items[0];
+        const existingId = first ? parent.children.find((c) => c.concept === first.concept)?.id : undefined;
+        return done({}, NO_IDS, existingId);
+      }
       const root = childrenOf(parent.concept, (all) => inserted(all, change.at, ...items));
       return withTree(root, ({ added }) => added.find((id) => (change.parent ? id.startsWith(`${change.parent}/`) : true)));
     }
@@ -809,8 +828,15 @@ function forgetUnused(budget: Budget, root: BudgetItem, concepts: Concepts): voi
  * Brings the concepts of a clip, and says which ones have another code here. A chapter is always another
  * chapter, and an item that its new chapter already has is another item.
  */
-function bring(budget: Budget, concepts: Concepts, clip: BudgetClip, parent: BudgetItem, conflict: 'keep' | 'rename'): Map<string, string> {
+function bring(
+  budget: Budget,
+  concepts: Concepts,
+  clip: BudgetClip,
+  parent: BudgetItem,
+  actionOf: (key: string) => InsertConflict
+): { names: Map<string, string>; replacedKeys: Set<string> } {
   const names = new Map<string, string>();
+  const replacedKeys = new Set<string>();
   const taken = new Codes(budget);
   const here = new Set(parent.children.map((c) => c.concept));
   const top = new Set(clip.items.map((i) => i.concept));
@@ -821,7 +847,21 @@ function bring(budget: Budget, concepts: Concepts, clip: BudgetClip, parent: Bud
     const { chapter, code } = clip.concepts[key];
     const known = conceptOf(budget, key);
     const isPercent = PERCENT.test(code);
-    if (chapter ? taken.has(code) : (known && top.has(key) && here.has(key)) || (clash.has(key) && conflict === 'rename')) {
+    const action = actionOf(key);
+    if (chapter) {
+      if (taken.has(code)) {
+        another.add(key);
+        names.set(key, freeCode(taken, code, false));
+        taken.add(names.get(key)!);
+      } else if (!known || known.missing) {
+        another.add(key);
+        names.set(key, code);
+      }
+    } else if (known && !known.missing && clash.has(key) && action === 'replace') {
+      another.add(key);
+      names.set(key, key);
+      replacedKeys.add(key);
+    } else if ((known && top.has(key) && here.has(key)) || (clash.has(key) && action === 'rename')) {
       another.add(key);
       // The part before the mark says what the percentage applies to.
       const at = code.search(PERCENT);
@@ -845,9 +885,11 @@ function bring(budget: Budget, concepts: Concepts, clip: BudgetClip, parent: Bud
   for (const key of another) {
     const code = names.get(key)!;
     const { aliases: _, ...concept } = clip.concepts[key];
+    const existing = replacedKeys.has(key) ? conceptOf(budget, key) : undefined;
     concepts.set(code, {
       ...concept,
       code,
+      ...(existing?.aliases?.length ? { aliases: existing.aliases } : {}),
       breakdown: concept.breakdown.map((l) => ({
         ...l,
         code: names.get(l.code) ?? l.code,
@@ -855,7 +897,7 @@ function bring(budget: Budget, concepts: Concepts, clip: BudgetClip, parent: Bud
       }))
     });
   }
-  return names;
+  return { names, replacedKeys };
 }
 
 /** A budget with nothing in it. */
