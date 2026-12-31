@@ -173,11 +173,15 @@ Formato: `fecha — id — commit — qué, y qué queda sin probar`.
   - Si un elemento ya no se puede medir, se queda lo que tenía. Si falta por abrir algún archivo con el que se midió, no se quita nada suyo y se avisa, con una casilla para decir que es una versión anterior.
   - Pantalla: cada campo perdía el foco con cada letra; la barra del visor salía encima del diálogo; el tabulador se iba detrás; el diálogo no veía los cambios del presupuesto; cargar un JSON borraba las reglas sin vuelta atrás; se dibujaban todas las filas.
   - **Límites**: las reglas se guardan en el navegador (`localStorage`), no en el presupuesto, y con dos pestañas vale la última que se guarda. Al rehacer una medición mandan las reglas: lo escrito a mano en una línea con elemento se cambia por lo medido. Las líneas sin elemento se suman a las del modelo: una partida medida a mano y además con regla cuenta las dos, y se ve en la vista previa. Quitar el factor de una regla no quita el de la partida.
-- **2026-12-31 — C3 — el de este cambio** — Todo unido y probado junto.
+- **2026-12-31 — C3 — `e99086a`** — Todo unido y probado junto.
   - **Recorrido entero** (`budget-route-check`, `route`): presupuesto desde el modelo por reglas con `building-5d`, y desde tres BC3 reales (`guadix`, `vua1` y `corsam`, si están en `test/models/bc3`). Copiar de un banco, editar, deshacer y rehacer, ajustar, enlazar con el plan, certificar, cerrar, precio nuevo, previsión, PDF, Excel, guardar, volver a leer y recargar. En cada paso, el dinero guardado es el que sale al calcular todo de nuevo.
   - **Errores encontrados y corregidos**:
     - «Previsión final» redondeaba todas las mediciones a los decimales de la cabecera. En `guadix`, que escribe más, daba 329,31 de más sin que nada hubiera cambiado. Test en `t248`.
     - En «Bancos de precios», después de copiar, la lista «Capítulo destino» enseñaba la primera opción, y lo siguiente se copiaba en otro capítulo. Mismo arreglo en las listas de reglas, precio nuevo y tareas de una partida, que se dibujan igual.
   - **Ventana propia y pestañas**: BW17 (bancos, cerrar, precio nuevo y previsión desde la ventana, también a 800×600) y BT8 (cerrar y reabrir llegan a la otra pestaña).
   - **Excel de verdad**: los libros de prueba, con todas sus fórmulas recalculadas, dan las mismas cifras.
-  - **Sin probar**: `desktop-check` (cierra las ventanas abiertas: falta el permiso de Nick), y por tanto lo nuevo en la aplicación de escritorio; otros programas de presupuestos; Adobe Reader; bancos comerciales de más de 30 MB; un lector de pantalla.
+  - **Escritorio**: `desktop-check`, 11 de 11, con la aplicación compilada desde `e99086a`. Del 5D prueba (D9) abrir un BC3, compararlo con el modelo por el núcleo nativo, y guardar una certificación y las mediciones.
+    - Se compiló con Rust `gnullvm`: con el Rust `gnu` de este equipo falla el enlazado (falta `libgcc`). Así, la aplicación necesita `WebView2Loader.dll` a su lado, y `scripts/desktop.mjs` no lo copia: se puso a mano.
+    - No se ha hecho el instalador: falta NSIS en este equipo.
+    - Dos pasadas seguidas fallan si el puerto 9555 sigue ocupado: hay que esperar un par de minutos.
+  - **Sin probar**: en la aplicación de escritorio, la ventana propia, el editor, las reglas, los bancos, el cierre y los informes en PDF y Excel; otros programas de presupuestos; Adobe Reader; bancos comerciales de más de 30 MB; un lector de pantalla.
