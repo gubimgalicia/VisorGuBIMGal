@@ -1,6 +1,6 @@
-// Runs the unit test suite in order. Replaces the long &&-chained command in package.json
+// Runs the unit test suite, 4 files at a time, and lists every failure at the end. Replaces the long &&-chained command in package.json
 // that exceeded Windows cmd.exe's 8,191-character command line limit at t305.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const TESTS = [
   'test/t138-gltf-test.mjs',
@@ -144,9 +144,35 @@ const TESTS = [
   'test/t277-round-five-review-test.mjs'
 ];
 
-for (const file of TESTS) {
-  const res = spawnSync(process.execPath, ['--experimental-strip-types', file], { stdio: 'inherit' });
-  if (res.error) throw res.error;
-  if (res.status !== 0) process.exit(res.status ?? 1);
+const PARALLEL = 4;
+
+// The output is kept until the file ends, so that the lines of two files do not mix.
+const run = (file) => new Promise((resolve) => {
+  const child = spawn(process.execPath, ['--experimental-strip-types', file], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const output = [];
+  child.stdout.on('data', (chunk) => output.push(chunk));
+  child.stderr.on('data', (chunk) => output.push(chunk));
+  child.on('error', (err) => resolve({ file, reason: err.message, output }));
+  child.on('close', (code, signal) => resolve({ file, reason: code === 0 ? null : signal ?? `exit ${code}`, output }));
+});
+
+const failed = [];
+let next = 0;
+await Promise.all(Array.from({ length: PARALLEL }, async () => {
+  while (next < TESTS.length) {
+    const { file, reason, output } = await run(TESTS[next++]);
+    process.stdout.write(Buffer.concat(output));
+    if (reason) {
+      failed.push(`${file} (${reason})`);
+      console.log(`FAIL ${file} (${reason})`);
+    }
+  }
+}));
+
+if (failed.length) {
+  console.log(`\ntest:unit: ${failed.length} of ${TESTS.length} files failed`);
+  for (const line of failed) console.log(`  ${line}`);
+  process.exitCode = 1;
+} else {
+  console.log(`test:unit: ${TESTS.length} files passed`);
 }
-console.log(`test:unit: ${TESTS.length} files passed`);

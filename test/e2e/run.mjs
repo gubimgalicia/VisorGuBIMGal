@@ -3,9 +3,11 @@
 // E2E_OUT: output folder, outside the repo (default <tmp>/gubim-e2e). Exit code 1 if any suite fails.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connect, launch } from './cdp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
@@ -31,6 +33,37 @@ for (let i = 0; i < 300 && !up && !viteExited; i++) {
   if (!up) await new Promise((r) => setTimeout(r, 200));
 }
 if (!up) { console.error('Vite did not start'); process.exit(1); }
+
+// Vite compiles the page on its first load, which can take longer than the 30 s a suite waits for it.
+// Without this, the first suite after a cold start fails, whichever it is.
+async function warmUp() {
+  const started = Date.now();
+  // Any free port: several runs, each with its own E2E_PORT, may start at the same time.
+  const port = await new Promise((resolve, reject) => {
+    const probe = createServer().once('error', reject);
+    probe.listen(0, '127.0.0.1', () => { const free = probe.address().port; probe.close(() => resolve(free)); });
+  });
+  const { proc, wsUrl } = await launch({ port, profileDir: path.resolve(OUT, 'profile-warm-up') });
+  const exited = new Promise((resolve) => proc.once('exit', resolve));
+  const page = await connect(wsUrl);
+  let ready = false;
+  try {
+    await page.send('Page.enable');
+    await page.send('Page.navigate', { url: BASE });
+    while (!ready && Date.now() - started < 180_000) {
+      try { ready = await page.evaluate('!!window.__gubim_dev__'); } catch {}
+      if (!ready) await new Promise((r) => setTimeout(r, 200));
+    }
+  } finally {
+    page.close();
+    proc.kill();
+    await exited;
+  }
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  // The suites still run: they say better what is wrong.
+  console.log(ready ? `Page loaded once in ${seconds} s` : `The page did not load in ${seconds} s`);
+}
+await warmUp();
 
 const run = (script, mode) => new Promise((resolve) => {
   const child = spawn(process.execPath, [path.join(HERE, script), mode, BASE, OUT], { stdio: 'inherit' });
