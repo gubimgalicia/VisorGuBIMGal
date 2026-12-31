@@ -1052,6 +1052,24 @@ export const es = {
     errSheetUnreadable: 'No se pudo leer la hoja «{name}».'
   },
   cost: {
+    extras: {
+      save: 'Guardar datos',
+      saveUnsaved: 'Guardar datos · sin guardar',
+      saveTitle: 'Guardar en un archivo aparte lo que el BC3 no puede llevar',
+      unsavedTitle: 'Hay datos que el BC3 no puede llevar y que no están en ningún archivo. El navegador los conserva para la próxima sesión.',
+      filterName: 'Datos del presupuesto 5D',
+      savedIn: 'Guardado en {name}: {what}. Para recuperarlo, abre primero el BC3 y después este archivo.',
+      notInBc3: 'El BC3 no lleva: {what}. Guárdalo aparte con «Guardar datos».',
+      needsBudget: '«{name}» acompaña a un presupuesto: abre antes su BC3.',
+      refused: { notExtras: '«{name}» no es un archivo de datos del presupuesto.', newer: '«{name}» es de una versión más nueva del visor y no se ha abierto.' },
+      nothing: '«{name}» no dice nada de las partidas de este presupuesto. No se ha cambiado nada.',
+      opened: 'Abierto {name}. Ahora el presupuesto tiene: {what}.',
+      other: 'El archivo se guardó con otra obra, «{title}»: comprueba que es el que querías. Se puede deshacer.',
+      left: { one: '{count} dato era de algo que no está en este presupuesto y se ha dejado fuera.', other: '{count} datos eran de algo que no está en este presupuesto y se han dejado fuera.' },
+      unread: { one: '{count} dato del archivo no se ha podido leer.', other: '{count} datos del archivo no se han podido leer.' },
+      kept: 'Lo que el BC3 no lleva, como los costes, sigue con esta versión del presupuesto.',
+      tables: { costs: { one: '{count} precio de coste', other: '{count} precios de coste' }, files: { one: '{count} archivo', other: '{count} archivos' } }
+    },
     edit: {
       new: 'Nuevo',
       newTitle: 'Presupuesto nuevo',

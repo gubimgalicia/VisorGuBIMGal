@@ -1052,6 +1052,24 @@ export const en: I18nCatalogue = {
     errSheetUnreadable: 'Could not read the sheet «{name}».'
   },
   cost: {
+    extras: {
+      save: 'Save data',
+      saveUnsaved: 'Save data · unsaved',
+      saveTitle: 'Save what the BC3 cannot hold in a file of its own',
+      unsavedTitle: 'There is data that the BC3 cannot hold and that is in no file. The browser keeps it for the next session.',
+      filterName: '5D budget data',
+      savedIn: 'Saved in {name}: {what}. To get it back, open the BC3 first and then this file.',
+      notInBc3: 'The BC3 does not hold: {what}. Save it apart with “Save data”.',
+      needsBudget: '“{name}” goes with a budget: open its BC3 first.',
+      refused: { notExtras: '“{name}” is not a budget data file.', newer: '“{name}” comes from a newer version of the viewer and was not opened.' },
+      nothing: '“{name}” says nothing about the items of this budget. Nothing was changed.',
+      opened: 'Opened {name}. The budget now has: {what}.',
+      other: 'The file was saved with another project, “{title}”: check that it is the one you wanted. It can be undone.',
+      left: { one: '{count} entry was about something that is not in this budget and was left out.', other: '{count} entries were about something that is not in this budget and were left out.' },
+      unread: { one: '{count} entry of the file could not be read.', other: '{count} entries of the file could not be read.' },
+      kept: 'What the BC3 does not hold, such as the costs, goes on with this version of the budget.',
+      tables: { costs: { one: '{count} cost price', other: '{count} cost prices' }, files: { one: '{count} file', other: '{count} files' } }
+    },
     edit: {
       new: 'New',
       newTitle: 'New budget',

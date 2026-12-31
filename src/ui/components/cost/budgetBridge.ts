@@ -1,7 +1,7 @@
 import type { Bc3WriteWarning } from '../../../domain/cost/bc3Write';
 import type { FileNotice } from './budgetFiles';
 import type { BudgetPatch } from '../../../domain/cost/budgetPatch';
-import { movedCertifications, newRevision, readWith, stepOf, type BudgetMove } from '../../../domain/cost/budgetStep';
+import { movedCertifications, newRevision, readWith, savedAfter, stepOf, type BudgetMove } from '../../../domain/cost/budgetStep';
 import type { Bc3CertificationLimit, Certification, ClosedCertificationSnapshot, MaterialOnSite } from '../../../domain/cost/certification';
 import type { Bc3Charset } from '../../../domain/cost/charset';
 import { EditError, type BudgetChange, type EditRefusal } from '../../../domain/cost/editBudget';
@@ -33,7 +33,7 @@ export interface BudgetPanelState
   extends Pick<
     BudgetState,
     'read' | 'reading' | 'error' | 'selectedId' | 'notSaved' | 'certifications' | 'certification' | 'replaced' | 'elsewhere' | 'shown'
-    | 'revision' | 'saved' | 'effect' | 'editsLost' | 'move'
+    | 'revision' | 'saved' | 'dataSaved' | 'effect' | 'editsLost' | 'move'
   > {
   source: { name: string; charset: Bc3Charset | null } | null;
   /** There is another budget to go back to. */
@@ -111,6 +111,9 @@ export interface CertificationEdit {
 
 export type BudgetRequest =
   | { do: 'open'; file: File }
+  /** What a BC3 has no place for: into a file, or out of one. */
+  | { do: 'save-data' }
+  | { do: 'open-data'; file: File }
   | { do: 'close' | 'go-back' | 'dismiss-undo' | 'adopt' | 'dismiss-error' | 'undo-certification' }
   | { do: 'select'; id: string | null }
   | { do: 'edit'; change: BudgetChange; from: string | null; to: string }
@@ -321,7 +324,7 @@ export function createBudgetHost(options: {
 const NOTHING: BudgetHostState = {
   key: null, source: null, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null,
   replaced: null, elsewhere: null, shown: 0, canGoBack: false, certificationSteps: 0,
-  revision: null, saved: null, effect: null, editsLost: false, undoSteps: 0, redoSteps: 0, move: null, saving: false, fileNotice: null, savedFile: null, picked: null, marked: [], steps: null, linking: false,
+  revision: null, saved: null, dataSaved: null, effect: null, editsLost: false, undoSteps: 0, redoSteps: 0, move: null, saving: false, fileNotice: null, savedFile: null, picked: null, marked: [], steps: null, linking: false,
   linkReport: null, canUndoLinks: false, elements: null, hasModels: false, colors: 'item', comparison: null, canPropose: false, earnedValue: null,
   notice: null, locale: 'es'
 };
@@ -476,6 +479,7 @@ export function createBudgetMirror(options: { send: (msg: BudgetToHostMsg) => vo
         store.setState({
           read: next.read,
           revision: next.step.to,
+          ...savedAfter(now, next.step),
           move: next.step,
           certifications: movedCertifications(now.certifications, ids).list,
           selectedId: select ?? (selectedId !== null && ids.moved.has(selectedId) ? ids.moved.get(selectedId)! : selectedId),

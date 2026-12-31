@@ -116,6 +116,19 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
 
 ### Claude
 
+- **2026-12-31 — base de A3 — el de este cambio** — Datos que no caben en el BC3. Tests: `t260`.
+  - **Dónde están.** En `Budget.extras` (`budgetExtras.ts`), por tablas. Son parte del presupuesto: se deshacen, se guardan en la sesión, y llegan a las otras pestañas y a la ventana propia sin hacer nada más. `writeBc3` no los escribe, y cambiarlos no toca ni el dinero ni el «sin guardar» del BC3.
+  - **Para añadir una tabla** (A2, A7), tres cosas:
+    1. Su tipo en `ExtraTables`.
+    2. Sus reglas en `TABLES`: `by` (`item`, `concept` u `own`: de quién son sus claves), `clean` (valida lo que viene de un archivo), `follow` (si una fila nombra partidas o conceptos por dentro) y `copied` (si al duplicar una partida se copia).
+    3. Su nombre con cantidad en `cost.extras.tables`, en los tres idiomas.
+  - **Leer y cambiar.** `extraOf(presupuesto, tabla, clave)` y `extraTable(presupuesto, tabla)`. Se cambia con `store.edit({ do: 'extras', rows: [[tabla, clave, valor | null]] })`: un paso de deshacer por llamada.
+  - **Archivos (A7).** Ya hay una tabla `files` (`{ name, data: Blob }`, con clave propia). Otra tabla los nombra por su clave. Falta quitar los que ya no nombra nadie, que es de A7.
+  - **Archivo aparte.** «Guardar datos» hace un `.datos5d` (`extrasFile.ts`: un ZIP con `data.json` y los archivos). Se abre con «Abrir BC3…», después del BC3. Lo que trae sustituye a lo que hay, en un paso que se deshace. Al guardar solo el BC3 se dice lo que no lleva.
+  - **Otra versión del mismo presupuesto**: los datos siguen con ella, y se dice cuántos no encajan.
+  - **Límites.** Al abrir un presupuesto de otra obra no pasan a él: se vuelve al anterior, o se abre su `.datos5d`. Si dos pestañas cambian datos en el mismo instante, pasa lo mismo que con los demás cambios. Un `.datos5d` se une por códigos: si se cambiaron después de guardarlo, lo que no encuentra se deja fuera, con aviso.
+  - **Sin probar**: la aplicación de escritorio y archivos grandes (cientos de MB) dentro de la sesión.
+
 ### Gemini
 
 - **2026-12-31 — A1 — este commit** — Comparación entre dos presupuestos BC3. Función pura de dominio `compareBudgets` en `src/domain/cost/compareBudgets.ts` (reutilizable por A2 y B1; recibe dos `{ budget, amounts }`, empareja por ruta exacta `id` y luego partidas movidas por código/sinónimo, calcula diferencias de medición, precio, importe, efecto medición/precio, porcentajes, deducciones, capítulos y subcapítulos y totales PEM/GG/BI/PEC/Baja/IVA/Total, avisos de moneda/porcentajes/decimales/banco, y exportación a `.xlsx`). Pantalla `BudgetComparePanel.tsx` integrada en `CompareView` (`BudgetToolViews.tsx`) con vista por capítulos y por partidas virtualizada (`LazyRows`), inversión A ↔ B, filtros, búsqueda, selección de partida en el presupuesto abierto, teclado y 800×600, en `es`/`gl`/`en`. Tests: `t300-compare-budgets-test.mjs` (10/10) y `bcompare` (`test/e2e/budget-compare-check.mjs`, 4/4) + regresión `budget` (25/25). Sin probar: ventana desacoplada del presupuesto, aplicación de escritorio, abrir el `.xlsx` exportado en Excel/Calc reales, ni comparación en navegador de dos archivos reales de >50.000 partidas (sí probada en dominio con 20.000 partidas). Nada necesario de Claude para A1 (no se tocaron archivos suyos).

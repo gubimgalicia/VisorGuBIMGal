@@ -1,7 +1,8 @@
 import { canRemoveCertification, certificationRefusal, certifiedPem, type Certification } from '../../domain/cost/certification';
 import { leavesOf } from '../../domain/cost/costLinks';
-import { diffBudgets, type BudgetPatch } from '../../domain/cost/budgetPatch';
-import { backwards, movedCertifications, newRevision, readWith, stepOf, type BudgetDraft, type BudgetMove, type BudgetStep, type LostQuantities } from '../../domain/cost/budgetStep';
+import { fittingExtras } from '../../domain/cost/budgetExtras';
+import { diffBudgets, isOnlyExtras, type BudgetPatch } from '../../domain/cost/budgetPatch';
+import { backwards, movedCertifications, newRevision, readWith, savedAfter, stepOf, type BudgetDraft, type BudgetMove, type BudgetStep, type LostQuantities } from '../../domain/cost/budgetStep';
 import type { Bc3Charset } from '../../domain/cost/charset';
 import { EditError, type BudgetChange, type EditRefusal } from '../../domain/cost/editBudget';
 import type { BudgetReadResult, ReadBudget } from '../../domain/cost/readBudget';
@@ -27,6 +28,8 @@ export interface BudgetState {
   revision: string | null;
   /** The revision that the user has in a BC3 file. */
   saved: string | null;
+  /** The same for what a BC3 has no place for, which has a file of its own. */
+  dataSaved: string | null;
   /** The last change, for the other windows and tabs. */
   move: BudgetMove | null;
   /** The changes, the last one at the end, and those undone. Not kept between sessions. */
@@ -71,6 +74,8 @@ export interface Replaced {
   kept: boolean;
   /** The new budget has some of the items, so they could go on with it: only the user knows. */
   adoptable: boolean;
+  /** What a BC3 has no place for goes on too, but for these rows, which speak of something that is not in the new one. */
+  dataLeft?: number;
   /** What the last one amounts to, before and now, when both are known. */
   before?: number;
   now?: number;
@@ -81,7 +86,7 @@ type CertificationMoment = Pick<BudgetState, 'certifications' | 'certification'>
 const MAX_HISTORY = 50;
 const MAX_STEPS = 100;
 
-const EMPTY: BudgetState = { source: null, read: null, base: null, revision: null, saved: null, move: null, past: [], future: [], effect: null, editsLost: false, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null, history: [], undo: null, replaced: null, elsewhere: null, shown: 0 };
+const EMPTY: BudgetState = { source: null, read: null, base: null, revision: null, saved: null, dataSaved: null, move: null, past: [], future: [], effect: null, editsLost: false, reading: null, error: null, selectedId: null, notSaved: false, certifications: [], certification: null, history: [], undo: null, replaced: null, elsewhere: null, shown: 0 };
 
 type Reader = (bytes: Uint8Array, charset: Bc3Charset | undefined, signal: AbortSignal) => Promise<BudgetReadResult>;
 
@@ -106,7 +111,14 @@ export function withCertification(
   return [...list.filter((c) => c.number !== was), next].sort((a, b) => a.number - b.number);
 }
 
-type Before = Pick<BudgetState, 'source' | 'read' | 'base' | 'revision' | 'saved' | 'past' | 'future' | 'certifications' | 'certification' | 'history'>;
+type Before = Pick<BudgetState, 'source' | 'read' | 'base' | 'revision' | 'saved' | 'dataSaved' | 'past' | 'future' | 'certifications' | 'certification' | 'history'>;
+
+/** It has something that no file has. Of a budget that has not been read, its draft tells. */
+const isUnsaved = ({ source, read, revision, saved, dataSaved }: Before): boolean => {
+  const draft = source ? waitingDrafts.get(source) : undefined;
+  const hasData = read ? read.budget.extras !== undefined : Boolean(draft?.patch.extras?.length);
+  return revision !== saved || (hasData && revision !== dataSaved);
+};
 
 /** Tells whoever has the names of the items that they are others. The plan answers with the links it loses. */
 type Renaming = (move: BudgetMove, token: object, restore: unknown) => unknown;
@@ -124,13 +136,13 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
   /** The budget of last time, until it has been read. If it never is, its certifications are still here. */
   let restoring: Before | null = null;
   const present = (): Before => {
-    const { source, read, base, revision, saved, past, future, certifications, certification, history } = store.getState();
-    return source || !restoring ? { source, read, base, revision, saved, past, future, certifications, certification, history } : restoring;
+    const { source, read, base, revision, saved, dataSaved, past, future, certifications, certification, history } = store.getState();
+    return source || !restoring ? { source, read, base, revision, saved, dataSaved, past, future, certifications, certification, history } : restoring;
   };
   /** What to give back if a budget with certifications, or changes that no file has, goes away. */
   const lost = (): Pick<BudgetState, 'undo' | 'replaced'> => {
     const now = present();
-    if ((now.certifications.length > 0 || now.revision !== now.saved) && now.source) return { undo: now, replaced: { kept: false, adoptable: false } };
+    if ((now.certifications.length > 0 || isUnsaved(now)) && now.source) return { undo: now, replaced: { kept: false, adoptable: false } };
     const { undo, replaced } = store.getState();
     return { undo, replaced };
   };
@@ -189,7 +201,7 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       source: { name: source.name, file, charset: source.charset },
       read: drafted ?? result.value,
       base: result.value,
-      ...(drafted ? { revision: draft!.revision, saved: draft!.saved } : {}),
+      ...(drafted ? { revision: draft!.revision, saved: draft!.saved, dataSaved: draft!.dataSaved ?? null } : {}),
       editsLost: Boolean(draft) && !drafted
     };
     const { undo, replaced } = now;
@@ -198,14 +210,22 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
       const certifications = kept?.certifications ?? now.certifications;
       const certification = now.certification ?? certifications.at(-1)?.number ?? null;
       store.setState({ ...opened, certifications, certification, history: now.history, undo, replaced });
-    } else if (before.certifications.length === 0 && before.revision !== before.saved && before.source) {
+    } else if (before.source && before.read && (before.certifications.length > 0 || before.read.budget.extras) && sameProject(before.read.budget, result.value.budget)) {
+      const { certifications, certification, history } = before;
+      const had = before.read.budget.extras;
+      const { extras, left } = fittingExtras(had, result.value.budget);
+      const what = { kept: true, adoptable: false, ...comparison(before, result.value), ...(had ? { dataLeft: left } : {}) };
+      // They are not in the file, so with them the budget is another revision of it.
+      const revision = extras ? newRevision() : null;
+      const isInFile = left === 0 && before.revision === before.dataSaved;
+      const carried = extras
+        ? { read: { ...result.value, budget: { ...result.value.budget, extras } }, revision, saved: revision, dataSaved: isInFile ? revision : null }
+        : {};
+      store.setState({ ...opened, ...carried, certifications, certification, history, undo: before, replaced: what });
+    } else if (before.certifications.length === 0 && isUnsaved(before) && before.source) {
       store.setState({ ...opened, undo: before, replaced: { kept: false, adoptable: false } });
     } else if (before.certifications.length === 0 || !before.source) {
       store.setState({ ...opened, undo, replaced });
-    } else if (before.read && sameProject(before.read.budget, result.value.budget)) {
-      const { certifications, certification, history } = before;
-      const what = { kept: true, adoptable: false, ...comparison(before, result.value) };
-      store.setState({ ...opened, certifications, certification, history, undo: before, replaced: what });
     } else {
       const adoptable = fits(result.value, before.certifications);
       store.setState({ ...opened, undo: before, replaced: { kept: false, adoptable } });
@@ -264,6 +284,7 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
     store.setState({
       read,
       revision: step.to,
+      ...savedAfter(now, step),
       move: { from: step.from, to: step.to, patch: step.patch, ids: step.ids },
       ...stacks,
       certifications,
@@ -326,14 +347,19 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
 
     /** The changes since the file, for the session and the budget window. Null when there are none. */
     draft(): BudgetDraft | null {
-      const { read, base, revision, saved } = store.getState();
+      const { read, base, revision, saved, dataSaved } = store.getState();
       if (!read || !base || revision === null) return null;
-      return { revision, saved, patch: diffBudgets(base.budget, read.budget), pem: read.amounts.pem };
+      return { revision, saved, dataSaved, patch: diffBudgets(base.budget, read.budget), pem: read.amounts.pem };
     },
 
     /** The user has a file with that revision. */
     markSaved(saved: string | null): void {
       store.setState({ saved });
+    },
+
+    /** The user has a file with the data of that revision that a BC3 has no place for. */
+    markDataSaved(dataSaved: string | null): void {
+      store.setState({ dataSaved });
     },
 
     dismissEffect(): void {
@@ -351,9 +377,10 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
 
     /** Another file was opened before the one of last time: its certifications wait, in case they are wanted. */
     remember(source: BudgetSource, certifications: readonly Certification[], draft: BudgetDraft | null = null): void {
-      if (certifications.length === 0 && (!draft || draft.revision === draft.saved)) return;
+      const last = beforeOf(source, certifications, draft);
+      if (certifications.length === 0 && !isUnsaved(last)) return;
       const { read, undo } = store.getState();
-      restoring = beforeOf(source, certifications, draft);
+      restoring = last;
       if (!read || undo) return;
       const waiting = restoring;
       restoring = null;
@@ -508,7 +535,8 @@ export function createBudgetStore(reader: Reader = readBudgetInWorker) {
 function readDraft(base: ReadBudget, { patch, pem }: BudgetDraft): ReadBudget | null {
   try {
     const read = readWith(base, patch);
-    return read?.amounts.pem === pem ? read : null;
+    // Costs say nothing of the total: they are not lost because this version adds up in another way.
+    return read && (isOnlyExtras(patch) || read.amounts.pem === pem) ? read : null;
   } catch {
     return null;
   }
@@ -526,6 +554,7 @@ function beforeOf(from: BudgetSource, certifications: readonly Certification[], 
     base: null,
     revision: draft?.revision ?? null,
     saved: draft?.saved ?? null,
+    dataSaved: draft?.dataSaved ?? null,
     past: [],
     future: [],
     certifications,

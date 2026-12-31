@@ -1,5 +1,5 @@
 import { amountsAfter } from './amounts';
-import { applyPatch, diffBudgets, inverseIds, renamedKeys, type BudgetPatch, type IdChange } from './budgetPatch';
+import { applyPatch, diffBudgets, inverseIds, isOnlyExtras, renamedKeys, type BudgetPatch, type IdChange } from './budgetPatch';
 import { renamedClosed, type Certification } from './certification';
 import { editBudget, type BudgetChange } from './editBudget';
 import type { ReadBudget } from './readBudget';
@@ -17,6 +17,8 @@ export interface BudgetDraft {
   revision: string;
   /** The revision that the user has in a BC3 file, or null: the file as it was opened. */
   saved: string | null;
+  /** The revision whose data, those that a BC3 has no place for, are in a file of their own. */
+  dataSaved?: string | null;
   patch: BudgetPatch;
   /** What it has to add up to when it is put back. */
   pem: number;
@@ -38,8 +40,8 @@ const keysOf = (patch: BudgetPatch): string[] => patch.concepts.map(([key]) => k
 export function stepOf(read: ReadBudget, change: BudgetChange, from: string | null, to = newRevision()): { read: ReadBudget; step: BudgetStep } | null {
   const { budget, ids, changed, select } = editBudget(read, change);
   const patch = diffBudgets(read.budget, budget, changed);
-  if (patch.tree === null && patch.concepts.length === 0 && Object.keys(patch.fields).length === 0) return null;
-  const amounts = amountsAfter(read, budget, changed);
+  if (isOnlyExtras(patch) && !patch.extras) return null;
+  const amounts = isOnlyExtras(patch) ? read.amounts : amountsAfter(read, budget, changed);
   const back = diffBudgets(budget, read.budget, changed);
   return { read: { ...read, budget, amounts }, step: { from, to, patch, back, ids, ...(select !== undefined ? { select } : {}) } };
 }
@@ -47,7 +49,21 @@ export function stepOf(read: ReadBudget, change: BudgetChange, from: string | nu
 /** The budget with those differences, or null when they are of another one. */
 export function readWith(read: ReadBudget, patch: BudgetPatch): ReadBudget | null {
   const budget = applyPatch(read.budget, patch);
-  return budget && { ...read, budget, amounts: amountsAfter(read, budget, keysOf(patch)) };
+  return budget && { ...read, budget, amounts: isOnlyExtras(patch) ? read.amounts : amountsAfter(read, budget, keysOf(patch)) };
+}
+
+/**
+ * Which revision each file has, after a step from the one it had. A step that a file has nothing of leaves it as
+ * good as it was: a cost is no reason to save the BC3 again, nor a price to save the costs.
+ */
+export function savedAfter<T extends { saved: string | null; dataSaved: string | null }>(
+  { saved, dataSaved }: T,
+  { from, to, patch }: Pick<BudgetMove, 'from' | 'to' | 'patch'>
+): { saved: string | null; dataSaved: string | null } {
+  return {
+    saved: saved === from && isOnlyExtras(patch) ? to : saved,
+    dataSaved: dataSaved === from && !patch.extras ? to : dataSaved
+  };
 }
 
 export const backwards = ({ from, to, patch, back, ids }: BudgetStep): BudgetStep => ({ from: to, to: from, patch: back, back: patch, ids: inverseIds(ids) });

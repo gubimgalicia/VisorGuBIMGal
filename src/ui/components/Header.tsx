@@ -158,7 +158,7 @@ export const Header: Component<HeaderProps> = (props) => {
         <input
           ref={budgetInputRef}
           type="file"
-          accept=".bc3"
+          accept=".bc3,.datos5d"
           data-testid="bc3-file-input"
           style={{ display: 'none' }}
           onChange={(e) => {
