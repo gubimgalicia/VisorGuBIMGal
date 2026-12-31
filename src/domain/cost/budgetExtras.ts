@@ -1,6 +1,7 @@
 import type { IdChange } from './budgetPatch';
 import { cleanOrder, followOrder, type ChangeOrder } from './orderData';
 import type { Bc3Charset } from './charset';
+import { cleanRequest, cleanSupplier, followPurchase, type PriceRequest, type Supplier } from './purchaseData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /** A contractor bid stored alongside the base budget in `Budget.extras.offers` (A2). */
@@ -62,6 +63,10 @@ export interface ExtraTables {
   offers: ContractorOffer;
   /** Images and files attached to a concept, pointing to `files` by `fileKey` (A7). */
   attachments: readonly ItemAttachment[];
+  /** Who sells or does something for the work. */
+  suppliers: Supplier;
+  /** What is asked to several of them, with their prices. See `purchases.ts`. */
+  requests: PriceRequest;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -164,7 +169,9 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
     by: 'concept',
     clean: cleanAttachments,
     copied: true
-  }
+  },
+  suppliers: { by: 'own', clean: cleanSupplier },
+  requests: { by: 'own', clean: cleanRequest, follow: followPurchase }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
 export const isExtraTable = (name: string): name is ExtraTable => Object.hasOwn(TABLES, name);
