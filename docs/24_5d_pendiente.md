@@ -39,7 +39,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 - [x] **C4. Control de calidad**: plan de ensayos, resultados y seguimiento. *Ya hay:* incidencias BCF. Hecho: ver «Estado».
 - [x] **C5. Estudio de seguridad y salud**, con su presupuesto y sus documentos. Hecho: ver «Estado».
 - [x] **C6. Manual de uso y mantenimiento**, con un plan enlazado a los elementos del modelo. Hecho: ver «Estado».
-- [ ] **C7. Varios usuarios a la vez**, con permisos e historial. *Necesita:* un servidor, que hoy el visor no tiene: hay que decidirlo antes. Decisión de Nick (2026-12-31): queda para más adelante.
+- [ ] **C7. Varios usuarios a la vez**, con permisos e historial. *Necesita:* un servidor, que hoy el visor no tiene: hay que decidirlo antes. Decisión de Nick (2026-12-31): descartada por ahora, porque el visor funciona entero en el navegador, sin servidor.
 - [x] **C8. Asistente con IA** para consultar y cambiar el presupuesto. *Necesita:* decidir qué datos pueden salir del equipo. Hecho (modo solo local por defecto + control explícito de privacidad): ver «Estado».
 
 ## Reparto
@@ -265,7 +265,7 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
   - **Para los informes (Gemini).** `priceRevision` da todo; con `provisional` distinto de cero el informe tiene que decirlo.
   - **Sin probar**: la aplicación de escritorio y una obra real con su revisión ya aprobada.
 
-- **2026-12-31 — Fin de la ronda 5: unión y revisión — el de este cambio** — Unida `gemini/bc3-5d` (C5, C6, C8 e informes de B5 a B7). C7 queda para más adelante. Tests nuevos: `t277` y `joint5` (navegador).
+- **2026-12-31 — Fin de la ronda 5: unión y revisión — el de este cambio** — Unida `gemini/bc3-5d` (C5, C6, C8 e informes de B5 a B7). C7 se descarta por ahora. Tests nuevos: `t277` y `joint5` (navegador).
   - **Arreglado en el asistente (C8).** «Reducir precios» los subía. «1.250» se leía como 1,25: ahora se lee como en el resto del visor (`parseAmount`, que pasa a `domain/cost/amountText.ts`). Lo que no se entiende detrás de un cambio de precios ya no se aplica a todo el presupuesto, ni el capítulo que un modelo externo se invente. Si un código está en varios sitios se pregunta cuál, en lugar de medir el primero. Avisa si los precios de un capítulo están también en otros y si hay partidas de porcentaje que no cambian. Una propuesta hecha antes de otro cambio ya no se aplica: lo deshacía.
   - **Arreglado en el mantenimiento (C6).** Una tarea mensual o semestral contaba una sola vez en su primer año. El Excel daba otro total si el coste llevaba más de dos decimales. Al cambiar la partida de una tarea, la anterior seguía enlazada.
   - **Arreglado en seguridad y salud (C5).** El capítulo que se inserta no sumaba lo mismo que el estudio si las cantidades llevaban más decimales que el presupuesto.
