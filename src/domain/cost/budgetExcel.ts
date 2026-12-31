@@ -28,6 +28,11 @@ import { contractProblems, expectedTotal, paperTotals } from './contracts';
 import { certifiedPeriods, deliveryProblems, invoiceProblems } from './invoices';
 import { compareQuotes, papersOf, supplierName } from './purchases';
 import { evaluateQualityPlan } from './qualityControl';
+import { evaluateSafetyStudy, safetyLocaleFor } from './safetyHealth';
+import { evaluateMaintenancePlan, maintenanceLocaleFor } from './maintenanceManual';
+import { workResults } from './workResults';
+import { cashFlow, type PlanMonth } from './cashFlow';
+import { booksOf } from './accounting';
 import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
 import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
 import { leavesOf } from './costLinks';
@@ -53,9 +58,17 @@ export interface BudgetExcelOptions {
   includeCarbon?: boolean;
   /** Include the Quality Control sheet when the budget has quality checks (C4). Default true. */
   includeQuality?: boolean;
+  /** Include the Safety & Health sheet when the budget has S&S measures (C5). Default true. */
+  includeSafety?: boolean;
+  /** Include the Operation & Maintenance sheet when the budget has maintenance tasks (C6). Default true. */
+  includeMaintenance?: boolean;
   /** Include internal Purchases/Contracts/Deliveries/Invoices sheets (B2/B3/B4). Default false (internal). */
   includePurchases?: boolean;
-  /** Optional full certifications list (used for B4 invoice problem checking). */
+  /** Include internal Results, Cash Flow and Accounting sheets (B5/B6/B7). Default false (internal). */
+  includeResults?: boolean;
+  /** Optional monthly schedule plan (used by B6 Cash Flow Excel sheet). */
+  planMonths?: readonly PlanMonth[] | null;
+  /** Optional full certifications list (used for B4/B5/B6 checking). */
   certifications?: readonly Certification[];
   /** Include the Measurements sheet (default true). */
   includeMeasurements?: boolean;
@@ -1690,6 +1703,86 @@ export function buildBudgetExcelSheets(
     }
   }
 
+  // Optional sheet: Safety & Health Study (C5) when measures exist
+  if (options.includeSafety !== false) {
+    const sSum = evaluateSafetyStudy({ budget, amounts });
+    if (sSum.measures.length > 0) {
+      const ss = safetyLocaleFor(options.locale);
+      const decAmt = budget.decimals.amount;
+      const sRows: XlsxCellInput[][] = sSum.measures.map((row, idx) => {
+        const rNum = idx + 2;
+        return [
+          row.measure.code,
+          ss.categories[row.measure.category],
+          row.measure.title,
+          row.measure.unit,
+          { value: row.measure.quantity, style: 'quantity' },
+          { value: row.measure.unitPrice, style: 'price' },
+          { formula: `ROUND(E${rNum}*F${rNum},${decAmt})`, value: row.amount, style: 'money' },
+          row.measure.standard
+        ];
+      });
+      sRows.push([
+        { value: ss.totalLabel, style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { formula: `ROUND(SUM(G2:G${sSum.measures.length + 1}),${decAmt})`, value: sSum.safetyPem, style: 'totalMoney' },
+        { value: '', style: 'total' }
+      ]);
+      sheets.push({
+        name: doc.sheetSafety.slice(0, 31),
+        headers: [ss.colCode, ss.colCategory, ss.colTitle, ss.colUnit, ss.colQty, ss.colPrice, ss.colAmount, ss.colStandard],
+        rows: sRows,
+        colWidths: [14, 24, 38, 8, 12, 14, 15, 22],
+        freezeRow: 1
+      });
+    }
+  }
+
+  // Optional sheet: Operation & Maintenance Plan (C6) when tasks exist
+  if (options.includeMaintenance !== false) {
+    const mSum = evaluateMaintenancePlan({ budget, amounts });
+    if (mSum.tasks.length > 0) {
+      const ms = maintenanceLocaleFor(options.locale);
+      const decAmt = budget.decimals.amount;
+      const mRows: XlsxCellInput[][] = mSum.tasks.map((row, idx) => {
+        const rNum = idx + 2;
+        return [
+          row.task.code,
+          ms.systems[row.task.system],
+          row.task.title,
+          row.task.frequencyMonths,
+          ms.roles[row.task.responsible],
+          { value: row.resolvedGuids.length, style: 'quantity' },
+          { value: row.occurrencesInHorizon, style: 'quantity' },
+          { value: roundTo(row.task.unitCost, decAmt), style: 'price' },
+          { formula: `ROUND(G${rNum}*H${rNum},${decAmt})`, value: row.horizonCost, style: 'money' }
+        ];
+      });
+      mRows.push([
+        { value: ms.totalLabel, style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { formula: `ROUND(SUM(I2:I${mSum.tasks.length + 1}),${decAmt})`, value: mSum.totalHorizonCost, style: 'totalMoney' }
+      ]);
+      sheets.push({
+        name: doc.sheetMaintenance.slice(0, 31),
+        headers: [ms.colCode, ms.colSystem, ms.colTitle, ms.colFrequency, ms.colResponsible, ms.colElements, ms.colOperations, ms.colUnitCost, ms.colHorizonCost],
+        rows: mRows,
+        colWidths: [14, 24, 38, 12, 22, 10, 10, 13, 15],
+        freezeRow: 1
+      });
+    }
+  }
+
   // Optional internal sheets: Purchases (B2), Contracts (B3), Deliveries & Invoices (B4)
   if (options.includePurchases === true) {
     const today = (options.header?.date ?? '').trim() || new Date().toISOString().slice(0, 10);
@@ -1788,6 +1881,90 @@ export function buildBudgetExcelSheets(
         headers: [doc.ordersColNumber, doc.ordersColDate, doc.purchasesColSupplier, doc.purchasesColStatus, doc.purchasesColBase, doc.purchasesColVat, doc.purchasesColRetention, doc.purchasesColDue, doc.purchasesColProblems],
         rows: invRows,
         colWidths: [14, 14, 28, 14, 14, 13, 13, 14, 10],
+        freezeRow: 1
+      });
+    }
+  }
+
+  // Optional internal sheets: Real Cost & Profit (B5), Cash Flow (B6) & Accounting Entries (B7)
+  if (options.includeResults === true) {
+    const certList = options.certifications ?? (options.certification ? [options.certification] : []);
+    const today = (options.header?.date ?? '').trim() || new Date().toISOString().slice(0, 10);
+    const readLite = { budget, amounts };
+
+    // B5: Real cost & profit
+    const res = workResults(readLite, certList);
+    const resRows: XlsxCellInput[][] = [];
+    const visitRes = (item: BudgetItem) => {
+      const r = res.items.get(item.id);
+      if (r) {
+        const profitEnd = r.final !== null ? roundTo(r.knownSale - r.final, budget.decimals.amount) : null;
+        resRows.push([
+          item.code,
+          titleOf(budget, item.concept),
+          r.planned !== null ? { value: r.planned, style: 'money' } : '',
+          { value: r.spent, style: 'money' },
+          r.final !== null ? { value: r.final, style: 'money' } : '',
+          r.overEnd !== null ? { value: r.overEnd, style: 'money' } : '',
+          { value: r.knownSale, style: 'money' },
+          profitEnd !== null ? { value: profitEnd, style: 'money' } : '',
+          r.missing
+        ]);
+      }
+      for (const ch of item.children) visitRes(ch);
+    };
+    for (const ch of selectedChapters) visitRes(ch);
+    if (resRows.length > 0) {
+      sheets.push({
+        name: doc.sheetResults.slice(0, 31),
+        headers: [doc.colCode, doc.colDescription, doc.resultsColPlanned, doc.resultsColSpent, doc.resultsColFinal, doc.resultsColDev, doc.resultsColSale, doc.resultsColProfit, doc.resultsColMissing],
+        rows: resRows,
+        colWidths: [14, 36, 14, 14, 14, 14, 14, 14, 12],
+        freezeRow: 1
+      });
+    }
+
+    // B6: Cash Flow
+    const cf = cashFlow(readLite, certList, { today, plan: options.planMonths ?? null, forecast: true, results: res });
+    if (cf.months.length > 0) {
+      const cfRows: XlsxCellInput[][] = cf.months.map((m) => [
+        m.month,
+        { value: m.in, style: 'money' },
+        { value: m.out, style: 'money' },
+        { value: m.balance, style: 'money' },
+        m.forecast ? doc.cashForecast : doc.cashActual
+      ]);
+      sheets.push({
+        name: doc.sheetCashFlow.slice(0, 31),
+        headers: [doc.cashColMonth, doc.cashColIn, doc.cashColOut, doc.cashColBalance, doc.cashColKind],
+        rows: cfRows,
+        colWidths: [14, 16, 16, 16, 16],
+        freezeRow: 1
+      });
+    }
+
+    // B7: Accounting entries
+    const books = booksOf(budget, '', '');
+    if (books.entries.length > 0) {
+      const accRows: XlsxCellInput[][] = [];
+      for (const entry of books.entries) {
+        for (const line of entry.lines) {
+          accRows.push([
+            entry.number,
+            entry.date,
+            entry.document,
+            entry.name,
+            line.account,
+            { value: line.debit, style: 'money' },
+            { value: line.credit, style: 'money' }
+          ]);
+        }
+      }
+      sheets.push({
+        name: doc.sheetAccounting.slice(0, 31),
+        headers: [doc.ordersColNumber, doc.ordersColDate, doc.accColDoc, doc.purchasesColSupplier, doc.accColAccount, doc.accDebit, doc.accCredit],
+        rows: accRows,
+        colWidths: [10, 13, 18, 28, 14, 14, 14],
         freezeRow: 1
       });
     }

@@ -27,6 +27,9 @@ import { computeWasteSummary } from '../../../domain/cost/wasteManagement';
 import { computeCarbonSummary } from '../../../domain/cost/carbonFootprint';
 import { papersOf } from '../../../domain/cost/purchases';
 import { evaluateQualityPlan, qualityChecksOf } from '../../../domain/cost/qualityControl';
+import { safetyMeasuresOf } from '../../../domain/cost/safetyHealth';
+import { maintenanceTasksOf } from '../../../domain/cost/maintenanceManual';
+import type { PlanMonth } from '../../../domain/cost/cashFlow';
 import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import type { TopicName } from './budgetTools';
@@ -57,6 +60,7 @@ export interface BudgetReportDialogProps {
   certification?: Certification | null;
   previousCertification?: Certification | null;
   certifications?: readonly Certification[];
+  planMonths?: readonly PlanMonth[] | null;
   topics?: readonly TopicName[];
   initialKind?: BudgetReportKind;
   onSaveFile: (options: SaveFileOptions) => Promise<boolean>;
@@ -81,8 +85,13 @@ const KIND_LABEL_KEY: Record<BudgetReportKind, `costTools.reports.${string}`> = 
   waste: 'costTools.reports.reportWaste',
   carbon: 'costTools.reports.reportCarbon',
   quality: 'costTools.reports.reportQuality',
+  safety: 'costTools.reports.reportSafety',
+  maintenance: 'costTools.reports.reportMaintenance',
   purchases: 'costTools.reports.reportPurchases',
-  invoices: 'costTools.reports.reportInvoices'
+  invoices: 'costTools.reports.reportInvoices',
+  results: 'costTools.reports.reportResults',
+  cashFlow: 'costTools.reports.reportCashFlow',
+  accounting: 'costTools.reports.reportAccounting'
 };
 
 /** Transcodes PNG/WebP or oversized JPEG Blobs into a compact JPEG data URL (≤800px) for PDF `/DCTDecode`. */
@@ -169,12 +178,23 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
     () => computeCarbonSummary({ budget: props.budget, amounts: props.amounts }, { banks: readyBanks() }).totals.coveredItems > 0
   );
   const hasQuality = createMemo(() => qualityChecksOf(props.budget).length > 0);
+  const hasSafety = createMemo(() => safetyMeasuresOf(props.budget).length > 0);
+  const hasMaintenance = createMemo(() => maintenanceTasksOf(props.budget).length > 0);
   const hasPurchases = createMemo(
     () => papersOf(props.budget, 'requests').length > 0 || papersOf(props.budget, 'contracts').length > 0
   );
   const hasInvoices = createMemo(
     () => papersOf(props.budget, 'deliveries').length > 0 || papersOf(props.budget, 'invoices').length > 0
   );
+  const hasResults = createMemo(
+    () =>
+      hasCosts() ||
+      hasPurchases() ||
+      hasInvoices() ||
+      papersOf(props.budget, 'expenses').length > 0 ||
+      (props.certifications?.length ?? 0) > 0
+  );
+  const hasAccounting = createMemo(() => papersOf(props.budget, 'invoices').length > 0);
 
   // Prepare item attachment images & BC3 refs asynchronously for preview and PDF Worker export (A7)
   createEffect(() => {
@@ -382,8 +402,12 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
     if (kind() === 'waste' && !hasWaste()) return false;
     if (kind() === 'carbon' && !hasCarbon()) return false;
     if (kind() === 'quality' && !hasQuality()) return false;
+    if (kind() === 'safety' && !hasSafety()) return false;
+    if (kind() === 'maintenance' && !hasMaintenance()) return false;
     if (kind() === 'purchases' && !hasPurchases()) return false;
     if (kind() === 'invoices' && !hasInvoices()) return false;
+    if ((kind() === 'results' || kind() === 'cashFlow') && !hasResults()) return false;
+    if (kind() === 'accounting' && !hasAccounting()) return false;
     return true;
   });
 
@@ -447,7 +471,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
       wasteSummary: wasteSummaryForReport(),
       carbonSummary: carbonSummaryForReport(),
       qualitySummary: qualitySummaryForReport(),
-      certifications: props.certifications
+      certifications: props.certifications,
+      planMonths: props.planMonths ?? null
     });
   });
 
@@ -503,6 +528,7 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
           wasteSummary: wasteSummaryForReport(),
           carbonSummary: carbonSummaryForReport(),
           qualitySummary: qualitySummaryForReport(),
+          planMonths: props.planMonths ?? null,
           certifications: props.certifications
         },
         abortCtrl.signal
@@ -547,6 +573,8 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
           includeMeasurements: includeLines(),
           includeCosts: kind() === 'costs',
           includePurchases: kind() === 'purchases' || kind() === 'invoices',
+          includeResults: kind() === 'results' || kind() === 'cashFlow' || kind() === 'accounting',
+          planMonths: props.planMonths ?? null,
           certifications: props.certifications,
           certification: props.certification ? { ...props.certification, quantities: { ...props.certification.quantities } } : null,
           previousCertification: props.previousCertification
@@ -717,8 +745,13 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                         (k === 'waste' && !hasWaste()) ||
                         (k === 'carbon' && !hasCarbon()) ||
                         (k === 'quality' && !hasQuality()) ||
+                        (k === 'safety' && !hasSafety()) ||
+                        (k === 'maintenance' && !hasMaintenance()) ||
                         (k === 'purchases' && !hasPurchases()) ||
-                        (k === 'invoices' && !hasInvoices())
+                        (k === 'invoices' && !hasInvoices()) ||
+                        (k === 'results' && !hasResults()) ||
+                        (k === 'cashFlow' && !hasResults()) ||
+                        (k === 'accounting' && !hasAccounting())
                       }
                     >
                       {t(KIND_LABEL_KEY[k] as 'costTools.reports.reportBudget')}

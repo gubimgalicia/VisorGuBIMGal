@@ -6,6 +6,8 @@ import { cleanWasteRules, cleanWasteStudy, type WasteRule, type WasteStudyConfig
 import { cleanCarbonStudy, cleanEnvironmentalFactor, type CarbonStudyMeta, type EnvironmentalFactor } from './carbonData';
 import { cleanQualityCheck, followQualityCheck, type QualityCheck } from './qualityData';
 import { cleanIndices, cleanRevision, type Indices, type RevisionTerms } from './revisionData';
+import { cleanSafetyMeasure, cleanSafetyStudy, followSafetyMeasure, type SafetyMeasure, type SafetyStudyMeta } from './safetyData';
+import { cleanMaintenanceManual, cleanMaintenanceTask, followMaintenanceTask, type MaintenanceManualMeta, type MaintenanceTask } from './maintenanceData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /** A contractor bid stored alongside the base budget in `Budget.extras.offers` (A2). */
@@ -98,6 +100,14 @@ export interface ExtraTables {
   revision: RevisionTerms;
   /** Indices of materials, by month (`YYYY-MM`), besides those that the viewer brings. */
   indices: Indices;
+  /** Safety & Health Study measures and budget items (C5 — RD 1627/1997). */
+  safety: SafetyMeasure;
+  /** Safety & Health Study metadata and general conditions (C5). */
+  safetyStudy: SafetyStudyMeta;
+  /** Building Operation & Maintenance preventive tasks linked to BIM elements (C6). */
+  maintenance: MaintenanceTask;
+  /** Operation & Maintenance Manual metadata and rules (C6). */
+  maintenanceManual: MaintenanceManualMeta;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -216,7 +226,11 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   carbonStudy: { by: 'own', clean: cleanCarbonStudy },
   quality: { by: 'own', clean: cleanQualityCheck, follow: followQualityCheck },
   revision: { by: 'own', clean: cleanRevision },
-  indices: { by: 'own', clean: cleanIndices }
+  indices: { by: 'own', clean: cleanIndices },
+  safety: { by: 'own', clean: cleanSafetyMeasure, follow: followSafetyMeasure },
+  safetyStudy: { by: 'own', clean: cleanSafetyStudy },
+  maintenance: { by: 'own', clean: cleanMaintenanceTask, follow: followMaintenanceTask },
+  maintenanceManual: { by: 'own', clean: cleanMaintenanceManual }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
 export const isExtraTable = (name: string): name is ExtraTable => Object.hasOwn(TABLES, name);

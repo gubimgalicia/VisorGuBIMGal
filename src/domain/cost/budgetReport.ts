@@ -42,6 +42,11 @@ import { contractProblems, contractsTotals, expectedTotal, paperTotals } from '.
 import { certifiedPeriods, contractProgress, deliveryProblems, invoiceProblems, invoiceSums } from './invoices';
 import { compareQuotes, costsOfRequest, papersOf, supplierName } from './purchases';
 import { evaluateQualityPlan, type QualitySummary } from './qualityControl';
+import { evaluateSafetyStudy, safetyLocaleFor, type SafetySummary } from './safetyHealth';
+import { evaluateMaintenancePlan, maintenanceLocaleFor, type MaintenanceSummary } from './maintenanceManual';
+import { workResults } from './workResults';
+import { cashFlow, type PlanMonth } from './cashFlow';
+import { booksOf } from './accounting';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
 export type BudgetReportKind =
@@ -59,8 +64,13 @@ export type BudgetReportKind =
   | 'waste'
   | 'carbon'
   | 'quality'
+  | 'safety'
+  | 'maintenance'
   | 'purchases'
-  | 'invoices';
+  | 'invoices'
+  | 'results'
+  | 'cashFlow'
+  | 'accounting';
 
 export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'measurements',
@@ -77,8 +87,13 @@ export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'waste',
   'carbon',
   'quality',
+  'safety',
+  'maintenance',
   'purchases',
-  'invoices'
+  'invoices',
+  'results',
+  'cashFlow',
+  'accounting'
 ];
 
 export type ReportPaper = 'A4' | 'A3';
@@ -122,7 +137,13 @@ export interface BudgetReportOptions {
   carbonSummary?: CarbonSummary | null;
   /** Optional pre-computed Quality Control summary including live BCF statuses (C4). */
   qualitySummary?: QualitySummary | null;
-  /** Optional full list of certifications (used by B4 `invoices` report for `certifiedPeriods`). */
+  /** Optional pre-computed Safety & Health Study summary (C5). */
+  safetySummary?: SafetySummary | null;
+  /** Optional pre-computed Operation & Maintenance Plan summary (C6). */
+  maintenanceSummary?: MaintenanceSummary | null;
+  /** Optional monthly schedule plan (used by B6 `cashFlow` report). */
+  planMonths?: readonly PlanMonth[] | null;
+  /** Optional full list of certifications (used by B4 `invoices`, B5 `results`, B6 `cashFlow`). */
   certifications?: readonly Certification[];
 }
 
@@ -1187,8 +1208,13 @@ function reportKindTitle(kind: BudgetReportKind, strings: ReportStrings): string
     case 'waste': return strings.reportWaste;
     case 'carbon': return strings.reportCarbon;
     case 'quality': return strings.reportQuality;
+    case 'safety': return strings.reportSafety;
+    case 'maintenance': return strings.reportMaintenance;
     case 'purchases': return strings.reportPurchases;
     case 'invoices': return strings.reportInvoices;
+    case 'results': return strings.reportResults;
+    case 'cashFlow': return strings.reportCashFlow;
+    case 'accounting': return strings.reportAccounting;
   }
 }
 
@@ -1444,6 +1470,455 @@ export function budgetReportToSvgPages(
     options.maxPages,
     tpl
   );
+
+  // --- 0A-sexies. OPERATION & MAINTENANCE MANUAL (C6) ----------------------
+  if (options.kind === 'maintenance') {
+    const summary = options.maintenanceSummary ?? evaluateMaintenancePlan({ budget, amounts });
+    const ms = maintenanceLocaleFor(options.locale);
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+    if (summary.hasEstimated && doc.ensureSpace(6.5)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.8, '#fff7ed', PALETTE.warnInk, 0.2));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 3.9, truncateText(ms.estimatedNote, doc.contentW - 3, 1.9), 1.9, PALETTE.warnInk, { bold: true }));
+      doc.advance(7.0);
+    }
+
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 4;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [ms.labelAnnualCost, `${fmt.money(summary.annualAvgCost)} (${fmt.num(summary.annualShareOfPemPct, 2)}%)`],
+        [ms.labelHorizonCost, `${fmt.money(summary.totalHorizonCost)} (${summary.meta.horizonYears}a)`],
+        [ms.labelCoverage, `${summary.coveredGuids.length}`],
+        [ms.labelHandover, summary.meta.handoverDate || '-']
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.3), 2.3, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    if (doc.canContinue && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ms.secPlan, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const colW = [16, 28, doc.contentW - 16 - 28 - 18 - 22 - 12 - 22, 18, 22, 12, 22];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      if (doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ms.colCode, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, ms.colSystem, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.7, ms.colTitle, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.7, ms.colFrequency, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[4] + 1, doc.y + 3.7, ms.colResponsible, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, ms.colElements, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, ms.colHorizonCost, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.4);
+      }
+      for (const row of summary.tasks) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(row.task.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ms.systems[row.task.system], colW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.task.title, colW[2] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(`${row.task.frequencyMonths}m`, colW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(xs[4] + 1, doc.y + 3.3, truncateText(ms.roles[row.task.responsible], colW[4] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, String(row.resolvedGuids.length), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(row.horizonCost), 1.9, PALETTE.ink, { bold: true }));
+        doc.advance(4.8);
+      }
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ms.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, fmt.money(summary.totalHorizonCost), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    if (doc.canContinue && summary.byYear.length > 0 && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ms.secCalendar, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      for (const y of summary.byYear) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        const yrLabel = `${ms.yearPrefix} ${y.yearIndex}${y.calendarYear ? ` (${y.calendarYear})` : ''}`;
+        const line = `${yrLabel}: ${y.operationCount} ${ms.colOperations.toLowerCase()} · ${fmt.money(y.totalCost)}${y.taskCodes.length ? ` — ${y.taskCodes.join(', ')}` : ''}`;
+        emitPaginatedLines(doc, wrapText(line, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.ink);
+      }
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: summary.tasks.length, totals };
+  }
+
+  // --- 0A-septies. REAL COST & PROFIT REPORT (B5) --------------------------
+  if (options.kind === 'results') {
+    const certList = options.certifications ?? (options.certification ? [options.certification] : []);
+    const res = workResults({ budget, amounts }, certList);
+    const rootRes = res.items.get(budget.root.id);
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+    if (doc.ensureSpace(6.2)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.5, '#fff7ed', PALETTE.warnInk, 0.2));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 3.7, truncateText(strings.doc.internalOnlyNotice, doc.contentW - 3, 1.9), 1.9, PALETTE.warnInk, { bold: true }));
+      doc.advance(6.6);
+    }
+    if (rootRes && rootRes.missing > 0 && doc.ensureSpace(6.2)) {
+      const msg = strings.doc.resultsMissingNotice.replace('{count}', String(rootRes.missing));
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.5, '#fef2f2', PALETTE.warnInk, 0.2));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 3.7, truncateText(msg, doc.contentW - 3, 1.95), 1.95, PALETTE.warnInk, { bold: true }));
+      doc.advance(6.6);
+    }
+
+    const kpiH = 12;
+    if (rootRes && doc.ensureSpace(kpiH + 4)) {
+      const colsK = 4;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const profitEnd = rootRes.final !== null ? roundTo(res.charged.end - rootRes.final, budget.decimals.amount) : null;
+      const kpis: Array<[string, string]> = [
+        [strings.doc.resultsColPlanned, rootRes.planned !== null ? fmt.money(rootRes.planned) : '-'],
+        [strings.doc.resultsColSpent, fmt.money(rootRes.spent)],
+        [strings.doc.resultsColFinal, rootRes.final !== null ? fmt.money(rootRes.final) : '-'],
+        [strings.doc.resultsColProfit, profitEnd !== null ? fmt.money(profitEnd) : '-']
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.3), 2.3, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    const colW = [18, doc.contentW - 18 - 22 - 22 - 22 - 22 - 22, 22, 22, 22, 22, 22];
+    const xs: number[] = [];
+    let cx = doc.pad;
+    for (const cw of colW) { xs.push(cx); cx += cw; }
+    if (doc.ensureSpace(5.4)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, accent));
+      doc.push(textEl(xs[0] + 1, doc.y + 3.7, strings.doc.colCode, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(xs[1] + 1, doc.y + 3.7, strings.doc.colDescription, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.7, strings.doc.resultsColPlanned, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.7, strings.doc.resultsColSpent, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, strings.doc.resultsColFinal, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, strings.doc.resultsColDev, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, strings.doc.resultsColSale, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.advance(5.4);
+    }
+
+    let rendered = 0;
+    const visitResult = (item: BudgetItem, depth: number) => {
+      if (!doc.canContinue) return;
+      const r = res.items.get(item.id);
+      if (!r) return;
+      if (!doc.ensureSpace(4.8)) return;
+      rendered++;
+      const missingMark = r.missing > 0 ? ` [${strings.doc.resultsMissingTag.replace('{count}', String(r.missing))}]` : '';
+      const bg = item.chapter ? PALETTE.subChapterBg : PALETTE.bg;
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
+      doc.push(textEl(xs[0] + 1 + Math.min(depth, 3) * 1.5, doc.y + 3.3, truncateText(item.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: item.chapter }));
+      doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(`${titleOf(budget, item.concept)}${missingMark}`, colW[1] - 2, 1.9), 1.9, r.missing > 0 ? PALETTE.warnInk : PALETTE.ink, { bold: item.chapter }));
+      doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, r.planned !== null ? fmt.money(r.planned) : '-', 1.9, PALETTE.ink));
+      doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.money(r.spent), 1.9, PALETTE.ink));
+      doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, r.final !== null ? fmt.money(r.final) : '-', 1.9, PALETTE.ink));
+      doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, r.overEnd !== null ? fmt.money(r.overEnd) : '-', 1.9, (r.overEnd ?? 0) > 0 ? PALETTE.warnInk : PALETTE.ink));
+      doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(r.knownSale), 1.9, PALETTE.ink));
+      doc.advance(4.8);
+      for (const ch of item.children) visitResult(ch, depth + 1);
+    };
+    for (const ch of selectedChapters) visitResult(ch, 0);
+
+    if (doc.canContinue && (res.unassigned.spent !== 0 || res.unassigned.left !== 0) && doc.ensureSpace(6.0)) {
+      doc.advance(1.5);
+      const uLine = `${strings.doc.resultsUnassigned}: ${strings.doc.resultsColSpent} ${fmt.money(res.unassigned.spent)} · ${strings.doc.resultsLeft} ${fmt.money(res.unassigned.left)}`;
+      emitPaginatedLines(doc, wrapText(uLine, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.inkMuted, { italic: true });
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: rendered, totals };
+  }
+
+  // --- 0A-octies. CASH FLOW REPORT (B6) ------------------------------------
+  if (options.kind === 'cashFlow') {
+    const certList = options.certifications ?? (options.certification ? [options.certification] : []);
+    const today = (options.header?.date ?? '').trim() || new Date().toISOString().slice(0, 10);
+    const cf = cashFlow({ budget, amounts }, certList, { today, plan: options.planMonths ?? null, forecast: true });
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+    if (doc.ensureSpace(6.2)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.5, '#fff7ed', PALETTE.warnInk, 0.2));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 3.7, truncateText(strings.doc.internalOnlyNotice, doc.contentW - 3, 1.9), 1.9, PALETTE.warnInk, { bold: true }));
+      doc.advance(6.6);
+    }
+
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 4;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [strings.doc.cashOpening, fmt.money(cf.opening)],
+        [strings.doc.cashNow, fmt.money(cf.now)],
+        [strings.doc.cashLowest, `${fmt.money(cf.lowest.balance)} (${cf.lowest.date || '-'})`],
+        [strings.doc.cashEnd, fmt.money(cf.end)]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.3), 2.3, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    const colW = [28, 36, 36, 36, doc.contentW - 28 - 36 - 36 - 36];
+    const xs: number[] = [];
+    let cx = doc.pad;
+    for (const cw of colW) { xs.push(cx); cx += cw; }
+    if (doc.ensureSpace(5.4)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, accent));
+      doc.push(textEl(xs[0] + 1, doc.y + 3.7, strings.doc.cashColMonth, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[1] + colW[1] - 1, doc.y + 3.7, strings.doc.cashColIn, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.7, strings.doc.cashColOut, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.7, strings.doc.cashColBalance, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(xs[4] + 2, doc.y + 3.7, strings.doc.cashColKind, 2.0, PALETTE.headerInk, { bold: true }));
+      doc.advance(5.4);
+    }
+    for (const m of cf.months) {
+      if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, m.balance < 0 ? '#fef2f2' : PALETTE.bg, PALETTE.gridLight, 0.14));
+      doc.push(textEl(xs[0] + 1, doc.y + 3.3, m.month, 1.9, PALETTE.ink, { bold: true }));
+      doc.push(rightTextEl(xs[1] + colW[1] - 1, doc.y + 3.3, fmt.money(m.in), 1.9, PALETTE.ink));
+      doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, fmt.money(m.out), 1.9, PALETTE.ink));
+      doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.money(m.balance), 1.9, m.balance < 0 ? PALETTE.warnInk : PALETTE.ink, { bold: true }));
+      doc.push(textEl(xs[4] + 2, doc.y + 3.3, m.forecast ? strings.doc.cashForecast : strings.doc.cashActual, 1.9, PALETTE.inkMuted));
+      doc.advance(4.8);
+    }
+    if (doc.canContinue && cf.undated.length > 0 && doc.ensureSpace(6.0)) {
+      doc.advance(1.5);
+      const uSum = roundTo(cf.undated.reduce((s, mv) => s + mv.amount, 0), budget.decimals.amount);
+      const msg = strings.doc.cashUndatedNotice.replace('{count}', String(cf.undated.length)).replace('{amount}', fmt.money(uSum));
+      emitPaginatedLines(doc, wrapText(msg, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.warnInk, { italic: true });
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: cf.months.length, totals };
+  }
+
+  // --- 0A-nonies. ACCOUNTING BOOKS & ENTRIES REPORT (B7) -------------------
+  if (options.kind === 'accounting') {
+    const books = booksOf(budget, '', '');
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+    if (doc.ensureSpace(6.2)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.5, '#fff7ed', PALETTE.warnInk, 0.2));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 3.7, truncateText(strings.doc.accountingDisclaimer, doc.contentW - 3, 1.9), 1.9, PALETTE.warnInk, { bold: true }));
+      doc.advance(6.6);
+    }
+
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 4;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [strings.doc.accReceived, String(books.received.length)],
+        [strings.doc.accIssued, String(books.issued.length)],
+        [strings.doc.accEntries, `${books.entries.length} (${fmt.money(books.debit)})`],
+        [strings.doc.purchasesColProblems, String(books.problems.length)]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.3), 2.3, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    const emitBook = (heading: string, rows: typeof books.received) => {
+      if (!doc.canContinue || rows.length === 0 || !doc.ensureSpace(12)) return;
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.8, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.0, heading, 2.3, PALETTE.headerInk, { bold: true }));
+      doc.advance(6.6);
+      const colW = [20, 22, doc.contentW - 20 - 22 - 22 - 24 - 20 - 24, 22, 24, 20, 24];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.4, strings.doc.ordersColDate, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.4, strings.doc.ordersColNumber, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.4, strings.doc.purchasesColSupplier, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.4, strings.doc.accColAccount, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.4, strings.doc.purchasesColBase, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.4, strings.doc.purchasesColVat, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.4, strings.doc.purchasesColDue, 1.9, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const r of rows) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.2, r.date, 1.85, PALETTE.ink));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.2, truncateText(r.number, colW[1] - 2, 1.85), 1.85, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.2, truncateText(r.name, colW[2] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.2, r.account, 1.85, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.2, fmt.money(r.base), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.2, fmt.money(r.vat), 1.85, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.2, fmt.money(r.due), 1.85, PALETTE.ink, { bold: true }));
+        doc.advance(4.6);
+      }
+      doc.advance(2.5);
+    };
+
+    emitBook(strings.doc.accReceived, books.received);
+    emitBook(strings.doc.accIssued, books.issued);
+
+    if (doc.canContinue && books.entries.length > 0 && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.8, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.0, `${strings.doc.accEntries} (${strings.doc.accDebit}: ${fmt.money(books.debit)} / ${strings.doc.accCredit}: ${fmt.money(books.credit)})`, 2.2, PALETTE.headerInk, { bold: true }));
+      doc.advance(6.6);
+      for (const entry of books.entries) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        const summaryLine = `#${entry.number} · ${entry.date} · ${entry.document} · ${entry.name} — ${entry.lines.map((l) => `${l.account} (${l.debit ? `D ${fmt.money(l.debit)}` : `H ${fmt.money(l.credit)}`})`).join(' | ')}`;
+        emitPaginatedLines(doc, wrapText(summaryLine, doc.contentW - 2, 1.85), doc.pad + 1, 1.85, 2.9, PALETTE.ink);
+      }
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: books.entries.length, totals };
+  }
+
+  // --- 0A-quinquies. SAFETY & HEALTH STUDY (C5 — RD 1627/1997) -------------
+  if (options.kind === 'safety') {
+    const summary = options.safetySummary ?? evaluateSafetyStudy({ budget, amounts });
+    const ss = safetyLocaleFor(options.locale);
+    const accent = tpl?.accentColor || PALETTE.accent;
+    const { meta, requirement } = summary;
+    const modeTitle = meta.studyType === 'ess' ? ss.docTitleEss : ss.docTitleEbss;
+
+    doc.startFirstPage();
+
+    if (summary.hasEstimated && doc.ensureSpace(6.5)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.8, '#fff7ed', PALETTE.warnInk, 0.2));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 3.9, truncateText(ss.estimatedNote, doc.contentW - 3, 1.9), 1.9, PALETTE.warnInk, { bold: true }));
+      doc.advance(7.0);
+    }
+
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 4;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [ss.labelStudyType, meta.studyType.toUpperCase() + (requirement.mismatch ? ` (! ${requirement.requiredType.toUpperCase()})` : '')],
+        [ss.labelSafetyPem, fmt.money(summary.safetyPem)],
+        [ss.labelSharePem, `${fmt.num(summary.shareOfPemPct, 2)}%`],
+        [ss.labelManDays, `${requirement.estimatedManDays} (${meta.maxWorkers} / ${meta.durationMonths}m)`]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.3), 2.3, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    // Section 1: Regulatory check & Memory
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `${ss.secMemory} — ${modeTitle}`, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const metaLines = [
+        `${ss.labelPromoter}: ${meta.promoter || '-'} · ${ss.labelAuthor}: ${meta.author || '-'} · ${ss.labelCoordinator}: ${meta.coordinator || '-'}`,
+        `${ss.labelLocation}: ${meta.location || '-'} · ${ss.labelEmergency}: ${[meta.emergencyCenter, meta.emergencyPhone].filter(Boolean).join(' · ') || '112'}`,
+        `${ss.labelRequired}: ${requirement.requiredType === 'ess' ? ss.docTitleEss : ss.docTitleEbss}${requirement.triggers.length ? ` (${requirement.triggers.map((tr) => ss.triggers[tr]).join('; ')})` : ''}`
+      ];
+      for (const line of metaLines) {
+        if (!doc.canContinue) break;
+        emitPaginatedLines(doc, wrapText(line, doc.contentW - 2, 2.0), doc.pad + 1, 2.0, 3.1, PALETTE.ink);
+      }
+      doc.advance(2.0);
+    }
+
+    // Section 2: Safety Budget table
+    if (doc.canContinue && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secBudget, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const colW = [18, 30, doc.contentW - 18 - 30 - 10 - 16 - 20 - 22, 10, 16, 20, 22];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      if (doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ss.colCode, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, ss.colCategory, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.7, ss.colTitle, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.7, ss.colUnit, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, ss.colQty, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, ss.colPrice, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, ss.colAmount, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.4);
+      }
+      for (const row of summary.measures) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(row.measure.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ss.categories[row.measure.category], colW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.measure.title, colW[2] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(row.measure.unit, colW[3] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, fmt.num(row.measure.quantity, budget.decimals.quantity), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.price(row.measure.unitPrice), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(row.amount), 1.9, PALETTE.ink, { bold: true }));
+        doc.advance(4.8);
+      }
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ss.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, fmt.money(summary.safetyPem), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    // Section 3: Risk Matrix
+    if (doc.canContinue && summary.riskMatrix.length > 0 && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secRisks, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      for (const r of summary.riskMatrix) {
+        if (!doc.canContinue) break;
+        const line = `• ${ss.risks[r.risk]} — ${ss.colMeasures}: ${r.measureCodes.join(', ')}${r.standards.length ? ` (${r.standards.join(' · ')})` : ''}`;
+        emitPaginatedLines(doc, wrapText(line, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.ink);
+      }
+      doc.advance(2.0);
+    }
+
+    // Section 4: Preventive General Conditions
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secSpecs, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const specs = meta.generalConditions.trim() || ss.defaultGeneralConditions;
+      emitPaginatedLines(doc, wrapText(specs, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.ink);
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: summary.measures.length, totals };
+  }
 
   // --- 0A-quater. QUALITY CONTROL PLAN & RESULTS (C4) ----------------------
   if (options.kind === 'quality') {

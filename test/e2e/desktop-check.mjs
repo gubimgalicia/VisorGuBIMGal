@@ -27,6 +27,8 @@
 //   D12 (debug shell) a budget made from the model by rules, and updated from them as one step to undo.
 //   D13 (debug shell) a photo attached to an item is seen under the desktop CSP, goes into the PDF, and is saved with an
 //      offer in the data file of the budget.
+//   D14 (debug shell) the revision of prices with its indices, the safety study saved as PDF and Excel, a task of the
+//      maintenance manual, and a change of the assistant that is applied.
 //   D8 the shell's own messages (errors, phases, dialogs) follow the page's language.
 // Usage: node test/e2e/desktop-check.mjs [outDir]   (outDir outside the repo; default <tmp>/gubim-desktop)
 import { spawn, spawnSync } from 'node:child_process';
@@ -537,6 +539,54 @@ try {
   const hasImage = withPhoto?.toString('latin1').includes('/DCTDecode') ?? false;
   check('D13 a photo of an item is seen, printed and saved with an offer in the data file', drawn === 1 && hasImage && kept5d.startsWith('PK') && /files\//.test(kept5d),
     { drawn, hasImage, dataBytes: kept5d.length });
+
+  // D14
+  const escape = async (id) => {
+    await dbg.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await dbg.waitFor(`!document.querySelector('${q(id)}')`, 10000);
+  };
+  const fill = (id, value) =>
+    dbg.cdp.evaluate(`(() => { const el = document.querySelector('${q(id)}'); el.value = '${value}'; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); return true; })()`);
+  await press(q('budget-view-results'));
+  await seen('results-revision');
+  await press(q('results-revision'));
+  await seen('revision-formula');
+  await fill('revision-formula', '811');
+  await seen('revision-signed');
+  await fill('revision-signed', '2025-01-20');
+  await dbg.waitFor(`document.querySelector('${q('revision-base')}')?.value === '2025-01'`, 10000);
+  await press(q('safety-open'));
+  await seen('safety-dialog');
+  await press(q('safety-suggest'));
+  await seen('safety-kpi-pem');
+  await press(q('safety-tab-docs'));
+  await seen('safety-export-pdf');
+  const safetyPdf = await saved((n) => n.endsWith('seguridad-salud.pdf'), () => press(q('safety-export-pdf')));
+  await dbg.waitFor(`!document.querySelector('${q('safety-export-xlsx')}').disabled`, 20000);
+  const safetyXlsx = await saved((n) => n.endsWith('seguridad-salud.xlsx'), () => press(q('safety-export-xlsx')));
+  await escape('safety-dialog');
+  await press(q('maintenance-open'));
+  await seen('maintenance-dialog');
+  await press(q('maintenance-suggest'));
+  await dbg.waitFor(`document.querySelectorAll('[data-testid^="maintenance-task-"]').length > 0`, 10000);
+  await escape('maintenance-dialog');
+  // Only this view shows the total.
+  await press(q('budget-view-items'));
+  await seen('budget-pem');
+  const pemBefore = number(await textOf('budget-pem'));
+  await press(q('assistant-open'));
+  await seen('assistant-dialog');
+  await fill('assistant-input', 'reducir precios 10%');
+  await press(q('assistant-send'));
+  await seen('assistant-apply-proposal');
+  await press(q('assistant-apply-proposal'));
+  await sleep(500);
+  await shot(dbg.cdp, 'D14-assistant');
+  await escape('assistant-dialog');
+  const pemAfter = number(await textOf('budget-pem'));
+  check('D14 the revision of prices, the safety study, the maintenance manual and the assistant work on the desktop',
+    safetyPdf?.toString('latin1').startsWith('%PDF') && safetyXlsx?.toString('latin1').startsWith('PK') && Math.abs(pemAfter / pemBefore - 0.9) < 0.002,
+    { pdf: safetyPdf?.length, xlsx: safetyXlsx?.length, pemBefore, pemAfter });
 
   const csp2 = await dbg.cdp.evaluate('window.__csp');
   check('D7 debug shell: no console errors, exceptions or CSP violations', dbg.errors.length === 0 && csp2.length === 0, { errors: dbg.errors.slice(0, 5), csp: csp2 });
