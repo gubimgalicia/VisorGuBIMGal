@@ -129,7 +129,8 @@ const TESTS = [
   'test/t304-attachments-and-round2-reports-test.mjs',
   'test/t305-parametric-prices-test.mjs',
   'test/t306-plan-measure-test.mjs',
-  'test/t307-specifications-and-b1-reports-test.mjs'
+  'test/t307-specifications-and-b1-reports-test.mjs',
+  'test/t308-waste-management-test.mjs'
 ];
 
 for (const file of TESTS) {

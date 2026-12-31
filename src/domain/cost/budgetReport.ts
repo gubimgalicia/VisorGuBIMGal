@@ -28,6 +28,11 @@ import {
   buildSpecifications,
   type SpecificationDocument
 } from './specifications';
+import {
+  computeWasteSummary,
+  wasteStudyOf,
+  type WasteSummary
+} from './wasteManagement';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
 export type BudgetReportKind =
@@ -41,7 +46,8 @@ export type BudgetReportKind =
   | 'certification'
   | 'costs'
   | 'changeOrders'
-  | 'specifications';
+  | 'specifications'
+  | 'waste';
 
 export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'measurements',
@@ -54,7 +60,8 @@ export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'certification',
   'costs',
   'changeOrders',
-  'specifications'
+  'specifications',
+  'waste'
 ];
 
 export type ReportPaper = 'A4' | 'A3';
@@ -92,6 +99,8 @@ export interface BudgetReportOptions {
   template?: ReportTemplate | null;
   /** Optional pre-built Technical Specifications document (including open price banks — C1). */
   specificationsDoc?: SpecificationDocument | null;
+  /** Optional pre-computed Waste Management summary (C2). */
+  wasteSummary?: WasteSummary | null;
 }
 
 export interface BudgetReportTotals {
@@ -1152,6 +1161,7 @@ function reportKindTitle(kind: BudgetReportKind, strings: ReportStrings): string
     case 'costs': return strings.reportCosts;
     case 'changeOrders': return strings.reportChangeOrders;
     case 'specifications': return strings.reportSpecifications;
+    case 'waste': return strings.reportWaste;
   }
 }
 
@@ -1407,6 +1417,157 @@ export function budgetReportToSvgPages(
     options.maxPages,
     tpl
   );
+
+  // --- 0A-bis. WASTE MANAGEMENT STUDY (RCD / RD 105/2008 — C2) ---------------
+  if (options.kind === 'waste') {
+    const summary =
+      options.wasteSummary ??
+      computeWasteSummary(
+        { budget, amounts },
+        { locale: options.locale, chapterIds: options.chapterIds }
+      );
+    const study = wasteStudyOf(budget);
+    const normLoc = (options.locale || 'es').trim().toLowerCase();
+    const ws = normLoc.startsWith('gl')
+      ? gl.costTools.waste
+      : normLoc.startsWith('en')
+        ? en.costTools.waste
+        : es.costTools.waste;
+    const accent = tpl?.accentColor || PALETTE.accent;
+
+    doc.startFirstPage();
+
+    // Summary KPI strip
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 5;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [ws.kpiWeight, `${fmt.num(summary.totals.weightT, 3)} t`],
+        [ws.kpiVolume, `${fmt.num(summary.totals.volumeM3, 3)} m3`],
+        [ws.kpiHazardous, `${fmt.num(summary.totals.hazardousT, 3)} t`],
+        [ws.kpiContainers, `${summary.totals.containers} (${fmt.num(study.containerM3, 1)} m3)`],
+        [ws.kpiCost, `${fmt.money(summary.totals.managementCost)} (${fmt.num(summary.totals.pemSharePercent, 2)}%)`]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.5), 2.5, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    // Section 1: LER quantities table
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `1. ${ws.sectionLer}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+    }
+
+    if (summary.byLer.length === 0) {
+      emitPaginatedLines(doc, wrapText(ws.emptySummary, doc.contentW - 2, 2.2), doc.pad + 1, 2.2, 3.3, PALETTE.inkMuted, { italic: true });
+      doc.advance(2);
+    } else {
+      const colW = [18, doc.contentW - 18 - 26 - 26 - 18 - 18 - 22, 26, 26, 18, 18, 22];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      const hRow = 5.4;
+      if (doc.ensureSpace(hRow + 5)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, hRow, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ws.colLer, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, ws.colDescription, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.7, ws.colCategory, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.7, ws.colTreatment, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, ws.colVolume, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, ws.colWeight, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, ws.colCost, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(hRow);
+      }
+
+      for (const r of summary.byLer) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        const bg = r.hazardous ? '#fff7ed' : PALETTE.bg;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(r.ler, colW[0] - 2, 1.95), 1.95, r.hazardous ? PALETTE.warnInk : PALETTE.ink, { bold: r.hazardous }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(r.name, colW[1] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(ws.categories[r.category], colW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(ws.treatments[r.treatment], colW[3] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, fmt.num(r.volumeM3, 3), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.num(r.weightT, 3), 1.95, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(r.cost), 1.95, PALETTE.ink));
+        doc.advance(4.8);
+      }
+
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ws.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, fmt.num(summary.totals.volumeM3, 3), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, fmt.num(summary.totals.weightT, 3), 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, fmt.money(summary.totals.managementCost), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    // Section 2: RD 105/2008 Art. 5.5 on-site separation thresholds
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `2. ${ws.sectionSeparation}`, 2.5, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const sCols = [doc.contentW - 28 - 28 - 44, 28, 28, 44];
+      const sX = [doc.pad, doc.pad + sCols[0], doc.pad + sCols[0] + 28, doc.pad + sCols[0] + 56];
+      if (doc.ensureSpace(5.0)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.0, PALETTE.subChapterBg, PALETTE.border, 0.18));
+        doc.push(textEl(sX[0] + 1, doc.y + 3.4, ws.colFraction, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(sX[1] + sCols[1] - 1, doc.y + 3.4, ws.colThreshold, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(sX[2] + sCols[2] - 1, doc.y + 3.4, ws.colEstimated, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(sX[3] + 1, doc.y + 3.4, ws.colObligation, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.0);
+      }
+      for (const c of summary.separationChecks) {
+        if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, c.mandatory ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(sX[0] + 1, doc.y + 3.1, ws.fractions[c.fraction], 1.95, PALETTE.ink, { bold: c.mandatory }));
+        doc.push(rightTextEl(sX[1] + sCols[1] - 1, doc.y + 3.1, `${fmt.num(c.thresholdT, 1)} t`, 1.95, PALETTE.inkMuted));
+        doc.push(rightTextEl(sX[2] + sCols[2] - 1, doc.y + 3.1, `${fmt.num(c.actualT, 3)} t`, 1.95, PALETTE.ink, { bold: c.mandatory }));
+        doc.push(textEl(sX[3] + 1, doc.y + 3.1, c.mandatory ? ws.separationMandatory : ws.separationOptional, 1.95, c.mandatory ? PALETTE.warnInk : PALETTE.inkMuted, { bold: c.mandatory }));
+        doc.advance(4.6);
+      }
+      doc.advance(3.0);
+    }
+
+    // Sections 3-5: Study narrative clauses
+    const blocks: Array<[string, string]> = [
+      [`3. ${ws.sectionPrevention}`, study.preventionNotes.trim() || ws.defaultPrevention],
+      [`4. ${ws.sectionSeparationOps}`, study.separationNotes.trim() || ws.defaultSeparation],
+      [`5. ${ws.sectionDestination}`, study.destinationNotes.trim() || ws.defaultDestination]
+    ];
+    for (const [heading, body] of blocks) {
+      if (!doc.canContinue) break;
+      if (doc.ensureSpace(10)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.6, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(doc.pad + 1.5, doc.y + 3.9, heading, 2.3, PALETTE.ink, { bold: true }));
+        doc.advance(6.6);
+      }
+      for (const para of body.split(/\n{2,}/)) {
+        if (!doc.canContinue) break;
+        emitPaginatedLines(doc, wrapText(para.replace(/\n/g, ' '), doc.contentW - 2, 2.1), doc.pad + 1, 2.1, 3.2, PALETTE.ink);
+        doc.advance(1.2);
+      }
+      doc.advance(1.5);
+    }
+
+    const pages = doc.finish();
+    return {
+      pages,
+      pageCount: pages.length,
+      truncated: doc.truncated,
+      itemCount: summary.byLer.length,
+      totals
+    };
+  }
 
   // --- 0A. TECHNICAL SPECIFICATIONS ("PLIEGO DE CONDICIONES" — C1) ---------
   if (options.kind === 'specifications') {

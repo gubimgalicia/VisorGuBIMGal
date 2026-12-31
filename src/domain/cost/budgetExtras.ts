@@ -2,6 +2,7 @@ import type { IdChange } from './budgetPatch';
 import { cleanOrder, followOrder, type ChangeOrder } from './orderData';
 import type { Bc3Charset } from './charset';
 import { cleanContract, cleanDelivery, cleanInvoice, cleanRequest, cleanSupplier, followPurchase, type Contract, type Delivery, type Invoice, type PriceRequest, type Supplier } from './purchaseData';
+import { cleanWasteRules, cleanWasteStudy, type WasteRule, type WasteStudyConfig } from './wasteData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /** A contractor bid stored alongside the base budget in `Budget.extras.offers` (A2). */
@@ -72,6 +73,10 @@ export interface ExtraTables {
   /** What has come, and what is charged for it. See `invoices.ts`. */
   deliveries: Delivery;
   invoices: Invoice;
+  /** Construction & demolition waste generation rules by concept (C2). */
+  waste: readonly WasteRule[];
+  /** Waste management study metadata and standalone lines (C2). */
+  wasteStudy: WasteStudyConfig;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -179,7 +184,9 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   requests: { by: 'own', clean: cleanRequest, follow: followPurchase },
   contracts: { by: 'own', clean: cleanContract, follow: followPurchase },
   deliveries: { by: 'own', clean: cleanDelivery, follow: followPurchase },
-  invoices: { by: 'own', clean: cleanInvoice, follow: followPurchase }
+  invoices: { by: 'own', clean: cleanInvoice, follow: followPurchase },
+  waste: { by: 'concept', clean: cleanWasteRules, copied: true },
+  wasteStudy: { by: 'own', clean: cleanWasteStudy }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
 export const isExtraTable = (name: string): name is ExtraTable => Object.hasOwn(TABLES, name);

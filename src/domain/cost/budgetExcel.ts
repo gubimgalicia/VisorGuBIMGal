@@ -22,6 +22,7 @@ import {
 } from './certification';
 import { linesOf } from './certifiedLines';
 import { ordersOf, ordersTotals, tryOrder } from './changeOrders';
+import { computeWasteSummary } from './wasteManagement';
 import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
 import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
 import { leavesOf } from './costLinks';
@@ -41,6 +42,8 @@ export interface BudgetExcelOptions {
   includeCosts?: boolean;
   /** Include the Change Orders sheet when the budget has change orders (B1). Default true. */
   includeChangeOrders?: boolean;
+  /** Include the Waste Management sheet when the budget has waste data (C2). Default true. */
+  includeWaste?: boolean;
   /** Include the Measurements sheet (default true). */
   includeMeasurements?: boolean;
 }
@@ -1530,6 +1533,59 @@ export function buildBudgetExcelSheets(
       colWidths: [10, 14, 44, 16, 12, 16],
       freezeRow: 1
     });
+  }
+
+  // Optional sheet: Waste management (C2)
+  if (options.includeWaste !== false) {
+    const wasteSum = computeWasteSummary(
+      { budget, amounts },
+      { locale: options.locale, chapterIds: options.chapterIds }
+    );
+    if (wasteSum.byLer.length > 0) {
+      const norm = (options.locale || 'es').trim().toLowerCase();
+      const ws = norm.startsWith('gl') ? gl.costTools.waste : norm.startsWith('en') ? en.costTools.waste : es.costTools.waste;
+      const wasteRows: XlsxCellInput[][] = [
+        ...wasteSum.byLer.map((r): XlsxCellInput[] => [
+          r.ler,
+          r.name,
+          ws.categories[r.category],
+          ws.treatments[r.treatment],
+          r.hazardous ? ws.yes : ws.no,
+          { value: r.volumeM3, style: 'quantity' },
+          { value: r.weightT, style: 'quantity' },
+          { value: r.containers, style: 'number' },
+          { value: r.cost, style: 'money' }
+        ]),
+        [
+          { value: ws.totalLabel, style: 'total' },
+          '',
+          '',
+          '',
+          '',
+          { value: wasteSum.totals.volumeM3, style: 'total' },
+          { value: wasteSum.totals.weightT, style: 'total' },
+          { value: wasteSum.totals.containers, style: 'total' },
+          { value: wasteSum.totals.managementCost, style: 'totalMoney' }
+        ]
+      ];
+      sheets.push({
+        name: doc.sheetWaste.slice(0, 31),
+        headers: [
+          ws.colLer,
+          ws.colDescription,
+          ws.colCategory,
+          ws.colTreatment,
+          ws.colHazardous,
+          ws.colVolume,
+          ws.colWeight,
+          ws.colContainers,
+          ws.colCost
+        ],
+        rows: wasteRows,
+        colWidths: [14, 38, 18, 18, 12, 13, 13, 10, 15],
+        freezeRow: 1
+      });
+    }
   }
 
   return {
