@@ -16,12 +16,13 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Sliders, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, FileSpreadsheet, FolderTree, Plus, Printer, Ruler, Sliders, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
 import { OfferComparePanel } from './OfferComparePanel';
 import { ParametricPriceDialog } from './ParametricPriceDialog';
+import { PlanMeasureDialog } from './PlanMeasureDialog';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
@@ -186,6 +187,41 @@ export const ParametricPricesButton: Component<{
         <ParametricPriceDialog
           store={props.store}
           targetRead={props.read}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </Show>
+  );
+};
+
+/** Button + dialog to measure lengths, areas and counts on 2D plans (DXF/DWG/PDF/images) into budget lines (A10). */
+export const PlanMeasureButton: Component<{
+  store: BudgetPanelStore;
+  read: ReadBudget;
+  selectedItemId?: string | null;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <Show when={props.read.budget.kind !== 'priceBank'}>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.planMeasure.openTitle')}
+        aria-label={t('costTools.planMeasure.openTitle')}
+        data-testid="plan-measure-open"
+        onClick={() => setOpen(true)}
+      >
+        <Ruler size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.planMeasure.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <PlanMeasureDialog
+          store={props.store}
+          read={props.read}
+          selectedItemId={props.selectedItemId}
           onClose={() => setOpen(false)}
         />
       </Show>

@@ -1,0 +1,671 @@
+/**
+ * Pure TypeScript zero-dependency PDF plan reader and DWG header inspector for A10.
+ *
+ * PDF support:
+ * - Reads `/Type /Page` objects, `/MediaBox` / `/CropBox` (in PDF points, 1 pt = 1/72 in = 0.352778 mm).
+ * - Decompresses `/FlateDecode` streams using built-in `DecompressionStream('deflate')` (browser & Node 18+).
+ * - Extracts 2D vector paths (`m`, `l`, `re`, `c`, `v`, `y`, `h`, `S`, `s`, `f`, `F`, `f*`, `B`, `cm`, `q`, `Q`)
+ *   and `/Form` XObjects as measurable, snappable `PlanVectorEntity` items.
+ * - Extracts embedded `/Subtype /Image` XObjects (`/DCTDecode` JPEG bytes or `/FlateDecode` RGB/Gray pixels)
+ *   for scanned architectural plans.
+ * - Explicitly detects `/Encrypt` (password-protected PDFs) and unsupported image codecs.
+ *
+ * DWG support:
+ * - Detects binary AutoCAD DWG version header (`AC1009`..`AC1032`) and distinguishes misnamed ASCII DXF.
+ */
+
+import type { PlanBounds, PlanPoint, PlanVectorEntity } from './dxfPlanReader';
+
+export interface PdfEmbeddedImage {
+  /** Destination rectangle in PDF page coordinates (points, origin bottom-left). */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  /** Either JPEG bytes (for `/DCTDecode`) or raw RGBA pixels (for `/FlateDecode`). */
+  format: 'jpeg' | 'rgba';
+  bytes: Uint8Array;
+}
+
+export interface ParsedPdfPage {
+  pageNumber: number;
+  /** Page dimensions in PDF points (1 pt = 1/72 in). */
+  widthPt: number;
+  heightPt: number;
+  bounds: PlanBounds;
+  entities: readonly PlanVectorEntity[];
+  images: readonly PdfEmbeddedImage[];
+  warnings: readonly string[];
+}
+
+export interface ParsedPdfPlan {
+  pages: readonly ParsedPdfPage[];
+  encrypted: boolean;
+  warnings: readonly string[];
+}
+
+export interface DwgInspection {
+  isBinaryDwg: boolean;
+  isAsciiDxf: boolean;
+  versionCode: string;
+  versionLabel: string;
+}
+
+const DWG_VERSIONS: Record<string, string> = {
+  AC1006: 'R10',
+  AC1009: 'R11/R12',
+  AC1012: 'R13',
+  AC1014: 'R14',
+  AC1015: '2000',
+  AC1018: '2004',
+  AC1021: '2007',
+  AC1024: '2010',
+  AC1027: '2013',
+  AC1032: '2018+'
+};
+
+/** Inspects the header bytes of a `.dwg` file to detect its binary AutoCAD version or misnamed ASCII DXF. */
+export function inspectDwgBytes(bytes: Uint8Array): DwgInspection {
+  const head = latin1(bytes.subarray(0, Math.min(256, bytes.length)));
+  const sig = head.slice(0, 6);
+  if (/^AC10\d\d$/.test(sig)) {
+    return {
+      isBinaryDwg: true,
+      isAsciiDxf: false,
+      versionCode: sig,
+      versionLabel: DWG_VERSIONS[sig] ?? sig
+    };
+  }
+  if (/^\s*0\r?\n\s*SECTION\b/i.test(head)) {
+    return { isBinaryDwg: false, isAsciiDxf: true, versionCode: 'DXF', versionLabel: 'DXF' };
+  }
+  return { isBinaryDwg: false, isAsciiDxf: false, versionCode: '', versionLabel: '' };
+}
+
+function latin1(bytes: Uint8Array): string {
+  let out = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    out += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + chunk)));
+  }
+  return out;
+}
+
+async function inflateBytes(compressed: Uint8Array): Promise<Uint8Array | null> {
+  const tryFormat = async (fmt: 'deflate' | 'deflate-raw'): Promise<Uint8Array | null> => {
+    try {
+      if (typeof DecompressionStream === 'undefined') return null;
+      const ds = new DecompressionStream(fmt);
+      const writer = ds.writable.getWriter();
+      const copy = new Uint8Array(compressed.byteLength);
+      copy.set(compressed);
+      void writer.write(copy).then(() => writer.close()).catch(() => {});
+      const reader = ds.readable.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        total += value.byteLength;
+      }
+      const res = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        res.set(c, offset);
+        offset += c.byteLength;
+      }
+      return res;
+    } catch {
+      return null;
+    }
+  };
+  return (await tryFormat('deflate')) ?? (await tryFormat('deflate-raw'));
+}
+
+interface PdfRawObject {
+  id: number;
+  dict: string;
+  stream?: Uint8Array;
+}
+
+/** Extracts indirect `N G obj ... endobj` definitions from a PDF byte buffer. */
+function parsePdfObjects(bytes: Uint8Array): Map<number, PdfRawObject> {
+  const text = latin1(bytes);
+  const objects = new Map<number, PdfRawObject>();
+  const objRe = /(\d+)\s+\d+\s+obj\b/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = objRe.exec(text)) !== null) {
+    const id = Number(match[1]);
+    const bodyStart = match.index + match[0].length;
+    const endObjIdx = text.indexOf('endobj', bodyStart);
+    if (endObjIdx < 0) break;
+
+    const streamIdx = text.indexOf('stream', bodyStart);
+    if (streamIdx >= 0 && streamIdx < endObjIdx) {
+      const dict = text.slice(bodyStart, streamIdx).trim();
+      let dataStart = streamIdx + 6;
+      if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
+      else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
+      const endStreamIdx = text.lastIndexOf('endstream', endObjIdx);
+      let dataEnd = endStreamIdx >= dataStart ? endStreamIdx : endObjIdx;
+      while (dataEnd > dataStart && (bytes[dataEnd - 1] === 0x0a || bytes[dataEnd - 1] === 0x0d)) dataEnd--;
+      objects.set(id, { id, dict, stream: bytes.subarray(dataStart, dataEnd) });
+    } else {
+      objects.set(id, { id, dict: text.slice(bodyStart, endObjIdx).trim() });
+    }
+    objRe.lastIndex = endObjIdx + 6;
+  }
+  return objects;
+}
+
+function getBox(dict: string, key: 'MediaBox' | 'CropBox'): [number, number, number, number] | null {
+  const m = new RegExp(`/${key}\\s*\\[\\s*([^\\]]+)\\]`).exec(dict);
+  if (!m) return null;
+  const nums = m[1].trim().split(/\s+/).map(Number);
+  if (nums.length >= 4 && nums.every(Number.isFinite)) {
+    return [nums[0], nums[1], nums[2], nums[3]];
+  }
+  return null;
+}
+
+function getRefs(text: string): number[] {
+  const out: number[] = [];
+  const re = /(\d+)\s+\d+\s+R\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) out.push(Number(m[1]));
+  return out;
+}
+
+function getRefForKey(dict: string, key: string): number | null {
+  const m = new RegExp(`/${key}\\s+(\\d+)\\s+\\d+\\s+R\\b`).exec(dict);
+  return m ? Number(m[1]) : null;
+}
+
+function getNumberForKey(dict: string, key: string): number | null {
+  const m = new RegExp(`/${key}\\s+([-+]?\\d+(?:\\.\\d+)?)\\b`).exec(dict);
+  return m ? Number(m[1]) : null;
+}
+
+function parseXObjectMap(dict: string, objects: Map<number, PdfRawObject>): Map<string, number> {
+  const map = new Map<string, number>();
+  let resDict = dict;
+  const resRef = getRefForKey(dict, 'Resources');
+  if (resRef !== null) resDict = objects.get(resRef)?.dict ?? resDict;
+
+  let xobjSection = '';
+  const xobjRef = getRefForKey(resDict, 'XObject');
+  if (xobjRef !== null) {
+    xobjSection = objects.get(xobjRef)?.dict ?? '';
+  } else {
+    const inline = /\/XObject\s*<<([\s\S]*?)>>/.exec(resDict);
+    if (inline) xobjSection = inline[1];
+  }
+
+  const re = /\/([A-Za-z0-9_.-]+)\s+(\d+)\s+\d+\s+R\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(xobjSection)) !== null) {
+    map.set(m[1], Number(m[2]));
+  }
+  return map;
+}
+
+async function decodeStream(obj: PdfRawObject): Promise<Uint8Array | null> {
+  if (!obj.stream) return null;
+  if (/\/Filter\s*(?:\[\s*)?\/FlateDecode\b/.test(obj.dict)) {
+    return inflateBytes(obj.stream);
+  }
+  if (/\/Filter\b/.test(obj.dict)) {
+    return null;
+  }
+  return obj.stream;
+}
+
+type Matrix6 = [number, number, number, number, number, number];
+const ID_MAT: Matrix6 = [1, 0, 0, 1, 0, 0];
+
+function mulMat(m1: Matrix6, m2: Matrix6): Matrix6 {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5]
+  ];
+}
+
+function applyMat(m: Matrix6, x: number, y: number): PlanPoint {
+  return { x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] };
+}
+
+function shoelaceAbs(pts: readonly PlanPoint[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    s += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(s) * 0.5;
+}
+
+function polyLen(pts: readonly PlanPoint[], closed: boolean): number {
+  let sum = 0;
+  for (let i = 1; i < pts.length; i++) sum += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  if (closed && pts.length >= 2) {
+    sum += Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y);
+  }
+  return sum;
+}
+
+function tokenizePdfStream(content: string): string[] {
+  const tokens: string[] = [];
+  let i = 0;
+  const n = content.length;
+  while (i < n) {
+    const ch = content[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    if (ch === '%') {
+      while (i < n && content[i] !== '\n' && content[i] !== '\r') i++;
+      continue;
+    }
+    if (ch === '(') {
+      let depth = 1;
+      i++;
+      while (i < n && depth > 0) {
+        if (content[i] === '\\') i += 2;
+        else {
+          if (content[i] === '(') depth++;
+          else if (content[i] === ')') depth--;
+          i++;
+        }
+      }
+      tokens.push('""');
+      continue;
+    }
+    if (ch === '<') {
+      if (content[i + 1] === '<') { i += 2; tokens.push('<<'); continue; }
+      while (i < n && content[i] !== '>') i++;
+      i++;
+      tokens.push('""');
+      continue;
+    }
+    if (ch === '>' && content[i + 1] === '>') { i += 2; tokens.push('>>'); continue; }
+    if (ch === '[' || ch === ']') { tokens.push(ch); i++; continue; }
+    if (ch === '/') {
+      const start = i++;
+      while (i < n && !/[\s()<>[\]{}/%]/.test(content[i])) i++;
+      tokens.push(content.slice(start, i));
+      continue;
+    }
+    const start = i;
+    while (i < n && !/[\s()<>[\]{}/%]/.test(content[i])) i++;
+    tokens.push(content.slice(start, i));
+  }
+  return tokens;
+}
+
+async function interpretContentStream(
+  content: string,
+  initialMat: Matrix6,
+  xobjects: Map<string, number>,
+  objects: Map<number, PdfRawObject>,
+  entities: PlanVectorEntity[],
+  images: PdfEmbeddedImage[],
+  warnings: string[],
+  depth: number
+): Promise<void> {
+  if (depth > 4) return;
+  const tokens = tokenizePdfStream(content);
+  const stack: string[] = [];
+  const matStack: Matrix6[] = [];
+  let ctm: Matrix6 = [...initialMat];
+  let strokeColor = '#334155';
+  let subPaths: Array<{ pts: PlanPoint[]; closed: boolean }> = [];
+  let curPts: PlanPoint[] = [];
+
+  const popNum = (): number => Number(stack.pop() ?? 0);
+
+  const flushPath = (closeAll: boolean) => {
+    if (curPts.length >= 2) {
+      subPaths.push({ pts: curPts, closed: closeAll });
+    }
+    curPts = [];
+    for (const sp of subPaths) {
+      if (sp.pts.length < 2) continue;
+      const closed = sp.closed || closeAll;
+      const length = polyLen(sp.pts, closed);
+      if (length < 1e-4) continue;
+      entities.push({
+        id: `pdf-${entities.length + 1}`,
+        kind: closed ? 'polygon' : sp.pts.length === 2 ? 'line' : 'polyline',
+        layer: 'PDF',
+        color: strokeColor,
+        points: sp.pts,
+        closed,
+        length,
+        area: closed ? shoelaceAbs(sp.pts) : 0
+      });
+    }
+    subPaths = [];
+  };
+
+  for (const tok of tokens) {
+    // Numbers, names, strings, array delimiters push onto operand stack
+    if (
+      /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(tok) ||
+      tok.startsWith('/') ||
+      tok === '""' ||
+      tok === '[' ||
+      tok === ']' ||
+      tok === '<<' ||
+      tok === '>>'
+    ) {
+      stack.push(tok);
+      continue;
+    }
+
+    switch (tok) {
+      case 'q':
+        matStack.push([...ctm]);
+        stack.length = 0;
+        break;
+      case 'Q':
+        ctm = matStack.pop() ?? [...initialMat];
+        stack.length = 0;
+        break;
+      case 'cm': {
+        const f = popNum();
+        const e = popNum();
+        const d = popNum();
+        const c = popNum();
+        const b = popNum();
+        const a = popNum();
+        ctm = mulMat(ctm, [a, b, c, d, e, f]);
+        stack.length = 0;
+        break;
+      }
+      case 'RG':
+      case 'rg': {
+        const b = Math.round(Math.max(0, Math.min(1, popNum())) * 255);
+        const g = Math.round(Math.max(0, Math.min(1, popNum())) * 255);
+        const r = Math.round(Math.max(0, Math.min(1, popNum())) * 255);
+        strokeColor = `rgb(${r},${g},${b})`;
+        stack.length = 0;
+        break;
+      }
+      case 'G':
+      case 'g': {
+        const g = Math.round(Math.max(0, Math.min(1, popNum())) * 255);
+        strokeColor = `rgb(${g},${g},${g})`;
+        stack.length = 0;
+        break;
+      }
+      case 'm': {
+        if (curPts.length >= 2) subPaths.push({ pts: curPts, closed: false });
+        const y = popNum();
+        const x = popNum();
+        curPts = [applyMat(ctm, x, y)];
+        stack.length = 0;
+        break;
+      }
+      case 'l': {
+        const y = popNum();
+        const x = popNum();
+        curPts.push(applyMat(ctm, x, y));
+        stack.length = 0;
+        break;
+      }
+      case 'c': {
+        const y3 = popNum();
+        const x3 = popNum();
+        const y2 = popNum();
+        const x2 = popNum();
+        const y1 = popNum();
+        const x1 = popNum();
+        const p0 = curPts.at(-1) ?? applyMat(ctm, x1, y1);
+        const p1 = applyMat(ctm, x1, y1);
+        const p2 = applyMat(ctm, x2, y2);
+        const p3 = applyMat(ctm, x3, y3);
+        const steps = 8;
+        for (let k = 1; k <= steps; k++) {
+          const t = k / steps;
+          const u = 1 - t;
+          curPts.push({
+            x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+            y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y
+          });
+        }
+        stack.length = 0;
+        break;
+      }
+      case 'v':
+      case 'y': {
+        const y3 = popNum();
+        const x3 = popNum();
+        popNum();
+        popNum();
+        curPts.push(applyMat(ctm, x3, y3));
+        stack.length = 0;
+        break;
+      }
+      case 're': {
+        if (curPts.length >= 2) subPaths.push({ pts: curPts, closed: false });
+        curPts = [];
+        const h = popNum();
+        const w = popNum();
+        const y = popNum();
+        const x = popNum();
+        subPaths.push({
+          pts: [
+            applyMat(ctm, x, y),
+            applyMat(ctm, x + w, y),
+            applyMat(ctm, x + w, y + h),
+            applyMat(ctm, x, y + h)
+          ],
+          closed: true
+        });
+        stack.length = 0;
+        break;
+      }
+      case 'h':
+        if (curPts.length >= 2) subPaths.push({ pts: curPts, closed: true });
+        curPts = [];
+        stack.length = 0;
+        break;
+      case 'S':
+      case 'f':
+      case 'F':
+      case 'f*':
+      case 'B':
+      case 'B*':
+        flushPath(false);
+        stack.length = 0;
+        break;
+      case 's':
+      case 'b':
+      case 'b*':
+        flushPath(true);
+        stack.length = 0;
+        break;
+      case 'n':
+        subPaths = [];
+        curPts = [];
+        stack.length = 0;
+        break;
+      case 'Do': {
+        const rawName = stack.pop() ?? '';
+        stack.length = 0;
+        const name = rawName.startsWith('/') ? rawName.slice(1) : rawName;
+        const objId = xobjects.get(name);
+        if (objId === undefined) break;
+        const obj = objects.get(objId);
+        if (!obj || !obj.stream) break;
+        if (/\/Subtype\s*\/Form\b/.test(obj.dict)) {
+          const decoded = await decodeStream(obj);
+          if (decoded) {
+            const subXobjs = parseXObjectMap(obj.dict, objects);
+            await interpretContentStream(
+              latin1(decoded),
+              ctm,
+              subXobjs.size > 0 ? subXobjs : xobjects,
+              objects,
+              entities,
+              images,
+              warnings,
+              depth + 1
+            );
+          }
+        } else if (/\/Subtype\s*\/Image\b/.test(obj.dict)) {
+          const pixelWidth = getNumberForKey(obj.dict, 'Width') ?? 0;
+          const pixelHeight = getNumberForKey(obj.dict, 'Height') ?? 0;
+          const p0 = applyMat(ctm, 0, 0);
+          const p1 = applyMat(ctm, 1, 1);
+          const x = Math.min(p0.x, p1.x);
+          const y = Math.min(p0.y, p1.y);
+          const width = Math.abs(p1.x - p0.x);
+          const height = Math.abs(p1.y - p0.y);
+          if (width <= 0 || height <= 0 || pixelWidth <= 0 || pixelHeight <= 0) break;
+
+          if (/\/DCTDecode\b/.test(obj.dict)) {
+            images.push({ x, y, width, height, pixelWidth, pixelHeight, format: 'jpeg', bytes: obj.stream });
+          } else if (/\/FlateDecode\b/.test(obj.dict) || !/\/Filter\b/.test(obj.dict)) {
+            const rawPixels = /\/FlateDecode\b/.test(obj.dict) ? await inflateBytes(obj.stream) : obj.stream;
+            if (rawPixels) {
+              const isGray = /\/DeviceGray\b/.test(obj.dict);
+              const channels = isGray ? 1 : 3;
+              const expected = pixelWidth * pixelHeight * channels;
+              if (rawPixels.length >= expected) {
+                const rgba = new Uint8Array(pixelWidth * pixelHeight * 4);
+                for (let px = 0; px < pixelWidth * pixelHeight; px++) {
+                  if (isGray) {
+                    const v = rawPixels[px];
+                    rgba[px * 4] = v;
+                    rgba[px * 4 + 1] = v;
+                    rgba[px * 4 + 2] = v;
+                    rgba[px * 4 + 3] = 255;
+                  } else {
+                    rgba[px * 4] = rawPixels[px * 3];
+                    rgba[px * 4 + 1] = rawPixels[px * 3 + 1];
+                    rgba[px * 4 + 2] = rawPixels[px * 3 + 2];
+                    rgba[px * 4 + 3] = 255;
+                  }
+                }
+                images.push({ x, y, width, height, pixelWidth, pixelHeight, format: 'rgba', bytes: rgba });
+              }
+            }
+          } else {
+            warnings.push('unsupportedImageCodec');
+          }
+        }
+        break;
+      }
+      default:
+        stack.length = 0;
+        break;
+    }
+  }
+}
+
+/**
+ * Parses a PDF file into measurable vector paths and embedded raster images per page.
+ * Works fully offline in browser and Node with zero external libraries.
+ */
+export async function parsePdfPlan(bytes: Uint8Array): Promise<ParsedPdfPlan> {
+  const head = latin1(bytes.subarray(0, Math.min(32, bytes.length)));
+  if (!head.includes('%PDF-')) {
+    return { pages: [], encrypted: false, warnings: ['notPdf'] };
+  }
+  const fullText = latin1(bytes);
+  const encrypted = /\/Encrypt\s+\d+\s+\d+\s+R\b|\/Encrypt\s*<</.test(fullText);
+  if (encrypted) {
+    return { pages: [], encrypted: true, warnings: ['encrypted'] };
+  }
+
+  const objects = parsePdfObjects(bytes);
+  const pageObjs: PdfRawObject[] = [];
+  for (const obj of objects.values()) {
+    if (/\/Type\s*\/Page\b(?!s\b)/.test(obj.dict)) {
+      pageObjs.push(obj);
+    }
+  }
+
+  if (pageObjs.length === 0) {
+    return { pages: [], encrypted: false, warnings: ['noPages'] };
+  }
+
+  // Inherit default MediaBox from /Pages parent if a page omits its own
+  let defaultBox: [number, number, number, number] = [0, 0, 595.28, 841.89];
+  for (const obj of objects.values()) {
+    if (/\/Type\s*\/Pages\b/.test(obj.dict)) {
+      const box = getBox(obj.dict, 'MediaBox');
+      if (box) {
+        defaultBox = box;
+        break;
+      }
+    }
+  }
+
+  const pages: ParsedPdfPage[] = [];
+  const globalWarnings: string[] = [];
+
+  for (let idx = 0; idx < pageObjs.length; idx++) {
+    const pObj = pageObjs[idx];
+    const box = getBox(pObj.dict, 'CropBox') ?? getBox(pObj.dict, 'MediaBox') ?? defaultBox;
+    const [bx0, by0, bx1, by1] = box;
+    const widthPt = Math.max(1, Math.abs(bx1 - bx0));
+    const heightPt = Math.max(1, Math.abs(by1 - by0));
+
+    // Collect /Contents object ids (either single ref or array of refs)
+    const contentRefs: number[] = [];
+    const singleRef = getRefForKey(pObj.dict, 'Contents');
+    if (singleRef !== null) {
+      contentRefs.push(singleRef);
+    } else {
+      const arrMatch = /\/Contents\s*\[([\s\S]*?)\]/.exec(pObj.dict);
+      if (arrMatch) contentRefs.push(...getRefs(arrMatch[1]));
+    }
+
+    const xobjects = parseXObjectMap(pObj.dict, objects);
+    const entities: PlanVectorEntity[] = [];
+    const images: PdfEmbeddedImage[] = [];
+    const pageWarnings: string[] = [];
+
+    for (const refId of contentRefs) {
+      const streamObj = objects.get(refId);
+      if (!streamObj) continue;
+      const decoded = await decodeStream(streamObj);
+      if (!decoded) {
+        pageWarnings.push('unreadableStream');
+        continue;
+      }
+      // Shift coordinates so MediaBox origin is (0, 0)
+      const shiftMat: Matrix6 = [1, 0, 0, 1, -bx0, -by0];
+      await interpretContentStream(
+        latin1(decoded),
+        shiftMat,
+        xobjects,
+        objects,
+        entities,
+        images,
+        pageWarnings,
+        0
+      );
+    }
+
+    pages.push({
+      pageNumber: idx + 1,
+      widthPt,
+      heightPt,
+      bounds: { minX: 0, minY: 0, maxX: widthPt, maxY: heightPt },
+      entities,
+      images,
+      warnings: [...new Set(pageWarnings)]
+    });
+  }
+
+  return { pages, encrypted: false, warnings: globalWarnings };
+}
