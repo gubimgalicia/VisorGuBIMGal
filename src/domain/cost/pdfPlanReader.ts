@@ -162,6 +162,41 @@ function parsePdfObjects(bytes: Uint8Array): Map<number, PdfRawObject> {
   return objects;
 }
 
+/** Those of a compressed file: several objects in one stream. */
+async function readObjectStreams(objects: Map<number, PdfRawObject>): Promise<void> {
+  for (const holder of [...objects.values()]) {
+    if (!/\/Type\s*\/ObjStm\b/.test(holder.dict)) continue;
+    const decoded = await decodeStream(holder);
+    const first = getNumberForKey(holder.dict, 'First');
+    if (!decoded || first === null) continue;
+    const text = latin1(decoded);
+    const numbers = text.slice(0, first).trim().split(/\s+/).map(Number);
+    for (let i = 0; i + 1 < numbers.length; i += 2) {
+      const end = numbers[i + 3] === undefined ? undefined : first + numbers[i + 3];
+      if (!objects.has(numbers[i])) objects.set(numbers[i], { id: numbers[i], dict: text.slice(first + numbers[i + 1], end).trim() });
+    }
+  }
+}
+
+/** The pages in their order. Each one with what it takes from the nodes above it. */
+function pagesOf(objects: Map<number, PdfRawObject>): PdfRawObject[] {
+  const isPage = (dict: string) => /\/Type\s*\/Page\b(?!s\b)/.test(dict);
+  const pages: PdfRawObject[] = [];
+  const seen = new Set<number>();
+  const visit = (id: number, above: string) => {
+    const node = objects.get(id);
+    if (!node || seen.has(id)) return;
+    seen.add(id);
+    // The first one that is found is the nearest.
+    if (isPage(node.dict)) return void pages.push({ ...node, dict: `${node.dict}\n${above}` });
+    const kids = /\/Kids\s*\[([^\]]*)\]/.exec(node.dict)?.[1] ?? '';
+    const own = [/\/(?:MediaBox|CropBox)\s*\[[^\]]*\]/g, /\/Resources\s+\d+\s+\d+\s+R\b/g].flatMap((re) => node.dict.match(re) ?? []);
+    for (const kid of getRefs(kids)) visit(kid, `${own.join('\n')}\n${above}`);
+  };
+  for (const { id, dict } of objects.values()) if (/\/Type\s*\/Pages\b/.test(dict) && !/\/Parent\b/.test(dict)) visit(id, '');
+  return pages.length > 0 ? pages : [...objects.values()].filter((o) => isPage(o.dict));
+}
+
 function getBox(dict: string, key: 'MediaBox' | 'CropBox'): [number, number, number, number] | null {
   const m = new RegExp(`/${key}\\s*\\[\\s*([^\\]]+)\\]`).exec(dict);
   if (!m) return null;
@@ -238,6 +273,12 @@ function mulMat(m1: Matrix6, m2: Matrix6): Matrix6 {
   ];
 }
 
+/** A form may have a scale of its own. */
+function formMatrix(ctm: Matrix6, dict: string): Matrix6 {
+  const own = /\/Matrix\s*\[\s*([^\]]+)\]/.exec(dict)?.[1].trim().split(/\s+/).map(Number);
+  return own?.length === 6 && own.every(Number.isFinite) ? mulMat(ctm, own as Matrix6) : ctm;
+}
+
 function applyMat(m: Matrix6, x: number, y: number): PlanPoint {
   return { x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] };
 }
@@ -303,7 +344,17 @@ function tokenizePdfStream(content: string): string[] {
     }
     const start = i;
     while (i < n && !/[\s()<>[\]{}/%]/.test(content[i])) i++;
-    tokens.push(content.slice(start, i));
+    // A brace alone is no word of a drawing.
+    if (i === start) i++;
+    const word = content.slice(start, i);
+    if (word === 'ID') {
+      // The pixels of an image that is written here are not commands.
+      const end = /\sEI(?=\s|$)/g;
+      end.lastIndex = i;
+      i = end.exec(content) ? end.lastIndex : n;
+      continue;
+    }
+    tokens.push(word);
   }
   return tokens;
 }
@@ -328,15 +379,20 @@ async function interpretContentStream(
   let curPts: PlanPoint[] = [];
 
   const popNum = (): number => Number(stack.pop() ?? 0);
+  const popPoint = (): [number, number] => {
+    const y = popNum();
+    return [popNum(), y];
+  };
 
-  const flushPath = (closeAll: boolean) => {
+  /** `s` and `b` close the last one only. */
+  const flushPath = (closeCurrent: boolean) => {
     if (curPts.length >= 2) {
-      subPaths.push({ pts: curPts, closed: closeAll });
+      subPaths.push({ pts: curPts, closed: closeCurrent });
     }
     curPts = [];
     for (const sp of subPaths) {
       if (sp.pts.length < 2) continue;
-      const closed = sp.closed || closeAll;
+      const { closed } = sp;
       const length = polyLen(sp.pts, closed);
       if (length < 1e-4) continue;
       entities.push({
@@ -419,36 +475,22 @@ async function interpretContentStream(
         stack.length = 0;
         break;
       }
-      case 'c': {
-        const y3 = popNum();
-        const x3 = popNum();
-        const y2 = popNum();
-        const x2 = popNum();
-        const y1 = popNum();
-        const x1 = popNum();
-        const p0 = curPts.at(-1) ?? applyMat(ctm, x1, y1);
-        const p1 = applyMat(ctm, x1, y1);
-        const p2 = applyMat(ctm, x2, y2);
-        const p3 = applyMat(ctm, x3, y3);
-        const steps = 8;
+      case 'c':
+      case 'v':
+      case 'y': {
+        const p3 = applyMat(ctm, ...popPoint());
+        const second = tok === 'y' ? p3 : applyMat(ctm, ...popPoint());
+        const p0 = curPts.at(-1) ?? second;
+        const p1 = tok === 'v' ? p0 : applyMat(ctm, ...popPoint());
+        const steps = 16;
         for (let k = 1; k <= steps; k++) {
           const t = k / steps;
           const u = 1 - t;
           curPts.push({
-            x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
-            y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y
+            x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * second.x + t * t * t * p3.x,
+            y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * second.y + t * t * t * p3.y
           });
         }
-        stack.length = 0;
-        break;
-      }
-      case 'v':
-      case 'y': {
-        const y3 = popNum();
-        const x3 = popNum();
-        popNum();
-        popNum();
-        curPts.push(applyMat(ctm, x3, y3));
         stack.length = 0;
         break;
       }
@@ -473,7 +515,8 @@ async function interpretContentStream(
       }
       case 'h':
         if (curPts.length >= 2) subPaths.push({ pts: curPts, closed: true });
-        curPts = [];
+        // What comes after goes on from where it began.
+        curPts = curPts.slice(0, 1);
         stack.length = 0;
         break;
       case 'S':
@@ -510,7 +553,7 @@ async function interpretContentStream(
             const subXobjs = parseXObjectMap(obj.dict, objects);
             await interpretContentStream(
               latin1(decoded),
-              ctm,
+              formMatrix(ctm, obj.dict),
               subXobjs.size > 0 ? subXobjs : xobjects,
               objects,
               entities,
@@ -586,12 +629,8 @@ export async function parsePdfPlan(bytes: Uint8Array): Promise<ParsedPdfPlan> {
   }
 
   const objects = parsePdfObjects(bytes);
-  const pageObjs: PdfRawObject[] = [];
-  for (const obj of objects.values()) {
-    if (/\/Type\s*\/Page\b(?!s\b)/.test(obj.dict)) {
-      pageObjs.push(obj);
-    }
-  }
+  await readObjectStreams(objects);
+  const pageObjs = pagesOf(objects);
 
   if (pageObjs.length === 0) {
     return { pages: [], encrypted: false, warnings: ['noPages'] };
@@ -616,8 +655,10 @@ export async function parsePdfPlan(bytes: Uint8Array): Promise<ParsedPdfPlan> {
     const pObj = pageObjs[idx];
     const box = getBox(pObj.dict, 'CropBox') ?? getBox(pObj.dict, 'MediaBox') ?? defaultBox;
     const [bx0, by0, bx1, by1] = box;
-    const widthPt = Math.max(1, Math.abs(bx1 - bx0));
-    const heightPt = Math.max(1, Math.abs(by1 - by0));
+    // Large sheets may have a unit of their own.
+    const unit = getNumberForKey(pObj.dict, 'UserUnit') || 1;
+    const widthPt = Math.max(1, Math.abs(bx1 - bx0) * unit);
+    const heightPt = Math.max(1, Math.abs(by1 - by0) * unit);
 
     // Collect /Contents object ids (either single ref or array of refs)
     const contentRefs: number[] = [];
@@ -634,6 +675,8 @@ export async function parsePdfPlan(bytes: Uint8Array): Promise<ParsedPdfPlan> {
     const images: PdfEmbeddedImage[] = [];
     const pageWarnings: string[] = [];
 
+    // Several streams are one: the scale that the first one sets holds for the rest.
+    const parts: string[] = [];
     for (const refId of contentRefs) {
       const streamObj = objects.get(refId);
       if (!streamObj) continue;
@@ -642,19 +685,11 @@ export async function parsePdfPlan(bytes: Uint8Array): Promise<ParsedPdfPlan> {
         pageWarnings.push('unreadableStream');
         continue;
       }
-      // Shift coordinates so MediaBox origin is (0, 0)
-      const shiftMat: Matrix6 = [1, 0, 0, 1, -bx0, -by0];
-      await interpretContentStream(
-        latin1(decoded),
-        shiftMat,
-        xobjects,
-        objects,
-        entities,
-        images,
-        pageWarnings,
-        0
-      );
+      parts.push(latin1(decoded));
     }
+    // Shift coordinates so MediaBox origin is (0, 0)
+    const shiftMat: Matrix6 = [unit, 0, 0, unit, -Math.min(bx0, bx1) * unit, -Math.min(by0, by1) * unit];
+    await interpretContentStream(parts.join('\n'), shiftMat, xobjects, objects, entities, images, pageWarnings, 0);
 
     pages.push({
       pageNumber: idx + 1,

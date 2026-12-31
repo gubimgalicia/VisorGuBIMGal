@@ -17,6 +17,7 @@ import {
   type ParsedPdfPlan
 } from '../../../domain/cost/pdfPlanReader';
 import {
+  keepPlanOf,
   calibrateScale,
   findNearestSnap,
   hitTestPlanEntity,
@@ -303,6 +304,12 @@ export const PlanMeasureDialog: Component<{
     onCleanup(() => ro.disconnect());
   });
 
+  /** Before another plan, or another page, takes its place. */
+  const leavePlan = () => {
+    const old = plan();
+    if (old) setMeasurements((prev) => keepPlanOf(prev, scale(), old.name));
+  };
+
   const openPdfPage = async (name: string, pdf: ParsedPdfPlan, pageIndex: number) => {
     const page = pdf.pages[pageIndex];
     if (!page) return;
@@ -317,6 +324,7 @@ export const PlanMeasureDialog: Component<{
       pdfPageIndex: pageIndex,
       pdfImageCanvases
     };
+    leavePlan();
     setPlan(loaded);
     setVisibleLayers(null);
     setDraftPoints([]);
@@ -329,7 +337,7 @@ export const PlanMeasureDialog: Component<{
     } else if (page.entities.length === 0 && (pdfImageCanvases?.length ?? 0) === 0) {
       setBanner({ kind: 'warn', text: t('costTools.planMeasure.warnPdfEmptyPage') });
     } else {
-      setBanner(null);
+      setBanner({ kind: 'info', text: t('costTools.planMeasure.checkPdfScale') });
     }
     requestAnimationFrame(() => fitView(loaded));
   };
@@ -375,6 +383,7 @@ export const PlanMeasureDialog: Component<{
           setBanner({ kind: 'error', text: t('costTools.planMeasure.errorPdfUnreadable') });
           return;
         }
+        leavePlan();
         setScale(pdfRatioScale(100));
         await openPdfPage(file.name, parsed, 0);
         return;
@@ -394,6 +403,7 @@ export const PlanMeasureDialog: Component<{
         entities: [],
         imageBitmap: img
       };
+      leavePlan();
       setPlan(loaded);
       setVisibleLayers(null);
       setScale({ metersPerUnit: null, source: 'uncalibrated' });
@@ -418,6 +428,7 @@ export const PlanMeasureDialog: Component<{
       entities: parsed.entities,
       dxf: parsed
     };
+    leavePlan();
     setPlan(loaded);
     setVisibleLayers(new Set(parsed.layers.map((l) => l.name)));
     if (parsed.metersPerUnit !== null) {
@@ -542,6 +553,7 @@ export const PlanMeasureDialog: Component<{
 
     // Saved measurements overlay
     for (const m of measurements()) {
+      if (m.from) continue;
       const col = m.sign < 0 ? '#ef4444' : MEASURE_COLORS[m.kind];
       ctx.strokeStyle = col;
       ctx.fillStyle = col;

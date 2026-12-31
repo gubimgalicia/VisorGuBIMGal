@@ -18,13 +18,20 @@ export interface Bc3SpecClause {
   specCode: string;
 }
 
+export interface Bc3SpecLink {
+  sectionCode: string;
+  paragraph: string;
+  /** Where it holds, or empty when it is everywhere. */
+  territory: string;
+}
+
 export interface ParsedBc3Specs {
   /** Catalog of section labels defined by `~L||SEC\TITLE\...|`. */
   sectionTitles: ReadonlyMap<string, string>;
   /** Direct clauses keyed by bare concept or specification code. */
   clausesByCode: ReadonlyMap<string, readonly Bc3SpecClause[]>;
-  /** Links from bare concept code -> specification codes (`~Q|CONCEPTS|SPECS|`). */
-  linksByConcept: ReadonlyMap<string, readonly string[]>;
+  /** By concept, the paragraphs (`~J`) that it has: `~Q | CONCEPT\ | SECTION \ PARAGRAPH \ TERRITORY; \ ... |`. */
+  linksByConcept: ReadonlyMap<string, readonly Bc3SpecLink[]>;
 }
 
 /** True for FIEBDC-3 specification record tags (`~L`, `~Q`, `~J`). Called in one line by `bc3Read.ts`. */
@@ -49,7 +56,8 @@ export function parseBc3Specs(rawRecords: readonly string[]): ParsedBc3Specs {
 
   const sectionTitles = new Map<string, string>();
   const rawClauses = new Map<string, Array<{ sectionCode: string; text: string; recordTag: 'L' | 'J'; specCode: string }>>();
-  const linksByConcept = new Map<string, string[]>();
+  const linkCells = new Map<string, string[]>();
+  const territories = new Map<string, string>();
 
   const pushClause = (
     specCode: string,
@@ -69,26 +77,23 @@ export function parseBc3Specs(rawRecords: readonly string[]): ParsedBc3Specs {
   for (const raw of rawRecords) {
     const fields = raw.split('|');
     const tag = (fields[0] ?? '').trim().toUpperCase();
-    if (tag !== 'L' && tag !== 'Q' && tag !== 'J') continue;
+    if (tag !== 'L' && tag !== 'Q' && tag !== 'J' && tag !== 'W') continue;
 
     if (tag === 'Q') {
-      // ~Q | CONCEPT_1 \ CONCEPT_2 \ | SPEC_1 \ SPEC_2 \ |
-      const concepts = (fields[1] ?? '').split('\\').map(bareCode).filter(Boolean);
-      const specs = (fields[2] ?? '').split('\\').map(bareCode).filter(Boolean);
-      for (const c of concepts) {
-        const list = linksByConcept.get(c) ?? [];
-        for (const s of specs) {
-          if (!list.includes(s)) list.push(s);
-        }
-        linksByConcept.set(c, list);
-      }
+      // The last one of a concept takes the place of those before.
+      const cells = (fields[2] ?? '').split('\\').map((c) => c.trim());
+      for (const concept of (fields[1] ?? '').split('\\').map(bareCode).filter(Boolean)) linkCells.set(concept, cells);
+      continue;
+    }
+    if (tag === 'W') {
+      const cells = (fields[1] ?? '').split('\\').map((c) => c.trim());
+      for (let i = 0; i + 1 < cells.length; i += 2) territories.set(cells[i], cells[i + 1]);
       continue;
     }
 
     const code = bareCode(fields[1] ?? '');
-    // Some FIEBDC-3/2007+ files write clauses in field 3 when field 2 is empty; fall back cleanly.
-    const bodyField = (fields[2] ?? '').trim() ? fields[2] : (fields[3] ?? '');
-    const cells = bodyField.split('\\');
+    // The fields after it are names of files, not texts.
+    const cells = (fields[2] ?? '').split('\\');
     while (cells.length > 0 && cells[cells.length - 1].trim() === '') cells.pop();
     if (cells.length === 0) continue;
 
@@ -104,7 +109,9 @@ export function parseBc3Specs(rawRecords: readonly string[]): ParsedBc3Specs {
 
     if (!code) continue;
 
-    if (cells.length === 1) {
+    // A paragraph is only its text: its section is in `~Q`.
+    if (tag === 'J') pushClause(code, '', cells.join('\n'), tag);
+    else if (cells.length === 1) {
       pushClause(code, '', cells[0], tag);
     } else if (cells.length % 2 === 0) {
       // Paired `SECTION \ TEXT \ SECTION \ TEXT`
@@ -142,6 +149,19 @@ export function parseBc3Specs(rawRecords: readonly string[]): ParsedBc3Specs {
     );
   }
 
+  const linksByConcept = new Map<string, Bc3SpecLink[]>();
+  for (const [concept, cells] of linkCells) {
+    // Some files leave the territory out, though the standard has a place for it.
+    const width = cells[2] && !cells[2].includes(';') && sectionTitles.has(cells[2]) ? 2 : 3;
+    const links: Bc3SpecLink[] = [];
+    for (let i = 0; i + 1 < cells.length; i += width) {
+      if (!cells[i + 1]) continue;
+      const where = width === 3 ? (cells[i + 2] ?? '').split(';').map((w) => w.trim()).filter((w) => w !== '' && w !== '*') : [];
+      links.push({ sectionCode: cells[i], paragraph: bareCode(cells[i + 1]), territory: where.map((w) => territories.get(w) || w).join(', ') });
+    }
+    linksByConcept.set(concept, links);
+  }
+
   const parsed: ParsedBc3Specs = { sectionTitles, clausesByCode, linksByConcept };
   cache.set(rawRecords, parsed);
   return parsed;
@@ -161,8 +181,10 @@ export function specsForConcept(budget: Pick<Budget, 'rawRecords' | 'concepts'>,
   const out: Bc3SpecClause[] = [];
   const seen = new Set<string>();
 
-  const collect = (specCode: string) => {
-    for (const clause of parsed.clausesByCode.get(specCode) ?? []) {
+  const collect = (specCode: string, link?: Bc3SpecLink) => {
+    for (const own of parsed.clausesByCode.get(specCode) ?? []) {
+      const title = link && (parsed.sectionTitles.get(link.sectionCode) || link.sectionCode);
+      const clause = link ? { ...own, sectionCode: link.sectionCode, sectionTitle: link.territory ? `${title} (${link.territory})` : title! } : own;
       const sig = `${clause.sectionCode}::${clause.text}`;
       if (!seen.has(sig)) {
         seen.add(sig);
@@ -174,7 +196,7 @@ export function specsForConcept(budget: Pick<Budget, 'rawRecords' | 'concepts'>,
   for (const code of candidateCodes) {
     collect(code);
     for (const linked of parsed.linksByConcept.get(code) ?? []) {
-      collect(linked);
+      collect(linked.paragraph, linked);
     }
   }
   return out;

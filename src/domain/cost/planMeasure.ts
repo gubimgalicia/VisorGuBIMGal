@@ -42,6 +42,8 @@ export interface PlanMeasurement {
   multiplier: number;
   /** Optional exact raw length/area in plan units when picked directly from a curved DXF entity (CIRCLE/ARC/bulge). */
   entityRawValue?: number;
+  /** The plan it was measured on, once another one is open: its scale does not change with that of the new one. */
+  from?: { scale: PlanScale; planName: string };
 }
 
 export interface PlanApplyItemSummary {
@@ -122,13 +124,19 @@ export function polygonArea(points: readonly PlanPoint[]): number {
   return Math.abs(sum) * 0.5;
 }
 
+/** The measurements of the plan that is about to be closed keep its scale and its name. */
+export function keepPlanOf(measurements: readonly PlanMeasurement[], scale: PlanScale, planName: string): PlanMeasurement[] {
+  return measurements.map((m) => (m.from ? m : { ...m, from: { scale, planName } }));
+}
+
 /**
  * Computes the base real-world metric value (before `sign` and `multiplier`) of a plan measurement:
  * - `count`: integer number of points (never requires scale calibration).
  * - `length`: meters (`null` if uncalibrated).
  * - `area`: square meters (`null` if uncalibrated).
  */
-export function planMeasurementBaseValue(m: PlanMeasurement, scale: PlanScale): number | null {
+export function planMeasurementBaseValue(m: PlanMeasurement, openScale: PlanScale): number | null {
+  const scale = m.from?.scale ?? openScale;
   if (m.kind === 'count') return m.points.length;
   if (scale.metersPerUnit === null || !Number.isFinite(scale.metersPerUnit) || scale.metersPerUnit <= 0) {
     return null;
@@ -234,7 +242,7 @@ export function planMeasurementToLine(
   if (base === null || base === 0) return null;
   const mult = Number.isFinite(m.multiplier) && m.multiplier > 0 ? m.multiplier : 1;
   const hasMult = Math.abs(mult - 1) > 1e-9;
-  const cleanPlan = planName.trim();
+  const cleanPlan = (m.from?.planName ?? planName).trim();
   const rawLabel = m.label.trim();
   const comment = cleanPlan
     ? rawLabel

@@ -27,8 +27,8 @@ writeFileSync(
     '~C|P02|m2|Encofrado sin texto local|25.00|',
     '~L||01\\Materiales\\02\\Ejecución\\|',
     '~L|P01|01\\Cemento CEM II 42,5 R.\\|',
-    '~Q|P01\\|PL_COMUN\\|',
-    '~J|PL_COMUN|02\\Curado mínimo de 7 días.\\|'
+    '~Q|P01\\|02\\PL_COMUN\\*;\\|',
+    '~J|PL_COMUN|Curado mínimo de 7 días.|'
   ].join('\r\n'),
   'utf8'
 );

@@ -307,7 +307,7 @@ export const ParametricPriceDialog: Component<{
               <div class={styles.errorBanner} role="alert" data-testid="parametric-invalid-banner">
                 <AlertTriangle size={14} />
                 <span>
-                  {evaluated()!.invalidReason || t('costTools.parametric.invalidCombination')}
+                  {evaluated()!.unreadable !== null ? t('costTools.parametric.unreadable', { sentence: evaluated()!.unreadable! }) : evaluated()!.invalidReason || t('costTools.parametric.invalidCombination')}
                 </span>
               </div>
             </Show>
@@ -352,6 +352,7 @@ export const ParametricPriceDialog: Component<{
                 when={activeDef()!.parameters.length > 0}
                 fallback={<p style={{ color: 'var(--text-secondary)', margin: 0 }}>{t('costTools.parametric.noParameters')}</p>}
               >
+                <For each={activeDef()!.comments}>{(comment) => <p style={{ color: 'var(--text-secondary)', margin: 0 }}>{comment}</p>}</For>
                 <For each={activeDef()!.parameters}>
                   {(param) => (
                     <div class={styles.paramGroup}>
@@ -359,57 +360,24 @@ export const ParametricPriceDialog: Component<{
                         <span>{param.name}</span>
                         <span class={styles.paramId}>{`$${param.id}`}</span>
                       </label>
-                      <Show
-                        when={param.kind === 'range' && param.range}
-                        fallback={
-                          <select
-                            id={`param-${param.id}`}
-                            class="select"
-                            data-testid={`parametric-param-${param.id}`}
-                            value={selection()[param.id] ?? 1}
-                            onChange={(e) => updateParam(param.id, Number(e.currentTarget.value))}
-                          >
-                            <For each={param.options}>
-                              {(opt) => (
-                                <option
-                                  value={opt.index}
-                                  selected={(selection()[param.id] ?? 1) === opt.index}
-                                >
-                                  {`${opt.letter}) ${opt.label}`}
-                                </option>
-                              )}
-                            </For>
-                          </select>
-                        }
+                      <select
+                        id={`param-${param.id}`}
+                        class="select"
+                        data-testid={`parametric-param-${param.id}`}
+                        value={selection()[param.id] ?? 1}
+                        onChange={(e) => updateParam(param.id, Number(e.currentTarget.value))}
                       >
-                        {(rng) => (
-                          <div class={styles.rangeRow}>
-                            <input
-                              id={`param-${param.id}`}
-                              type="range"
-                              class={styles.rangeSlider}
-                              min={rng().min}
-                              max={rng().max}
-                              step={rng().step}
-                              value={selection()[param.id] ?? rng().defaultValue}
-                              onInput={(e) => updateParam(param.id, Number(e.currentTarget.value))}
-                            />
-                            <input
-                              type="number"
-                              class={`input ${styles.rangeNum}`}
-                              data-testid={`parametric-param-${param.id}`}
-                              min={rng().min}
-                              max={rng().max}
-                              step={rng().step}
-                              value={selection()[param.id] ?? rng().defaultValue}
-                              onInput={(e) => {
-                                const n = Number(e.currentTarget.value);
-                                if (Number.isFinite(n)) updateParam(param.id, n);
-                              }}
-                            />
-                          </div>
-                        )}
-                      </Show>
+                        <For each={param.options}>
+                          {(opt) => (
+                            <option
+                              value={opt.index}
+                              selected={(selection()[param.id] ?? 1) === opt.index}
+                            >
+                              {`${opt.letter}) ${opt.label}`}
+                            </option>
+                          )}
+                        </For>
+                      </select>
                     </div>
                   )}
                 </For>

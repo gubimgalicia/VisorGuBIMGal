@@ -197,21 +197,6 @@
   color: var(--text-secondary);
 }
 
-.rangeRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.rangeSlider {
-  flex: 1 1 auto;
-}
-
-.rangeNum {
-  width: 76px;
-  text-align: right;
-}
-
 .previewPane {
   padding: 10px 12px;
   overflow-y: auto;

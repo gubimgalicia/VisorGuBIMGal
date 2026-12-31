@@ -48,8 +48,8 @@ const BUDGET_WITH_SPECS_BC3 = [
   '~C|P03|m2|Pintura sin texto local|12.00|',
   '~L||01\\Materiales\\02\\Ejecución\\03\\Medición y abono\\|',
   '~L|P01|01\\Cemento CEM II/A-L 42,5 R.\\02\\Curado mínimo de 7 días.\\|',
-  '~Q|P01\\P02\\|PL_HORM\\|',
-  '~J|PL_HORM|03\\Se medirá el volumen teórico según planos de proyecto.\\|'
+  '~Q|P01\\P02\\|03\\PL_HORM\\*;\\|',
+  '~J|PL_HORM|Se medirá el volumen teórico según planos de proyecto.||'
 ].join('\r\n');
 
 const BANK_WITH_SPECS_BC3 = [

@@ -28,18 +28,18 @@ const PARAM_BANK_BC3 = [
   '~C|ENCOF|m2|Encofrado visto|12.50||2|',
   [
     '~P|E04H$|',
-    '\\P Espesor \\ 20 cm \\ 30 cm \\',
-    '\\P Hormigón \\ HA-25 \\ HA-30 \\',
-    '\\P Acabado \\ Normal \\ Visto \\',
-    '\\A',
-    'esp = a ? 0.20 : 0.30;',
-    '\\X a == 1 && b == 2 && c == 2 \\ No se admite HA-30 visto en 20 cm',
-    '\\R Muro hormigón $b de $a acabado $c',
-    '\\T Muro armado con $b de espesor $a ({esp} m) y acabado $c.',
-    '\\C',
-    'MO_P \\ 1 \\ 1.0 \\',
-    '{b == 1 ? "HA25" : "HA30"} \\ 1 \\ esp \\',
-    'IF (c == 2) ENCOF \\ 2 \\ 1.0 \\',
+    '\\Espesor\\20 cm\\30 cm\\',
+    '\\Hormigón\\HA-25\\HA-30\\',
+    '\\Acabado\\Normal\\Visto\\',
+    '%S(2)=0.20,0.30',
+    '$E="No se admite HA-30 visto en 20 cm"',
+    '%E=(%A=a) & (%B=b) & (%C=b)',
+    '\\RESUMEN\\Muro hormigón $B de $A acabado $C\\',
+    '\\TEXTO\\Muro armado con $B de espesor $A y acabado $C.\\',
+    'MO_P:1',
+    'HA25:%S(%A)*(%B=a)',
+    'HA30:%S(%A)*(%B=b)',
+    'ENCOF:2*(%C=b)',
     '|'
   ].join('\r\n')
 ].join('\r\n');
@@ -142,8 +142,8 @@ try {
   });
 
   // A9-2: Invalid combination disables insert button and displays constraint reason
-  await setSelect('parametric-param-b', '2');
-  await setSelect('parametric-param-c', '2');
+  await setSelect('parametric-param-B', '2');
+  await setSelect('parametric-param-C', '2');
   await waitFor(has('parametric-invalid-banner'));
   const invalidDisabled = await ev(`document.querySelector('${q('parametric-insert-btn')}').disabled`);
   const invalidText = await text('parametric-invalid-banner');
@@ -153,7 +153,7 @@ try {
   });
 
   // A9-3: Switch to valid combination (a=2 -> 30cm, b=2 -> HA-30, c=2 -> Visto), set qty=10, insert & check PEM + undo
-  await setSelect('parametric-param-a', '2');
+  await setSelect('parametric-param-A', '2');
   await sleep(120);
   const code2 = await text('parametric-result-code');
   const price2 = await text('parametric-result-price');

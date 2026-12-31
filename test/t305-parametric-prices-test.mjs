@@ -40,39 +40,35 @@ const PARAM_BANK_BC3 = [
   '~C|MT_HA30|m3|Hormigón HA-30/B/20/IIIa|96.00||3|',
   '~C|MT_ACERO|kg|Acero corrugado B500S|1.45||3|',
   '~C|MT_ENCOF|m2|Encofrado metálico reutilizable|12.50||2|',
-  '~C|%MA|%|Medios auxiliares|0||0|',
   [
     '~P|E04H$|',
-    '\\P Espesor del muro \\ 20 cm \\ 25 cm \\ 30 cm \\',
-    '\\P Tipo de hormigón \\ HA-25 \\ HA-30 \\',
-    '\\P Acabado \\ Normal \\ Visto \\',
-    '\\A',
-    'esp = a ? 0.20 : 0.25 : 0.30;',
-    'acero = (a == 1) ? 18 : (a == 2) ? 24 : 30;',
-    'mo = 0.8 + esp * 2;',
-    '\\X a == 1 && b == 2 && c == 2 \\ No se admite hormigón HA-30 visto en espesor de 20 cm',
-    '\\R Muro de hormigón armado $b de $a de espesor, acabado {LOWER(#c)}',
-    '\\T Ejecución de muro de hormigón armado $b de $a (e={esp} m), con cuantía de acero de {acero} kg/m2 y acabado $c.',
-    '\\C',
-    'MO01 \\ 1 \\ mo \\',
-    '{b == 1 ? "MT_HA25" : "MT_HA30"} \\ 1 \\ esp * 1.05 \\',
-    'MT_ACERO \\ 1 \\ acero \\',
-    'IF (c == 2) MT_ENCOF \\ 2 \\ 1.00 \\',
-    '%MA \\ 1 \\ 0.02 \\',
+    '\\COMENTARIO\\El visto lleva encofrado\\',
+    '\\Espesor del muro \\ 20 cm \\ 25 cm \\ 30 cm \\',
+    '\\ Tipo de hormigón \\ HA-25 \\ HA-30 \\',
+    '\\Acabado\\Normal\\Visto\\',
+    '#Medidas en metros',
+    '%S(3)= 0.20, 0.25,',
+    '       0.30',
+    '%G=18*(%A=a)+24*(%A=b)+30*(%A=c)   # kg/m2',
+    '$H(2)="normal","visto"',
+    '$E="No se admite hormigón "+$B+" visto en "+$A',
+    '%E=(%A=a) & (%B=b) & (%C=c)',
+    '$E="No hay visto de esos"',
+    '%E=(%A=a) & %B=b & %C=b',
+    'MO01 : 0.8+%S(%A)*2',
+    'MT_HA25: %S(%A)*1.05*(%B=a)',
+    'MT_HA30: %S(%A)*1.05*(%B=b)',
+    'MT_ACERO:%G',
+    'MT_ENCOF: 1.00 : 2*(%C=b)',
+    '%: 2',
+    '\\RESUMEN\\Muro de hormigón armado $B de $A de espesor, acabado $H(%C)\\',
+    '\\T\\Ejecución de muro $B de $A,',
+    'con acabado $C al 100 %%de la cara.\\',
+    '\\P\\Curado de 7 días\\Se mide por m2\\',
     '|'
   ].join('\r\n'),
-  [
-    '~P|E04M$|',
-    '\\P Altura libre (m) \\ [2.4..4.0:0.2=3.0] \\',
-    '\\A',
-    'rend = ROUND(a * 0.35, 3);',
-    '\\R Tabique de altura $a m',
-    '\\T Tabique interior ejecutado hasta altura libre de $a m.',
-    '\\C',
-    'MO01 \\ 1 \\ rend \\',
-    'MT_ENCOF \\ 1 \\ 0 \\',
-    '|'
-  ].join('\r\n')
+  // It calls another one, which is not in the file with those options.
+  '~P|E04M$|\r\n\\ALTURA\\!2 2,5 m\\!3 3 m\\\r\n%H=ATOF($A)\r\nE04H%Aaa:%H/10:1\r\nE04Hbaa:%H/10\r\n|'
 ].join('\r\n');
 
 const TARGET_BUDGET_BC3 = [
@@ -116,53 +112,100 @@ test('BC3 ~P records read without unusedRecords warning and round-trip losslessl
   assert.equal(parametricConceptsOf(second.budget).length, 2);
 });
 
-test('evaluates discrete options, FIEBDC-3 multi-way selector, nested ternary, IF lines and exact breakdown money', () => {
+test('options, tables, conditions and texts of the standard, with the exact money of the breakdown', () => {
   const bankRead = mustRead(PARAM_BANK_BC3);
   const def = parametricOf(bankRead.budget, 'E04H$');
-  assert.ok(def);
-  assert.equal(def.parameters.length, 3);
-  assert.deepEqual(defaultParametricSelection(def), { a: 1, b: 1, c: 1 });
+  assert.deepEqual([def.unreadable, def.comments, def.parameters.map((p) => [p.id, p.name, p.options.map((o) => o.letter + o.label).join()])], [
+    null, ['El visto lleva encofrado'], [['A', 'Espesor del muro', 'a20 cm,b25 cm,c30 cm'], ['B', 'Tipo de hormigón', 'aHA-25,bHA-30'], ['C', 'Acabado', 'aNormal,bVisto']]
+  ]);
+  assert.deepEqual(defaultParametricSelection(def), { A: 1, B: 1, C: 1 });
 
-  // Option a=1 (20 cm), b=1 (HA-25), c=1 (Normal) -> code E04Haaa
-  const ev1 = evaluateParametric(bankRead.budget, bankRead.amounts, def, { a: 1, b: 1, c: 1 });
+  const ev1 = evaluateParametric(bankRead.budget, bankRead.amounts, def, { A: 1, B: 1, C: 1 });
   assert.equal(ev1.valid, true);
   assert.equal(ev1.code, 'E04Haaa');
   assert.equal(ev1.unit, 'm2');
   assert.equal(ev1.summary, 'Muro de hormigón armado HA-25 de 20 cm de espesor, acabado normal');
-  assert.match(ev1.text, /HA-25 de 20 cm \(e=0\.2 m\), con cuantía de acero de 18 kg\/m2 y acabado Normal/);
-  // c=1 -> MT_ENCOF omitted (4 lines: MO01, MT_HA25, MT_ACERO, %MA)
-  assert.deepEqual(ev1.breakdown.map((l) => l.code), ['MO01', 'MT_HA25', 'MT_ACERO', '%MA']);
-  // Manual check: MO01 = 1.2 * 25 = 30.00; MT_HA25 = 0.21 * 82 = 17.22; MT_ACERO = 18 * 1.45 = 26.10; subtotal = 73.32; %MA 2% = 1.47 -> direct = 74.79
+  assert.equal(ev1.text, 'Ejecución de muro HA-25 de 20 cm,\ncon acabado Normal al 100 %de la cara.');
+  assert.equal(ev1.specText, 'Curado de 7 días\nSe mide por m2');
+  // What is 0 is not in it.
+  assert.deepEqual(ev1.breakdown.map((l) => l.code), ['MO01', 'MT_HA25', 'MT_ACERO', '%']);
+  // MO01 = 1.2 * 25 = 30.00; MT_HA25 = 0.21 * 82 = 17.22; MT_ACERO = 18 * 1.45 = 26.10; 73.32, and 2 % is 1.47.
   assert.equal(ev1.directCost, 74.79);
   assert.equal(ev1.unitPrice, 74.79);
 
-  // Option a=3 (30 cm), b=2 (HA-30), c=2 (Visto) -> code E04Hcbb, includes MT_ENCOF (factor 2 * yield 1)
-  const ev2 = evaluateParametric(bankRead.budget, bankRead.amounts, def, { a: 3, b: 2, c: 2 });
-  assert.equal(ev2.valid, true);
+  const ev2 = evaluateParametric(bankRead.budget, bankRead.amounts, def, { A: 3, B: 2, C: 2 });
   assert.equal(ev2.code, 'E04Hcbb');
-  assert.deepEqual(ev2.breakdown.map((l) => l.code), ['MO01', 'MT_HA30', 'MT_ACERO', 'MT_ENCOF', '%MA']);
-  assert.ok(ev2.unitPrice > ev1.unitPrice);
+  assert.deepEqual(ev2.breakdown.map((l) => [l.code, l.factor, l.yield]), [['MO01', 1, 1.4], ['MT_HA30', 1, 0.315], ['MT_ACERO', 1, 30], ['MT_ENCOF', 2, 1], ['%', 1, 0.02]]);
+  // 35 + 30.24 + 43.5 + 25 = 133.74, and 2 % is 2.67.
+  assert.equal(ev2.unitPrice, 136.41);
 
-  // Constraint \X rejects a=1, b=2, c=2
-  const invalid = evaluateParametric(bankRead.budget, bankRead.amounts, def, { a: 1, b: 2, c: 2 });
-  assert.equal(invalid.valid, false);
-  assert.match(invalid.invalidReason ?? '', /No se admite hormigón HA-30 visto/);
+  const invalid = evaluateParametric(bankRead.budget, bankRead.amounts, def, { A: 1, B: 2, C: 2 });
+  assert.deepEqual([invalid.valid, invalid.invalidReason, invalid.unitPrice], [false, 'No hay visto de esos', 0]);
 });
 
-test('evaluates numeric range parameters and omits zero-yield breakdown lines', () => {
-  const bankRead = mustRead(PARAM_BANK_BC3);
-  const def = parametricOf(bankRead.budget, 'E04M$');
-  assert.ok(def);
-  assert.equal(def.parameters[0].kind, 'range');
-  assert.equal(def.parameters[0].range?.defaultValue, 3.0);
+test('the example of the standard: a simple price, out of a table', () => {
+  // Annex 2 of FIEBDC-3/2020, as it is printed there.
+  const r = mustRead([
+    '~V|x|FIEBDC-3/2020|t||UTF-8||1|', '~K|\\2\\2\\3\\2\\2\\2\\2\\EUR\\|0\\0\\0\\0\\21|', '~C|R##||Obra|0|', '~D|R##|PBPLMC$\\1\\1\\|',
+    '~C|PBPLMC$|ud|Ladrillo cerámico macizo de tejar 20x10 cm|0|02062021|3|',
+    ['~P|PBPLMC$|', '\\ESPESOR (cm)\\3\\4\\5\\6\\', '%M= ATOF($A)', '#Matriz definición de precios', '%N(4)= 1,2,3,4', '%L=0.20*0.10*%M', '%K=%L*1800', '%J=%K*2.63', '#SENTENCIA DE PRECIO', '::%N(%A)',
+      '#SENTENCIAS DE SUSTITUCIÓN', '\\RESUMEN\\Ladrillo cerámico macizo de tejar 20x10x$A cm\\', '#Información coste energético ce', '\\ce\\%I', '#Información eCO2', '\\eCO2\\%J', '\\ler\\%H', '\\m\\%K', '|'].join('\r\n')
+  ].join('\r\n'));
+  const def = parametricOf(r.budget, 'PBPLMC$');
+  const all = [1, 2, 3, 4].map((A) => evaluateParametric(r.budget, r.amounts, def, { A }));
+  assert.deepEqual(all.map((e) => [e.code, e.unitPrice, e.summary.slice(-9)]), [['PBPLMCa', 1, '20x10x3 cm'.slice(-9)], ['PBPLMCb', 2, '20x10x4 cm'.slice(-9)], ['PBPLMCc', 3, '20x10x5 cm'.slice(-9)], ['PBPLMCd', 4, '20x10x6 cm'.slice(-9)]]);
+  assert.equal(all[0].valid, true);
+});
 
-  const ev = evaluateParametric(bankRead.budget, bankRead.amounts, def, { a: 3.4 });
-  assert.equal(ev.valid, true);
-  assert.equal(ev.code, 'E04M3_4');
-  // MT_ENCOF had yield 0 -> omitted
-  assert.deepEqual(ev.breakdown.map((l) => l.code), ['MO01']);
-  assert.equal(ev.breakdown[0].yield, 1.19);
-  assert.equal(ev.unitPrice, 29.75);
+test('one that calls others: they are worked out too, and go in with it', () => {
+  const bankRead = mustRead(PARAM_BANK_BC3);
+  const targetRead = mustRead(TARGET_BUDGET_BC3);
+  const def = parametricOf(bankRead.budget, 'E04M$');
+  // `!2` and `!3` are what its code says, and here there is no wall `E04H2aa`.
+  const wrong = evaluateParametric(bankRead.budget, bankRead.amounts, def, { A: 1 });
+  assert.deepEqual([wrong.code, wrong.missingChildren], ['E04M2', ['E04H2aa']]);
+  // 2.5 / 10 of the second wall: 1.3 * 25 + 0.263 * 82 + 24 * 1.45 = 32.5 + 21.57 + 34.8 = 88.87, and 2 % is 1.78.
+  assert.deepEqual(wrong.breakdownPreview.map((l) => [l.code, l.yield, l.price, l.missing]), [['E04H2aa', 0.25, 0, true], ['E04Hbaa', 0.25, 90.65, false]]);
+  assert.deepEqual(Object.keys(wrong.generated).sort(), ['%', 'E04Hbaa']);
+  const prep = prepareParametricInsert(targetRead.budget, targetRead.amounts, bankRead.budget, bankRead.amounts, wrong, 1);
+  const edited = editBudget(targetRead, prep.buildChange('C01', 1));
+  assert.equal(edited.budget.concepts.E04Hbaa.breakdown.length, 4);
+});
+
+test('what is not understood gives no price, and says where', () => {
+  const one = (...body) => {
+    const r = mustRead(['~V|x|FIEBDC-3/2020|t||UTF-8||1|', '~K|\\2\\2\\3\\2\\2\\2\\2\\EUR\\|0\\0\\0\\0\\21|', '~C|R##||Obra|0|', '~D|R##|X$\\1\\1\\|', '~C|X$|u|x $A|7|', '~C|M|h|m|20|', ['~P|X$|', '\\ANCHO\\10\\20\\', ...body, '|'].join('\r\n')].join('\r\n'));
+    return [r, evaluateParametric(r.budget, r.amounts, parametricOf(r.budget, 'X$'), { A: 1 })];
+  };
+  for (const bad of ['M:0,5', 'M:0.5 0.7', 'M:%Z', 'M:kilos', 'M:1/0', 'M:%N(3)', 'M:FOO(1)', 'M:(1', 'M:"a"', '%F=%A(2)', '::1/(%A-1)', 'M%Z:1', 'M\\1\\0.5\\']) {
+    const [r, e] = one('%N(2)=1,2', bad);
+    assert.deepEqual([bad, e.valid, e.unitPrice, e.unreadable], [bad, false, 0, bad]);
+    assert.equal(prepareParametricInsert(r.budget, r.amounts, r.budget, r.amounts, e).buildChange('', 0), null);
+  }
+  const price = (...body) => one(...body)[1].unitPrice;
+  assert.equal(price('M:0.5'), 10);
+  assert.equal(price('::12.5', 'M:0.5'), 12.5, 'a price that is written goes first');
+  assert.equal(price('%F=1'), 7, 'with neither, that of its concept');
+  assert.equal(one('%F=1')[1].summary, 'x 10');
+  assert.equal(price('::2+3*2^2-6/3'), 12);
+  assert.equal(price('::10*!(%A=b)+(1>2 @ 2<>3)'), 11);
+  assert.equal(price('::ROUND(SIN(30)*COS(60),2)+INT(2.9)+ABS(-1)+SQRT(4)'), 5.25);
+  assert.equal(price('%V(2,3)=1,2,3,4,5,6', '::%V(2,1)*10+%V(1,3)'), 43);
+  assert.equal(price('::(0.1+0.2=0.3)*5'), 5);
+  assert.equal(price('%N(2)=1,2', '%N(2)=9', '::%N(1)+%N(2)'), 10, 'one place of a table');
+  assert.equal(price('%%:0.1', 'M:1'), 22);
+  // One that calls itself.
+  assert.equal(one('X%A:1')[1].valid, false);
+});
+
+test('the parameters of the whole work, and what only a program of its maker can work out', () => {
+  const r = mustRead(['~V|x|FIEBDC-3/2020|t||UTF-8||1|', '~K|\\2\\2\\3\\2\\2\\2\\2\\EUR\\|0\\0\\0\\0\\21|', '~C|R##||Obra|0|', '~D|R##|X$\\1\\1\\Y$\\1\\1\\|', '~C|X$|u|x|0|', '~C|Y$|u|y|0|',
+    '~P||\r\n\\ZONA\\Costa\\Sierra\\\r\n%Z=1+0.1*(%O=b)\r\n|', '~P|X$|\r\n\\ANCHO\\10\\20\\\r\n::100*%Z*%A\r\n|', '~P|Y$||'].join('\r\n'));
+  assert.deepEqual(parametricConceptsOf(r.budget).map((d) => d.code), ['X$']);
+  const def = parametricOf(r.budget, 'X$');
+  assert.deepEqual(def.parameters.map((p) => p.id), ['A', 'O']);
+  const e = evaluateParametric(r.budget, r.amounts, def, { A: 2, O: 2 });
+  assert.deepEqual([e.code, e.unitPrice], ['Xb', 220]);
 });
 
 test('applies target indirect costs, detects resource conflicts, inserts in 1 undo step and round-trips BC3', () => {
@@ -172,7 +215,7 @@ test('applies target indirect costs, detects resource conflicts, inserts in 1 un
   assert.ok(def);
 
   // Target has 6% indirect costs!
-  const ev = evaluateParametric(bankRead.budget, bankRead.amounts, def, { a: 2, b: 1, c: 1 }, {
+  const ev = evaluateParametric(bankRead.budget, bankRead.amounts, def, { A: 2, B: 1, C: 1 }, {
     budget: targetRead.budget,
     amounts: targetRead.amounts
   });
@@ -211,54 +254,6 @@ test('applies target indirect costs, detects resource conflicts, inserts in 1 un
   const reRead = mustRead(written.bytes);
   assert.equal(reRead.amounts.pem, afterAmounts.pem);
   assert.equal(reRead.amounts.total, afterAmounts.total);
-});
-
-test('handles edge cases safely: division by zero, missing child concept, invalid constraint and code sanitization', () => {
-  const edgeBc3 = [
-    '~V|Test|FIEBDC-3/2020|t||UTF-8||1|',
-    '~K||0|3\\2\\\\3\\3\\\\2\\2\\2\\2\\2\\2\\2\\2\\EUR\\|',
-    '~C|R##||Root|0|',
-    '~D|R##|EDGE$\\1\\1\\|',
-    '~C|EDGE$|u|Prueba límite|0|',
-    [
-      '~P|EDGE$|',
-      '\\P Divisor \\ 0 \\ 2 \\',
-      '\\N CODE#BAD|NAME~VERY_LONG_PARAMETRIC_CODE_123456',
-      '\\A',
-      'q = 10 / (a - 1);',
-      '\\C',
-      'NO_EXISTE \\ 1 \\ 1 + q \\',
-      '|'
-    ].join('\r\n')
-  ].join('\r\n');
-
-  const r = mustRead(edgeBc3);
-  const def = parametricOf(r.budget, 'EDGE$');
-  assert.ok(def);
-  const ev = evaluateParametric(r.budget, r.amounts, def, { a: 1 });
-  assert.equal(ev.valid, true);
-  assert.equal(ev.code.length <= 20, true);
-  assert.equal(/[#|~\s]/.test(ev.code), false);
-  assert.equal(ev.warnings.some((w) => w.kind === 'divisionByZero'), true);
-  assert.deepEqual(ev.missingChildren, ['NO_EXISTE']);
-  assert.equal(Number.isFinite(ev.unitPrice), true);
-
-  // Invalid constraint refuses to build change
-  const bankRead = mustRead(PARAM_BANK_BC3);
-  const targetRead = mustRead(TARGET_BUDGET_BC3);
-  const invalidEv = evaluateParametric(bankRead.budget, bankRead.amounts, parametricOf(bankRead.budget, 'E04H$'), {
-    a: 1,
-    b: 2,
-    c: 2
-  });
-  const invalidPrep = prepareParametricInsert(
-    targetRead.budget,
-    targetRead.amounts,
-    bankRead.budget,
-    bankRead.amounts,
-    invalidEv
-  );
-  assert.equal(invalidPrep.buildChange('C01', 0), null);
 });
 
 console.log(`t305: ${passed} passed`);

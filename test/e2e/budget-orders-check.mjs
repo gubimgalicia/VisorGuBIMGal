@@ -18,7 +18,7 @@ const check = (id, ok, detail) => {
   results.push(!!ok);
   console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${JSON.stringify(detail)}`);
 };
-const port = 9670 + ({ gpu: 1, gl2: 2, none: 3 }[mode] ?? 9);
+const port = 9750 + ({ gpu: 1, gl2: 2, none: 3 }[mode] ?? 9);
 const { proc, wsUrl } = await launch({ port, profileDir: path.resolve(outDir, `profile-orders-${mode}`) });
 const errors = [];
 const q = (id) => `[data-testid="${id}"]`;

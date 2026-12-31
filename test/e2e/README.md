@@ -48,6 +48,7 @@ Needs Google Chrome and Node 22 or later (global `WebSocket`).
 - `budget-spreadsheet-import-check.mjs`: `docs/24` A5. A budget from `.csv` and `.xlsx`, its columns, preview and warnings.
 - `budget-report-templates-check.mjs`: `docs/24` A6. Report templates: logo, texts, columns, saving and sharing them.
 - `budget-joint-check.mjs`: round 1 of `docs/24` together, in the budget window at 800 by 600.
+- `budget-joint3-check.mjs`: round 3 of `docs/24` together (parametric prices, plans and specifications), in the same window.
 - `smoke.mjs`: the production build (`vite preview`) loads a sample: `node test/e2e/smoke.mjs gpu "http://127.0.0.1:4173/VisorGuBIMGal/?model=/VisorGuBIMGal/samples/ManySimpleWalls.ifc" "$TEMP/gubim-e2e"`.
 
 ## CI
