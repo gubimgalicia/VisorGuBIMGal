@@ -1107,8 +1107,7 @@ export const en: I18nCatalogue = {
       tableHint: 'Arrows or Enter to go from row to row. A price with a breakdown comes from its lines and is not typed here.'
     },
     decimals: {
-      open: 'Decimals…',
-      openTitle: 'How many decimals each figure is rounded to',
+      openTitle: 'Decimals of the budget: how many each figure is rounded to',
       title: 'Decimals of the budget',
       field: {
         itemPrice: 'Price of an item',
@@ -1128,6 +1127,58 @@ export const en: I18nCatalogue = {
       items: 'Items that change: {prices} in price, {quantities} in quantity, {amounts} in amount.',
       cut: { one: '{count} quantity written by hand loses decimals. Only undoing gives them back.', other: '{count} quantities written by hand lose decimals. Only undoing gives them back.' },
       hint: 'Written prices, dimensions and yields are kept whole: they are rounded when working out the amounts. Closed certifications do not change.'
+    },
+    orders: {
+      untitled: '(no title)',
+      view: 'Changes',
+      title: 'Change orders',
+      one: 'Change order no. {number}',
+      create: 'New order',
+      none: 'There are no change orders. “New order” notes a change and shows what it means before it goes into the budget.',
+      notBank: 'A price bank has no quantities to change.',
+      now: 'Direct cost today',
+      nowTitle: 'The orders already applied add up to {applied}.',
+      withApproved: 'With those approved',
+      withPending: 'With those pending',
+      pendingTitle: 'With those approved, the drafts and those sent',
+      unfit: { one: '{count} order has lines that cannot be applied: those lines are not in the totals.', other: '{count} orders have lines that cannot be applied: those lines are not in the totals.' },
+      status: {
+        draft: 'Draft',
+        sent: 'Sent',
+        approved: 'Approved',
+        rejected: 'Rejected'
+      },
+      applied: 'Applied',
+      number: 'Number',
+      name: 'Title',
+      date: 'Date',
+      state: 'Status',
+      note: 'Notes and reason',
+      lines: 'Items of the order',
+      more: 'More or less',
+      moreOf: 'Quantity added to or taken from {code}',
+      newPrice: 'New price',
+      samePrice: 'the same',
+      priceOf: 'New price of {code}',
+      autoCode: 'automatic',
+      removeLine: 'Remove the line',
+      noLines: 'Add the items that change: search for them by code or text, or create a new one in a chapter.',
+      gone: 'The item or the chapter is no longer in the budget. Remove the line.',
+      percent: 'A percentage item changes by itself with the others.',
+      below: 'The quantity would be below zero.',
+      shared: { one: 'The new price also counts in {count} other place of the budget.', other: 'The new price also counts in {count} other places of the budget.' },
+      addSelected: 'Add {code}',
+      search: 'Search for an item to add',
+      chapter: 'Chapter of the new item',
+      addNew: 'New item',
+      effect: 'Direct cost: {before} → {now} ({delta})',
+      apply: 'Apply to the budget',
+      applyTitle: 'The items change in the budget, in a single step that can be undone',
+      remove: 'Remove the order',
+      what: 'Items that change',
+      mustBeApproved: 'It must be approved before it can be applied.',
+      appliedOn: 'Applied on {date}. Direct cost: {before} → {now} ({delta}). It does not change any more: to take it away, undo, or make another order that makes up for it.',
+      lineNote: 'Change order no. {number}'
     },
     margins: {
       show: 'Costs',
@@ -1183,7 +1234,7 @@ export const en: I18nCatalogue = {
       left: { one: '{count} entry was about something that is not in this budget and was left out.', other: '{count} entries were about something that is not in this budget and were left out.' },
       unread: { one: '{count} entry of the file could not be read.', other: '{count} entries of the file could not be read.' },
       kept: 'What the BC3 does not hold, such as the costs, goes on with this version of the budget.',
-      tables: { costs: { one: '{count} cost price', other: '{count} cost prices' }, files: { one: '{count} file', other: '{count} files' } }
+      tables: { costs: { one: '{count} cost price', other: '{count} cost prices' }, files: { one: '{count} file', other: '{count} files' }, orders: { one: '{count} change order', other: '{count} change orders' } }
     },
     edit: {
       new: 'New',

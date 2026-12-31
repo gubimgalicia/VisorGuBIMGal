@@ -24,6 +24,7 @@ import styles from './BudgetPanel.module.css';
 import { formatMoney, formatQuantity, formatShare } from './costFormat';
 import { EditBar, EditStatus } from './EditBar';
 import { EditDialogs, NewBudgetDialog } from './EditDialogs';
+import { ChangeOrdersPanel } from './ChangeOrdersPanel';
 import { CostCell, CostToolDialog, formatK, KCell, MarginBar, MarginCells } from './MarginCells';
 import { PriceSetsDialog, setName } from './PriceSetsDialog';
 import { createTableEditing, type EditColumn } from './tableEditing';
@@ -37,10 +38,10 @@ const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
   'quantityMismatch', 'yieldMismatch', 'chapterQuantity', 'badFormula', 'looseChapter', 'priceMismatch'
 ]);
 
-type BudgetView = 'items' | 'compare' | 'certify';
-const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify'];
+type BudgetView = 'items' | 'compare' | 'certify' | 'orders';
+const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify', 'orders'];
 const COLUMN_LABELS = { code: 'cost.colCode', unit: 'cost.colUnit', summary: 'cost.colSummary', quantity: 'cost.colQuantity', price: 'cost.colPrice', cost: 'cost.margins.colCost', k: 'cost.margins.colK' } as const;
-const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify' } as const;
+const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify', orders: 'cost.orders.view' } as const;
 
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
 export const BudgetPanel: Component<{
@@ -233,7 +234,8 @@ export const BudgetPanel: Component<{
       return;
     }
     const isText = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
-    if (!editing() || isText || view() !== 'items') return;
+    // The change orders are written without «Edit», as the certifications.
+    if (isText || !(view() === 'orders' || (editing() && view() === 'items'))) return;
     if (key === 'z' || key === 'y') {
       event.preventDefault();
       if (key === 'y' || event.shiftKey) props.store.redoEdit();
@@ -345,7 +347,7 @@ export const BudgetPanel: Component<{
           {(now) => (
             <>
               <div class={styles.views} role="group" aria-label={t('cost.views')}>
-                <For each={VIEWS}>
+                <For each={now().budget.kind === 'priceBank' ? VIEWS.filter((id) => id !== 'orders') : VIEWS}>
                   {(id) => (
                     <button
                       type="button"
@@ -636,9 +638,17 @@ export const BudgetPanel: Component<{
             </Show>
             <Show when={view() !== 'items'}>
               <div class={styles.tool}>
-                <Show when={view() === 'compare'} fallback={<CertificationsView store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
-                  <CompareView store={props.store} tools={props.tools} read={now()} />
-                </Show>
+                <Switch fallback={<CertificationsView store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />}>
+                  <Match when={view() === 'compare'}>
+                    <CompareView store={props.store} tools={props.tools} read={now()} />
+                  </Match>
+                  <Match when={view() === 'orders' && now().budget.kind === 'priceBank'}>
+                    <p class={styles.none}>{t('cost.orders.notBank')}</p>
+                  </Match>
+                  <Match when={view() === 'orders'}>
+                    <ChangeOrdersPanel store={props.store} read={now()} selectedId={state().selectedId} canUndo={state().past.length > 0} />
+                  </Match>
+                </Switch>
               </div>
             </Show>
             <Show when={view() === 'items'}>

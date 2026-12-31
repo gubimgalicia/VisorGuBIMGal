@@ -9,6 +9,7 @@ export { default as Building } from 'lucide-solid/icons/building';
 export { default as Calendar } from 'lucide-solid/icons/calendar';
 export { default as Camera } from 'lucide-solid/icons/camera';
 export { default as Check } from 'lucide-solid/icons/check';
+export { default as DecimalsArrowRight } from 'lucide-solid/icons/decimals-arrow-right';
 export { default as CheckCircle } from 'lucide-solid/icons/circle-check-big';
 export { default as CheckCircle2 } from 'lucide-solid/icons/circle-check';
 export { default as ChartColumn } from 'lucide-solid/icons/chart-column';

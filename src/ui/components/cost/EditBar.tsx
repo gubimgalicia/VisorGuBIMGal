@@ -1,7 +1,7 @@
 import { Show, type Component, type JSX } from 'solid-js';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { t } from '../../i18n';
-import { ArrowDown, ArrowUp, ClipboardPaste, Copy, CopyPlus, FolderPlus, Plus, Redo2, Scissors, Settings2, Sliders, Trash2, Undo2 } from '../icons';
+import { DecimalsArrowRight, ArrowDown, ArrowUp, ClipboardPaste, Copy, CopyPlus, FolderPlus, Plus, Redo2, Scissors, Settings2, Sliders, Trash2, Undo2 } from '../icons';
 import edit from './BudgetEdit.module.css';
 import styles from './BudgetPanel.module.css';
 import type { BudgetPanelState, BudgetPanelStore } from './budgetBridge';
@@ -69,6 +69,9 @@ export const EditBar: Component<{ table: TableEditing; store: BudgetPanelStore; 
         <Tool title={t('cost.edit.redo')} testid="budget-redo-edit" disabled={props.state.future.length === 0} onClick={() => props.store.redoEdit()}>
           <Redo2 size={14} />
         </Tool>
+        <Tool title={t('cost.decimals.openTitle')} testid="budget-decimals" onClick={() => props.table.setDialog({ kind: 'decimals' })}>
+          <DecimalsArrowRight size={14} />
+        </Tool>
       </span>
       <button type="button" class="btn btn-secondary btn-xs" data-testid="budget-adjust" disabled={props.read.budget.kind === 'priceBank'} onClick={() => props.table.setDialog({ kind: 'adjust' })}>
         <Sliders size={12} />
@@ -77,9 +80,6 @@ export const EditBar: Component<{ table: TableEditing; store: BudgetPanelStore; 
       <button type="button" class="btn btn-secondary btn-xs" data-testid="budget-general" onClick={() => props.table.setDialog({ kind: 'general' })}>
         <Settings2 size={12} />
         <span>{t('cost.edit.general')}</span>
-      </button>
-      <button type="button" class="btn btn-secondary btn-xs" title={t('cost.decimals.openTitle')} data-testid="budget-decimals" onClick={() => props.table.setDialog({ kind: 'decimals' })}>
-        {t('cost.decimals.open')}
       </button>
     </div>
   );

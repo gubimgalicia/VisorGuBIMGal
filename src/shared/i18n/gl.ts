@@ -1107,8 +1107,7 @@ export const gl: I18nCatalogue = {
       tableHint: 'Frechas ou Intro para pasar dunha fila a outra. Un prezo con descomposición sae das súas liñas e non se escribe aquí.'
     },
     decimals: {
-      open: 'Decimais…',
-      openTitle: 'Con cantos decimais se arredonda cada cifra',
+      openTitle: 'Decimais do orzamento: con cantos se arredonda cada cifra',
       title: 'Decimais do orzamento',
       field: {
         itemPrice: 'Prezo de partida',
@@ -1128,6 +1127,58 @@ export const gl: I18nCatalogue = {
       items: 'Partidas que cambian: {prices} de prezo, {quantities} de medición, {amounts} de importe.',
       cut: { one: '{count} medición escrita á man perde decimais. Só volven ao desfacer.', other: '{count} medicións escritas á man perden decimais. Só volven ao desfacer.' },
       hint: 'Os prezos, as dimensións e os rendementos escritos consérvanse enteiros: arredóndanse ao calcular. As certificacións pechadas non cambian.'
+    },
+    orders: {
+      untitled: '(sen título)',
+      view: 'Cambios',
+      title: 'Ordes de cambio',
+      one: 'Orde de cambio n.º {number}',
+      create: 'Orde nova',
+      none: 'Non hai ordes de cambio. Con «Orde nova» anótase un cambio e vese o que supón antes de que entre no orzamento.',
+      notBank: 'Un banco de prezos non ten medicións que cambiar.',
+      now: 'PEM de hoxe',
+      nowTitle: 'As ordes xa aplicadas suman {applied}.',
+      withApproved: 'Coas aprobadas',
+      withPending: 'Coas pendentes',
+      pendingTitle: 'Coas aprobadas, os borradores e as enviadas',
+      unfit: { one: '{count} orde ten liñas que non se poden aplicar: esas liñas non están nos totais.', other: '{count} ordes teñen liñas que non se poden aplicar: esas liñas non están nos totais.' },
+      status: {
+        draft: 'Borrador',
+        sent: 'Enviada',
+        approved: 'Aprobada',
+        rejected: 'Rexeitada'
+      },
+      applied: 'Aplicada',
+      number: 'Número',
+      name: 'Título',
+      date: 'Data',
+      state: 'Estado',
+      note: 'Notas e motivo',
+      lines: 'Partidas da orde',
+      more: 'Máis ou menos',
+      moreOf: 'Cantidade que se engade ou se quita de {code}',
+      newPrice: 'Prezo novo',
+      samePrice: 'o mesmo',
+      priceOf: 'Prezo novo de {code}',
+      autoCode: 'automático',
+      removeLine: 'Quitar a liña',
+      noLines: 'Engade as partidas que cambian: búscaas por código ou texto, ou crea unha nova nun capítulo.',
+      gone: 'A partida ou o capítulo xa non está no orzamento. Quita a liña.',
+      percent: 'Unha partida de porcentaxe cambia soa coas demais.',
+      below: 'Quedaría unha medición por debaixo de cero.',
+      shared: { one: 'O prezo novo vale tamén en {count} sitio máis do orzamento.', other: 'O prezo novo vale tamén en {count} sitios máis do orzamento.' },
+      addSelected: 'Engadir {code}',
+      search: 'Buscar partida para engadila',
+      chapter: 'Capítulo da partida nova',
+      addNew: 'Partida nova',
+      effect: 'PEM: {before} → {now} ({delta})',
+      apply: 'Aplicar ao orzamento',
+      applyTitle: 'As partidas cambian no orzamento, nun só paso que se pode desfacer',
+      remove: 'Quitar a orde',
+      what: 'Partidas que cambian',
+      mustBeApproved: 'Para aplicala ten que estar aprobada.',
+      appliedOn: 'Aplicada o {date}. PEM: {before} → {now} ({delta}). Xa non se cambia: para quitala, desfai ou fai outra orde que a compense.',
+      lineNote: 'Orde de cambio n.º {number}'
     },
     margins: {
       show: 'Custos',
@@ -1183,7 +1234,7 @@ export const gl: I18nCatalogue = {
       left: { one: '{count} dato era de algo que non está neste orzamento e quedou fóra.', other: '{count} datos eran de algo que non está neste orzamento e quedaron fóra.' },
       unread: { one: '{count} dato do ficheiro non se puido ler.', other: '{count} datos do ficheiro non se puideron ler.' },
       kept: 'O que o BC3 non leva, como os custos, segue con esta versión do orzamento.',
-      tables: { costs: { one: '{count} prezo de custo', other: '{count} prezos de custo' }, files: { one: '{count} ficheiro', other: '{count} ficheiros' } }
+      tables: { costs: { one: '{count} prezo de custo', other: '{count} prezos de custo' }, files: { one: '{count} ficheiro', other: '{count} ficheiros' }, orders: { one: '{count} orde de cambio', other: '{count} ordes de cambio' } }
     },
     edit: {
       new: 'Novo',

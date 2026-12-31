@@ -73,7 +73,9 @@ export type BudgetChange =
   /** How each figure is rounded. The quantities are added up again. See `budgetDecimals.ts`. */
   | { do: 'decimals'; decimals: Partial<BudgetDecimals> }
   /** What a BC3 has no place for. See `budgetExtras.ts`. */
-  | { do: 'extras'; rows: readonly ExtraRow[] };
+  | { do: 'extras'; rows: readonly ExtraRow[] }
+  /** One after another, as one step. Each one names the items as the ones before left them. */
+  | { do: 'several'; changes: readonly BudgetChange[] };
 
 export type EditRefusal =
   | 'notFound'
@@ -887,6 +889,16 @@ export function editBudget({ budget, amounts }: { budget: Budget; amounts: Budge
         return saysTheSame(now, item) ? item : now;
       });
       return done({ decimals, root });
+    }
+
+    case 'several': {
+      let now = done();
+      for (const step of change.changes) {
+        const { percentItems } = amounts;
+        const next = editBudget({ budget: now.budget, amounts: { ...amounts, percentItems: new Set([...percentItems].flatMap((id) => (now.ids.moved.has(id) ? (now.ids.moved.get(id) ?? []) : id))) } }, step);
+        now = { ...next, ids: joinIds(now.ids, next.ids), changed: new Set([...now.changed, ...next.changed]) };
+      }
+      return now;
     }
 
     case 'extras': {

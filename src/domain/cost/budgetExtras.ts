@@ -1,4 +1,5 @@
 import type { IdChange } from './budgetPatch';
+import { cleanOrder, followOrder, type ChangeOrder } from './orderData';
 import { conceptOf, type Budget, type BudgetItem } from './types';
 
 /**
@@ -14,6 +15,8 @@ export interface ExtraTables {
   costs: number;
   /** Files that other tables name by the key of their row. */
   files: { name: string; data: Blob };
+  /** Changes of the work under way. See `changeOrders.ts`. */
+  orders: ChangeOrder;
 }
 export type ExtraTable = keyof ExtraTables;
 export type BudgetExtras = { readonly [T in ExtraTable]?: Readonly<Record<string, ExtraTables[T]>> };
@@ -48,7 +51,8 @@ export const TABLES: { readonly [T in ExtraTable]: TableRules<ExtraTables[T]> } 
   files: {
     by: 'own',
     clean: (raw) => (isRecord(raw) && typeof raw.name === 'string' && raw.data instanceof Blob ? { name: raw.name, data: raw.data } : null)
-  }
+  },
+  orders: { by: 'own', clean: cleanOrder, follow: followOrder }
 };
 const NAMES = Object.keys(TABLES) as ExtraTable[];
 export const isExtraTable = (name: string): name is ExtraTable => Object.hasOwn(TABLES, name);

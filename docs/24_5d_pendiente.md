@@ -23,7 +23,7 @@ Pedido por Nick el 2026-12-31. Se harán todas en algún momento. Lo que ya est�
 
 ## B. Control de costes durante la obra
 
-- [ ] **B1. Órdenes de cambio**: lista propia, con su estado, sus partidas y lo que suponen en el total.
+- [x] **B1. Órdenes de cambio**: lista propia, con su estado, sus partidas y lo que suponen en el total. Hecho: ver «Estado».
 - [ ] **B2. Proveedores y solicitudes de precios** por materiales o trabajos, con comparativo. *Depende de:* A2 y A3.
 - [ ] **B3. Contratos y pedidos**, a partir de la oferta elegida. *Depende de:* B2.
 - [ ] **B4. Albaranes y facturas** recibidas y emitidas, comprobadas contra lo pedido. *Depende de:* B3.
@@ -163,10 +163,18 @@ Formato: `fecha — id — commit — qué, qué queda sin probar y qué necesit
   - **Sin probar**: la aplicación de escritorio, y un archivo real con varios precios (ninguno de los que hay los tiene).
 
 - **2026-12-31 — A11 — el de este cambio** — Cambiar los decimales del presupuesto, con el resultado antes de aplicar. Tests: `t265` y `decimals` (navegador).
-  - **Uso.** En edición, «Decimales…»: cada cifra (precios, importes, mediciones, rendimientos, dimensiones…) con de 0 a 6 decimales. Al elegir se ve el PEM, el PEC y el total de antes y de después, cuántas partidas cambian y si cambia la última certificación. «Aplicar» es un solo paso de deshacer.
+  - **Uso.** En edición, el botón de decimales, junto a deshacer: cada cifra (precios, importes, mediciones, rendimientos, dimensiones…) con de 0 a 6 decimales. Al elegir se ve el PEM, el PEC y el total de antes y de después, cuántas partidas cambian y si cambia la última certificación. «Aplicar» es un solo paso de deshacer.
   - **Dónde está.** `budgetDecimals.ts`: `previewDecimals(leído, decimales, certificaciones)`. Se cambia con `edit({ do: 'decimals' })`.
   - **Qué se vuelve a redondear.** Las mediciones con líneas se suman otra vez desde sus líneas; las escritas a mano se redondean y pierden decimales (el diálogo dice cuántas). Los precios, dimensiones y rendimientos escritos se conservan enteros.
   - **Límites.** Subir los decimales no devuelve los que ya se perdieron en una medición escrita a mano: solo deshacer. Una certificación abierta cambia de valor; una cerrada no. Una partida certificada entera puede dejar de coincidir con su medición nueva.
+  - **Sin probar**: la aplicación de escritorio.
+
+- **2026-12-31 — B1 — el de este cambio** — Órdenes de cambio. Tests: `t266` y `orders` (navegador).
+  - **Uso.** Vista «Cambios» del presupuesto. Cada orden tiene número, título, fecha, estado (borrador, enviada, aprobada, rechazada), notas y líneas: más o menos cantidad de una partida, un precio nuevo, o una partida nueva en un capítulo. Se ve lo que supone cada una, y el PEM con las aprobadas y con las pendientes.
+  - **Aplicar.** Solo una aprobada en la que todas sus líneas caben. Entra en el presupuesto en un paso de deshacer: la medición gana una línea «Orden de cambio n.º X», y si la partida no tenía líneas cambia su cantidad. Después la orden no se cambia.
+  - **Dónde está.** Los datos, en `orderData.ts` (tabla `orders` de `Budget.extras`: van en `.datos5d`, no en el BC3). Las cuentas, en `changeOrders.ts`. Para los informes de Gemini: `ordersOf(presupuesto)`, `ordersTotals(leído)` y `tryOrder(leído, orden)`; lo que cambia cada orden es `compareBudgets(leído, tryOrder(leído, orden).after)`.
+  - **Nuevo para todos:** `edit({ do: 'several', changes })` hace varios cambios en un solo paso.
+  - **Límites.** Un precio nuevo vale para toda la partida, también en los otros capítulos donde esté (se avisa); para otro precio solo en lo que se añade, se crea una partida nueva. No se aplica en un capítulo repetido ni a partidas de porcentaje. Los importes son PEM, sin gastos generales ni IVA. Si se quita después una partida de una orden aplicada, su importe aplicado no cambia. No hay informe de la orden todavía.
   - **Sin probar**: la aplicación de escritorio.
 
 ### Gemini

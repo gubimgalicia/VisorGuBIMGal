@@ -1107,8 +1107,7 @@ export const es = {
       tableHint: 'Flechas o Intro para pasar de una fila a otra. Un precio con descomposición sale de sus líneas y no se escribe aquí.'
     },
     decimals: {
-      open: 'Decimales…',
-      openTitle: 'Con cuántos decimales se redondea cada cifra',
+      openTitle: 'Decimales del presupuesto: con cuántos se redondea cada cifra',
       title: 'Decimales del presupuesto',
       field: {
         itemPrice: 'Precio de partida',
@@ -1128,6 +1127,58 @@ export const es = {
       items: 'Partidas que cambian: {prices} de precio, {quantities} de medición, {amounts} de importe.',
       cut: { one: '{count} medición escrita a mano pierde decimales. Solo vuelven al deshacer.', other: '{count} mediciones escritas a mano pierden decimales. Solo vuelven al deshacer.' },
       hint: 'Los precios, las dimensiones y los rendimientos escritos se conservan enteros: se redondean al calcular. Las certificaciones cerradas no cambian.'
+    },
+    orders: {
+      untitled: '(sin título)',
+      view: 'Cambios',
+      title: 'Órdenes de cambio',
+      one: 'Orden de cambio n.º {number}',
+      create: 'Orden nueva',
+      none: 'No hay órdenes de cambio. Con «Orden nueva» se anota un cambio y se ve lo que supone antes de que entre en el presupuesto.',
+      notBank: 'Un banco de precios no tiene mediciones que cambiar.',
+      now: 'PEM de hoy',
+      nowTitle: 'Las órdenes ya aplicadas suman {applied}.',
+      withApproved: 'Con las aprobadas',
+      withPending: 'Con las pendientes',
+      pendingTitle: 'Con las aprobadas, los borradores y las enviadas',
+      unfit: { one: '{count} orden tiene líneas que no se pueden aplicar: esas líneas no están en los totales.', other: '{count} órdenes tienen líneas que no se pueden aplicar: esas líneas no están en los totales.' },
+      status: {
+        draft: 'Borrador',
+        sent: 'Enviada',
+        approved: 'Aprobada',
+        rejected: 'Rechazada'
+      },
+      applied: 'Aplicada',
+      number: 'Número',
+      name: 'Título',
+      date: 'Fecha',
+      state: 'Estado',
+      note: 'Notas y motivo',
+      lines: 'Partidas de la orden',
+      more: 'Más o menos',
+      moreOf: 'Cantidad que se añade o se quita de {code}',
+      newPrice: 'Precio nuevo',
+      samePrice: 'el mismo',
+      priceOf: 'Precio nuevo de {code}',
+      autoCode: 'automático',
+      removeLine: 'Quitar la línea',
+      noLines: 'Añade las partidas que cambian: búscalas por código o texto, o crea una nueva en un capítulo.',
+      gone: 'La partida o el capítulo ya no está en el presupuesto. Quita la línea.',
+      percent: 'Una partida de porcentaje cambia sola con las demás.',
+      below: 'Quedaría una medición por debajo de cero.',
+      shared: { one: 'El precio nuevo vale también en {count} sitio más del presupuesto.', other: 'El precio nuevo vale también en {count} sitios más del presupuesto.' },
+      addSelected: 'Añadir {code}',
+      search: 'Buscar partida para añadirla',
+      chapter: 'Capítulo de la partida nueva',
+      addNew: 'Partida nueva',
+      effect: 'PEM: {before} → {now} ({delta})',
+      apply: 'Aplicar al presupuesto',
+      applyTitle: 'Las partidas cambian en el presupuesto, en un solo paso que se puede deshacer',
+      remove: 'Quitar la orden',
+      what: 'Partidas que cambian',
+      mustBeApproved: 'Para aplicarla tiene que estar aprobada.',
+      appliedOn: 'Aplicada el {date}. PEM: {before} → {now} ({delta}). Ya no se cambia: para quitarla, deshaz o haz otra orden que la compense.',
+      lineNote: 'Orden de cambio n.º {number}'
     },
     margins: {
       show: 'Costes',
@@ -1183,7 +1234,7 @@ export const es = {
       left: { one: '{count} dato era de algo que no está en este presupuesto y se ha dejado fuera.', other: '{count} datos eran de algo que no está en este presupuesto y se han dejado fuera.' },
       unread: { one: '{count} dato del archivo no se ha podido leer.', other: '{count} datos del archivo no se han podido leer.' },
       kept: 'Lo que el BC3 no lleva, como los costes, sigue con esta versión del presupuesto.',
-      tables: { costs: { one: '{count} precio de coste', other: '{count} precios de coste' }, files: { one: '{count} archivo', other: '{count} archivos' } }
+      tables: { costs: { one: '{count} precio de coste', other: '{count} precios de coste' }, files: { one: '{count} archivo', other: '{count} archivos' }, orders: { one: '{count} orden de cambio', other: '{count} órdenes de cambio' } }
     },
     edit: {
       new: 'Nuevo',
