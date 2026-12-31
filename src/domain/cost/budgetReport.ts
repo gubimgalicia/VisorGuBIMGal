@@ -42,6 +42,7 @@ import { contractProblems, contractsTotals, expectedTotal, paperTotals } from '.
 import { certifiedPeriods, contractProgress, deliveryProblems, invoiceProblems, invoiceSums } from './invoices';
 import { compareQuotes, costsOfRequest, papersOf, supplierName } from './purchases';
 import { evaluateQualityPlan, type QualitySummary } from './qualityControl';
+import { evaluateSafetyStudy, safetyLocaleFor, type SafetySummary } from './safetyHealth';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
 export type BudgetReportKind =
@@ -59,6 +60,7 @@ export type BudgetReportKind =
   | 'waste'
   | 'carbon'
   | 'quality'
+  | 'safety'
   | 'purchases'
   | 'invoices';
 
@@ -77,6 +79,7 @@ export const BUDGET_REPORT_KINDS: readonly BudgetReportKind[] = [
   'waste',
   'carbon',
   'quality',
+  'safety',
   'purchases',
   'invoices'
 ];
@@ -122,6 +125,8 @@ export interface BudgetReportOptions {
   carbonSummary?: CarbonSummary | null;
   /** Optional pre-computed Quality Control summary including live BCF statuses (C4). */
   qualitySummary?: QualitySummary | null;
+  /** Optional pre-computed Safety & Health Study summary (C5). */
+  safetySummary?: SafetySummary | null;
   /** Optional full list of certifications (used by B4 `invoices` report for `certifiedPeriods`). */
   certifications?: readonly Certification[];
 }
@@ -1187,6 +1192,7 @@ function reportKindTitle(kind: BudgetReportKind, strings: ReportStrings): string
     case 'waste': return strings.reportWaste;
     case 'carbon': return strings.reportCarbon;
     case 'quality': return strings.reportQuality;
+    case 'safety': return strings.reportSafety;
     case 'purchases': return strings.reportPurchases;
     case 'invoices': return strings.reportInvoices;
   }
@@ -1444,6 +1450,125 @@ export function budgetReportToSvgPages(
     options.maxPages,
     tpl
   );
+
+  // --- 0A-quinquies. SAFETY & HEALTH STUDY (C5 — RD 1627/1997) -------------
+  if (options.kind === 'safety') {
+    const summary = options.safetySummary ?? evaluateSafetyStudy({ budget, amounts });
+    const ss = safetyLocaleFor(options.locale);
+    const accent = tpl?.accentColor || PALETTE.accent;
+    const { meta, requirement } = summary;
+    const modeTitle = meta.studyType === 'ess' ? ss.docTitleEss : ss.docTitleEbss;
+
+    doc.startFirstPage();
+
+    if (summary.hasEstimated && doc.ensureSpace(6.5)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.8, '#fff7ed', PALETTE.warnInk, 0.2));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 3.9, truncateText(ss.estimatedNote, doc.contentW - 3, 1.9), 1.9, PALETTE.warnInk, { bold: true }));
+      doc.advance(7.0);
+    }
+
+    const kpiH = 12;
+    if (doc.ensureSpace(kpiH + 4)) {
+      const colsK = 4;
+      const gap = 2;
+      const w = (doc.contentW - gap * (colsK - 1)) / colsK;
+      const kpis: Array<[string, string]> = [
+        [ss.labelStudyType, meta.studyType.toUpperCase() + (requirement.mismatch ? ` (! ${requirement.requiredType.toUpperCase()})` : '')],
+        [ss.labelSafetyPem, fmt.money(summary.safetyPem)],
+        [ss.labelSharePem, `${fmt.num(summary.shareOfPemPct, 2)}%`],
+        [ss.labelManDays, `${requirement.estimatedManDays} (${meta.maxWorkers} / ${meta.durationMonths}m)`]
+      ];
+      kpis.forEach(([label, val], idx) => {
+        const x = doc.pad + idx * (w + gap);
+        doc.push(boxPoly(x, doc.y, w, kpiH, PALETTE.subChapterBg, PALETTE.grid, 0.2));
+        doc.push(textEl(x + 1.5, doc.y + 4.2, truncateText(label, w - 3, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(textEl(x + 1.5, doc.y + 9.4, truncateText(val, w - 3, 2.3), 2.3, PALETTE.ink, { bold: true }));
+      });
+      doc.advance(kpiH + 3.5);
+    }
+
+    // Section 1: Regulatory check & Memory
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `${ss.secMemory} — ${modeTitle}`, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const metaLines = [
+        `${ss.labelPromoter}: ${meta.promoter || '-'} · ${ss.labelAuthor}: ${meta.author || '-'} · ${ss.labelCoordinator}: ${meta.coordinator || '-'}`,
+        `${ss.labelLocation}: ${meta.location || '-'} · ${ss.labelEmergency}: ${[meta.emergencyCenter, meta.emergencyPhone].filter(Boolean).join(' · ') || '112'}`,
+        `${ss.labelRequired}: ${requirement.requiredType === 'ess' ? ss.docTitleEss : ss.docTitleEbss}${requirement.triggers.length ? ` (${requirement.triggers.map((tr) => ss.triggers[tr]).join('; ')})` : ''}`
+      ];
+      for (const line of metaLines) {
+        if (!doc.canContinue) break;
+        emitPaginatedLines(doc, wrapText(line, doc.contentW - 2, 2.0), doc.pad + 1, 2.0, 3.1, PALETTE.ink);
+      }
+      doc.advance(2.0);
+    }
+
+    // Section 2: Safety Budget table
+    if (doc.canContinue && doc.ensureSpace(14)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secBudget, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const colW = [18, 30, doc.contentW - 18 - 30 - 10 - 16 - 20 - 22, 10, 16, 20, 22];
+      const xs: number[] = [];
+      let cx = doc.pad;
+      for (const cw of colW) { xs.push(cx); cx += cw; }
+      if (doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.subChapterBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ss.colCode, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.7, ss.colCategory, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.7, ss.colTitle, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.7, ss.colUnit, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.7, ss.colQty, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.7, ss.colPrice, 2.0, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, ss.colAmount, 2.0, PALETTE.ink, { bold: true }));
+        doc.advance(5.4);
+      }
+      for (const row of summary.measures) {
+        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(row.measure.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ss.categories[row.measure.category], colW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.measure.title, colW[2] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(row.measure.unit, colW[3] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, fmt.num(row.measure.quantity, budget.decimals.quantity), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.price(row.measure.unitPrice), 1.9, PALETTE.ink));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(row.amount), 1.9, PALETTE.ink, { bold: true }));
+        doc.advance(4.8);
+      }
+      if (doc.canContinue && doc.ensureSpace(5.4)) {
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
+        doc.push(textEl(xs[0] + 1, doc.y + 3.7, ss.totalLabel, 2.1, PALETTE.ink, { bold: true }));
+        doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.7, fmt.money(summary.safetyPem), 2.1, PALETTE.ink, { bold: true }));
+        doc.advance(7.4);
+      }
+    }
+
+    // Section 3: Risk Matrix
+    if (doc.canContinue && summary.riskMatrix.length > 0 && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secRisks, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      for (const r of summary.riskMatrix) {
+        if (!doc.canContinue) break;
+        const line = `• ${ss.risks[r.risk]} — ${ss.colMeasures}: ${r.measureCodes.join(', ')}${r.standards.length ? ` (${r.standards.join(' · ')})` : ''}`;
+        emitPaginatedLines(doc, wrapText(line, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.ink);
+      }
+      doc.advance(2.0);
+    }
+
+    // Section 4: Preventive General Conditions
+    if (doc.canContinue && doc.ensureSpace(12)) {
+      doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secSpecs, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.advance(7.2);
+      const specs = meta.generalConditions.trim() || ss.defaultGeneralConditions;
+      emitPaginatedLines(doc, wrapText(specs, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.ink);
+    }
+
+    const pages = doc.finish();
+    return { pages, pageCount: pages.length, truncated: doc.truncated, itemCount: summary.measures.length, totals };
+  }
 
   // --- 0A-quater. QUALITY CONTROL PLAN & RESULTS (C4) ----------------------
   if (options.kind === 'quality') {

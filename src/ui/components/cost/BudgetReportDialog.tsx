@@ -27,6 +27,7 @@ import { computeWasteSummary } from '../../../domain/cost/wasteManagement';
 import { computeCarbonSummary } from '../../../domain/cost/carbonFootprint';
 import { papersOf } from '../../../domain/cost/purchases';
 import { evaluateQualityPlan, qualityChecksOf } from '../../../domain/cost/qualityControl';
+import { safetyMeasuresOf } from '../../../domain/cost/safetyHealth';
 import type { Budget } from '../../../domain/cost/types';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
 import type { TopicName } from './budgetTools';
@@ -81,6 +82,7 @@ const KIND_LABEL_KEY: Record<BudgetReportKind, `costTools.reports.${string}`> = 
   waste: 'costTools.reports.reportWaste',
   carbon: 'costTools.reports.reportCarbon',
   quality: 'costTools.reports.reportQuality',
+  safety: 'costTools.reports.reportSafety',
   purchases: 'costTools.reports.reportPurchases',
   invoices: 'costTools.reports.reportInvoices'
 };
@@ -169,6 +171,7 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
     () => computeCarbonSummary({ budget: props.budget, amounts: props.amounts }, { banks: readyBanks() }).totals.coveredItems > 0
   );
   const hasQuality = createMemo(() => qualityChecksOf(props.budget).length > 0);
+  const hasSafety = createMemo(() => safetyMeasuresOf(props.budget).length > 0);
   const hasPurchases = createMemo(
     () => papersOf(props.budget, 'requests').length > 0 || papersOf(props.budget, 'contracts').length > 0
   );
@@ -717,6 +720,7 @@ export const BudgetReportDialog: Component<BudgetReportDialogProps> = (props) =>
                         (k === 'waste' && !hasWaste()) ||
                         (k === 'carbon' && !hasCarbon()) ||
                         (k === 'quality' && !hasQuality()) ||
+                        (k === 'safety' && !hasSafety()) ||
                         (k === 'purchases' && !hasPurchases()) ||
                         (k === 'invoices' && !hasInvoices())
                       }

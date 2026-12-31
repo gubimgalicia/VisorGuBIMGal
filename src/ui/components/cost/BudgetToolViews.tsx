@@ -16,7 +16,7 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, Box, FileSpreadsheet, FileText, FolderTree, Globe, Plus, Printer, Ruler, ShieldCheck, Sliders, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, Box, FileSpreadsheet, FileText, Flag, FolderTree, Globe, Plus, Printer, Ruler, ShieldCheck, Sliders, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
@@ -25,6 +25,7 @@ import { OfferComparePanel } from './OfferComparePanel';
 import { ParametricPriceDialog } from './ParametricPriceDialog';
 import { PlanMeasureDialog } from './PlanMeasureDialog';
 import { QualityControlDialog } from './QualityControlDialog';
+import { SafetyHealthDialog } from './SafetyHealthDialog';
 import { SpecificationsDialog } from './SpecificationsDialog';
 import { WasteManagementDialog } from './WasteManagementDialog';
 import type { BudgetPanelStore } from './budgetBridge';
@@ -381,6 +382,45 @@ export const QualityControlButton: Component<{
         <QualityControlDialog
           store={props.store}
           tools={props.tools}
+          read={props.read}
+          budgetName={props.budgetName}
+          onSaveFile={saveFile}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    </Show>
+  );
+};
+
+/** Button + dialog for Safety & Health Study (C5 — RD 1627/1997). */
+export const SafetyHealthButton: Component<{
+  store: BudgetPanelStore;
+  tools: BudgetTools;
+  read: ReadBudget;
+  budgetName: string;
+  compact?: boolean;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const saveFile = (options: SaveFileOptions) =>
+    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
+  return (
+    <Show when={props.read.budget.kind !== 'priceBank'}>
+      <button
+        type="button"
+        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        title={t('costTools.safety.openTitle')}
+        aria-label={t('costTools.safety.openTitle')}
+        data-testid="safety-open"
+        onClick={() => setOpen(true)}
+      >
+        <Flag size={props.compact ? 14 : 12} />
+        <Show when={!props.compact}>
+          <span>{t('costTools.safety.openBtn')}</span>
+        </Show>
+      </button>
+      <Show when={open()}>
+        <SafetyHealthDialog
+          store={props.store}
           read={props.read}
           budgetName={props.budgetName}
           onSaveFile={saveFile}

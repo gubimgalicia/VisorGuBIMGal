@@ -28,6 +28,7 @@ import { contractProblems, expectedTotal, paperTotals } from './contracts';
 import { certifiedPeriods, deliveryProblems, invoiceProblems } from './invoices';
 import { compareQuotes, papersOf, supplierName } from './purchases';
 import { evaluateQualityPlan } from './qualityControl';
+import { evaluateSafetyStudy, safetyLocaleFor } from './safetyHealth';
 import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
 import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
 import { leavesOf } from './costLinks';
@@ -53,6 +54,8 @@ export interface BudgetExcelOptions {
   includeCarbon?: boolean;
   /** Include the Quality Control sheet when the budget has quality checks (C4). Default true. */
   includeQuality?: boolean;
+  /** Include the Safety & Health sheet when the budget has S&S measures (C5). Default true. */
+  includeSafety?: boolean;
   /** Include internal Purchases/Contracts/Deliveries/Invoices sheets (B2/B3/B4). Default false (internal). */
   includePurchases?: boolean;
   /** Optional full certifications list (used for B4 invoice problem checking). */
@@ -1685,6 +1688,45 @@ export function buildBudgetExcelSheets(
         headers: [qs.colCode, qs.colTitle, qs.colCategory, qs.colItem, qs.colStandard, qs.colPlanned, qs.colExecuted, qs.colFailed, qs.colStatus, qs.colCost],
         rows: qRows,
         colWidths: [12, 34, 16, 12, 24, 10, 10, 10, 15, 14],
+        freezeRow: 1
+      });
+    }
+  }
+
+  // Optional sheet: Safety & Health Study (C5) when measures exist
+  if (options.includeSafety !== false) {
+    const sSum = evaluateSafetyStudy({ budget, amounts });
+    if (sSum.measures.length > 0) {
+      const ss = safetyLocaleFor(options.locale);
+      const decAmt = budget.decimals.amount;
+      const sRows: XlsxCellInput[][] = sSum.measures.map((row, idx) => {
+        const rNum = idx + 2;
+        return [
+          row.measure.code,
+          ss.categories[row.measure.category],
+          row.measure.title,
+          row.measure.unit,
+          { value: row.measure.quantity, style: 'quantity' },
+          { value: row.measure.unitPrice, style: 'price' },
+          { formula: `ROUND(E${rNum}*F${rNum},${decAmt})`, value: row.amount, style: 'money' },
+          row.measure.standard
+        ];
+      });
+      sRows.push([
+        { value: ss.totalLabel, style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { value: '', style: 'total' },
+        { formula: `ROUND(SUM(G2:G${sSum.measures.length + 1}),${decAmt})`, value: sSum.safetyPem, style: 'totalMoney' },
+        { value: '', style: 'total' }
+      ]);
+      sheets.push({
+        name: doc.sheetSafety.slice(0, 31),
+        headers: [ss.colCode, ss.colCategory, ss.colTitle, ss.colUnit, ss.colQty, ss.colPrice, ss.colAmount, ss.colStandard],
+        rows: sRows,
+        colWidths: [14, 24, 38, 8, 12, 14, 15, 22],
         freezeRow: 1
       });
     }
