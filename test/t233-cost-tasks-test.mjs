@@ -52,7 +52,7 @@ await test('example: every task gets the quantities it builds, and the item with
   const cost = allocateCost(budget, amounts, apply(steps, changes));
   assert.deepEqual([cost.linked, cost.unlinked, cost.total], [24848.91, 1200, 26048.91]);
   assert.deepEqual([...cost.pending], ['04/04.02']);
-  near(cost.scheduled.get('04'), 370, 'chapter');
+  near(cost.parts.get('04'), 370 / 1570, 'chapter');
   assert.deepEqual(
     budgetRows(budget, new Set(), '', cost.pending).map((r) => r.item.id),
     ['04', '04/04.02'],

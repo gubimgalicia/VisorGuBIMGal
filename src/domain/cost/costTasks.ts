@@ -21,8 +21,11 @@ export interface TaskCost {
 export interface CostAllocation {
   byStep: ReadonlyMap<string, readonly TaskCost[]>;
   byItem: ReadonlyMap<string, readonly TaskCost[]>;
-  /** Amount in the plan of each item and chapter that has some. */
-  scheduled: ReadonlyMap<string, number>;
+  /**
+   * Part in the plan of each item and chapter that costs something, 0 to 1. In a chapter each item weighs
+   * its amount without the sign: a deduction left out would make it more than all.
+   */
+  parts: ReadonlyMap<string, number>;
   /** Items with some part in no task. */
   pending: ReadonlySet<string>;
   /** `linked + unlinked` is always `total`, the PEM of the budget. */
@@ -51,12 +54,20 @@ export function allocateCost(budget: Budget, amounts: BudgetAmounts, steps: read
 
   const byStep = new Map<string, TaskCost[]>();
   const byItem = new Map<string, TaskCost[]>();
-  const scheduled = new Map<string, number>();
+  const parts = new Map<string, number>();
   const pending = new Set<string>();
-  const visit = (item: BudgetItem): number => {
-    let sum = 0;
-    if (item.chapter) for (const child of item.children) sum += visit(child);
-    else {
+  let sum = 0;
+  /** What the item weighs in its chapter, and how much of it is in the plan. */
+  const visit = (item: BudgetItem): { all: number; planned: number } => {
+    const weight = { all: 0, planned: 0 };
+    if (item.chapter) {
+      for (const child of item.children) {
+        const { all, planned } = visit(child);
+        weight.all += all;
+        weight.planned += planned;
+      }
+      if (weight.all > 0) parts.set(item.id, weight.planned / weight.all);
+    } else {
       const tasks = shares.get(item.id)!;
       const all = [...tasks.values()].reduce((a, b) => a + b, 0);
       if (all < 1 - NOISE) pending.add(item.id);
@@ -72,16 +83,20 @@ export function allocateCost(budget: Budget, amounts: BudgetAmounts, steps: read
         if (others) others.push(cost);
         else byStep.set(cost.stepId, [cost]);
       }
+      // An item may cost nothing yet and have its tasks.
+      const part = Math.min(1, all);
+      if (amount !== 0 || costs.length > 0) parts.set(item.id, part);
+      weight.all = Math.abs(amount);
+      weight.planned = weight.all * part;
     }
-    if (sum !== 0) scheduled.set(item.id, sum);
-    return sum;
+    return weight;
   };
   const { amount: decimals } = budget.decimals;
   const total = amounts.pem;
-  const sum = visit(budget.root);
+  visit(budget.root);
   // With every item in the plan there is nothing left, whatever the chapters were rounded to.
   const linked = shares.size > 0 && pending.size === 0 ? total : roundTo(sum, decimals);
-  return { byStep, byItem, scheduled, pending, linked, unlinked: roundTo(total - linked, decimals), total, stale };
+  return { byStep, byItem, parts, pending, linked, unlinked: roundTo(total - linked, decimals), total, stale };
 }
 
 /** New `cost_links` of the tasks that change. */

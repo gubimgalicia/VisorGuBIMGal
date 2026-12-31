@@ -749,7 +749,7 @@ export const BudgetPanel: Component<{
                           table={table}
                           marked={marked().has(row.item.id)}
                           searching={query().trim() !== '' || onlyPending()}
-                          scheduled={props.plan ? scheduledShare(props.plan, row.item, now()) : null}
+                          scheduled={props.plan ? scheduledShare(props.plan, row.item) : null}
                           margins={costs() ? margins() : undefined}
                           onToggle={() => toggle(row.item.id)}
                           onGo={(column, extend) => {
@@ -811,11 +811,9 @@ export const BudgetPanel: Component<{
   );
 };
 
-/** An item may cost nothing yet and have its tasks. */
-function scheduledShare({ allocation }: BudgetPlan, item: BudgetItem, read: ReadBudget): string {
-  const tasks = allocation.byItem.get(item.id);
-  if (tasks) return formatShare(tasks.reduce((sum, c) => sum + c.share, 0), 1);
-  return formatShare(allocation.scheduled.get(item.id) ?? 0, read.amounts.items.get(item.id)?.amount ?? 0);
+function scheduledShare({ allocation }: BudgetPlan, item: BudgetItem): string {
+  const part = allocation.parts.get(item.id);
+  return part === undefined ? '' : formatShare(part, 1);
 }
 
 const Row: Component<{
@@ -890,7 +888,7 @@ const Row: Component<{
       <Show when={props.margins === undefined && props.plan}>
         {(plan) => (
           <span class={`${styles.num} ${styles.share}`} data-testid="budget-row-scheduled">
-            {scheduledShare(plan(), item(), props.read)}
+            {scheduledShare(plan(), item())}
           </span>
         )}
       </Show>
