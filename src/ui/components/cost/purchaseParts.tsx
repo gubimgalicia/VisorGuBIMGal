@@ -4,7 +4,7 @@ import { searchable, titleOf } from '../../../domain/cost/budgetRows';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import type { BudgetChange } from '../../../domain/cost/editBudget';
 import type { PurchaseLine } from '../../../domain/cost/purchaseData';
-import { materialLine, nextLineId, otherLine, papersOf, resourcesOf, workLine, workOf, type PurchaseTable } from '../../../domain/cost/purchases';
+import { materialLine, nextLineId, otherLine, papersOf, resourcesOf, supplierName, workLine, workOf, type PurchaseTable } from '../../../domain/cost/purchases';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import type { BudgetItem } from '../../../domain/cost/types';
 import { formatNumber, getIntlLocale, t } from '../../i18n';
@@ -146,6 +146,30 @@ export const NumberField: Component<{
   );
 };
 
+/** Between 0 and 100. */
+export const PercentField: Component<{ on: Pick<Purchases, 'say'>; label: string; field: string; title?: string; disabled?: boolean; value: number; onWrite: (value: number) => void }> = (props) => (
+  <label title={props.title}>
+    <span>{props.label}</span>
+    <NumberField on={props.on} field={props.field} label={props.label} disabled={props.disabled} value={props.value} empty={0} onWrite={(value) => (value! >= 0 && value! <= 100 ? props.onWrite(value!) : props.on.say(t('cost.purchases.badPercent')))} />
+  </label>
+);
+
+export const SupplierField: Component<{ on: Purchases; testid: string; disabled?: boolean; value: string | null; onChange: (key: string | null) => void }> = (props) => (
+  <label class={styles.wide}>
+    <span>{t('cost.suppliers.one')}</span>
+    <select class="select" disabled={props.disabled} data-testid={props.testid} value={props.value ?? ''} onChange={(event) => props.onChange(event.currentTarget.value || null)}>
+      <option value="">{t('cost.requests.supplier')}</option>
+      <For each={papersOf(props.on.read().budget, 'suppliers').map(([key]) => key)}>
+        {(key) => (
+          <option value={key} selected={key === props.value}>
+            {supplierName(props.on.read().budget, key) || t('cost.suppliers.unnamed')}
+          </option>
+        )}
+      </For>
+    </select>
+  </label>
+);
+
 type LineText = 'code' | 'summary' | 'unit';
 interface LineProps {
   line: PurchaseLine;
@@ -181,7 +205,7 @@ export const LineRows: Component<{ count: number; children: (at: number) => JSX.
 };
 
 /** To add works, materials, whole chapters or anything else. */
-export const LineAdder: Component<{ on: Purchases; lines: readonly PurchaseLine[]; onAdd: (lines: PurchaseLine[]) => void }> = (props) => {
+export const LineAdder: Component<{ on: Purchases; lines: readonly PurchaseLine[]; named?: readonly string[]; onAdd: (lines: PurchaseLine[]) => void }> = (props) => {
   const [query, setQuery] = createSignal('');
   const [chapter, setChapter] = createSignal('');
   const read = () => props.on.read();
@@ -223,8 +247,7 @@ export const LineAdder: Component<{ on: Purchases; lines: readonly PurchaseLine[
     return some;
   });
   const add = (make: Array<(id: string) => PurchaseLine>) => {
-    const lines = [...props.lines];
-    let next = Number(nextLineId(lines).slice(1));
+    let next = Number(nextLineId(props.lines, props.named).slice(1));
     const added = make.map((line) => line(`l${next++}`));
     setQuery('');
     props.onAdd(added);

@@ -13,7 +13,7 @@ import { conceptOf, type Budget, type BudgetItem } from './types';
 type WithExtras = Pick<Budget, 'extras'>;
 
 /** The tables of what is bought, with the first letter of their keys. */
-const PREFIX = { suppliers: 's', requests: 'q' } as const;
+const PREFIX = { suppliers: 's', requests: 'q', contracts: 'c' } as const;
 export type PurchaseTable = keyof typeof PREFIX;
 
 const numberIn = (key: string): number => Number(key.slice(1)) || 0;
@@ -29,12 +29,21 @@ export const nextKey = (budget: WithExtras, table: PurchaseTable): string =>
 export const nextNumber = (numbers: readonly string[]): string =>
   String(numbers.reduce((max, n) => (/^\d+$/.test(n.trim()) && Number.isSafeInteger(Number(n)) ? Math.max(max, Number(n)) : max), 0) + 1);
 
-/** An id that no line has had: the highest one, and one more. */
-export const nextLineId = (lines: readonly Pick<PurchaseLine, 'id'>[]): string => `l${lines.reduce((max, l) => Math.max(max, numberIn(l.id)), 0) + 1}`;
+/** `named`: ids that other papers name, though their line is gone: a new one would be taken for it. */
+export const nextLineId = (lines: readonly Pick<PurchaseLine, 'id'>[], named: readonly string[] = []): string =>
+  `l${[...lines.map((l) => l.id), ...named].reduce((max, id) => Math.max(max, numberIn(id)), 0) + 1}`;
+
+/** The lines of this paper that others name. */
+export function lineIdsNamed(budget: WithExtras, table: PurchaseTable, key: string): string[] {
+  if (table !== 'requests') return [];
+  return papersOf(budget, 'contracts').flatMap(([, c]) => c.lines.flatMap((l) => (l.from?.[0] === key ? [l.from[1]] : [])));
+}
 
 /** Papers that name this one: while there are any it cannot go, or they would speak of nothing, or of another one. */
 export function namedBy(budget: WithExtras, table: PurchaseTable, key: string): number {
-  if (table === 'suppliers') return papersOf(budget, 'requests').filter(([, r]) => r.quotes.some((q) => q.supplier === key)).length;
+  const contracts = papersOf(budget, 'contracts');
+  if (table === 'suppliers') return papersOf(budget, 'requests').filter(([, r]) => r.quotes.some((q) => q.supplier === key)).length + contracts.filter(([, c]) => c.supplier === key).length;
+  if (table === 'requests') return contracts.filter(([, c]) => c.lines.some((l) => l.from?.[0] === key)).length;
   return 0;
 }
 

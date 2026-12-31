@@ -152,3 +152,66 @@ export function followPurchase<P extends { lines: readonly PurchaseLine[] }>(pap
   });
   return changed ? { ...paper, lines } : paper;
 }
+
+// --- Contracts and orders --------------------------------------------------------
+
+export const CONTRACT_STATUSES = ['draft', 'sent', 'signed', 'finished', 'cancelled'] as const;
+export type ContractStatus = (typeof CONTRACT_STATUSES)[number];
+
+export interface ContractLine extends PurchaseLine {
+  price: number;
+  /** The request and its line that the price comes from. */
+  from?: readonly [request: string, line: string];
+}
+
+export interface Contract {
+  /** An order is for things that are delivered; a contract, for work that is done. */
+  kind: 'contract' | 'order';
+  number: string;
+  title: string;
+  supplier: string | null;
+  date: string;
+  start: string;
+  end: string;
+  status: ContractStatus;
+  /** Percentages: 21 is 21 %. */
+  vat: number;
+  /** Kept as a guarantee, out of what is owed before VAT. */
+  retention: number;
+  /** To pay, from the date of each invoice. */
+  days: number;
+  note: string;
+  lines: readonly ContractLine[];
+}
+
+const isPercent = (raw: unknown): raw is number => isNumber(raw) && raw >= 0 && raw <= 100;
+
+function cleanContractLine(raw: unknown): ContractLine | null {
+  const line = cleanPurchaseLine(raw);
+  if (!line || !isRecord(raw) || !isNumber(raw.price)) return null;
+  const from = Array.isArray(raw.from) && raw.from.length === 2 && raw.from.every((f) => typeof f === 'string') ? (raw.from as [string, string]) : null;
+  return { ...line, price: raw.price, ...(from ? { from } : {}) };
+}
+
+export function cleanContract(raw: unknown): Contract | null {
+  if (!isRecord(raw) || (raw.kind !== 'contract' && raw.kind !== 'order') || !CONTRACT_STATUSES.includes(raw.status as ContractStatus)) return null;
+  if (!isPercent(raw.vat) || !isPercent(raw.retention) || !Number.isInteger(raw.days) || (raw.days as number) < 0 || (raw.days as number) > 3650) return null;
+  const lines = cleanPurchaseLines(raw.lines, cleanContractLine);
+  return (
+    lines && {
+      kind: raw.kind,
+      number: textOf(raw.number),
+      title: textOf(raw.title),
+      supplier: idOf(raw.supplier),
+      date: dateOf(raw.date),
+      start: dateOf(raw.start),
+      end: dateOf(raw.end),
+      status: raw.status as ContractStatus,
+      vat: raw.vat,
+      retention: raw.retention,
+      days: raw.days as number,
+      note: textOf(raw.note),
+      lines
+    }
+  );
+}

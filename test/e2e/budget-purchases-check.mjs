@@ -189,6 +189,41 @@ try {
   const sheet = await downloaded('.xlsx');
   check('PU4 the sheet for the supplier is saved', !!sheet, { sheet });
 
+  // --- Contracts and orders -------------------------------------------------------
+  await main.click('request-contracts');
+  await main.waitFor(has('contract-form'));
+  const made = (await extras()).contracts;
+  const baseText = await main.text('contract-base');
+  check('PU9 the chosen lines make a contract with that supplier, once', Object.keys(made).length === 1 && made.c1.supplier === 's2' && made.c1.lines.length === 3 && made.c1.lines[0].price === 9 && baseText.includes('5.457,22'), { made, baseText });
+  await write(main, `${q('contract-form')} [data-field="retention"]`, '5');
+  await until(`x.contracts.c1.retention === 5`);
+  await write(main, `${q('contract-form')} [data-field="vat"]`, '210');
+  const refused = await main.text('purchases-problem');
+  await write(main, `[data-testid="contract-line"][data-line="0"] [data-field="quantity"]`, '4');
+  await main.waitFor(has('contract-line-problem'));
+  const over = await main.text('contract-line-problem');
+  await write(main, q('contract-status'), 'signed');
+  await until(`x.contracts.c1.status === 'signed'`);
+  const locks = await main.ev(`document.querySelector('${q('contract-title')}').disabled && !document.querySelector('[data-testid="contract-line"] input') && document.querySelector('${q('contract-remove')}').disabled`);
+  const agreed = await main.text('contracts-agreed');
+  await main.shot('contract');
+  const vat = (await extras()).contracts.c1.vat;
+  check('PU10 too much is said, a wrong percentage is refused, and what is signed does not change', over.includes('3,02') && refused.length > 5 && vat === 21 && locks && agreed.includes('5.466'), { over, refused, vat, locks, agreed });
+  await view(main, 'suppliers');
+  await main.ev(`document.querySelector('[data-testid="supplier"][data-key="s2"]').click(), true`);
+  const kept = await main.ev(`document.querySelector('${q('supplier-remove')}').disabled`);
+  check('PU11 a supplier with a contract cannot be removed', kept, { kept });
+
+  await view(main, 'contracts');
+  const noOffer = await main.ev(has('contract-from-offer'));
+  await store(`(b.edit({ do: 'extras', rows: [['offers', 'x', { name: 'Constructora', fileName: 'x.bc3', date: '2026-12-31', selected: true, bc3: new Blob([await s.source.file.arrayBuffer()]) }]] }), true)`);
+  await main.waitFor(has('contract-from-offer'));
+  await main.click('contract-from-offer');
+  await until(`!!x.contracts.c2`);
+  const whole = await store(`({ lines: s.read.budget.extras.contracts.c2.lines, supplier: s.read.budget.extras.suppliers[s.read.budget.extras.contracts.c2.supplier].name, net: s.read.amounts.pec - s.read.amounts.discount })`);
+  const sum = whole.lines.reduce((n, l) => n + Math.round(l.quantity * l.price * 100) / 100, 0);
+  check('PU12 the offer chosen for the whole work is a contract for what it charges', !noOffer && whole.supplier === 'Constructora' && near(sum, whole.net), { noOffer, sum, net: whole.net, lines: whole.lines.length });
+
   // --- In its own window, small, after a reload ------------------------------------
   await sleep(1500);
   await main.ev('window.__old = true');
@@ -196,7 +231,7 @@ try {
   await main.waitFor(`!window.__old && !!window.__gubim_dev__ && !!document.querySelector('.tab-s4d')`);
   await isOpen();
   const again = await extras();
-  check('PU5 all of it is there after a reload', again.requests?.q1?.quotes.length === 2 && Object.keys(again.suppliers).length === 2 && Object.keys(again.costs).length === 2, again);
+  check('PU5 all of it is there after a reload', again.requests?.q1?.quotes.length === 2 && Object.keys(again.contracts).length === 2 && Object.keys(again.suppliers).length === 3 && Object.keys(again.costs).length === 2, again);
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
   await main.waitFor(has('s4d-open-budget'));
   await main.click('s4d-open-budget');
@@ -215,6 +250,10 @@ try {
   await until(`x.requests.q1.title === 'Desde la ventana'`);
   await own.shot('request-small');
   fits.requests = await fitsIn(own, 'request-form', 'request-remove');
+  await view(own, 'contracts');
+  await own.waitFor(has('contract-form'));
+  await own.shot('contract-small');
+  fits.contracts = await fitsIn(own, 'contract-form', 'contract-remove');
   // MORE-SMALL
   check('PU6 the window writes for both, and every view fits in 800 by 600', Object.values(fits).every(isIn), fits);
   const texts = {};
