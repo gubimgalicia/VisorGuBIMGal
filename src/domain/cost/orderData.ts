@@ -34,11 +34,11 @@ export interface ChangeOrder {
 }
 
 const MAX_LINES = 2000;
-const isRecord = (raw: unknown): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
-const isNumber = (raw: unknown): raw is number => typeof raw === 'number' && Number.isFinite(raw) && Math.abs(raw) < 1e12;
-const textOf = (raw: unknown): string => (typeof raw === 'string' ? raw : '');
-const idOf = (raw: unknown): string | null => (typeof raw === 'string' ? raw : null);
-const dateOf = (raw: unknown): string => (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '');
+export const isRecord = (raw: unknown): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+export const isNumber = (raw: unknown): raw is number => typeof raw === 'number' && Number.isFinite(raw) && Math.abs(raw) < 1e12;
+export const textOf = (raw: unknown): string => (typeof raw === 'string' ? raw : '');
+export const idOf = (raw: unknown): string | null => (typeof raw === 'string' ? raw : null);
+export const dateOf = (raw: unknown): string => (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '');
 
 function cleanLine(raw: unknown): OrderLine | null {
   if (!isRecord(raw) || !isNumber(raw.quantity)) return null;

@@ -25,6 +25,7 @@ import { formatMoney, formatQuantity, formatShare } from './costFormat';
 import { EditBar, EditStatus } from './EditBar';
 import { EditDialogs, NewBudgetDialog } from './EditDialogs';
 import { ChangeOrdersPanel } from './ChangeOrdersPanel';
+import { PurchasesPanel } from './PurchasesPanel';
 import { CostCell, CostToolDialog, formatK, KCell, MarginBar, MarginCells } from './MarginCells';
 import { PriceSetsDialog, setName } from './PriceSetsDialog';
 import { createTableEditing, type EditColumn } from './tableEditing';
@@ -38,10 +39,12 @@ const SERIOUS: ReadonlySet<Bc3Warning['kind']> = new Set([
   'quantityMismatch', 'yieldMismatch', 'chapterQuantity', 'badFormula', 'looseChapter', 'priceMismatch'
 ]);
 
-type BudgetView = 'items' | 'compare' | 'certify' | 'orders';
-const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify', 'orders'];
+type BudgetView = 'items' | 'compare' | 'certify' | 'orders' | 'purchases';
+const VIEWS: readonly BudgetView[] = ['items', 'compare', 'certify', 'orders', 'purchases'];
+/** A price bank has nothing to change nor to buy. */
+const ONLY_OF_WORKS: readonly BudgetView[] = ['orders', 'purchases'];
 const COLUMN_LABELS = { code: 'cost.colCode', unit: 'cost.colUnit', summary: 'cost.colSummary', quantity: 'cost.colQuantity', price: 'cost.colPrice', cost: 'cost.margins.colCost', k: 'cost.margins.colK' } as const;
-const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify', orders: 'cost.orders.view' } as const;
+const VIEW_LABELS = { items: 'cost.viewItems', compare: 'cost.viewCompare', certify: 'cost.viewCertify', orders: 'cost.orders.view', purchases: 'cost.purchases.view' } as const;
 
 /** The budget of a BC3 file: chapters, items, amounts and where each quantity and price come from. */
 export const BudgetPanel: Component<{
@@ -234,8 +237,8 @@ export const BudgetPanel: Component<{
       return;
     }
     const isText = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
-    // The change orders are written without «Edit», as the certifications.
-    if (isText || !(view() === 'orders' || (editing() && view() === 'items'))) return;
+    // The change orders and the purchases are written without «Edit», as the certifications.
+    if (isText || !(ONLY_OF_WORKS.includes(view()) || (editing() && view() === 'items'))) return;
     if (key === 'z' || key === 'y') {
       event.preventDefault();
       if (key === 'y' || event.shiftKey) props.store.redoEdit();
@@ -347,7 +350,7 @@ export const BudgetPanel: Component<{
           {(now) => (
             <>
               <div class={styles.views} role="group" aria-label={t('cost.views')}>
-                <For each={now().budget.kind === 'priceBank' ? VIEWS.filter((id) => id !== 'orders') : VIEWS}>
+                <For each={now().budget.kind === 'priceBank' ? VIEWS.filter((id) => !ONLY_OF_WORKS.includes(id)) : VIEWS}>
                   {(id) => (
                     <button
                       type="button"
@@ -643,11 +646,14 @@ export const BudgetPanel: Component<{
                   <Match when={view() === 'compare'}>
                     <CompareView store={props.store} tools={props.tools} read={now()} />
                   </Match>
-                  <Match when={view() === 'orders' && now().budget.kind === 'priceBank'}>
+                  <Match when={ONLY_OF_WORKS.includes(view()) && now().budget.kind === 'priceBank'}>
                     <p class={styles.none}>{t('cost.orders.notBank')}</p>
                   </Match>
                   <Match when={view() === 'orders'}>
                     <ChangeOrdersPanel store={props.store} read={now()} selectedId={state().selectedId} canUndo={state().past.length > 0} />
+                  </Match>
+                  <Match when={view() === 'purchases'}>
+                    <PurchasesPanel store={props.store} tools={props.tools} read={now()} selectedId={state().selectedId} canUndo={state().past.length > 0} budgetName={state().source?.name ?? ''} />
                   </Match>
                 </Switch>
               </div>

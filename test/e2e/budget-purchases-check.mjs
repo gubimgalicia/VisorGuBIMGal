@@ -1,0 +1,236 @@
+// Browser E2E check of the purchases: suppliers, price requests and the rest, with the keyboard, after a reload, in the
+// budget window, on a small screen and in the three languages.
+// Usage: node budget-purchases-check.mjs <gpu|gl2|none> <baseUrl> <outDir>
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch, connect, sleep, applyMode } from './cdp.mjs';
+
+const [mode = 'gpu', base = 'http://127.0.0.1:5173/', outDir = './out'] = process.argv.slice(2);
+mkdirSync(outDir, { recursive: true });
+const BC3 = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/generated'), 'building-5d.bc3');
+const DOWNLOADS = path.resolve(outDir, `purchases-${mode}-files`);
+rmSync(DOWNLOADS, { recursive: true, force: true });
+mkdirSync(DOWNLOADS, { recursive: true });
+
+const results = [];
+const check = (id, ok, detail) => {
+  results.push(!!ok);
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${JSON.stringify(detail)}`);
+};
+const port = 9680 + ({ gpu: 1, gl2: 2, none: 3 }[mode] ?? 9);
+const { proc, wsUrl } = await launch({ port, profileDir: path.resolve(outDir, `profile-purchases-${mode}`) });
+const errors = [];
+const q = (id) => `[data-testid="${id}"]`;
+const has = (id) => `!!document.querySelector('${q(id)}')`;
+
+async function page(url) {
+  const cdp = await connect(url);
+  cdp.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text));
+  cdp.on('Runtime.consoleAPICalled', (p) => p.type === 'error' && errors.push(p.args.map((a) => a.value ?? a.description).join(' ')));
+  await cdp.send('Runtime.enable');
+  await cdp.send('Page.enable');
+  const ev = cdp.evaluate;
+  return {
+    cdp, ev,
+    async waitFor(expr, timeout = 30000) {
+      const t0 = Date.now();
+      while (Date.now() - t0 < timeout) {
+        try {
+          const v = await ev(expr);
+          if (v) return v;
+        } catch {}
+        await sleep(100);
+      }
+      throw new Error('timeout ' + expr);
+    },
+    click: (id) => ev(`document.querySelector('${q(id)}').click(); true`),
+    clickItem: (id) => ev(`document.querySelector('${q('budget-row')}[data-item-id="${id}"] button[aria-pressed]').click(); true`),
+    /** As a click of the user: without it the browser opens no window. */
+    press: (id) => cdp.send('Runtime.evaluate', { expression: `document.querySelector('${q(id)}').click()`, userGesture: true }),
+    text: (id) => ev(`document.querySelector('${q(id)}')?.textContent ?? null`),
+    async setFile(selector, file) {
+      const { root } = await cdp.send('DOM.getDocument');
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+      await cdp.send('DOM.setFileInputFiles', { nodeId, files: [file] });
+    },
+    set: (selector, value) =>
+      ev(`(() => { const el = document.querySelector('${selector}'); el.value = '${value}'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`),
+    /** As a person at the keyboard. */
+    async key(name, { ctrl, shift, alt } = {}) {
+      const codes = { Enter: 13, Tab: 9, Escape: 27, Delete: 46, Insert: 45, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, F2: 113, ' ': 32 };
+      const modifiers = (alt ? 1 : 0) + (ctrl ? 2 : 0) + (shift ? 8 : 0);
+      const text = name === 'Enter' ? '\r' : name.length === 1 && !ctrl && !alt ? name : undefined;
+      const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
+      const commands = { c: ['copy'], x: ['cut'], v: ['paste'] }[ctrl ? name : ''];
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, windowsVirtualKeyCode: code, modifiers, ...(text ? { text } : {}), ...(commands ? { commands } : {}) });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, windowsVirtualKeyCode: code, modifiers });
+    },
+    async type(text) {
+      for (const char of text) await this.key(char);
+    },
+    /** Presses a cell with the mouse, where it is. */
+    async cell(row, column, { ctrl, shift, times = 1 } = {}) {
+      const at = await ev(`(() => { const c = document.querySelector('${row} [data-col="${column}"]'); c.scrollIntoView({ block: 'nearest' }); const r = c.getBoundingClientRect(); return [r.right - 5, r.y + r.height / 2]; })()`);
+      for (let i = 1; i <= times; i++) for (const type of ['mousePressed', 'mouseReleased']) {
+        await cdp.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: i, modifiers: (ctrl ? 2 : 0) + (shift ? 8 : 0) });
+      }
+    },
+    async shot(name) {
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(path.join(outDir, `purchases-${mode}-${name}.png`), Buffer.from(data, 'base64'));
+    }
+  };
+}
+const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+/** The window that the viewer has just opened. */
+async function popup(view) {
+  for (let i = 0; i < 100; i++) {
+    const found = (await targets()).find((t) => t.type === 'page' && t.url.includes(`view=${view}`));
+    if (found) return page(found.webSocketDebuggerUrl);
+    await sleep(100);
+  }
+  throw new Error(`no ${view} window`);
+}
+const row = (id) => `[data-testid="budget-row"][data-item-id="${id}"]`;
+const near = (a, b) => Math.abs(a - b) < 0.005;
+
+let main;
+try {
+  main = await page(wsUrl);
+  await applyMode(main.cdp.send, mode);
+  const store = (expr) => main.ev(`(async () => { const { budgetStore: b } = await import('/src/ui/stores/budgetStore.ts'); const s = b.getState(); return ${expr}; })()`);
+  const isOpen = () => main.waitFor(`import('/src/ui/stores/budgetStore.ts').then(({ budgetStore: b }) => !!b.getState().read)`);
+  const downloaded = async (end) => {
+    for (let i = 0; i < 100; i++) {
+      const found = readdirSync(DOWNLOADS).find((f) => f.endsWith(end));
+      if (found) return path.join(DOWNLOADS, found);
+      await sleep(100);
+    }
+    return null;
+  };
+  await main.cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS }).catch(() => main.cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS }));
+  await main.cdp.send('Page.navigate', { url: base });
+  await main.waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`);
+  await main.setFile(q('bc3-file-input'), BC3);
+  await main.waitFor(has('budget-totals'));
+  await main.click('budget-maximise');
+
+  const extras = () => store(`s.read.budget.extras ?? {}`);
+  const until = (expr) => main.waitFor(`import('/src/ui/stores/budgetStore.ts').then(({ budgetStore: b }) => { const s = b.getState(); const x = s.read?.budget.extras ?? {}; return ${expr}; })`);
+  /** Writes in a field as a change of the user. */
+  const write = (p, selector, value) => p.ev(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event(el.type === 'search' ? 'input' : 'change', { bubbles: true })); return true; })()`);
+  const view = async (p, tab) => {
+    if (!(await p.ev(has('purchases')))) await p.click('budget-view-purchases');
+    await p.waitFor(has(`purchases-${tab}`));
+    await p.click(`purchases-${tab}`);
+  };
+  const addSupplier = async (name, taxId) => {
+    await main.click('supplier-new');
+    await main.waitFor(`document.activeElement?.dataset.testid === 'supplier-name' && document.activeElement.value === ''`);
+    await main.type(name);
+    await main.key('Tab');
+    await main.type(taxId);
+    await main.key('Tab');
+  };
+  const priceIn = (line, supplier) => `[data-testid="request-line"][data-line="${line}"] [data-supplier="${supplier}"] input`;
+  const fitsIn = (p, form, button) => p.ev(`(() => { const f = document.querySelector('${q(form)}').getBoundingClientRect(); const b = document.querySelector('${q(button)}'); b.scrollIntoView({ block: 'nearest' }); return { form: [f.left, f.top, f.right, f.bottom], button: b.getBoundingClientRect().bottom, wide: document.documentElement.scrollWidth }; })()`);
+  const isIn = (f) => f.form[2] <= 800 && f.form[3] <= 600 && f.form[3] - f.form[1] >= 150 && f.button <= 600 && f.wide <= 800;
+
+  // --- Suppliers and price requests ---------------------------------------------
+  await view(main, 'suppliers');
+  await addSupplier('Uno', 'B1');
+  await addSupplier('Dos', 'B-1');
+  const twin = await main.ev(has('supplier-twin'));
+  await write(main, q('supplier-tax'), 'B2');
+  const two = (await extras()).suppliers;
+  check('PU1 suppliers are written with the keyboard, and the same one twice is said', twin && !(await main.ev(has('supplier-twin'))) && two?.s1?.name === 'Uno' && two.s2?.taxId === 'B2', { twin, two });
+
+  await view(main, 'requests');
+  await main.click('request-new');
+  await main.waitFor(`document.activeElement?.dataset.testid === 'request-title'`);
+  await main.type('Tabiques');
+  await main.key('Tab');
+  for (const code of ['02.01', '01.02']) {
+    await write(main, q('purchase-search'), code);
+    await main.waitFor(has('purchase-found'));
+    await main.click('purchase-found');
+  }
+  await main.click('purchase-add-other');
+  for (const key of ['s1', 's2']) {
+    await write(main, q('request-supplier'), key);
+    await main.waitFor(`!document.querySelector('${q('request-ask')}').disabled`);
+    await main.click('request-ask');
+  }
+  await main.waitFor(`document.querySelectorAll('${priceIn(0, 's2')}').length === 1`);
+  // One by one for the first; a column of a spreadsheet for the second.
+  await main.ev(`document.querySelector('${priceIn(0, 's1')}').focus(), true`);
+  await main.type('10,5');
+  await main.key('Tab');
+  const stays = await main.ev(`!!document.activeElement.closest('[data-line="0"]')`);
+  await main.ev(`(() => { const el = document.querySelector('${priceIn(0, 's2')}'); el.focus(); const data = new DataTransfer(); data.setData('text/plain', '9\\r\\n20\\r\\n30\\r\\n'); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true; })()`);
+  await until(`Object.keys(x.requests?.q1?.quotes[1]?.prices ?? {}).length === 3`);
+  const asked = (await extras()).requests.q1;
+  const ranks = await main.ev(`[...document.querySelectorAll('${q('request-quote-rank')}')].map((e) => e.textContent)`);
+  check('PU2 a request with works and something else, and the prices of two suppliers', stays && asked.title === 'Tabiques' && asked.lines.length === 3 && asked.lines[0].ref && asked.lines[2].kind === 'other' && asked.quotes[0].prices.l1 === 10.5 && asked.quotes[1].prices.l3 === 30 && ranks.join() === '–,1', { stays, asked, ranks });
+
+  await main.click('request-choose-lowest');
+  await until(`Object.keys(x.requests.q1.chosen).length === 3`);
+  const before = await store(`({ pem: s.read.amounts.pem, past: s.past.length })`);
+  await main.waitFor(`!document.querySelector('${q('request-costs')}').disabled`);
+  await main.click('request-costs');
+  await until(`Object.keys(x.costs ?? {}).length === 2`);
+  const after = await store(`({ pem: s.read.amounts.pem, past: s.past.length })`);
+  const said = await main.text('request-said');
+  await main.shot('request');
+  check('PU3 the chosen prices become costs, in one step, and what is sold is the same', near(before.pem, after.pem) && after.past === before.past + 1 && said.length > 10, { before, after, said });
+
+  await main.click('request-save');
+  const sheet = await downloaded('.xlsx');
+  check('PU4 the sheet for the supplier is saved', !!sheet, { sheet });
+
+  // --- In its own window, small, after a reload ------------------------------------
+  await sleep(1500);
+  await main.ev('window.__old = true');
+  await main.cdp.send('Page.reload');
+  await main.waitFor(`!window.__old && !!window.__gubim_dev__ && !!document.querySelector('.tab-s4d')`);
+  await isOpen();
+  const again = await extras();
+  check('PU5 all of it is there after a reload', again.requests?.q1?.quotes.length === 2 && Object.keys(again.suppliers).length === 2 && Object.keys(again.costs).length === 2, again);
+  await main.ev(`document.querySelector('.tab-s4d').click(), true`);
+  await main.waitFor(has('s4d-open-budget'));
+  await main.click('s4d-open-budget');
+  await main.waitFor(has('budget-totals'));
+  await main.press('budget-detach');
+  const own = await popup('budget');
+  await own.waitFor(has('budget-totals'));
+  await own.cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+  const fits = {};
+  await view(own, 'suppliers');
+  await own.waitFor(has('supplier-form'));
+  fits.suppliers = await fitsIn(own, 'supplier-form', 'supplier-remove');
+  await view(own, 'requests');
+  await own.waitFor(has('request-form'));
+  await write(own, q('request-title'), 'Desde la ventana');
+  await until(`x.requests.q1.title === 'Desde la ventana'`);
+  await own.shot('request-small');
+  fits.requests = await fitsIn(own, 'request-form', 'request-remove');
+  // MORE-SMALL
+  check('PU6 the window writes for both, and every view fits in 800 by 600', Object.values(fits).every(isIn), fits);
+  const texts = {};
+  for (const locale of ['gl', 'en', 'es']) {
+    await main.ev(`import('/src/shared/i18n/index.ts').then((m) => (m.setLocale('${locale}'), true))`);
+    await sleep(300);
+    texts[locale] = await own.ev(`document.querySelector('${q('purchases')}').textContent`);
+  }
+  check('PU7 in the three languages', new Set(Object.values(texts)).size === 3 && Object.values(texts).every((x) => !x.includes('cost.')), texts);
+  check('PU8 no errors in the console', errors.length === 0, errors.slice(0, 5));
+} catch (err) {
+  check('PU0 the check runs to its end', false, { err: String(err?.stack ?? err), errors: errors.slice(0, 5) });
+  await main?.shot('failed').catch(() => {});
+} finally {
+  proc.kill();
+}
+const failed = results.filter((ok) => !ok).length;
+console.log(`${results.length - failed}/${results.length} passed`);
+process.exit(failed ? 1 : 0);

@@ -121,6 +121,7 @@ const TESTS = [
   'test/t265-budget-decimals-test.mjs',
   'test/t266-change-orders-test.mjs',
   'test/t267-round-two-review-test.mjs',
+  'test/t268-price-requests-test.mjs',
   'test/t303-contractor-offers-test.mjs',
   'test/t304-attachments-and-round2-reports-test.mjs',
   'test/t305-parametric-prices-test.mjs'
