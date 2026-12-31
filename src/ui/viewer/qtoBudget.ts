@@ -1,4 +1,5 @@
 import { formatStationPk } from '../../domain/alignment/landXml';
+import { isElementId } from '../../domain/cost/bc3Read';
 import { writeBc3, type Bc3WriteResult } from '../../domain/cost/bc3Write';
 import type { Bc3Charset } from '../../domain/cost/charset';
 import { lineValue, roundTo } from '../../domain/cost/measurement';
@@ -499,7 +500,8 @@ export function buildBudgetFromQto(
           continue;
         }
 
-        const guid = row.globalId.trim();
+        const rawGuid = row.globalId.trim();
+        const guid = isElementId(rawGuid) ? rawGuid : '';
         if (guid) itemGuidCount++;
         else missingGuidCount++;
 
