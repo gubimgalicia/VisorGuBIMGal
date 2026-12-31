@@ -30,6 +30,7 @@ import {
 } from './CertificationClosingTools';
 import { PriceBanksPanel } from './PriceBanksPanel';
 import { QuantityComparePanel } from './QuantityComparePanel';
+import { SpreadsheetImportDialog } from './SpreadsheetImportDialog';
 
 const fallbackFilePort = new WebFilePort();
 
@@ -150,6 +151,34 @@ export const PriceBanksButton: Component<{
       </button>
       <Show when={open()}>
         <PriceBanksPanel store={props.store} read={props.read} onClose={() => setOpen(false)} />
+      </Show>
+    </>
+  );
+};
+
+/** Button + dialog to import a budget from `.xlsx` or `.csv` with column mapping and preview (A5). */
+export const BudgetSpreadsheetImportButton: Component<{
+  store: BudgetPanelStore;
+  size?: 'xs' | 'sm';
+  testId?: string;
+}> = (props) => {
+  const [open, setOpen] = createSignal(false);
+  const cls = () => (props.size === 'sm' ? 'btn btn-secondary btn-sm' : 'btn btn-secondary btn-xs');
+  const iconSize = () => (props.size === 'sm' ? 14 : 12);
+  return (
+    <>
+      <button
+        type="button"
+        class={cls()}
+        title={t('costTools.spreadsheetImport.openTitle')}
+        data-testid={props.testId ?? 'budget-import-sheet'}
+        onClick={() => setOpen(true)}
+      >
+        <FileSpreadsheet size={iconSize()} />
+        <span>{t('costTools.spreadsheetImport.openBtn')}</span>
+      </button>
+      <Show when={open()}>
+        <SpreadsheetImportDialog store={props.store} onClose={() => setOpen(false)} />
       </Show>
     </>
   );
