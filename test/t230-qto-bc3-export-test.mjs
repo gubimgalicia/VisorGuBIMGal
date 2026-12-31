@@ -266,4 +266,27 @@ await test('small elements keep their measure, and one that is in two models cou
   near(twice.items[0].quantity, 10);
 });
 
+await test('non-IFC GUIDs count as missing GUID and are not appended as raw #text in comments (R0-A02)', () => {
+  const validGuid = '2Bc35DGubim00000000099';
+  const rows = [
+    makeRow(1, { name: 'E1', globalId: 'abc-123', volume: 10 }),
+    makeRow(2, { name: 'E2', globalId: validGuid, volume: 5 })
+  ];
+  const { preview, written } = exportQtoToBc3(rows, {
+    groupBy: 'storey',
+    measure: 'volume',
+    date: '31122026'
+  });
+  assert.equal(preview.missingGuidCount, 1, 'non-IFC GUID must count as missing GUID');
+  assert.equal(preview.items[0].guidCount, 1, 'only valid IFC GUID should be counted as linked');
+  const parsed = parseBc3(written.bytes);
+  const lines = parsed.budget.root.children[0].children[0].lines;
+  const line1 = lines.find((l) => l.comment.startsWith('E1'));
+  const line2 = lines.find((l) => l.comment.startsWith('E2'));
+  assert.equal(line1?.comment, 'E1');
+  assert.deepEqual(line1?.guids, []);
+  assert.equal(line2?.comment, 'E2');
+  assert.deepEqual(line2?.guids, [validGuid]);
+});
+
 console.log(`t230: ${passed} passed`);
