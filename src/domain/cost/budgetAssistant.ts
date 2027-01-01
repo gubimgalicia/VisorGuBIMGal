@@ -8,6 +8,7 @@
  *    an optional external LLM can ever mutate the budget without exact PEM/Total preview and 1-step undo.
  */
 
+import { intlTag } from '../../shared/i18n/format';
 import { parseAmount } from './amountText';
 import { budgetAmounts, type BudgetAmounts } from './amounts';
 import { findItem, searchable, titleOf } from './budgetRows';
@@ -111,7 +112,7 @@ function langOf(locale: string): 'es' | 'gl' | 'en' {
 function fmtMoneyPlain(value: number, budget: Pick<Budget, 'currency' | 'decimals'>, locale: string): string {
   const dec = Math.abs(budget.decimals.amount);
   try {
-    const nf = new Intl.NumberFormat(locale || 'es-ES', {
+    const nf = new Intl.NumberFormat(intlTag(locale || 'es-ES'), {
       minimumFractionDigits: dec,
       maximumFractionDigits: dec,
       useGrouping: true
@@ -124,7 +125,7 @@ function fmtMoneyPlain(value: number, budget: Pick<Budget, 'currency' | 'decimal
 
 function fmtPct(value: number, locale: string): string {
   try {
-    return `${new Intl.NumberFormat(locale || 'es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 2 }).format(value)} %`;
+    return `${new Intl.NumberFormat(intlTag(locale || 'es-ES'), { minimumFractionDigits: 1, maximumFractionDigits: 2 }).format(value)} %`;
   } catch {
     return `${value.toFixed(1)} %`;
   }
@@ -132,7 +133,7 @@ function fmtPct(value: number, locale: string): string {
 
 const fmtNumber = (value: number, locale: string): string => {
   try {
-    return new Intl.NumberFormat(locale || 'es-ES', { maximumFractionDigits: 6, useGrouping: false }).format(value);
+    return new Intl.NumberFormat(intlTag(locale || 'es-ES'), { maximumFractionDigits: 6, useGrouping: false }).format(value);
   } catch {
     return String(value);
   }

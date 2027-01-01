@@ -6,7 +6,7 @@
  * and PEM percentages are computed against `amounts.pem` from `budgetAmounts`.
  */
 
-import { en, es, gl } from '../../shared/i18n';
+import { en, es, gl, intlTag } from '../../shared/i18n';
 import { writeXlsxWorkbook, type XlsxCellInput, type XlsxWriteSheet } from '../spreadsheet/xlsxWriter';
 import { wasteIndicatorsForConcept } from './bc3Environmental';
 import { extraOf, type ExtraRow } from './budgetExtras';
@@ -978,7 +978,7 @@ const cellText = (text: string): string => text.replace(/\|/g, '\\|').replace(/\
 function formatNum(value: number, locale: string, signed = 2): string {
   const decimals = Math.abs(signed);
   try {
-    return new Intl.NumberFormat(locale, {
+    return new Intl.NumberFormat(intlTag(locale), {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals
     }).format(value);

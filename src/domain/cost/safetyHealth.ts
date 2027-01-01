@@ -6,6 +6,7 @@
  * and exports complete documents (HTML, Markdown, Excel `.xlsx` with live formulas).
  */
 
+import { intlTag } from '../../shared/i18n/format';
 import { writeXlsxWorkbook, type XlsxCellInput, type XlsxWriteSheet } from '../spreadsheet/xlsxWriter';
 import { budgetAmounts, type BudgetAmounts, type PriceBasis } from './amounts';
 import { extraOf, extraTable, type ExtraRow } from './budgetExtras';
@@ -973,7 +974,7 @@ function escapeHtml(value: string): string {
 function fmtNum(value: number, signed: number, locale: string): string {
   const decimals = Math.abs(signed);
   try {
-    return new Intl.NumberFormat(locale || 'es-ES', {
+    return new Intl.NumberFormat(intlTag(locale || 'es-ES'), {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals
     }).format(value);

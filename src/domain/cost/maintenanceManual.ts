@@ -4,6 +4,7 @@
  * generates orientative CTE/RITE/REBT/RIPCI plans, and exports PDF/Excel/HTML/Markdown manuals.
  */
 
+import { intlTag } from '../../shared/i18n/format';
 import { writeXlsxWorkbook, type XlsxCellInput, type XlsxWriteSheet } from '../spreadsheet/xlsxWriter';
 import { extraOf, extraTable, type ExtraRow } from './budgetExtras';
 import { findItem, searchable, titleOf } from './budgetRows';
@@ -717,7 +718,7 @@ function escapeHtml(value: string): string {
 function fmtNum(value: number, signed: number, locale: string): string {
   const decimals = Math.abs(signed);
   try {
-    return new Intl.NumberFormat(locale || 'es-ES', {
+    return new Intl.NumberFormat(intlTag(locale || 'es-ES'), {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals
     }).format(value);

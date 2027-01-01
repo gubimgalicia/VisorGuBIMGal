@@ -4,7 +4,7 @@
  * non-conformity integration with BCF topics.
  */
 
-import { en, es, gl } from '../../shared/i18n';
+import { en, es, gl, intlTag } from '../../shared/i18n';
 import type { BcfTopic } from '../bcf/bcfTypes';
 import { writeXlsxWorkbook, type XlsxCellInput, type XlsxWriteSheet } from '../spreadsheet/xlsxWriter';
 import { extraTable, type ExtraRow } from './budgetExtras';
@@ -462,7 +462,7 @@ const cellText = (text: string): string => text.replace(/\|/g, '\\|').replace(/\
 function fmtNum(v: number, locale: string, signed = 2): string {
   const dec = Math.abs(signed);
   try {
-    return new Intl.NumberFormat(locale, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
+    return new Intl.NumberFormat(intlTag(locale), { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
   } catch {
     return v.toFixed(dec);
   }

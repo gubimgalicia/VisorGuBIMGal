@@ -3,6 +3,7 @@
  * calendar ticks and shading, row flattening, dependency routing, and drag previews.
  * No DOM and no SolidJS, so it runs under plain Node (`test/t191-gantt-layout-bridge-test.mjs`).
  */
+import { intlTag } from '../../../shared/i18n/format';
 import { buildWbsTree, type WbsGroup, type WbsStepNode } from '../../../domain/schedule4d/wbs';
 import type { WbsPlace } from '../../../domain/schedule4d/wbsMove';
 import { calendarOf, sameWorkingDays, type PlanCalendars } from '../../../domain/schedule4d/calendar';
@@ -239,7 +240,7 @@ function formatDay(day: number, locale: string, id: string, options: Intl.DateTi
   const key = `${locale}|${id}`;
   let formatter = formatterCache.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' });
+    formatter = new Intl.DateTimeFormat(intlTag(locale), { ...options, timeZone: 'UTC' });
     formatterCache.set(key, formatter);
   }
   return formatter.format(day * MS_PER_DAY);

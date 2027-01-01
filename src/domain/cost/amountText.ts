@@ -1,3 +1,5 @@
+import { intlTag } from '../../shared/i18n/format';
+
 /**
  * An amount as people write it: `1.234,5`, `1,234.5`, `1234.50 €`. Null when it is no number. Only a single
  * mark before three digits is doubtful, and then it is read as this language writes thousands.
@@ -10,7 +12,7 @@ export function parseAmount(text: string, locale: string): number | null {
   const last = Math.max(digits.lastIndexOf('.'), digits.lastIndexOf(','));
   if (last < 0) return sign * Number(digits);
   const mark = digits[last];
-  const thousands = new Intl.NumberFormat(locale, { useGrouping: true }).format(1234567).replace(/\d/g, '')[0];
+  const thousands = new Intl.NumberFormat(intlTag(locale), { useGrouping: true }).format(1234567).replace(/\d/g, '')[0];
   /** `0.500` and `1234.567` are not thousands, whatever the language: nobody writes them so. */
   const ungroup = (whole: string, by: string): string | null => {
     const [first, ...groups] = whole.split(by);

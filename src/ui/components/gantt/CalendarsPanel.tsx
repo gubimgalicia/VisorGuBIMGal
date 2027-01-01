@@ -1,3 +1,4 @@
+import { intlTag } from '../../../shared/i18n/format';
 import { createSignal, createUniqueId, For, Index, Show, type Component } from 'solid-js';
 import { DEFAULT_WORKDAYS } from '../../../domain/schedule4d/calendar';
 import type { ConstructionSchedule, NamedCalendar, WorkCalendar } from '../../../domain/schedule4d/types';
@@ -11,7 +12,7 @@ const WEEK: readonly number[] = [1, 2, 3, 4, 5, 6, 0];
 
 const weekdayName = (day: number, weekday: 'short' | 'long'): string =>
   // 2023-01-01 was a Sunday.
-  new Intl.DateTimeFormat(getIntlLocale(), { weekday, timeZone: 'UTC' }).format(new Date(Date.UTC(2023, 0, 1 + day)));
+  new Intl.DateTimeFormat(intlTag(getIntlLocale()), { weekday, timeZone: 'UTC' }).format(new Date(Date.UTC(2023, 0, 1 + day)));
 
 const shortName = (day: number) => weekdayName(day, 'short');
 const longName = (day: number) => weekdayName(day, 'long');

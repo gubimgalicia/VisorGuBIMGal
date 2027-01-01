@@ -1,4 +1,4 @@
-import { en, es, gl, type I18nCatalogue } from '../../shared/i18n';
+import { en, es, gl, type I18nCatalogue, intlTag } from '../../shared/i18n';
 import { calendarOf, enumerateNonWorkingRanges, sameWorkingDays, type NonWorkingSpan } from './calendar';
 import { addDaysIso, diffDaysIso, resolveScheduleDates } from './schedule';
 import { lastDayOf } from './tracking';
@@ -241,7 +241,7 @@ function startOfNextMonthIso(iso: string): string {
 
 function formatMonthLabel(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat(locale || 'es', {
+    return new Intl.DateTimeFormat(intlTag(locale || 'es'), {
       month: 'short',
       year: 'numeric',
       timeZone: 'UTC'
@@ -254,7 +254,7 @@ function formatMonthLabel(iso: string, locale: string): string {
 function formatDayTick(iso: string, locale: string, includeMonth: boolean): string {
   if (!includeMonth) return iso.slice(8, 10);
   try {
-    return new Intl.DateTimeFormat(locale || 'es', {
+    return new Intl.DateTimeFormat(intlTag(locale || 'es'), {
       day: '2-digit',
       month: 'short',
       timeZone: 'UTC'

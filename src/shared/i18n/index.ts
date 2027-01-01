@@ -12,6 +12,7 @@ import {
   formatLength,
   formatNumber,
   getIntlLocale,
+  intlTag,
   getLocale,
   isLocaleId,
   subscribeLocale,
@@ -71,7 +72,7 @@ const pluralRulesCache = new Map<string, Intl.PluralRules>();
 function getPluralRules(intlLocale: string): Intl.PluralRules {
   let rules = pluralRulesCache.get(intlLocale);
   if (!rules) {
-    rules = new Intl.PluralRules(intlLocale);
+    rules = new Intl.PluralRules(intlTag(intlLocale));
     pluralRulesCache.set(intlLocale, rules);
   }
   return rules;
@@ -153,6 +154,7 @@ export {
   getIntlLocale,
   getLocale,
   gl,
+  intlTag,
   isLocaleId,
   subscribeLocale,
   SUPPORTED_LOCALES,
