@@ -94,6 +94,9 @@ jobs:
       - name: Check 2D drawings
         run: node --experimental-strip-types scripts/check-drawings.mjs
 
+      - name: Unit tests
+        run: pnpm run test:unit
+
       - name: Type check
         run: pnpm exec tsc --noEmit
 
@@ -102,10 +105,15 @@ jobs:
 
   # Backlog D1: TC-001..008 and the feature checks in headless Chrome (test/e2e/README.md).
   # The runner has no GPU: WebGL2, WebGPU without an adapter and WebGPU all run on SwiftShader
-  # as required steps; the hardware GPU matrix runs locally.
+  # as required jobs, one machine per mode; the hardware GPU matrix runs locally.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      # A failure in one mode does not hide those of the others.
+      fail-fast: false
+      matrix:
+        mode: [gl2, none, gpu]
     env:
       E2E_OUT: /tmp/gubim-e2e
       E2E_REQUIRE_REFS: '1'
@@ -120,24 +128,17 @@ jobs:
       - name: Build kernel bindings
         run: pnpm run kernel
 
-      - name: Unit tests
-        run: pnpm run test:unit
-
-      - name: Browser tests, WebGL2 and WebGPU without an adapter
+      # gl2: WebGL2. none: WebGPU without an adapter. gpu: WebGPU on SwiftShader.
+      - name: Browser tests
         run: pnpm run test:e2e
         env:
-          E2E_MODES: gl2,none
-
-      - name: Browser tests, WebGPU on SwiftShader
-        run: pnpm run test:e2e
-        env:
-          E2E_MODES: gpu
+          E2E_MODES: ${{ matrix.mode }}
 
       - name: Upload screenshots and new references
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-output
+          name: e2e-output-${{ matrix.mode }}
           path: |
             /tmp/gubim-e2e/*.png
             /tmp/gubim-e2e/*.json

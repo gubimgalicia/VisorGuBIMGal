@@ -59,4 +59,4 @@ required steps. The Linux references in
 layout in CI runs 46600869870 (`gl2`, `none`) and 46601926500 (`gpu`) on 2026-12-01, each checked by
 eye against the Windows ones. A layout change that resizes the viewport or the plan preview needs new
 references for every platform, not only the one it was made on. The job sets `E2E_REQUIRE_REFS=1`, so a missing reference fails. A new screenshot
-lands in the `e2e-output` artifact (`new-refs/linux-*`) on its first run, to be checked and committed.
+lands in the `e2e-output-<mode>` artifact (`new-refs/linux-*`) on its first run, to be checked and committed.

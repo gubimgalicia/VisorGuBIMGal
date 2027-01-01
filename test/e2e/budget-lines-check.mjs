@@ -211,8 +211,8 @@ try {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await main.cdp.send('Input.dispatchMouseEvent', { type, x: canvas[0] + dx, y: canvas[1] + dy, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
     }
-    await sleep(500);
-    if (await own.ev(has('cert-pick-on'))) break;
+    // A slow computer takes its time to say what was pressed: a second press would choose another element as well.
+    if (await own.waitFor(has('cert-pick-on'), 5000).catch(() => false)) break;
   }
   const clicked = await own.text('cert-picking');
   // The one that was clicked, and a pillar for sure.

@@ -141,8 +141,8 @@ try {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await main.cdp.send('Input.dispatchMouseEvent', { type, x: canvas[0] + dx, y: canvas[1] + dy, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
     }
-    await sleep(500);
-    if (await main.ev(has('element-cost'))) break;
+    // A slow computer takes its time: a second press would choose another element.
+    if (await main.waitFor(has('element-cost'), 5000).catch(() => false)) break;
   }
   await win.waitFor(`!!document.querySelector('[data-marked]')`);
   const marked = await win.ev(`[...document.querySelectorAll('[data-marked]')].map((r) => r.querySelector('button[aria-pressed]').title)`);
