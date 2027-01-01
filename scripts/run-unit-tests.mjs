@@ -145,7 +145,8 @@ const TESTS = [
   'test/t278-hunt-round-zero-test.mjs',
   'test/t279-hunt-round-one-test.mjs',
   'test/t280-hunt-round-two-test.mjs',
-  'test/t281-hunt-round-one-rest-test.mjs'
+  'test/t281-hunt-round-one-rest-test.mjs',
+  'test/t282-hunt-round-two-files-test.mjs'
 ];
 
 const PARALLEL = 4;

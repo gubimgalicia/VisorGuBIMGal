@@ -1233,7 +1233,7 @@ function emitConceptAttachments(
   startX: number
 ): void {
   if (options.includeAttachments === false || !doc.canContinue) return;
-  const bucket = options.reportAttachments?.[conceptKey];
+  const bucket = options.reportAttachments && Object.hasOwn(options.reportAttachments, conceptKey) ? options.reportAttachments[conceptKey] : undefined;
   if (!bucket) return;
   const { images, files, externalRefs } = bucket;
   if (images.length === 0 && files.length === 0 && externalRefs.length === 0) return;

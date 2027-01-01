@@ -289,6 +289,7 @@ await test('exports offer comparison matrix to valid 3-sheet .xlsx workbook', as
       rowPec: 'PEC',
       rowTotal: 'Total',
       rowHomogeneousPem: 'PEM med. base',
+      rowMatchedBasePem: 'PEM base de lo ofertado',
       rowSelected: 'Elegida',
       yes: 'Sí',
       no: 'No',
@@ -301,6 +302,11 @@ await test('exports offer comparison matrix to valid 3-sheet .xlsx workbook', as
   );
   const meta = await listWorkbookSheets(bytes);
   assert.deepEqual(meta.sheetNames, ['Capítulos y totales', 'Comparativo partidas', 'Avisos']);
+  // The difference that a row shows is with the figures that it has beside it, or above it.
+  const totals = (await readXlsxRowsByColumnLetters(bytes, { sheetName: 'Capítulos y totales' })).rows;
+  const [matched, same] = ['PEM base de lo ofertado', 'PEM med. base'].map((name) => totals.find((r) => r.cells.B === name).cells);
+  for (const [value, delta] of [['D', 'E'], ['G', 'H']]) assert.equal(Number(same[value]) - Number(matched[value]), Number(same[delta]));
+  assert.equal(same.C ?? '', '');
   const itemSheet = await readXlsxRowsByColumnLetters(bytes, { sheetName: 'Comparativo partidas' });
   // Sheet 2 has header + 4 items (3 base + 1 added)
   assert.equal(itemSheet.rows.length, 5);

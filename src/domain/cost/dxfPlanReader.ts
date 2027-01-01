@@ -1,7 +1,7 @@
 /**
  * Pure TypeScript 2D ASCII DXF reader for plan quantity takeoff (A10).
  * Parses HEADER ($INSUNITS), TABLES (LAYER colors), BLOCKS, and ENTITIES
- * (LINE, LWPOLYLINE with bulges, POLYLINE/VERTEX, CIRCLE, ARC, ELLIPSE, SOLID/3DFACE, TEXT/MTEXT, INSERT).
+ * (LINE, LWPOLYLINE with bulges, POLYLINE/VERTEX, CIRCLE, ARC, ELLIPSE, SPLINE, SOLID/3DFACE, TEXT/MTEXT, INSERT).
  */
 
 export interface PlanPoint {
@@ -58,7 +58,21 @@ export interface ParsedDxfPlan {
   insUnits: number;
   /** Inferred meters per DXF unit, or `null` if unitless / unknown. */
   metersPerUnit: number | null;
+  /** `empty`, `paperSpace` (what is drawn on the sheets is left out) and `missing` (see `missingKinds`). */
   warnings: readonly string[];
+  /** Kinds of entity with a shape that the file has and that are not read. */
+  missingKinds: readonly string[];
+}
+
+/** Older files are not in UTF-8, and say in their header which code page they have. */
+export function decodeDxf(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    const page = /\$DWGCODEPAGE\s+3\s+ANSI_(125[0-8]|874|932|936|949|950)\b/i.exec(new TextDecoder('windows-1252').decode(bytes.subarray(0, 65536)))?.[1] ?? '1252';
+    const label = page === '932' ? 'shift_jis' : page === '936' ? 'gbk' : page === '949' ? 'euc-kr' : page === '950' ? 'big5' : `windows-${page}`;
+    return new TextDecoder(label).decode(bytes);
+  }
 }
 
 const INSUNITS_TO_METERS: Record<number, number> = {
@@ -104,7 +118,7 @@ function readPairs(text: string): DxfPair[] {
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const code = Number(lines[i].trim());
     if (!Number.isInteger(code)) continue;
-    pairs.push({ code, value: lines[i + 1].trim() });
+    pairs.push({ code, value: lines[i + 1].trim().replace(/\\U\+([0-9A-F]{4})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) });
   }
   return pairs;
 }
@@ -194,6 +208,55 @@ interface RawEntity {
   scaleX?: number;
   scaleY?: number;
   rotationDeg?: number;
+  columns?: number;
+  rows?: number;
+  columnSpacing?: number;
+  rowSpacing?: number;
+  knots?: number[];
+  weights?: number[];
+  degree?: number;
+  /** Drawn on a sheet, and not in the model. */
+  paper?: boolean;
+  /** Its plane looks down: its x goes the other way. */
+  flipped?: boolean;
+}
+
+/** Those that give their points in a plane of their own. */
+const IN_OWN_PLANE: ReadonlySet<string> = new Set(['LWPOLYLINE', 'CIRCLE', 'ARC', 'SOLID', 'TEXT', 'INSERT']);
+/** Those with a shape to measure that are not read. */
+const NOT_READ: ReadonlySet<string> = new Set(['MLINE', 'REGION', '3DSOLID', 'BODY', 'SURFACE', 'MESH']);
+const MAX_ARRAY_COPIES = 10_000;
+
+/** Points of a curve by its control points (De Boor). Empty: it is not well formed. */
+function sampleSpline({ points = [], knots = [], weights = [], degree = 3 }: RawEntity): PlanPoint[] {
+  const n = points.length;
+  if (degree < 1 || degree > 10 || n <= degree || knots.length !== n + degree + 1) return [];
+  const out: PlanPoint[] = [];
+  const at = (u: number, span: number) => {
+    const d = Array.from({ length: degree + 1 }, (_, j) => {
+      const k = j + span - degree;
+      const w = weights.length === n ? weights[k] : 1;
+      return [points[k].x * w, points[k].y * w, w];
+    });
+    for (let r = 1; r <= degree; r++) {
+      for (let j = degree; j >= r; j--) {
+        const k = j + span - degree;
+        const wide = knots[k + degree - r + 1] - knots[k];
+        const a = wide > 0 ? (u - knots[k]) / wide : 0;
+        d[j] = d[j].map((v, c) => (1 - a) * d[j - 1][c] + a * v);
+      }
+    }
+    const [x, y, w] = d[degree];
+    out.push({ x: x / w, y: y / w });
+  };
+  const steps = degree === 1 ? 1 : 24;
+  for (let span = degree; span < n; span++) {
+    const from = knots[span];
+    const to = knots[span + 1];
+    if (!(to > from)) continue;
+    for (let k = out.length === 0 ? 0 : 1; k <= steps; k++) at(from + ((to - from) * k) / steps, span);
+  }
+  return out.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)) ? out : [];
 }
 
 function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number): RawEntity[] {
@@ -212,9 +275,13 @@ function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number
       let layer = '0';
       let color: string | undefined;
       let closed = false;
+      let paper = false;
+      let flipped = false;
       while (i < end && pairs[i].code !== 0) {
         const { code, value } = pairs[i++];
         if (code === 8) layer = value || '0';
+        else if (code === 67) paper = num(value) === 1;
+        else if (code === 230) flipped = num(value) < 0;
         else if (code === 62) color = aciToColor(num(value));
         else if (code === 70) closed = (Math.trunc(num(value)) & 1) !== 0;
       }
@@ -232,12 +299,16 @@ function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number
             let x = 0;
             let y = 0;
             let bulge = 0;
+            let isControl = false;
             while (i < end && pairs[i].code !== 0) {
               const { code, value } = pairs[i++];
               if (code === 10) x = num(value);
               else if (code === 20) y = num(value);
               else if (code === 42) bulge = num(value);
+              else if (code === 70) isControl = (Math.trunc(num(value)) & 16) !== 0;
             }
+            // It gives the curve its shape, but the curve does not go through it.
+            if (isControl) continue;
             points.push({ x, y });
             bulges.push(bulge);
             continue;
@@ -247,7 +318,7 @@ function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number
         }
       }
       if (points.length >= 2) {
-        out.push({ type: 'LWPOLYLINE', layer, color, points, bulges, closed });
+        out.push({ type: 'LWPOLYLINE', layer, color, points, bulges, closed, paper, flipped });
       }
       continue;
     }
@@ -271,7 +342,16 @@ function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number
       const { code, value } = pairs[i++];
       if (code === 8) ent.layer = value || '0';
       else if (code === 62) ent.color = aciToColor(num(value));
-      else if (type === 'LWPOLYLINE') {
+      else if (code === 67) ent.paper = num(value) === 1;
+      else if (code === 230) ent.flipped = num(value) < 0;
+      else if (type === 'SPLINE') {
+        if (code === 70) ent.closed = (Math.trunc(num(value)) & 1) !== 0;
+        else if (code === 71) ent.degree = Math.trunc(num(value, 3));
+        else if (code === 40) (ent.knots ??= []).push(num(value));
+        else if (code === 41) (ent.weights ??= []).push(num(value, 1));
+        else if (code === 10) lwPts.push({ x: num(value), y: 0 });
+        else if (code === 20 && lwPts.length > 0) lwPts[lwPts.length - 1].y = num(value);
+      } else if (type === 'LWPOLYLINE') {
         if (code === 70) ent.closed = (Math.trunc(num(value)) & 1) !== 0;
         else if (code === 10) {
           if (curPt) {
@@ -326,6 +406,10 @@ function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number
         else if (code === 41) ent.scaleX = num(value, 1);
         else if (code === 42) ent.scaleY = num(value, 1);
         else if (code === 50) ent.rotationDeg = num(value, 0);
+        else if (code === 70) ent.columns = Math.trunc(num(value, 1));
+        else if (code === 71) ent.rows = Math.trunc(num(value, 1));
+        else if (code === 44) ent.columnSpacing = num(value);
+        else if (code === 45) ent.rowSpacing = num(value);
       }
     }
 
@@ -339,6 +423,11 @@ function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number
         ent.bulges = lwBulges;
         out.push(ent);
       }
+    } else if (type === 'SPLINE') {
+      ent.points = lwPts;
+      out.push(ent);
+    } else if (NOT_READ.has(type)) {
+      out.push(ent);
     } else if (type === 'LINE') {
       ent.points = [{ x: x1, y: y1 }, { x: x2, y: y2 }];
       out.push(ent);
@@ -369,24 +458,44 @@ function parseEntityGroups(pairs: readonly DxfPair[], start: number, end: number
   return out;
 }
 
+/** x' = a·x + c·y + tx, y' = b·x + d·y + ty. A turn inside a mirror, or inside two different scales, needs all four. */
 interface Transform2D {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
   tx: number;
   ty: number;
-  sx: number;
-  sy: number;
-  cos: number;
-  sin: number;
 }
 
-const IDENTITY_TX: Transform2D = { tx: 0, ty: 0, sx: 1, sy: 1, cos: 1, sin: 0 };
+const IDENTITY_TX: Transform2D = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+const MIRROR_TX: Transform2D = { ...IDENTITY_TX, a: -1 };
 
 function applyTx(p: PlanPoint, t: Transform2D): PlanPoint {
-  const lx = p.x * t.sx;
-  const ly = p.y * t.sy;
+  return { x: t.a * p.x + t.c * p.y + t.tx, y: t.b * p.x + t.d * p.y + t.ty };
+}
+
+/** First `inner`, and then `outer`. */
+function joinTx(outer: Transform2D, inner: Transform2D): Transform2D {
+  const origin = applyTx({ x: inner.tx, y: inner.ty }, outer);
   return {
-    x: t.tx + lx * t.cos - ly * t.sin,
-    y: t.ty + lx * t.sin + ly * t.cos
+    a: outer.a * inner.a + outer.c * inner.b,
+    b: outer.b * inner.a + outer.d * inner.b,
+    c: outer.a * inner.c + outer.c * inner.d,
+    d: outer.b * inner.c + outer.d * inner.d,
+    tx: origin.x,
+    ty: origin.y
   };
+}
+
+const areaScale = (t: Transform2D): number => Math.abs(t.a * t.d - t.b * t.c);
+
+/** How many times longer everything gets, or null when it depends on the direction. */
+function lengthScale(t: Transform2D): number | null {
+  const x = Math.hypot(t.a, t.b);
+  const y = Math.hypot(t.c, t.d);
+  const limit = 1e-6 * Math.max(x, y);
+  return Math.abs(x - y) <= limit && Math.abs(t.a * t.c + t.b * t.d) <= limit * Math.max(x, y) ? x : null;
 }
 
 function cleanMText(raw: string): string {
@@ -483,10 +592,17 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
     layerCounts.set(layer, (layerCounts.get(layer) ?? 0) + 1);
   };
 
-  const emitRaw = (raw: RawEntity, tx: Transform2D, parentLayer: string | null, depth: number) => {
+  const missing = new Set<string>();
+
+  const emitRaw = (raw: RawEntity, parentTx: Transform2D, parentLayer: string | null, depth: number) => {
     const layer = raw.layer === '0' && parentLayer ? parentLayer : raw.layer;
     const color = raw.color ?? layerColors.get(layer);
-    const uniformScale = Math.abs(Math.abs(tx.sx) - Math.abs(tx.sy)) < 1e-6 ? Math.abs(tx.sx) : null;
+    const tx = raw.flipped && IN_OWN_PLANE.has(raw.type) ? joinTx(parentTx, MIRROR_TX) : parentTx;
+    const uniformScale = lengthScale(tx);
+    if (NOT_READ.has(raw.type)) {
+      missing.add(raw.type);
+      return;
+    }
 
     if (raw.type === 'INSERT' && raw.blockName && depth < 6) {
       const blk = blocks.get(raw.blockName);
@@ -497,15 +613,22 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
       const sx = raw.scaleX ?? 1;
       const sy = raw.scaleY ?? 1;
       const ins = raw.insertPt ?? { x: 0, y: 0 };
-      const childTx: Transform2D = {
-        tx: tx.tx + (ins.x - blk.base.x * sx) * tx.sx * tx.cos - (ins.y - blk.base.y * sy) * tx.sy * tx.sin,
-        ty: tx.ty + (ins.x - blk.base.x * sx) * tx.sx * tx.sin + (ins.y - blk.base.y * sy) * tx.sy * tx.cos,
-        sx: tx.sx * sx,
-        sy: tx.sy * sy,
-        cos: tx.cos * c - tx.sin * s,
-        sin: tx.sin * c + tx.cos * s
-      };
-      for (const sub of blk.entities) emitRaw(sub, childTx, layer, depth + 1);
+      const columns = Math.max(1, raw.columns ?? 1);
+      const rows = Math.max(1, raw.rows ?? 1);
+      if (columns * rows > MAX_ARRAY_COPIES) {
+        missing.add('INSERT');
+        return;
+      }
+      for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) {
+          // The copies go along the turn of the block, and their distance has no scale.
+          const dx = column * (raw.columnSpacing ?? 0);
+          const dy = row * (raw.rowSpacing ?? 0);
+          const own: Transform2D = { a: c * sx, b: s * sx, c: -s * sy, d: c * sy, tx: ins.x + c * dx - s * dy, ty: ins.y + s * dx + c * dy };
+          const childTx = joinTx(tx, joinTx(own, { ...IDENTITY_TX, tx: -blk.base.x, ty: -blk.base.y }));
+          for (const sub of blk.entities) emitRaw(sub, childTx, layer, depth + 1);
+        }
+      }
       return;
     }
 
@@ -515,7 +638,7 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
         x: p.x,
         y: p.y,
         text: cleanMText(raw.text),
-        height: Math.abs((raw.textHeight ?? 0.25) * tx.sy),
+        height: Math.abs(raw.textHeight ?? 0.25) * Math.hypot(tx.c, tx.d),
         layer
       });
       return;
@@ -540,6 +663,30 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
       return;
     }
 
+    if (raw.type === 'SPLINE') {
+      const pts = sampleSpline(raw).map((p) => applyTx(p, tx));
+      if (pts.length < 2) {
+        missing.add('SPLINE');
+        return;
+      }
+      const isClosed = pts.length > 3 && (Boolean(raw.closed) || dist(pts[0], pts[pts.length - 1]) < 1e-6);
+      if (isClosed && dist(pts[0], pts[pts.length - 1]) < 1e-6) pts.pop();
+      let length = isClosed ? dist(pts[pts.length - 1], pts[0]) : 0;
+      for (let k = 1; k < pts.length; k++) length += dist(pts[k - 1], pts[k]);
+      addLayerCount(layer);
+      entities.push({
+        id: `dxf-${nextId++}`,
+        kind: isClosed ? 'polygon' : 'polyline',
+        layer,
+        color,
+        points: pts,
+        closed: isClosed,
+        length,
+        area: isClosed ? Math.abs(shoelaceSigned(pts)) : 0
+      });
+      return;
+    }
+
     if (raw.type === 'CIRCLE' && raw.center && raw.radius) {
       const steps = 48;
       const pts: PlanPoint[] = [];
@@ -548,12 +695,12 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
         pts.push(applyTx({ x: raw.center.x + raw.radius * Math.cos(a), y: raw.center.y + raw.radius * Math.sin(a) }, tx));
       }
       const center = applyTx(raw.center, tx);
-      const r = uniformScale !== null ? raw.radius * uniformScale : raw.radius * Math.sqrt(Math.abs(tx.sx * tx.sy));
+      const r = uniformScale !== null ? raw.radius * uniformScale : raw.radius * Math.sqrt(areaScale(tx));
       const length =
         uniformScale !== null
           ? 2 * Math.PI * r
           : pts.reduce((acc, p, idx) => acc + dist(p, pts[(idx + 1) % pts.length]), 0);
-      const area = Math.PI * raw.radius * raw.radius * Math.abs(tx.sx * tx.sy);
+      const area = Math.PI * raw.radius * raw.radius * areaScale(tx);
       addLayerCount(layer);
       entities.push({
         id: `dxf-${nextId++}`,
@@ -624,7 +771,7 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
       let length = 0;
       for (let k = 1; k < pts.length; k++) length += dist(pts[k - 1], pts[k]);
       if (full && pts.length > 2) length += dist(pts[pts.length - 1], pts[0]);
-      const area = full ? Math.PI * aLen * (aLen * ratio) * Math.abs(tx.sx * tx.sy) : 0;
+      const area = full ? Math.PI * aLen * (aLen * ratio) * areaScale(tx) : 0;
       addLayerCount(layer);
       entities.push({
         id: `dxf-${nextId++}`,
@@ -672,7 +819,7 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
       if (!closed) sampled.push(applyTx(basePts[basePts.length - 1], tx));
 
       const polyArea = closed
-        ? Math.abs((shoelaceSigned(basePts) + sectorArea) * tx.sx * tx.sy)
+        ? Math.abs(shoelaceSigned(basePts) + sectorArea) * areaScale(tx)
         : 0;
       addLayerCount(layer);
       entities.push({
@@ -688,7 +835,11 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
     }
   };
 
-  for (const raw of topEntities) emitRaw(raw, IDENTITY_TX, null, 0);
+  // The sheets have a scale of their own. They count only when there is nothing else.
+  const inModel = topEntities.filter((raw) => !raw.paper);
+  for (const raw of inModel.length > 0 ? inModel : topEntities) emitRaw(raw, IDENTITY_TX, null, 0);
+  if (inModel.length > 0 && inModel.length < topEntities.length) warnings.push('paperSpace');
+  if (missing.size > 0) warnings.push('missing');
 
   if (entities.length === 0) {
     warnings.push('empty');
@@ -731,6 +882,7 @@ export function parseDxfPlan(text: string): ParsedDxfPlan {
     bounds: { minX, minY, maxX, maxY },
     insUnits,
     metersPerUnit,
-    warnings
+    warnings,
+    missingKinds: [...missing]
   };
 }

@@ -1020,6 +1020,7 @@ export interface OfferExportLabels {
   rowPec: string;
   rowTotal: string;
   rowHomogeneousPem: string;
+  rowMatchedBasePem: string;
   rowSelected: string;
   yes: string;
   no: string;
@@ -1067,8 +1068,8 @@ export async function offerComparisonToXlsx(
   summaryRows.push(summaryHeaders.map(() => ''));
   const pushTotalRow = (
     title: string,
-    baseVal: number,
-    pick: (o: OfferSummary) => { val: number; delta: number; pct: number | null },
+    baseVal: number | null,
+    pick: (o: OfferSummary) => { val: number; delta: number | null; pct: number | null },
     style: 'subtotal' | 'total'
   ) => {
     const moneyStyle = style === 'total' ? 'totalMoney' : 'subtotalMoney';
@@ -1085,9 +1086,12 @@ export async function offerComparisonToXlsx(
     summaryRows.push(row);
   };
   pushTotalRow(labels.rowPem, comparison.basePem, (o) => ({ val: o.pem.other, delta: o.pem.delta, pct: o.pem.deltaPct }), 'subtotal');
+  // The difference of an offer without some items is with the ones that it has, and not with the whole budget.
+  const isPartial = comparison.offers.some((o) => o.matchedBasePem !== comparison.basePem);
+  if (isPartial) pushTotalRow(labels.rowMatchedBasePem, comparison.basePem, (o) => ({ val: o.matchedBasePem, delta: null, pct: null }), 'subtotal');
   pushTotalRow(
     labels.rowHomogeneousPem,
-    comparison.basePem,
+    isPartial ? null : comparison.basePem,
     (o) => ({ val: o.homogeneousPem, delta: o.homogeneousDelta, pct: o.homogeneousDeltaPct }),
     'subtotal'
   );

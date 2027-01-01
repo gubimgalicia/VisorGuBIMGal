@@ -1,7 +1,7 @@
 import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
 import { encodeId, isElementId } from './bc3Read';
 import { ADJUSTMENT, adjustmentConcept, isAdjustment, withPrice } from './editBudget';
-import { lineValue, roundTo } from './measurement';
+import { lineValue, roundTo, withFactor } from './measurement';
 import { conceptPriceInfo } from './priceBank';
 import {
   conceptOf,
@@ -583,7 +583,7 @@ export function evaluateBudgetRules(
       0
     );
     const measuredQty = roundTo(rawMeasured, decimals.quantity);
-    const finalQty = factor !== 1 ? roundTo(measuredQty * factor, decimals.quantity) : measuredQty;
+    const finalQty = factor !== 1 ? withFactor(measuredQty, factor, itCode, decimals.quantity) : measuredQty;
     perRule.push({
       ruleId: rule.id,
       chapterCode: chCode,
@@ -628,7 +628,7 @@ export function evaluateBudgetRules(
       code,
       chapter: false,
       children: [],
-      quantity: factor !== 1 ? roundTo(measured * factor, decimals.quantity) : measured,
+      quantity: factor !== 1 ? withFactor(measured, factor, code, decimals.quantity) : measured,
       ...(factor !== 1 ? { factor, measured } : {}),
       lines
     };

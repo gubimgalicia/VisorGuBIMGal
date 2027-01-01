@@ -424,6 +424,7 @@ export const OfferComparePanel: Component<OfferComparePanelProps> = (props) => {
           rowPec: t('costTools.budgetCompare.rowPec'),
           rowTotal: t('costTools.budgetCompare.rowTotal'),
           rowHomogeneousPem: t('costTools.offers.homogeneousPem'),
+          rowMatchedBasePem: t('costTools.offers.matchedBasePem'),
           rowSelected: t('costTools.offers.rowSelected'),
           yes: t('costTools.offers.yes'),
           no: t('costTools.offers.no'),

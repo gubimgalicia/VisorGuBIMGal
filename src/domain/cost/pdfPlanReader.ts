@@ -27,6 +27,25 @@ export interface PdfEmbeddedImage {
   /** Either JPEG bytes (for `/DCTDecode`) or raw RGBA pixels (for `/FlateDecode`). */
   format: 'jpeg' | 'rgba';
   bytes: Uint8Array;
+  /** Where its unit square goes in the page: an image may be turned or mirrored. */
+  matrix: readonly [number, number, number, number, number, number];
+}
+
+/** The size of a canvas that covers the rectangle of the image, and the transform that draws the pixels in it as the page has them. */
+export function imageOnCanvas({ x, y, width, height, pixelWidth, pixelHeight, matrix }: Omit<PdfEmbeddedImage, 'format' | 'bytes'>): {
+  width: number;
+  height: number;
+  transform: [number, number, number, number, number, number];
+} {
+  const [a, b, c, d, e, f] = matrix;
+  const [w, h] = Math.abs(b) > Math.abs(a) ? [pixelHeight, pixelWidth] : [pixelWidth, pixelHeight];
+  const sx = w / width;
+  const sy = h / height;
+  return {
+    width: w,
+    height: h,
+    transform: [(a / pixelWidth) * sx, (-b / pixelWidth) * sy, (-c / pixelHeight) * sx, (d / pixelHeight) * sy, (c + e - x) * sx, (y + height - d - f) * sy]
+  };
 }
 
 export interface ParsedPdfPage {
@@ -131,6 +150,15 @@ interface PdfRawObject {
   stream?: Uint8Array;
 }
 
+/** The length of a stream: written there, or in another object. */
+function statedLength(dict: string, text: string): number | null {
+  const m = /\/Length\s+(\d+)(?:\s+(\d+)\s+R\b)?/.exec(dict);
+  if (!m) return null;
+  if (m[2] === undefined) return Number(m[1]);
+  const held = new RegExp(`(?:^|[^\\d])${m[1]}\\s+${m[2]}\\s+obj\\s+(\\d+)\\s+endobj`).exec(text);
+  return held ? Number(held[1]) : null;
+}
+
 /** Extracts indirect `N G obj ... endobj` definitions from a PDF byte buffer. */
 function parsePdfObjects(bytes: Uint8Array): Map<number, PdfRawObject> {
   const text = latin1(bytes);
@@ -141,7 +169,7 @@ function parsePdfObjects(bytes: Uint8Array): Map<number, PdfRawObject> {
   while ((match = objRe.exec(text)) !== null) {
     const id = Number(match[1]);
     const bodyStart = match.index + match[0].length;
-    const endObjIdx = text.indexOf('endobj', bodyStart);
+    let endObjIdx = text.indexOf('endobj', bodyStart);
     if (endObjIdx < 0) break;
 
     const streamIdx = text.indexOf('stream', bodyStart);
@@ -150,9 +178,20 @@ function parsePdfObjects(bytes: Uint8Array): Map<number, PdfRawObject> {
       let dataStart = streamIdx + 6;
       if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
       else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
-      const endStreamIdx = text.lastIndexOf('endstream', endObjIdx);
-      let dataEnd = endStreamIdx >= dataStart ? endStreamIdx : endObjIdx;
-      while (dataEnd > dataStart && (bytes[dataEnd - 1] === 0x0a || bytes[dataEnd - 1] === 0x0d)) dataEnd--;
+      const stated = statedLength(dict, text);
+      let dataEnd: number;
+      if (stated !== null && /^\s*endstream/.test(text.slice(dataStart + stated, dataStart + stated + 20))) {
+        dataEnd = dataStart + stated;
+        // The data may have that word inside.
+        endObjIdx = text.indexOf('endobj', dataEnd);
+        if (endObjIdx < 0) endObjIdx = text.length;
+      } else {
+        const endStreamIdx = text.lastIndexOf('endstream', endObjIdx);
+        dataEnd = endStreamIdx >= dataStart ? endStreamIdx : endObjIdx;
+        // Only one line break is not of the data.
+        if (dataEnd > dataStart && bytes[dataEnd - 1] === 0x0a) dataEnd--;
+        if (dataEnd > dataStart && bytes[dataEnd - 1] === 0x0d) dataEnd--;
+      }
       objects.set(id, { id, dict, stream: bytes.subarray(dataStart, dataEnd) });
     } else {
       objects.set(id, { id, dict: text.slice(bodyStart, endObjIdx).trim() });
@@ -190,7 +229,7 @@ function pagesOf(objects: Map<number, PdfRawObject>): PdfRawObject[] {
     // The first one that is found is the nearest.
     if (isPage(node.dict)) return void pages.push({ ...node, dict: `${node.dict}\n${above}` });
     const kids = /\/Kids\s*\[([^\]]*)\]/.exec(node.dict)?.[1] ?? '';
-    const own = [/\/(?:MediaBox|CropBox)\s*\[[^\]]*\]/g, /\/Resources\s+\d+\s+\d+\s+R\b/g].flatMap((re) => node.dict.match(re) ?? []);
+    const own = [/\/(?:MediaBox|CropBox)\s*\[[^\]]*\]/g, /\/Resources\s+\d+\s+\d+\s+R\b/g, /\/Rotate\s+-?\d+/g].flatMap((re) => node.dict.match(re) ?? []);
     for (const kid of getRefs(kids)) visit(kid, `${own.join('\n')}\n${above}`);
   };
   for (const { id, dict } of objects.values()) if (/\/Type\s*\/Pages\b/.test(dict) && !/\/Parent\b/.test(dict)) visit(id, '');
@@ -257,6 +296,80 @@ async function decodeStream(obj: PdfRawObject): Promise<Uint8Array | null> {
     return null;
   }
   return obj.stream;
+}
+
+interface PixelFormat {
+  channels: number;
+  bits: number;
+  /** In an image of grays, 0 is white. */
+  inverted: boolean;
+}
+
+/** How its pixels are written. Null: in a way that is not read here. */
+function pixelFormatOf(dict: string, objects: Map<number, PdfRawObject>): PixelFormat | null {
+  const isMask = /\/ImageMask\s+true\b/.test(dict);
+  const bits = isMask ? 1 : (getNumberForKey(dict, 'BitsPerComponent') ?? 8);
+  if (![1, 2, 4, 8].includes(bits)) return null;
+  const ref = getRefForKey(dict, 'ColorSpace');
+  const space = ref !== null ? (objects.get(ref)?.dict ?? '') : (/\/ColorSpace\s*(\/\w+|\[[\s\S]*)/.exec(dict)?.[1] ?? '');
+  const isIndexed = /^\s*\[?\s*\/(?:Indexed|I)\b/.test(space);
+  const icc = /^\s*\[\s*\/ICCBased\s+(\d+)\s+\d+\s+R/.exec(space)?.[1];
+  const channels = isMask || /^\s*\[?\s*\/(?:DeviceGray|CalGray|G)\b/.test(space) ? 1
+    : isIndexed ? null
+    : /^\s*\[?\s*\/(?:DeviceRGB|CalRGB|RGB)\b/.test(space) ? 3
+    : icc ? getNumberForKey(objects.get(Number(icc))?.dict ?? '', 'N')
+    : null;
+  return channels === 1 || channels === 3 ? { channels, bits, inverted: /\/Decode\s*\[\s*1(?:\.0*)?\s+0/.test(dict) } : null;
+}
+
+/** Takes off the filter that says each row by the one above. Null: it is another filter, or data is missing. */
+function withoutPredictor(data: Uint8Array, dict: string, rowBytes: number, pixelBytes: number, height: number): Uint8Array | null {
+  const predictor = getNumberForKey(dict, 'Predictor') ?? 1;
+  if (predictor === 1) return data.length >= rowBytes * height ? data : null;
+  if (predictor < 10 || data.length < (rowBytes + 1) * height) return null;
+  const out = new Uint8Array(rowBytes * height);
+  for (let y = 0; y < height; y++) {
+    const kind = data[y * (rowBytes + 1)];
+    for (let x = 0; x < rowBytes; x++) {
+      const at = y * rowBytes + x;
+      const left = x >= pixelBytes ? out[at - pixelBytes] : 0;
+      const up = y > 0 ? out[at - rowBytes] : 0;
+      const corner = x >= pixelBytes && y > 0 ? out[at - rowBytes - pixelBytes] : 0;
+      let guess = 0;
+      if (kind === 1) guess = left;
+      else if (kind === 2) guess = up;
+      else if (kind === 3) guess = (left + up) >> 1;
+      else if (kind === 4) {
+        const p = left + up - corner;
+        const [a, b, c] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - corner)];
+        guess = a <= b && a <= c ? left : b <= c ? up : corner;
+      }
+      out[at] = data[y * (rowBytes + 1) + 1 + x] + guess;
+    }
+  }
+  return out;
+}
+
+function pixelsToRgba(data: Uint8Array, dict: string, format: PixelFormat, width: number, height: number): Uint8Array | null {
+  const { channels, bits, inverted } = format;
+  const rowBytes = Math.ceil((width * channels * bits) / 8);
+  const rows = withoutPredictor(data, dict, rowBytes, Math.max(1, (channels * bits) >> 3), height);
+  if (!rows) return null;
+  const top = (1 << bits) - 1;
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const to = (y * width + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        const sample = x * channels + (channels === 3 ? k : 0);
+        const bit = sample * bits;
+        const raw = (rows[y * rowBytes + (bit >> 3)] >> (8 - bits - (bit & 7))) & top;
+        rgba[to + k] = ((inverted ? top - raw : raw) * 255) / top;
+      }
+      rgba[to + 3] = 255;
+    }
+  }
+  return rgba;
 }
 
 type Matrix6 = [number, number, number, number, number, number];
@@ -549,7 +662,8 @@ async function interpretContentStream(
         if (!obj || !obj.stream) break;
         if (/\/Subtype\s*\/Form\b/.test(obj.dict)) {
           const decoded = await decodeStream(obj);
-          if (decoded) {
+          if (!decoded) warnings.push('unreadableStream');
+          else {
             const subXobjs = parseXObjectMap(obj.dict, objects);
             await interpretContentStream(
               latin1(decoded),
@@ -565,41 +679,22 @@ async function interpretContentStream(
         } else if (/\/Subtype\s*\/Image\b/.test(obj.dict)) {
           const pixelWidth = getNumberForKey(obj.dict, 'Width') ?? 0;
           const pixelHeight = getNumberForKey(obj.dict, 'Height') ?? 0;
-          const p0 = applyMat(ctm, 0, 0);
-          const p1 = applyMat(ctm, 1, 1);
-          const x = Math.min(p0.x, p1.x);
-          const y = Math.min(p0.y, p1.y);
-          const width = Math.abs(p1.x - p0.x);
-          const height = Math.abs(p1.y - p0.y);
+          const corners = [applyMat(ctm, 0, 0), applyMat(ctm, 1, 0), applyMat(ctm, 0, 1), applyMat(ctm, 1, 1)];
+          const x = Math.min(...corners.map((p) => p.x));
+          const y = Math.min(...corners.map((p) => p.y));
+          const width = Math.max(...corners.map((p) => p.x)) - x;
+          const height = Math.max(...corners.map((p) => p.y)) - y;
+          const matrix: Matrix6 = [...ctm];
           if (width <= 0 || height <= 0 || pixelWidth <= 0 || pixelHeight <= 0) break;
 
           if (/\/DCTDecode\b/.test(obj.dict)) {
-            images.push({ x, y, width, height, pixelWidth, pixelHeight, format: 'jpeg', bytes: obj.stream });
+            images.push({ x, y, width, height, pixelWidth, pixelHeight, format: 'jpeg', bytes: obj.stream, matrix });
           } else if (/\/FlateDecode\b/.test(obj.dict) || !/\/Filter\b/.test(obj.dict)) {
             const rawPixels = /\/FlateDecode\b/.test(obj.dict) ? await inflateBytes(obj.stream) : obj.stream;
-            if (rawPixels) {
-              const isGray = /\/DeviceGray\b/.test(obj.dict);
-              const channels = isGray ? 1 : 3;
-              const expected = pixelWidth * pixelHeight * channels;
-              if (rawPixels.length >= expected) {
-                const rgba = new Uint8Array(pixelWidth * pixelHeight * 4);
-                for (let px = 0; px < pixelWidth * pixelHeight; px++) {
-                  if (isGray) {
-                    const v = rawPixels[px];
-                    rgba[px * 4] = v;
-                    rgba[px * 4 + 1] = v;
-                    rgba[px * 4 + 2] = v;
-                    rgba[px * 4 + 3] = 255;
-                  } else {
-                    rgba[px * 4] = rawPixels[px * 3];
-                    rgba[px * 4 + 1] = rawPixels[px * 3 + 1];
-                    rgba[px * 4 + 2] = rawPixels[px * 3 + 2];
-                    rgba[px * 4 + 3] = 255;
-                  }
-                }
-                images.push({ x, y, width, height, pixelWidth, pixelHeight, format: 'rgba', bytes: rgba });
-              }
-            }
+            const pixels = pixelFormatOf(obj.dict, objects);
+            const rgba = rawPixels && pixels ? pixelsToRgba(rawPixels, obj.dict, pixels, pixelWidth, pixelHeight) : null;
+            if (rgba) images.push({ x, y, width, height, pixelWidth, pixelHeight, format: 'rgba', bytes: rgba, matrix });
+            else warnings.push('unsupportedImageCodec');
           } else {
             warnings.push('unsupportedImageCodec');
           }
@@ -657,8 +752,10 @@ export async function parsePdfPlan(bytes: Uint8Array): Promise<ParsedPdfPlan> {
     const [bx0, by0, bx1, by1] = box;
     // Large sheets may have a unit of their own.
     const unit = getNumberForKey(pObj.dict, 'UserUnit') || 1;
-    const widthPt = Math.max(1, Math.abs(bx1 - bx0) * unit);
-    const heightPt = Math.max(1, Math.abs(by1 - by0) * unit);
+    const ownWidth = Math.max(1, Math.abs(bx1 - bx0) * unit);
+    const ownHeight = Math.max(1, Math.abs(by1 - by0) * unit);
+    const turn = (((getNumberForKey(pObj.dict, 'Rotate') ?? 0) % 360) + 360) % 360;
+    const [widthPt, heightPt] = turn === 90 || turn === 270 ? [ownHeight, ownWidth] : [ownWidth, ownHeight];
 
     // Collect /Contents object ids (either single ref or array of refs)
     const contentRefs: number[] = [];
@@ -689,7 +786,9 @@ export async function parsePdfPlan(bytes: Uint8Array): Promise<ParsedPdfPlan> {
     }
     // Shift coordinates so MediaBox origin is (0, 0)
     const shiftMat: Matrix6 = [unit, 0, 0, unit, -Math.min(bx0, bx1) * unit, -Math.min(by0, by1) * unit];
-    await interpretContentStream(parts.join('\n'), shiftMat, xobjects, objects, entities, images, pageWarnings, 0);
+    const turnMat: Matrix6 =
+      turn === 90 ? [0, -1, 1, 0, 0, ownWidth] : turn === 180 ? [-1, 0, 0, -1, ownWidth, ownHeight] : turn === 270 ? [0, 1, -1, 0, ownHeight, 0] : ID_MAT;
+    await interpretContentStream(parts.join('\n'), mulMat(turnMat, shiftMat), xobjects, objects, entities, images, pageWarnings, 0);
 
     pages.push({
       pageNumber: idx + 1,

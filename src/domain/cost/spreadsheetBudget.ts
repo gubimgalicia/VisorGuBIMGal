@@ -1,6 +1,7 @@
 import { listWorkbookSheets, readXlsxRowsByColumnLetters, columnLettersToIndex } from '../spreadsheet/xlsxReader';
 import { indexToColumnLetters } from '../spreadsheet/xlsxWriter';
 import { budgetAmounts, type BudgetAmounts } from './amounts';
+import { isElementId } from './bc3Read';
 import { roundTo } from './measurement';
 import {
   DEFAULT_DECIMALS,
@@ -49,6 +50,8 @@ export interface RawSpreadsheetRow {
   cells: string[];
   /** Columns with a number of a workbook, which is not written in any format. */
   numbers?: ReadonlySet<number>;
+  /** Columns whose cell is a formula that the file keeps without its result. */
+  pending?: ReadonlySet<number>;
 }
 
 export interface SpreadsheetSheetData {
@@ -84,7 +87,10 @@ export type SpreadsheetImportWarningKind =
   | 'generatedCode'
   | 'skippedTotal'
   | 'noSummary'
-  | 'inferredPrice';
+  | 'inferredPrice'
+  | 'noResult'
+  | 'roundedPrice'
+  | 'badGuid';
 
 export interface SpreadsheetImportWarning {
   kind: SpreadsheetImportWarningKind;
@@ -313,7 +319,7 @@ export async function readSpreadsheetSource(
       for (const [letters, val] of Object.entries(r.cells)) {
         dense[columnLettersToIndex(letters)] = val;
       }
-      return { rowNumber: r.rowNumber, cells: dense, numbers: new Set([...r.numbers].map(columnLettersToIndex)) };
+      return { rowNumber: r.rowNumber, cells: dense, numbers: new Set([...r.numbers].map(columnLettersToIndex)), ...(r.pending ? { pending: new Set([...r.pending].map(columnLettersToIndex)) } : {}) };
     });
     const columnLetters = Array.from({ length: maxCol }, (_, i) => indexToColumnLetters(i));
     return {
@@ -848,7 +854,8 @@ export function buildBudgetFromSpreadsheet(
     const kindNorm = normText(rawKind);
     const explicitChapterKind = kindNorm !== '' && CHAPTER_KIND_REGEX.test(kindNorm);
     const explicitItemKind = kindNorm !== '' && ITEM_KIND_REGEX.test(kindNorm);
-    const hasQtyOrPrice = rawQty !== '' || rawPrice !== '';
+    const isPending = (column: number | null | undefined): boolean => typeof column === 'number' && (row.pending?.has(column) ?? false);
+    const hasQtyOrPrice = rawQty !== '' || rawPrice !== '' || isPending(colQty) || isPending(colPrice);
     const statedAmount = rawAmount !== '' ? numberOf(row, colAmount, rawAmount) : null;
     const codeEndsHash = rawCode.endsWith('#');
     const looksLikeInlineChapter =
@@ -914,6 +921,16 @@ export function buildBudgetFromSpreadsheet(
       }
     }
 
+    const unsolved = [colQty, colPrice, ...(rawPrice === '' ? [colAmount] : [])].filter(isPending).map((column) => `${indexToColumnLetters(column as number)}${row.rowNumber}`);
+    if (unsolved.length > 0) {
+      rowWarns.push('noResult');
+      warnings.push({ kind: 'noResult', rowNumber: row.rowNumber, code: rawCode, detail: unsolved.join(', ') });
+    }
+    if (Math.abs(roundTo(price, DEFAULT_DECIMALS.itemPrice) - price) > 1e-9) {
+      rowWarns.push('roundedPrice');
+      warnings.push({ kind: 'roundedPrice', rowNumber: row.rowNumber, code: rawCode, detail: rawPrice, actual: roundTo(price, DEFAULT_DECIMALS.itemPrice) });
+    }
+
     if (!hasQtyOrPrice && statedAmount) quantity = 1;
     // If no price column (or blank price) but both quantity and amount exist, infer unit price and warn transparently
     if (priceMissing && statedAmount !== null && quantity !== 0) {
@@ -958,7 +975,8 @@ export function buildBudgetFromSpreadsheet(
         !existingConcept.chapter &&
         existingConcept.unit === unit &&
         Math.abs((existingConcept.prices[0] ?? 0) - price) <= 1e-6 &&
-        existingConcept.summary === (summary || itemCode);
+        existingConcept.summary === (summary || itemCode) &&
+        (rawText === '' || (existingConcept.text ?? rawText) === rawText);
       if (!sameItemConcept) {
         const renamed = uniqueCode(itemCode, takenCodes);
         rowWarns.push('duplicateCodeRenamed');
@@ -969,6 +987,8 @@ export function buildBudgetFromSpreadsheet(
           detail: itemCode
         });
         itemCode = renamed;
+      } else if (rawText && !existingConcept.text) {
+        concepts[itemCode] = { ...existingConcept, text: rawText };
       }
     }
 
@@ -995,7 +1015,14 @@ export function buildBudgetFromSpreadsheet(
       const guids = rawGuid
         .split(/[;,\s]+/)
         .map((g) => g.trim())
-        .filter(Boolean);
+        .filter(Boolean)
+        .filter((guid) => {
+          if (isElementId(guid)) return true;
+          // The file could not hold it.
+          rowWarns.push('badGuid');
+          warnings.push({ kind: 'badGuid', rowNumber: row.rowNumber, code: itemCode, detail: guid });
+          return false;
+        });
       if (guids.length > 0) {
         lines.push({
           kind: 'normal',

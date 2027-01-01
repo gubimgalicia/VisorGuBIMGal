@@ -273,7 +273,8 @@ export async function prepareReportAttachments(
   budget: Budget,
   transcodeImage?: ImageTranscoder
 ): Promise<Record<string, ReportConceptAttachments>> {
-  const result: Record<string, ReportConceptAttachments> = {};
+  // Without the names that every object has, which a code may be.
+  const result: Record<string, ReportConceptAttachments> = Object.create(null);
   const ensure = (key: string): ReportConceptAttachments => {
     let bucket = result[key];
     if (!bucket) {

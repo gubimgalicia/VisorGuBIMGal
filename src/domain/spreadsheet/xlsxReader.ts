@@ -13,6 +13,8 @@ export interface XlsxColumnRow {
   cells: Record<string, string>;
   /** Columns whose cell is a number and not a text: it has a point for its decimals, and nothing else. */
   numbers: ReadonlySet<string>;
+  /** Columns whose cell is a formula that the file keeps without its result. */
+  pending?: ReadonlySet<string>;
 }
 
 export interface XlsxTableResult {
@@ -44,6 +46,35 @@ export function columnLettersToIndex(letters: string): number {
   }
   return idx - 1;
 }
+
+function indexToLetters(index: number): string {
+  let out = '';
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) out = String.fromCharCode(65 + ((n - 1) % 26)) + out;
+  return out;
+}
+
+/** The position is optional in the file: without it, a row or a cell comes right after the one before. */
+function sheetRows(sheetData: XmlNode | undefined): Array<{ rowNumber: number; cells: Array<{ column: string; node: XmlNode }> }> {
+  let rowNumber = 0;
+  return children(sheetData, 'row').map((row) => {
+    rowNumber = Number(row.attrs.r) || rowNumber + 1;
+    let index = -1;
+    const cells = children(row, 'c').map((node) => {
+      const letters = cellColumnLetters(node.attrs.r ?? '');
+      index = letters ? columnLettersToIndex(letters) : index + 1;
+      return { column: letters || indexToLetters(index), node };
+    });
+    return { rowNumber, cells };
+  });
+}
+
+const isPendingFormula = (cell: XmlNode): boolean => {
+  const value = child(cell, 'v');
+  return child(cell, 'f') !== undefined && (value === undefined || (value.text === '' && cell.attrs.t !== 'str'));
+};
+
+/** Characters that XML does not hold are written by their code, such as `_x000D_`. */
+const unescapeText = (text: string): string => text.replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 
 /**
  * Converts an Excel 1900-system numeric serial date or common date string to ISO `YYYY-MM-DD`.
@@ -87,14 +118,14 @@ function readSharedStrings(entries: Map<string, Uint8Array>): string[] {
   const raw = entries.get('xl/sharedStrings.xml');
   if (!raw) return [];
   const root = parseXml(decodeUtf8(raw));
-  return children(root, 'si').map((si) => collectTextRecursive(si));
+  return children(root, 'si').map((si) => unescapeText(collectTextRecursive(si)));
 }
 
 function extractCellValue(cNode: XmlNode, sharedStrings: readonly string[]): string {
   const cellType = cNode.attrs.t;
   if (cellType === 'inlineStr') {
     const isNode = child(cNode, 'is');
-    return isNode ? collectTextRecursive(isNode) : '';
+    return isNode ? unescapeText(collectTextRecursive(isNode)) : '';
   }
   const vNode = child(cNode, 'v');
   const raw = vNode ? vNode.text : '';
@@ -107,7 +138,7 @@ function extractCellValue(cNode: XmlNode, sharedStrings: readonly string[]): str
   if (cellType === 'b') {
     return raw === '1' ? 'TRUE' : 'FALSE';
   }
-  return raw;
+  return cellType === 'str' ? unescapeText(raw) : raw;
 }
 
 interface SheetEntry {
@@ -234,22 +265,21 @@ export async function readXlsxRowsByColumnLetters(
   const startRow = options.startRow ?? 1;
   const rows: XlsxColumnRow[] = [];
 
-  for (const rNode of children(sheetData, 'row')) {
-    const rowNumber = Number(rNode.attrs.r ?? '0');
+  for (const { rowNumber, cells: nodes } of sheetRows(sheetData)) {
     if (rowNumber < startRow) continue;
     const cells: Record<string, string> = {};
     const numbers = new Set<string>();
+    const pending = new Set<string>();
     let hasAny = false;
-    for (const cNode of children(rNode, 'c')) {
-      const ref = cNode.attrs.r;
-      if (!ref) continue;
-      const val = extractCellValue(cNode, sharedStrings);
-      cells[cellColumnLetters(ref)] = val;
-      if ((cNode.attrs.t ?? 'n') === 'n') numbers.add(cellColumnLetters(ref));
+    for (const { column, node } of nodes) {
+      const val = extractCellValue(node, sharedStrings);
+      cells[column] = val;
+      if ((node.attrs.t ?? 'n') === 'n') numbers.add(column);
+      if (isPendingFormula(node)) pending.add(column);
       if (val.trim()) hasAny = true;
     }
     if (hasAny) {
-      rows.push({ rowNumber, cells, numbers });
+      rows.push({ rowNumber, cells, numbers, ...(pending.size > 0 ? { pending } : {}) });
     }
   }
 
@@ -279,16 +309,10 @@ export async function readXlsxTable(
   const headersByCol = new Map<number, string>();
   const rows: Array<Record<string, string>> = [];
 
-  for (const rNode of children(sheetData, 'row')) {
-    const rNum = Number(rNode.attrs.r ?? '0');
+  for (const { rowNumber: rNum, cells: nodes } of sheetRows(sheetData)) {
     if (rNum < headerRow) continue;
     const rowVals = new Map<number, string>();
-    for (const cNode of children(rNode, 'c')) {
-      const ref = cNode.attrs.r;
-      if (!ref) continue;
-      const ci = columnLettersToIndex(cellColumnLetters(ref));
-      rowVals.set(ci, extractCellValue(cNode, sharedStrings));
-    }
+    for (const { column, node } of nodes) rowVals.set(columnLettersToIndex(column), extractCellValue(node, sharedStrings));
 
     if (rNum === headerRow) {
       for (const [ci, val] of rowVals.entries()) {

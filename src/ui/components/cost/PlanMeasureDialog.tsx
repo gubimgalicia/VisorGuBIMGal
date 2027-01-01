@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import { titleOf } from '../../../domain/cost/budgetRows';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import {
+  decodeDxf,
   parseDxfPlan,
   type ParsedDxfPlan,
   type PlanBounds,
@@ -11,6 +12,7 @@ import {
 } from '../../../domain/cost/dxfPlanReader';
 import { roundTo } from '../../../domain/cost/measurement';
 import {
+  imageOnCanvas,
   inspectDwgBytes,
   parsePdfPlan,
   type ParsedPdfPage,
@@ -46,7 +48,7 @@ import {
   ZoomOut
 } from '../icons';
 import type { BudgetPanelStore } from './budgetBridge';
-import { formatMoney, formatPlain, parseAmount } from './costFormat';
+import { formatEditable, formatMoney, formatPlain, parseAmount } from './costFormat';
 import { keepFocusInside } from './keepFocusInside';
 import styles from './PlanMeasureDialog.module.css';
 
@@ -88,30 +90,36 @@ function loadHtmlImage(url: string): Promise<HTMLImageElement> {
 async function decodePdfPageImages(page: ParsedPdfPage): Promise<LoadedPlan['pdfImageCanvases']> {
   const out: NonNullable<LoadedPlan['pdfImageCanvases']> = [];
   for (const img of page.images) {
+    const placed = imageOnCanvas(img);
     const canvas = document.createElement('canvas');
-    canvas.width = img.pixelWidth;
-    canvas.height = img.pixelHeight;
+    canvas.width = placed.width;
+    canvas.height = placed.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) continue;
-    if (img.format === 'rgba') {
-      const clamped = new Uint8ClampedArray(img.bytes.length);
-      clamped.set(img.bytes);
-      const imageData = new ImageData(clamped, img.pixelWidth, img.pixelHeight);
-      ctx.putImageData(imageData, 0, 0);
-      out.push({ x: img.x, y: img.y, width: img.width, height: img.height, canvas });
-    } else if (img.format === 'jpeg') {
-      const copy = new Uint8Array(img.bytes.byteLength);
-      copy.set(img.bytes);
-      const url = URL.createObjectURL(new Blob([copy], { type: 'image/jpeg' }));
-      try {
-        const el = await loadHtmlImage(url);
-        ctx.drawImage(el, 0, 0, img.pixelWidth, img.pixelHeight);
-        out.push({ x: img.x, y: img.y, width: img.width, height: img.height, canvas });
-      } catch {
-        // Ignore broken embedded JPEG
-      } finally {
-        URL.revokeObjectURL(url);
+    let url: string | null = null;
+    try {
+      let source: CanvasImageSource;
+      if (img.format === 'rgba') {
+        const pixels = document.createElement('canvas');
+        pixels.width = img.pixelWidth;
+        pixels.height = img.pixelHeight;
+        const clamped = new Uint8ClampedArray(img.bytes.length);
+        clamped.set(img.bytes);
+        pixels.getContext('2d')?.putImageData(new ImageData(clamped, img.pixelWidth, img.pixelHeight), 0, 0);
+        source = pixels;
+      } else {
+        const copy = new Uint8Array(img.bytes.byteLength);
+        copy.set(img.bytes);
+        url = URL.createObjectURL(new Blob([copy], { type: 'image/jpeg' }));
+        source = await loadHtmlImage(url);
       }
+      ctx.setTransform(...placed.transform);
+      ctx.drawImage(source, 0, 0, img.pixelWidth, img.pixelHeight);
+      out.push({ x: img.x, y: img.y, width: img.width, height: img.height, canvas });
+    } catch {
+      // Ignore broken embedded JPEG
+    } finally {
+      if (url) URL.revokeObjectURL(url);
     }
   }
   return out;
@@ -332,7 +340,9 @@ export const PlanMeasureDialog: Component<{
     if (scale().source !== 'calibrated') {
       setScale(pdfRatioScale(scale().pdfScaleDenominator ?? 100));
     }
-    if (page.warnings.includes('unsupportedImageCodec')) {
+    if (page.warnings.includes('unreadableStream')) {
+      setBanner({ kind: 'warn', text: t('costTools.planMeasure.warnPdfUnreadable') });
+    } else if (page.warnings.includes('unsupportedImageCodec')) {
       setBanner({ kind: 'warn', text: t('costTools.planMeasure.warnPdfCodec') });
     } else if (page.entities.length === 0 && (pdfImageCanvases?.length ?? 0) === 0) {
       setBanner({ kind: 'warn', text: t('costTools.planMeasure.warnPdfEmptyPage') });
@@ -367,8 +377,7 @@ export const PlanMeasureDialog: Component<{
       }
 
       if (lower.endsWith('.dxf')) {
-        const text = await file.text();
-        loadDxfText(file.name, text);
+        loadDxfText(file.name, decodeDxf(new Uint8Array(await file.arrayBuffer())));
         return;
       }
 
@@ -417,9 +426,13 @@ export const PlanMeasureDialog: Component<{
 
   const loadDxfText = (name: string, text: string) => {
     const parsed = parseDxfPlan(text);
-    if (parsed.entities.length === 0) {
-      setBanner({ kind: 'warn', text: t('costTools.planMeasure.warnDxfEmpty') });
-    }
+    const notes = [
+      parsed.entities.length === 0 && t('costTools.planMeasure.warnDxfEmpty'),
+      parsed.warnings.includes('missing') && t('costTools.planMeasure.warnDxfMissing', { kinds: parsed.missingKinds.join(', ') }),
+      parsed.warnings.includes('paperSpace') && t('costTools.planMeasure.warnDxfPaperSpace'),
+      parsed.metersPerUnit === null && t('costTools.planMeasure.warnDxfUnitless')
+    ].filter((note): note is string => typeof note === 'string');
+    const isSerious = parsed.entities.length === 0 || parsed.warnings.includes('missing');
     const loaded: LoadedPlan = {
       name,
       format: 'dxf',
@@ -435,8 +448,8 @@ export const PlanMeasureDialog: Component<{
       setScale({ metersPerUnit: parsed.metersPerUnit, source: 'dxf-units' });
     } else {
       setScale({ metersPerUnit: 1, source: 'dxf-units' });
-      setBanner({ kind: 'info', text: t('costTools.planMeasure.warnDxfUnitless') });
     }
+    if (notes.length > 0) setBanner({ kind: isSerious ? 'warn' : 'info', text: notes.join(' ') });
     setTool('entity');
     requestAnimationFrame(() => fitView(loaded));
   };
@@ -1309,11 +1322,11 @@ export const PlanMeasureDialog: Component<{
                             class={`input ${styles.multInput}`}
                             aria-label={t('costTools.planMeasure.multiplierLabel')}
                             title={t('costTools.planMeasure.multiplierTitle')}
-                            value={String(m.multiplier)}
+                            value={formatEditable(m.multiplier)}
                             onChange={(e) => {
                               const n = parseAmount(e.currentTarget.value, getIntlLocale());
                               if (n !== null && n > 0) updateMeasurement(m.id, { multiplier: n });
-                              else e.currentTarget.value = String(m.multiplier);
+                              else e.currentTarget.value = formatEditable(m.multiplier);
                             }}
                           />
                         </label>

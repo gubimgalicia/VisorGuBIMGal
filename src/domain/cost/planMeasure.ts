@@ -8,7 +8,7 @@
 import { budgetAmounts } from './amounts';
 import { findItem } from './budgetRows';
 import type { PlanPoint, PlanVectorEntity } from './dxfPlanReader';
-import { editBudget, type BudgetChange } from './editBudget';
+import { editBudget, hasSum, type BudgetChange } from './editBudget';
 import { lineValue, roundTo } from './measurement';
 import type { ReadBudget } from './readBudget';
 import type { BudgetDecimals, LineDims, MeasurementLine } from './types';
@@ -309,7 +309,7 @@ export function planApplyToBudget(
     beforeMap.set(id, {
       code: item.code,
       quantity: item.quantity,
-      hadManualNoLines: item.lines.length === 0 && item.quantity !== 0,
+      hadManualNoLines: !hasSum(item.lines) && item.quantity !== 0,
       added: newLines.length
     });
     changes.push({
