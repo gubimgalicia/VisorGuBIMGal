@@ -32,6 +32,17 @@ export const MenuItem: Component<{
   </button>
 );
 
+const EDGE = 8;
+
+/** Moves what has just opened back into the window, over its button if there is no room under it. */
+function keepInWindow(el: HTMLElement): void {
+  el.style.translate = '';
+  const { right, top, bottom } = el.getBoundingClientRect();
+  const x = Math.min(0, window.innerWidth - EDGE - right);
+  const y = Math.max(EDGE - top, Math.min(0, window.innerHeight - EDGE - bottom));
+  if (x < 0 || y < 0) el.style.translate = `${x}px ${Math.min(0, y)}px`;
+}
+
 /** A button of the toolbar that opens a list of commands. */
 export const ToolMenu: Component<{
   label: string;
@@ -48,6 +59,7 @@ export const ToolMenu: Component<{
   let rootRef: HTMLDivElement | undefined;
   let buttonRef!: HTMLButtonElement;
   let menuRef!: HTMLDivElement;
+  let popoverRef!: HTMLDivElement;
   const popoverId = createUniqueId();
   const [open, setOpen] = createSignal(false);
   dismissable(open, () => setOpen(false), () => rootRef, () => buttonRef);
@@ -56,6 +68,7 @@ export const ToolMenu: Component<{
   const show = (last = false) => {
     props.onOpen?.();
     setOpen(true);
+    keepInWindow(popoverRef);
     items().at(last ? -1 : 0)?.focus();
   };
   const move = (event: KeyboardEvent) => {
@@ -102,7 +115,7 @@ export const ToolMenu: Component<{
         <span>{props.label}</span>
         <ChevronDown size={12} />
       </button>
-      <div id={popoverId} class={`${styles.popover} ${styles.menu}`} hidden={!open()}>
+      <div ref={popoverRef} id={popoverId} class={`${styles.popover} ${styles.menu}`} hidden={!open()}>
         <div
           ref={menuRef}
           role="menu"

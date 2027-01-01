@@ -28,7 +28,7 @@ export const PurchasesPanel: Component<PurchasesProps> = (props) => {
             )}
           </For>
         </div>
-        <button type="button" class="btn btn-secondary btn-xs" data-testid="purchases-undo" disabled={!props.canUndo} onClick={() => (say(null), props.store.undoEdit())}>
+        <button type="button" class={`btn btn-secondary btn-xs ${orders.undo}`} data-testid="purchases-undo" disabled={!props.canUndo} onClick={() => (say(null), props.store.undoEdit())}>
           {t('cost.edit.undo')}
         </button>
       </div>

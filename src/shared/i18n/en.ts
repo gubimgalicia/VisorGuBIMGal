@@ -173,6 +173,7 @@ export const en: I18nCatalogue = {
   session: {
     unavailable: 'Session persistence unavailable in this browser.',
     summary: 'Local session: {models} models, {views} views, {topics} BCF issues.',
+    work: 'Also what is in the planner or in the budget.',
     tooltip:
       'Keeps the open models, the state of the viewer, saved views, BCF issues, clash rules and panels in this browser, so a reload leaves everything as it was. Nothing leaves the browser.',
     clearTitle:
@@ -1837,7 +1838,7 @@ export const en: I18nCatalogue = {
     closePanel: 'Close the panel',
     search: 'Search code or text',
     noMatches: 'No item matches.',
-    charset: 'Letters',
+    charset: 'Encoding',
     charsetTitle: 'Change it if accents or ñ look wrong',
     charsetAuto: 'Automatic ({name})',
     warnings: { one: '{count} warning', other: '{count} warnings' },
@@ -1888,7 +1889,8 @@ export const en: I18nCatalogue = {
     evActual: 'Actual cost (AC)',
     views: 'What to see of the budget',
     viewItems: 'Items',
-    viewCompare: 'Compare with the model',
+    viewCompare: 'Compare',
+    toolsMenu: 'Tools',
     viewCertify: 'Certifications',
     colors: '3D colour',
     colorsItem: 'Chosen item',
@@ -4037,7 +4039,7 @@ export const en: I18nCatalogue = {
       bc3RefOpenUrl: 'Open link'
     },
     parametric: {
-      openBtn: 'Parametric',
+      openBtn: 'Parametric prices',
       openTitle: 'Configure parametric prices (~P) and insert them as concrete items',
       dialogTitle: 'Parametric prices',
       badge: 'Param.',
@@ -4062,7 +4064,7 @@ export const en: I18nCatalogue = {
       footerHint: 'Each insert creates a concrete item with its breakdown in one undo step.'
     },
     planMeasure: {
-      openBtn: 'Measure plans',
+      openBtn: 'Measure on plans',
       openTitle: 'Measure lengths, areas and counts on DXF, DWG, PDF or image plans',
       dialogTitle: 'Measure on plans',
       openFileBtn: 'Open plan…',
@@ -4127,7 +4129,7 @@ export const en: I18nCatalogue = {
       errorBadScale: 'Calibration distance must be a number greater than 0.'
     },
     specs: {
-      openBtn: 'Specs',
+      openBtn: 'Specifications',
       openTitle: 'Generate technical specifications from items, chapters and price banks',
       dialogTitle: 'Technical specifications',
       docHeading: 'Technical Specifications',
@@ -4164,7 +4166,7 @@ export const en: I18nCatalogue = {
       emptyPreview: 'No chapters or items match the current filter.'
     },
     waste: {
-      openBtn: 'Waste',
+      openBtn: 'Waste management',
       openTitle: 'Construction & demolition waste management (EWC/LER codes and waste study)',
       dialogTitle: 'Waste management (C&D)',
       docHeading: 'Construction and Demolition Waste Management Study',
@@ -4295,7 +4297,7 @@ export const en: I18nCatalogue = {
       defaultDestination: 'All waste not reused on site shall be delivered to authorised waste managers with full LER traceability certificates in accordance with RD 105/2008 and applicable regional regulations.'
     },
     carbon: {
-      openBtn: 'CO₂',
+      openBtn: 'Carbon footprint (CO₂)',
       openTitle: 'Carbon footprint & environmental impacts (EN 15804) by item, chapter and BIM element',
       dialogTitle: 'Carbon footprint & impacts',
       docHeading: 'Carbon Footprint and Environmental Impacts Report',
@@ -4399,7 +4401,7 @@ export const en: I18nCatalogue = {
       }
     },
     quality: {
-      openBtn: 'Quality',
+      openBtn: 'Quality control',
       openTitle: 'Quality control: inspection & test plan, results, tracking and BCF issues',
       dialogTitle: 'Quality control',
       docHeading: 'Quality Control Plan and Test Tracking',
@@ -4647,7 +4649,7 @@ export const en: I18nCatalogue = {
       colYear: 'Year',
       colOperations: 'Operations',
       colTasks: 'Scheduled tasks',
-      monthsShort: '{count}m',
+      monthsShort: '{count} months',
       emptyPlan: 'No maintenance tasks yet. Click "Propose plan" or "Add task".',
       selectTaskHint: 'Select an operation from the list to edit it.',
       editTaskHeading: 'Edit maintenance operation',
@@ -4734,7 +4736,7 @@ export const en: I18nCatalogue = {
       roleLocal: 'Local assistant',
       roleExternal: 'External assistant',
       previewPem: 'PEM: {before} → {after} ({delta})',
-      previewTotal: 'Total: {after}',
+      previewTotal: 'Total: {before} → {after}',
       applyBtn: 'Apply change (undoable)',
       appliedBtn: 'Applied',
       inputPlaceholder: 'Ask or request an edit (e.g. "top 5 expensive", "increase prices 5%", "set VAT to 10%")',

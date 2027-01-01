@@ -8,7 +8,6 @@ import {
   isGoneItem,
   reopenCertification
 } from '../../../domain/cost/certification';
-import { parametricConceptsOf } from '../../../domain/cost/parametricPrices';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import type { SaveFileOptions } from '../../../domain/files/FilePort';
@@ -16,20 +15,11 @@ import { generateBudgetExcelInWorker } from '../../viewer/budgetReportRunner';
 import { WebFilePort } from '../../../infrastructure/files/WebFilePort';
 import { formatDay, getIntlLocale, t } from '../../i18n';
 import { useStoreSelector } from '../../stores/useStore';
-import { AlertTriangle, Box, FileSpreadsheet, FileText, Flag, FolderTree, Globe, Plus, Printer, Ruler, Settings2, ShieldCheck, Sliders, Sparkles, Trash2, Undo2, Upload, X } from '../icons';
+import { AlertTriangle, FileSpreadsheet, Plus, Printer, Trash2, Undo2, Upload, X } from '../icons';
 import styles from './BudgetPanel.module.css';
 import { BudgetReportDialog } from './BudgetReportDialog';
 import { BudgetComparePanel } from './BudgetComparePanel';
-import { CarbonFootprintDialog } from './CarbonFootprintDialog';
 import { OfferComparePanel } from './OfferComparePanel';
-import { ParametricPriceDialog } from './ParametricPriceDialog';
-import { PlanMeasureDialog } from './PlanMeasureDialog';
-import { QualityControlDialog } from './QualityControlDialog';
-import { SafetyHealthDialog } from './SafetyHealthDialog';
-import { MaintenanceManualDialog } from './MaintenanceManualDialog';
-import { BudgetAssistantDialog } from './BudgetAssistantDialog';
-import { SpecificationsDialog } from './SpecificationsDialog';
-import { WasteManagementDialog } from './WasteManagementDialog';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { CertificationPanel } from './CertificationPanel';
@@ -39,7 +29,6 @@ import {
   NewPriceDialog,
   ReopenConfirmDialog
 } from './CertificationClosingTools';
-import { PriceBanksPanel } from './PriceBanksPanel';
 import { QuantityComparePanel } from './QuantityComparePanel';
 import { SpreadsheetImportDialog } from './SpreadsheetImportDialog';
 
@@ -55,11 +44,12 @@ export const BudgetReportsButtons: Component<{
   read: ReadBudget;
   budgetName: string;
   initialKind?: BudgetReportKind;
-  /** Only the icon of the dialog, which has the Excel button too. */
+  /** Only the button of the dialog, which has the Excel too. */
   compact?: boolean;
 }> = (props) => {
   const [open, setOpen] = createSignal(false);
   const [quickBusy, setQuickBusy] = createSignal(false);
+  const [failed, setFailed] = createSignal<string | null>(null);
 
   const saveFile = (options: SaveFileOptions) =>
     props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
@@ -67,6 +57,7 @@ export const BudgetReportsButtons: Component<{
   const handleQuickExcel = async () => {
     if (quickBusy()) return;
     setQuickBusy(true);
+    setFailed(null);
     try {
       const cert = props.tools.certification();
       const prev = props.tools.previous();
@@ -89,6 +80,7 @@ export const BudgetReportsButtons: Component<{
       });
     } catch (err) {
       console.error('Excel export:', err);
+      setFailed(t('costTools.reports.exportError', { message: err instanceof Error ? err.message : String(err) }));
     } finally {
       setQuickBusy(false);
     }
@@ -98,16 +90,13 @@ export const BudgetReportsButtons: Component<{
     <>
       <button
         type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
+        class="btn btn-secondary btn-xs"
         title={t('costTools.reports.openTitle')}
-        aria-label={t('costTools.reports.openTitle')}
         data-testid="budget-reports-open"
         onClick={() => setOpen(true)}
       >
-        <Printer size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.reports.openBtn')}</span>
-        </Show>
+        <Printer size={12} />
+        <span>{t('costTools.reports.openBtn')}</span>
       </button>
       <Show when={!props.compact}>
       <button
@@ -121,6 +110,9 @@ export const BudgetReportsButtons: Component<{
         <FileSpreadsheet size={12} />
         <span>{t('costTools.reports.quickExcelBtn')}</span>
       </button>
+      <span role="alert" class={styles.serious} data-testid="budget-excel-failed">
+        {failed()}
+      </span>
       </Show>
       <Show when={open()}>
         <BudgetReportDialog
@@ -138,372 +130,6 @@ export const BudgetReportsButtons: Component<{
         />
       </Show>
     </>
-  );
-};
-
-/** Button + side-by-side dialog to browse, copy from, and compare read-only BC3 price banks (G4). */
-export const PriceBanksButton: Component<{
-  store: BudgetPanelStore;
-  read: ReadBudget;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  return (
-    <>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.banks.openTitle')}
-        aria-label={t('costTools.banks.openTitle')}
-        data-testid="price-banks-open"
-        onClick={() => setOpen(true)}
-      >
-        <FolderTree size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.banks.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <PriceBanksPanel store={props.store} read={props.read} onClose={() => setOpen(false)} />
-      </Show>
-    </>
-  );
-};
-
-/** Button + dialog to configure parametric prices (`~P`) present in the currently open BC3 (A9). */
-export const ParametricPricesButton: Component<{
-  store: BudgetPanelStore;
-  read: ReadBudget;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  const count = () => parametricConceptsOf(props.read.budget).length;
-  return (
-    <Show when={count() > 0}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.parametric.openTitle')}
-        aria-label={t('costTools.parametric.openTitle')}
-        data-testid="parametric-open"
-        onClick={() => setOpen(true)}
-      >
-        <Sliders size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.parametric.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <ParametricPriceDialog
-          store={props.store}
-          targetRead={props.read}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
-  );
-};
-
-/** Button + dialog to measure lengths, areas and counts on 2D plans (DXF/DWG/PDF/images) into budget lines (A10). */
-export const PlanMeasureButton: Component<{
-  store: BudgetPanelStore;
-  read: ReadBudget;
-  selectedItemId?: string | null;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  return (
-    <Show when={props.read.budget.kind !== 'priceBank'}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.planMeasure.openTitle')}
-        aria-label={t('costTools.planMeasure.openTitle')}
-        data-testid="plan-measure-open"
-        onClick={() => setOpen(true)}
-      >
-        <Ruler size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.planMeasure.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <PlanMeasureDialog
-          store={props.store}
-          read={props.read}
-          selectedItemId={props.selectedItemId}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
-  );
-};
-
-/** Button + dialog to assemble and export Technical Specifications ("Pliego de Condiciones" — C1). */
-export const SpecificationsButton: Component<{
-  tools: BudgetTools;
-  read: ReadBudget;
-  budgetName: string;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  const saveFile = (options: SaveFileOptions) =>
-    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
-  return (
-    <>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.specs.openTitle')}
-        aria-label={t('costTools.specs.openTitle')}
-        data-testid="specs-open"
-        onClick={() => setOpen(true)}
-      >
-        <FileText size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.specs.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <SpecificationsDialog
-          read={props.read}
-          budgetName={props.budgetName}
-          onSaveFile={saveFile}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </>
-  );
-};
-
-/** Button + dialog for Construction & Demolition Waste Management (C2 — RD 105/2008 / LER). */
-export const WasteManagementButton: Component<{
-  store: BudgetPanelStore;
-  tools: BudgetTools;
-  read: ReadBudget;
-  budgetName: string;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  const saveFile = (options: SaveFileOptions) =>
-    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
-  return (
-    <Show when={props.read.budget.kind !== 'priceBank'}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.waste.openTitle')}
-        aria-label={t('costTools.waste.openTitle')}
-        data-testid="waste-open"
-        onClick={() => setOpen(true)}
-      >
-        <Box size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.waste.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <WasteManagementDialog
-          store={props.store}
-          read={props.read}
-          budgetName={props.budgetName}
-          onSaveFile={saveFile}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
-  );
-};
-
-/** Button + dialog for Carbon Footprint & Environmental Impacts (C3 — EN 15804). */
-export const CarbonFootprintButton: Component<{
-  store: BudgetPanelStore;
-  tools: BudgetTools;
-  read: ReadBudget;
-  budgetName: string;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  const saveFile = (options: SaveFileOptions) =>
-    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
-  return (
-    <Show when={props.read.budget.kind !== 'priceBank'}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.carbon.openTitle')}
-        aria-label={t('costTools.carbon.openTitle')}
-        data-testid="carbon-open"
-        onClick={() => setOpen(true)}
-      >
-        <Globe size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.carbon.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <CarbonFootprintDialog
-          store={props.store}
-          tools={props.tools}
-          read={props.read}
-          budgetName={props.budgetName}
-          onSaveFile={saveFile}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
-  );
-};
-
-/** Button + dialog for Quality Control Plan, Test Results & BCF Non-Conformities (C4). */
-export const QualityControlButton: Component<{
-  store: BudgetPanelStore;
-  tools: BudgetTools;
-  read: ReadBudget;
-  budgetName: string;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  const saveFile = (options: SaveFileOptions) =>
-    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
-  return (
-    <Show when={props.read.budget.kind !== 'priceBank'}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.quality.openTitle')}
-        aria-label={t('costTools.quality.openTitle')}
-        data-testid="quality-open"
-        onClick={() => setOpen(true)}
-      >
-        <ShieldCheck size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.quality.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <QualityControlDialog
-          store={props.store}
-          tools={props.tools}
-          read={props.read}
-          budgetName={props.budgetName}
-          onSaveFile={saveFile}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
-  );
-};
-
-/** Button + dialog for Safety & Health Study (C5 — RD 1627/1997). */
-export const SafetyHealthButton: Component<{
-  store: BudgetPanelStore;
-  tools: BudgetTools;
-  read: ReadBudget;
-  budgetName: string;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  const saveFile = (options: SaveFileOptions) =>
-    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
-  return (
-    <Show when={props.read.budget.kind !== 'priceBank'}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.safety.openTitle')}
-        aria-label={t('costTools.safety.openTitle')}
-        data-testid="safety-open"
-        onClick={() => setOpen(true)}
-      >
-        <Flag size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.safety.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <SafetyHealthDialog
-          store={props.store}
-          read={props.read}
-          budgetName={props.budgetName}
-          onSaveFile={saveFile}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
-  );
-};
-
-/** Button + dialog for Building Operation & Maintenance Manual linked to BIM elements (C6). */
-export const MaintenanceManualButton: Component<{
-  store: BudgetPanelStore;
-  tools: BudgetTools;
-  read: ReadBudget;
-  budgetName: string;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  const saveFile = (options: SaveFileOptions) =>
-    props.tools.saveFile ? props.tools.saveFile(options) : fallbackFilePort.saveFile(options);
-  return (
-    <Show when={props.read.budget.kind !== 'priceBank'}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.maintenance.openTitle')}
-        aria-label={t('costTools.maintenance.openTitle')}
-        data-testid="maintenance-open"
-        onClick={() => setOpen(true)}
-      >
-        <Settings2 size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.maintenance.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <MaintenanceManualDialog
-          store={props.store}
-          tools={props.tools}
-          read={props.read}
-          budgetName={props.budgetName}
-          onSaveFile={saveFile}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
-  );
-};
-
-/** Button + dialog for the Privacy-First Budget Assistant (C8). */
-export const BudgetAssistantButton: Component<{
-  store: BudgetPanelStore;
-  read: ReadBudget;
-  compact?: boolean;
-}> = (props) => {
-  const [open, setOpen] = createSignal(false);
-  return (
-    <Show when={props.read.budget.kind !== 'priceBank'}>
-      <button
-        type="button"
-        class={props.compact ? styles.iconBtn : 'btn btn-secondary btn-xs'}
-        title={t('costTools.assistant.openTitle')}
-        aria-label={t('costTools.assistant.openTitle')}
-        data-testid="assistant-open"
-        onClick={() => setOpen(true)}
-      >
-        <Sparkles size={props.compact ? 14 : 12} />
-        <Show when={!props.compact}>
-          <span>{t('costTools.assistant.openBtn')}</span>
-        </Show>
-      </button>
-      <Show when={open()}>
-        <BudgetAssistantDialog
-          store={props.store}
-          read={props.read}
-          onClose={() => setOpen(false)}
-        />
-      </Show>
-    </Show>
   );
 };
 

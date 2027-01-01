@@ -451,12 +451,12 @@
 }
 
 .line {
-  grid-template-columns: minmax(110px, 1fr) 54px 54px 54px 54px 76px;
+  grid-template-columns: minmax(104px, 1fr) 50px 62px 54px 54px 76px;
   min-width: 440px;
 }
 
 .part {
-  grid-template-columns: 90px minmax(110px, 1fr) 80px 84px 84px;
+  grid-template-columns: 98px minmax(82px, 1fr) 76px 84px 84px;
   min-width: 480px;
 }
 

@@ -43,7 +43,8 @@ export const SessionStorageControl: Component = () => {
   const label = () => {
     const s = summary();
     if (s === null || !s.available) return t('session.unavailable');
-    return t('session.summary', { models: s.modelsCount, views: s.viewsCount, topics: s.bcfTopicsCount });
+    const kept = t('session.summary', { models: s.modelsCount, views: s.viewsCount, topics: s.bcfTopicsCount });
+    return s.hasWork ? `${kept} ${t('session.work')}` : kept;
   };
 
   return (

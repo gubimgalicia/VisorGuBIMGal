@@ -348,6 +348,7 @@ export const BudgetAssistantDialog: Component<{
                                     </span>
                                     <span>
                                       {t('costTools.assistant.previewTotal', {
+                                        before: money((okPrev() as { beforeTotal: number }).beforeTotal),
                                         after: money((okPrev() as { afterTotal: number }).afterTotal)
                                       })}
                                     </span>

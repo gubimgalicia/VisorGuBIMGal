@@ -161,6 +161,55 @@ try {
   await sleep(120);
   const hasWasteSvg = await ev(`document.querySelector('[data-testid="report-preview-stage"] svg')?.textContent?.includes('17 01 01') ?? false`);
   check('C2-4-report-dialog', hasWasteSvg && errors.length === 0, { hasWasteSvg, errors });
+
+  // R6-U1: the tools are in a menu with their names, whole on a small screen, and the focus comes back to it
+  const press = async (key) => {
+    for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: { Escape: 27, ArrowDown: 40 }[key] });
+    await sleep(120);
+  };
+  const point = async (id) => {
+    const [x, y] = await ev(`(() => { const r = document.querySelector('${q(id)}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    await sleep(150);
+  };
+  const focused = () => ev(`document.activeElement?.dataset?.testid ?? ''`);
+  await ev(`document.querySelector('${q('budget-report-dialog')} button')?.focus(); true`);
+  await press('Escape');
+  await waitFor(`!${has('budget-report-dialog')}`);
+  await point('budget-tools');
+  const lines = await ev(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].filter((el) => el.offsetParent).map((el) => {
+    const r = el.getBoundingClientRect();
+    return { name: el.textContent.trim(), seen: el.contains(document.elementFromPoint(r.x + 9, r.y + r.height / 2)) };
+  })`);
+  const firstLine = await focused();
+  await press('ArrowDown');
+  const secondLine = await focused();
+  await point('waste-open');
+  await waitFor(has('waste-dialog'));
+  const menuShut = await ev(`document.querySelector('${q('budget-tools')}').getAttribute('aria-expanded') === 'false'`);
+  await press('Escape');
+  await waitFor(`!${has('waste-dialog')}`);
+  const backTo = await focused();
+  check('U1-tools-menu', lines.length === 9 && lines.every((l) => l.name && l.seen) && firstLine !== secondLine && menuShut && backTo === 'budget-tools' && errors.length === 0, {
+    lines, firstLine, secondLine, menuShut, backTo
+  });
+
+  // R6-B01: this browser knows no Galician, and wrote and read the numbers as its own language does
+  await cdp.send('Emulation.setLocaleOverride', { locale: 'en-US' });
+  const galician = await ev(`(async () => {
+    const i18n = await import('/src/ui/i18n/index.ts');
+    const { parseAmount } = await import('/src/domain/cost/amountText.ts');
+    const { budgetReportToSvgPages } = await import('/src/domain/cost/budgetReport.ts');
+    const { budget, amounts } = (await import('/src/ui/stores/budgetStore.ts')).budgetStore.getState().read;
+    i18n.setLocale('gl');
+    const tag = i18n.getIntlLocale();
+    const svg = budgetReportToSvgPages(budget, amounts, { kind: 'waste', locale: tag, paper: 'A4', orientation: 'portrait', header: {} }).pages[0];
+    const found = { knows: Intl.NumberFormat.supportedLocalesOf('gl').length > 0, shown: i18n.formatNumber(1234567.5), read: parseAmount('1,250', tag), paper: /\\d,\\d{2} €/.test(svg), title: /Estudo|Xestión/.test(svg) };
+    i18n.setLocale('es');
+    return found;
+  })()`);
+  await cdp.send('Emulation.setLocaleOverride', {});
+  check('B01-numbers-in-galician', galician.shown === '1.234.567,5' && galician.read === 1.25 && galician.paper && galician.title, galician);
 } catch (err) {
   check('C2-fatal', false, { error: String(err), errors });
 } finally {

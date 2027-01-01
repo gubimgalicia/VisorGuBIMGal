@@ -173,6 +173,7 @@ export const gl: I18nCatalogue = {
   session: {
     unavailable: 'Persistencia de sesión non dispoñible neste navegador.',
     summary: 'Sesión local: {models} modelos, {views} vistas, {topics} incidencias BCF.',
+    work: 'Tamén o que hai no planificador ou no orzamento.',
     tooltip:
       'Garda neste navegador os modelos abertos, o estado do visor, as vistas, as incidencias BCF, as regras de choques e os paneis, para que ao recargar todo siga igual. Nada sae do navegador.',
     clearTitle:
@@ -1837,7 +1838,7 @@ export const gl: I18nCatalogue = {
     closePanel: 'Pechar o panel',
     search: 'Buscar código ou texto',
     noMatches: 'Ningunha partida coincide.',
-    charset: 'Letras',
+    charset: 'Codificación',
     charsetTitle: 'Cámbiao se os acentos ou o ñ saen mal',
     charsetAuto: 'Automático ({name})',
     warnings: { one: '{count} aviso', other: '{count} avisos' },
@@ -1888,7 +1889,8 @@ export const gl: I18nCatalogue = {
     evActual: 'Custo real (AC)',
     views: 'Que ver do orzamento',
     viewItems: 'Partidas',
-    viewCompare: 'Comparar co modelo',
+    viewCompare: 'Comparar',
+    toolsMenu: 'Ferramentas',
     viewCertify: 'Certificacións',
     colors: 'Cor 3D',
     colorsItem: 'Partida elixida',
@@ -4037,7 +4039,7 @@ export const gl: I18nCatalogue = {
       bc3RefOpenUrl: 'Abrir ligazón'
     },
     parametric: {
-      openBtn: 'Paramétricos',
+      openBtn: 'Prezos paramétricos',
       openTitle: 'Configurar prezos paramétricos (~P) e inserilos como partidas',
       dialogTitle: 'Prezos paramétricos',
       badge: 'Param.',
@@ -4062,7 +4064,7 @@ export const gl: I18nCatalogue = {
       footerHint: 'Cada inserción crea unha partida concreta co seu descomposto nun só paso de desfacer.'
     },
     planMeasure: {
-      openBtn: 'Medir planos',
+      openBtn: 'Medir sobre planos',
       openTitle: 'Medir lonxitudes, áreas e recontos sobre planos DXF, DWG, PDF ou imaxe',
       dialogTitle: 'Medir sobre planos',
       openFileBtn: 'Abrir plano…',
@@ -4127,7 +4129,7 @@ export const gl: I18nCatalogue = {
       errorBadScale: 'A distancia de calibración debe ser un número maior que 0.'
     },
     specs: {
-      openBtn: 'Prego',
+      openBtn: 'Prego de condicións',
       openTitle: 'Xerar prego de condicións a partir das partidas, capítulos e bancos',
       dialogTitle: 'Prego de condicións',
       docHeading: 'Prego de Condicións Técnicas Particulares',
@@ -4164,7 +4166,7 @@ export const gl: I18nCatalogue = {
       emptyPreview: 'Non hai capítulos nin partidas que coincidan co filtro.'
     },
     waste: {
-      openBtn: 'Residuos',
+      openBtn: 'Xestión de residuos',
       openTitle: 'Xestión de residuos de construción e demolición (RCD / códigos LER e estudo RD 105/2008)',
       dialogTitle: 'Xestión de residuos (RCD)',
       docHeading: 'Estudo de Xestión de Residuos de Construción e Demolición',
@@ -4295,7 +4297,7 @@ export const gl: I18nCatalogue = {
       defaultDestination: 'Todo residuo non reutilizado na propia obra entregarase a xestor autorizado con acreditación documental (certificados de xestión e trazabilidade LER) conforme ao RD 105/2008 e normativa autonómica aplicable.'
     },
     carbon: {
-      openBtn: 'CO₂',
+      openBtn: 'Pegada de carbono (CO₂)',
       openTitle: 'Pegada de carbono e impactos ambientais (EN 15804) por partida, capítulo e elemento BIM',
       dialogTitle: 'Pegada de carbono e impactos',
       docHeading: 'Informe de Pegada de Carbono e Impactos Ambientais',
@@ -4399,7 +4401,7 @@ export const gl: I18nCatalogue = {
       }
     },
     quality: {
-      openBtn: 'Calidade',
+      openBtn: 'Control de calidade',
       openTitle: 'Control de calidade: plan de ensaios, resultados, seguimento e incidencias BCF',
       dialogTitle: 'Control de calidade',
       docHeading: 'Plan de Control de Calidade e Seguimento de Ensaios',
@@ -4647,7 +4649,7 @@ export const gl: I18nCatalogue = {
       colYear: 'Ano',
       colOperations: 'Operacións',
       colTasks: 'Tarefas previstas',
-      monthsShort: '{count}m',
+      monthsShort: '{count} meses',
       emptyPlan: 'Non hai tarefas de mantemento aínda. Preme «Propoñer plan» ou «Engadir tarefa».',
       selectTaskHint: 'Elixe unha operación da lista para editala.',
       editTaskHeading: 'Editar operación de mantemento',
@@ -4734,7 +4736,7 @@ export const gl: I18nCatalogue = {
       roleLocal: 'Asistente local',
       roleExternal: 'Asistente externo',
       previewPem: 'PEM: {before} → {after} ({delta})',
-      previewTotal: 'Total: {after}',
+      previewTotal: 'Total: {before} → {after}',
       applyBtn: 'Aplicar cambio (desfacible)',
       appliedBtn: 'Aplicado',
       inputPlaceholder: 'Pregunta ou pide un cambio (ex.: «top 5 caras», «subir prezos 5%», «cambiar IVE a 10%»)',

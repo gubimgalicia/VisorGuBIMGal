@@ -24,6 +24,11 @@
   font-size: var(--text-sm);
 }
 
+/* What undoes is no tab. */
+.undo {
+  margin-left: auto;
+}
+
 .totals {
   display: flex;
   flex-wrap: wrap;

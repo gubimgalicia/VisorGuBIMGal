@@ -182,7 +182,8 @@
   white-space: nowrap;
 }
 
-.num {
+.num,
+.table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -368,4 +369,8 @@
   padding: 18px;
   text-align: center;
   color: var(--text-secondary);
+}
+
+.lawNote {
+  margin: var(--space-2) 0 0;
 }

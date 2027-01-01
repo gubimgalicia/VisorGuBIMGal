@@ -188,7 +188,8 @@
   white-space: nowrap;
 }
 
-.num {
+.num,
+.table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

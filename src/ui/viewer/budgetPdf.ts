@@ -6,6 +6,7 @@ import {
 } from '../../domain/cost/budgetReport';
 import { hasCustomFooter } from '../../domain/cost/reportTemplates';
 import type { Budget } from '../../domain/cost/types';
+import { catalogueOf } from '../../shared/i18n';
 import { sanitizeForWinAnsi, svgsToPdf } from './svgToPdf';
 
 export interface BudgetPdfResult {
@@ -55,7 +56,7 @@ export function budgetReportToPdf(
     paper: options.paper,
     orientation: options.orientation,
     title,
-    footerLabel: customFooter ? '' : `${datePart}${options.paper} (${options.orientation})`,
+    footerLabel: customFooter ? '' : `${datePart}${options.paper} (${catalogueOf(options.locale).costTools.reports[options.orientation]})`,
     onUnencodableChars: (chars) => {
       for (const ch of chars) unencodable.add(ch);
     }

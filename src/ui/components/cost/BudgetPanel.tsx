@@ -16,7 +16,8 @@ import edit from './BudgetEdit.module.css';
 import { BudgetEditRow } from './BudgetEditRow';
 import { BudgetItemDetail } from './BudgetItemDetail';
 import { BudgetPlanBar, type BudgetPlan } from './BudgetPlanBar';
-import { BudgetAssistantButton, BudgetReportsButtons, BudgetSpreadsheetImportButton, CarbonFootprintButton, CertificationsView, CompareView, MaintenanceManualButton, ParametricPricesButton, PlanMeasureButton, PriceBanksButton, QualityControlButton, SafetyHealthButton, SpecificationsButton, WasteManagementButton } from './BudgetToolViews';
+import { BudgetReportsButtons, BudgetSpreadsheetImportButton, CertificationsView, CompareView } from './BudgetToolViews';
+import { BudgetToolsMenu } from './BudgetToolsMenu';
 import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetFiles } from './budgetFiles';
 import type { BudgetColors, BudgetTools } from './budgetTools';
@@ -368,16 +369,7 @@ export const BudgetPanel: Component<{
               {/* The certifications have their own, for the one on screen. */}
               <Show when={view() !== 'certify'}>
                 <BudgetReportsButtons compact tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
-                <PriceBanksButton compact store={props.store} read={now()} />
-                <ParametricPricesButton compact store={props.store} read={now()} />
-                <PlanMeasureButton compact store={props.store} read={now()} selectedItemId={state().selectedId} />
-                <SpecificationsButton compact tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
-                <WasteManagementButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
-                <CarbonFootprintButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
-                <QualityControlButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
-                <SafetyHealthButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
-                <MaintenanceManualButton compact store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} />
-                <BudgetAssistantButton compact store={props.store} read={now()} />
+                <BudgetToolsMenu store={props.store} tools={props.tools} read={now()} budgetName={state().source?.name ?? ''} selectedItemId={state().selectedId} />
               </Show>
               <Show when={view() === 'items'}>
               <Show when={now().budget.kind !== 'priceBank'}>

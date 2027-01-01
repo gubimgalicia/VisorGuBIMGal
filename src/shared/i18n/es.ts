@@ -173,6 +173,7 @@ export const es = {
   session: {
     unavailable: 'Persistencia de sesión no disponible en este navegador.',
     summary: 'Sesión local: {models} modelos, {views} vistas, {topics} incidencias BCF.',
+    work: 'También lo que hay en el planificador o en el presupuesto.',
     tooltip:
       'Guarda en este navegador los modelos abiertos, el estado del visor, las vistas, las incidencias BCF, las reglas de choques y los paneles, para que al recargar todo siga igual. Nada sale del navegador.',
     clearTitle:
@@ -1837,7 +1838,7 @@ export const es = {
     closePanel: 'Cerrar el panel',
     search: 'Buscar código o texto',
     noMatches: 'Ninguna partida coincide.',
-    charset: 'Letras',
+    charset: 'Codificación',
     charsetTitle: 'Cámbialo si las tildes o la ñ salen mal',
     charsetAuto: 'Automático ({name})',
     warnings: { one: '{count} aviso', other: '{count} avisos' },
@@ -1888,7 +1889,8 @@ export const es = {
     evActual: 'Coste real (AC)',
     views: 'Qué ver del presupuesto',
     viewItems: 'Partidas',
-    viewCompare: 'Comparar con el modelo',
+    viewCompare: 'Comparar',
+    toolsMenu: 'Herramientas',
     viewCertify: 'Certificaciones',
     colors: 'Color 3D',
     colorsItem: 'Partida elegida',
@@ -4037,7 +4039,7 @@ export const es = {
       bc3RefOpenUrl: 'Abrir enlace'
     },
     parametric: {
-      openBtn: 'Paramétricos',
+      openBtn: 'Precios paramétricos',
       openTitle: 'Configurar precios paramétricos (~P) e insertarlos como partidas',
       dialogTitle: 'Precios paramétricos',
       badge: 'Param.',
@@ -4062,7 +4064,7 @@ export const es = {
       footerHint: 'Cada inserción crea una partida concreta con su descompuesto en un solo paso de deshacer.'
     },
     planMeasure: {
-      openBtn: 'Medir planos',
+      openBtn: 'Medir sobre planos',
       openTitle: 'Medir longitudes, áreas y recuentos sobre planos DXF, DWG, PDF o imagen',
       dialogTitle: 'Medir sobre planos',
       openFileBtn: 'Abrir plano…',
@@ -4127,7 +4129,7 @@ export const es = {
       errorBadScale: 'La distancia de calibración debe ser un número mayor que 0.'
     },
     specs: {
-      openBtn: 'Pliego',
+      openBtn: 'Pliego de condiciones',
       openTitle: 'Generar pliego de condiciones a partir de las partidas, capítulos y bancos',
       dialogTitle: 'Pliego de condiciones',
       docHeading: 'Pliego de Condiciones Técnicas Particulares',
@@ -4164,7 +4166,7 @@ export const es = {
       emptyPreview: 'No hay capítulos ni partidas que coincidan con el filtro.'
     },
     waste: {
-      openBtn: 'Residuos',
+      openBtn: 'Gestión de residuos',
       openTitle: 'Gestión de residuos de construcción y demolición (RCD / códigos LER y estudio RD 105/2008)',
       dialogTitle: 'Gestión de residuos (RCD)',
       docHeading: 'Estudio de Gestión de Residuos de Construcción y Demolición',
@@ -4295,7 +4297,7 @@ export const es = {
       defaultDestination: 'Todo residuo no reutilizado en la propia obra se entregará a gestor autorizado con acreditación documental (certificados de gestión y trazabilidad LER) conforme al RD 105/2008 y normativa autonómica aplicable.'
     },
     carbon: {
-      openBtn: 'CO₂',
+      openBtn: 'Huella de carbono (CO₂)',
       openTitle: 'Huella de carbono e impactos ambientales (EN 15804) por partida, capítulo y elemento BIM',
       dialogTitle: 'Huella de carbono e impactos',
       docHeading: 'Informe de Huella de Carbono e Impactos Ambientales',
@@ -4399,7 +4401,7 @@ export const es = {
       }
     },
     quality: {
-      openBtn: 'Calidad',
+      openBtn: 'Control de calidad',
       openTitle: 'Control de calidad: plan de ensayos, resultados, seguimiento e incidencias BCF',
       dialogTitle: 'Control de calidad',
       docHeading: 'Plan de Control de Calidad y Seguimiento de Ensayos',
@@ -4647,7 +4649,7 @@ export const es = {
       colYear: 'Año',
       colOperations: 'Operaciones',
       colTasks: 'Tareas previstas',
-      monthsShort: '{count}m',
+      monthsShort: '{count} meses',
       emptyPlan: 'No hay tareas de mantenimiento todavía. Pulsa «Proponer plan» o «Añadir tarea».',
       selectTaskHint: 'Elige una operación de la lista para editarla.',
       editTaskHeading: 'Editar operación de mantenimiento',
@@ -4734,7 +4736,7 @@ export const es = {
       roleLocal: 'Asistente local',
       roleExternal: 'Asistente externo',
       previewPem: 'PEM: {before} → {after} ({delta})',
-      previewTotal: 'Total: {after}',
+      previewTotal: 'Total: {before} → {after}',
       applyBtn: 'Aplicar cambio (deshacible)',
       appliedBtn: 'Aplicado',
       inputPlaceholder: 'Pregunta o pide un cambio (ej.: «top 5 caras», «subir precios 5%», «cambiar IVA a 10%»)',

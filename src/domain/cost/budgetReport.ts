@@ -1,4 +1,4 @@
-import { catalogueOf, en, es, gl, type I18nCatalogue } from '../../shared/i18n';
+import { catalogueOf, en, es, gl, type I18nCatalogue, intlTag } from '../../shared/i18n';
 import { amountInWords } from './amountInWords';
 import {
   breakdownAmounts,
@@ -291,6 +291,9 @@ function truncateText(text: string, maxWidthMm: number, fontSizeMm: number, bold
   return `${chars.join('').trimEnd()}...`;
 }
 
+/** A section of the report. It has those of the whole document that are on paper, so they get their own numbers. */
+const section = (number: number, title: string): string => `${number}. ${title.replace(/^\d+\.\s*/, '')}`;
+
 /** Word-wraps text cleanly to fit `maxWidthMm`, respecting newlines and splitting extra-long tokens. */
 function wrapText(text: string, maxWidthMm: number, fontSizeMm: number, bold = false): string[] {
   const clean = text.replace(/\r\n?/g, '\n').trim();
@@ -398,8 +401,8 @@ class ReportFormatter {
     this.priceDec = Math.abs(budget.decimals.itemPrice);
     this.qtyDec = Math.abs(budget.decimals.quantity);
     this.dimDec = Math.abs(budget.decimals.dimensions);
-    this.plainFmt = new Intl.NumberFormat(this.localeTag, { maximumFractionDigits: 4, useGrouping: true });
-    this.pctFmt = new Intl.NumberFormat(this.localeTag, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    this.plainFmt = new Intl.NumberFormat(intlTag(this.localeTag), { maximumFractionDigits: 4, useGrouping: true });
+    this.pctFmt = new Intl.NumberFormat(intlTag(this.localeTag), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   }
 
   money(value: number, decimals = this.amtDec): string {
@@ -408,7 +411,7 @@ class ReportFormatter {
     if (!nf) {
       const hasIso = /^[A-Z]{3}$/.test(this.currency);
       nf = new Intl.NumberFormat(
-        this.localeTag,
+        intlTag(this.localeTag),
         hasIso
           ? { style: 'currency', currency: this.currency, minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: true }
           : { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: true }
@@ -427,7 +430,7 @@ class ReportFormatter {
     const d = Math.max(0, Math.min(6, Math.abs(decimals)));
     let nf = this.numFmts.get(d);
     if (!nf) {
-      nf = new Intl.NumberFormat(this.localeTag, {
+      nf = new Intl.NumberFormat(intlTag(this.localeTag), {
         minimumFractionDigits: d,
         // A file may write more decimals than it says. Cut, the line would not multiply up to its amount.
         maximumFractionDigits: 6,
@@ -804,6 +807,20 @@ function cellText(
   if (col.w <= 0) return '';
   return textEl(col.x + offsetX, y, truncateText(content, Math.max(0, col.w - offsetX - 0.6), fontSizeMm, Boolean(opts?.bold)), fontSizeMm, fill, opts);
 }
+
+/** Under this, in millimetres, nobody reads it on paper. */
+const SMALLEST = 1.4;
+
+/** A code, whole: two that are cut may look the same. It is written smaller where it has no room. */
+function codeText(x: number, y: number, code: string, width: number, fontSizeMm: number, fill: string, opts?: { bold?: boolean }): string {
+  const isBold = Boolean(opts?.bold);
+  const wide = textWidthMm(code, fontSizeMm, isBold);
+  const size = wide > width ? Math.max(SMALLEST, Math.floor((fontSizeMm * width * 100) / wide) / 100) : fontSizeMm;
+  return textEl(x, y, truncateText(code, width, size, isBold), size, fill, opts);
+}
+
+const codeCell = (col: Pick<ResolvedCol, 'x' | 'w'>, offsetX: number, y: number, code: string, fontSizeMm: number, fill: string, opts?: { bold?: boolean }): string =>
+  col.w <= 0 ? '' : codeText(col.x + offsetX, y, code, Math.max(0, col.w - offsetX - 0.6), fontSizeMm, fill, opts);
 
 function cellRightText(
   col: Pick<ResolvedCol, 'x' | 'w'>,
@@ -1491,7 +1508,7 @@ export function budgetReportToSvgPages(
       const w = (doc.contentW - gap * (colsK - 1)) / colsK;
       const kpis: Array<[string, string]> = [
         [ms.labelAnnualCost, `${fmt.money(summary.annualAvgCost)} (${fmt.num(summary.annualShareOfPemPct, 2)}%)`],
-        [ms.labelHorizonCost, `${fmt.money(summary.totalHorizonCost)} (${summary.meta.horizonYears}a)`],
+        [catalogueOf(options.locale).costTools.maintenance.kpiHorizon.replace('{years}', String(summary.meta.horizonYears)), fmt.money(summary.totalHorizonCost)],
         [ms.labelCoverage, `${summary.coveredGuids.length}`],
         [ms.labelHandover, summary.meta.handoverDate || '-']
       ];
@@ -1506,7 +1523,7 @@ export function budgetReportToSvgPages(
 
     if (doc.canContinue && doc.ensureSpace(14)) {
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
-      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ms.secPlan, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, section(1, ms.secPlan), 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
       const colW = [16, 28, doc.contentW - 16 - 28 - 18 - 22 - 12 - 22, 18, 22, 12, 22];
       const xs: number[] = [];
@@ -1524,16 +1541,18 @@ export function budgetReportToSvgPages(
         doc.advance(5.4);
       }
       for (const row of summary.tasks) {
-        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
-        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(row.task.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: true }));
+        const title = wrapText(row.task.title, colW[2] - 2, 1.9);
+        const rowH = 4.8 + Math.max(0, title.length - 1) * 2.6;
+        if (!doc.canContinue || !doc.ensureSpace(rowH)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(codeText(xs[0] + 1, doc.y + 3.3, row.task.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
         doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ms.systems[row.task.system], colW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.task.title, colW[2] - 2, 1.9), 1.9, PALETTE.ink));
-        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(`${row.task.frequencyMonths}m`, colW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        title.forEach((line, at) => doc.push(textEl(xs[2] + 1, doc.y + 3.3 + at * 2.6, line, 1.9, PALETTE.ink)));
+        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(ms.everyMonths.replace('{months}', String(row.task.frequencyMonths)), colW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
         doc.push(textEl(xs[4] + 1, doc.y + 3.3, truncateText(ms.roles[row.task.responsible], colW[4] - 2, 1.85), 1.85, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, String(row.resolvedGuids.length), 1.9, PALETTE.ink));
         doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(row.horizonCost), 1.9, PALETTE.ink, { bold: true }));
-        doc.advance(4.8);
+        doc.advance(rowH);
       }
       if (doc.canContinue && doc.ensureSpace(5.4)) {
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
@@ -1545,12 +1564,12 @@ export function budgetReportToSvgPages(
 
     if (doc.canContinue && summary.byYear.length > 0 && doc.ensureSpace(12)) {
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
-      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ms.secCalendar, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, section(2, ms.secCalendar), 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
       for (const y of summary.byYear) {
         if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
         const yrLabel = `${ms.yearPrefix} ${y.yearIndex}${y.calendarYear ? ` (${y.calendarYear})` : ''}`;
-        const line = `${yrLabel}: ${y.operationCount} ${ms.colOperations.toLowerCase()} · ${fmt.money(y.totalCost)}${y.taskCodes.length ? ` — ${y.taskCodes.join(', ')}` : ''}`;
+        const line = `${yrLabel}: ${ms.colOperations}: ${y.operationCount} · ${fmt.money(y.totalCost)}${y.taskCodes.length ? ` — ${y.taskCodes.join(', ')}` : ''}`;
         emitPaginatedLines(doc, wrapText(line, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.ink);
       }
     }
@@ -1626,7 +1645,7 @@ export function budgetReportToSvgPages(
       const missingMark = r.missing > 0 ? ` [${strings.doc.resultsMissingTag.replace('{count}', String(r.missing))}]` : '';
       const bg = item.chapter ? PALETTE.subChapterBg : PALETTE.bg;
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
-      doc.push(textEl(xs[0] + 1 + Math.min(depth, 3) * 1.5, doc.y + 3.3, truncateText(item.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: item.chapter }));
+      doc.push(codeText(xs[0] + 1 + Math.min(depth, 3) * 1.5, doc.y + 3.3, item.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: item.chapter }));
       doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(`${titleOf(budget, item.concept)}${missingMark}`, colW[1] - 2, 1.9), 1.9, r.missing > 0 ? PALETTE.warnInk : PALETTE.ink, { bold: item.chapter }));
       doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, r.planned !== null ? fmt.money(r.planned) : '-', 1.9, PALETTE.ink));
       doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.money(r.spent), 1.9, PALETTE.ink));
@@ -1826,7 +1845,7 @@ export function budgetReportToSvgPages(
         [ss.labelStudyType, meta.studyType.toUpperCase() + (requirement.mismatch ? ` (! ${requirement.requiredType.toUpperCase()})` : '')],
         [ss.labelSafetyPem, fmt.money(summary.safetyPem)],
         [ss.labelSharePem, `${fmt.num(summary.shareOfPemPct, 2)}%`],
-        [ss.labelManDays, `${requirement.estimatedManDays} (${meta.maxWorkers} / ${meta.durationMonths}m)`]
+        [ss.labelManDays, `${requirement.estimatedManDays} (${catalogueOf(options.locale).costTools.safety.kpiWorkersSub.replace('{max}', String(meta.maxWorkers)).replace('{months}', String(meta.durationMonths))})`]
       ];
       kpis.forEach(([label, val], idx) => {
         const x = doc.pad + idx * (w + gap);
@@ -1840,7 +1859,7 @@ export function budgetReportToSvgPages(
     // Section 1: Regulatory check & Memory
     if (doc.canContinue && doc.ensureSpace(12)) {
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
-      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `${ss.secMemory} — ${modeTitle}`, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, `${section(1, ss.secMemory)} — ${modeTitle}`, 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
       const metaLines = [
         `${ss.labelPromoter}: ${meta.promoter || '-'} · ${ss.labelAuthor}: ${meta.author || '-'} · ${ss.labelCoordinator}: ${meta.coordinator || '-'}`,
@@ -1857,7 +1876,7 @@ export function budgetReportToSvgPages(
     // Section 2: Safety Budget table
     if (doc.canContinue && doc.ensureSpace(14)) {
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
-      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secBudget, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, section(2, ss.secBudget), 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
       const colW = [18, 30, doc.contentW - 18 - 30 - 10 - 16 - 20 - 22, 10, 16, 20, 22];
       const xs: number[] = [];
@@ -1875,16 +1894,18 @@ export function budgetReportToSvgPages(
         doc.advance(5.4);
       }
       for (const row of summary.measures) {
-        if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
-        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(row.measure.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: true }));
+        const title = wrapText(row.measure.title, colW[2] - 2, 1.9);
+        const rowH = 4.8 + Math.max(0, title.length - 1) * 2.6;
+        if (!doc.canContinue || !doc.ensureSpace(rowH)) break;
+        doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, PALETTE.bg, PALETTE.gridLight, 0.14));
+        doc.push(codeText(xs[0] + 1, doc.y + 3.3, row.measure.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
         doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ss.categories[row.measure.category], colW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.measure.title, colW[2] - 2, 1.9), 1.9, PALETTE.ink));
+        title.forEach((line, at) => doc.push(textEl(xs[2] + 1, doc.y + 3.3 + at * 2.6, line, 1.9, PALETTE.ink)));
         doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(row.measure.unit, colW[3] - 2, 1.9), 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, fmt.num(row.measure.quantity, budget.decimals.quantity), 1.9, PALETTE.ink));
         doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.price(row.measure.unitPrice), 1.9, PALETTE.ink));
         doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(row.amount), 1.9, PALETTE.ink, { bold: true }));
-        doc.advance(4.8);
+        doc.advance(rowH);
       }
       if (doc.canContinue && doc.ensureSpace(5.4)) {
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 5.4, PALETTE.totalBg, PALETTE.border, 0.2));
@@ -1897,7 +1918,7 @@ export function budgetReportToSvgPages(
     // Section 3: Risk Matrix
     if (doc.canContinue && summary.riskMatrix.length > 0 && doc.ensureSpace(12)) {
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
-      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secRisks, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, section(3, ss.secRisks), 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
       for (const r of summary.riskMatrix) {
         if (!doc.canContinue) break;
@@ -1910,7 +1931,7 @@ export function budgetReportToSvgPages(
     // Section 4: Preventive General Conditions
     if (doc.canContinue && doc.ensureSpace(12)) {
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
-      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, ss.secSpecs, 2.4, PALETTE.headerInk, { bold: true }));
+      doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, section(summary.riskMatrix.length > 0 ? 4 : 3, ss.secSpecs), 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
       const specs = meta.generalConditions.trim() || ss.defaultGeneralConditions;
       emitPaginatedLines(doc, wrapText(specs, doc.contentW - 2, 1.95), doc.pad + 1, 1.95, 3.0, PALETTE.ink);
@@ -1983,7 +2004,7 @@ export function budgetReportToSvgPages(
         if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
         const bg = row.status === 'nonConforming' ? '#fff7ed' : PALETTE.bg;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(row.check.code, colW[0] - 2, 1.9), 1.9, PALETTE.ink, { bold: true }));
+        doc.push(codeText(xs[0] + 1, doc.y + 3.3, row.check.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
         doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(row.check.title, colW[1] - 2, 1.9), 1.9, PALETTE.ink));
         doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.check.itemCode || '-', colW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
         doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(row.check.standard || '-', colW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
@@ -2029,7 +2050,7 @@ export function budgetReportToSvgPages(
         const bg = r.result.status === 'fail' ? '#fff7ed' : PALETTE.bg;
         const bcfLabel = r.result.bcfTopicGuid ? (r.bcfStatus ?? r.result.bcfTopicGuid.slice(0, 8)) : '-';
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(rX[0] + 1, doc.y + 3.1, truncateText(check.code, rW[0] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(codeText(rX[0] + 1, doc.y + 3.1, check.code, rW[0] - 2, 1.85, PALETTE.ink));
         doc.push(textEl(rX[1] + 1, doc.y + 3.1, truncateText(r.result.lot || '-', rW[1] - 2, 1.85), 1.85, PALETTE.ink));
         doc.push(textEl(rX[2] + 1, doc.y + 3.1, truncateText(r.result.date || '-', rW[2] - 2, 1.85), 1.85, PALETTE.inkMuted));
         doc.push(textEl(rX[3] + 1, doc.y + 3.1, truncateText(r.result.lab || '-', rW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
@@ -2411,7 +2432,7 @@ export function budgetReportToSvgPages(
       for (const ch of summary.byChapter) {
         if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(ch.code, colW[0] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(codeText(xs[0] + 1, doc.y + 3.3, ch.code, colW[0] - 2, 1.95, PALETTE.ink));
         doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ch.title, colW[1] - 2, 1.95), 1.95, PALETTE.ink));
         doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, fmt.money(ch.pemAmount), 1.95, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.num(ch.gwpKgCo2e, 2), 1.95, PALETTE.ink, { bold: true }));
@@ -2456,7 +2477,7 @@ export function budgetReportToSvgPages(
       for (const r of topRes) {
         if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(rX[0] + 1, doc.y + 3.1, truncateText(r.code, rW[0] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(codeText(rX[0] + 1, doc.y + 3.1, r.code, rW[0] - 2, 1.9, PALETTE.ink));
         doc.push(textEl(rX[1] + 1, doc.y + 3.1, truncateText(r.summary, rW[1] - 2, 1.9), 1.9, PALETTE.ink));
         doc.push(rightTextEl(rX[2] + rW[2] - 1, doc.y + 3.1, `${fmt.num(r.totalQuantity, 2)} ${r.unit}`, 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(rX[3] + rW[3] - 1, doc.y + 3.1, fmt.num(r.gwpKgCo2e, 2), 1.9, PALETTE.ink, { bold: true }));
@@ -2955,7 +2976,7 @@ export function budgetReportToSvgPages(
 
       if (i % 2 === 1) doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, PALETTE.zebraBg));
       doc.push(lineEl(doc.pad, doc.y + rowH, doc.widthMm - doc.pad, doc.y + rowH, PALETTE.gridLight, 0.14));
-      const codeEl = cellText(cols[0], 0.8, doc.y + 3.8, ch.code, 2.4, PALETTE.ink, { bold: true });
+      const codeEl = codeCell(cols[0], 0.8, doc.y + 3.8, ch.code, 2.4, PALETTE.ink, { bold: true });
       if (codeEl) doc.push(codeEl);
       descLines.forEach((line, li) => {
         doc.push(textEl(cols[1].x + 0.8, doc.y + 3.8 + li * 3.4, line, 2.4, PALETTE.ink));
@@ -3070,7 +3091,7 @@ export function budgetReportToSvgPages(
       if (!doc.ensureSpace(headH)) break;
 
       doc.push(lineEl(doc.pad, doc.y, doc.widthMm - doc.pad, doc.y, PALETTE.gridLight, 0.14));
-      const codeEl = cellText(cols[0], 0.8, doc.y + 3.5, item.code, 2.2, accent, { bold: true });
+      const codeEl = codeCell(cols[0], 0.8, doc.y + 3.5, item.code, 2.2, accent, { bold: true });
       if (codeEl) doc.push(codeEl);
       const unitEl = cellText(cols[1], 0.6, doc.y + 3.5, unit, 2.2, PALETTE.inkMuted);
       if (unitEl) doc.push(unitEl);
@@ -3264,7 +3285,7 @@ export function budgetReportToSvgPages(
       if (!doc.ensureSpace(minBlockH)) break;
 
       doc.push(lineEl(doc.pad, doc.y, doc.widthMm - doc.pad, doc.y, PALETTE.grid, 0.15));
-      const codeEl = cellText(cols[0], 0.8, doc.y + 3.6, item.code, 2.25, accent, { bold: true });
+      const codeEl = codeCell(cols[0], 0.8, doc.y + 3.6, item.code, 2.25, accent, { bold: true });
       if (codeEl) doc.push(codeEl);
       const unitEl = cellText(cols[1], 0.6, doc.y + 3.6, unit, 2.25, PALETTE.inkMuted);
       if (unitEl) doc.push(unitEl);
@@ -3347,7 +3368,7 @@ export function budgetReportToSvgPages(
       if (!doc.ensureSpace(rowH)) break;
 
       doc.push(lineEl(doc.pad, doc.y + rowH, doc.widthMm - doc.pad, doc.y + rowH, PALETTE.gridLight, 0.14));
-      const codeEl = cellText(cols[0], 0.6, doc.y + 3.4, item.code, 2.1, accent, { bold: true });
+      const codeEl = codeCell(cols[0], 0.6, doc.y + 3.4, item.code, 2.1, accent, { bold: true });
       if (codeEl) doc.push(codeEl);
       const unitEl = cellText(cols[1], 0.4, doc.y + 3.4, concept?.unit ?? '', 2.1, PALETTE.inkMuted);
       if (unitEl) doc.push(unitEl);
@@ -3427,7 +3448,7 @@ export function budgetReportToSvgPages(
       if (!doc.ensureSpace(headH + 5.0)) break;
 
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, headH, PALETTE.zebraBg, PALETTE.grid, 0.14));
-      const codeEl = cellText(cols[0], 0.8, doc.y + 3.6, item.code, 2.2, accent, { bold: true });
+      const codeEl = codeCell(cols[0], 0.8, doc.y + 3.6, item.code, 2.2, accent, { bold: true });
       if (codeEl) doc.push(codeEl);
       const unitEl = cellText(cols[1], 0.6, doc.y + 3.6, unit, 2.2, PALETTE.inkMuted);
       if (unitEl) doc.push(unitEl);
@@ -3477,7 +3498,7 @@ export function budgetReportToSvgPages(
         const resLines = wrapText(`${resTitle}${factorNote}`, cols[2].w - 2.0, 2.05);
         const rH = Math.max(4.2, resLines.length * 2.9 + 1.2);
         if (!doc.ensureSpace(rH)) break;
-        const rCodeEl = cellText(cols[0], 1.8, doc.y + 3.0, resConcept?.code ?? bl.line.code, 2.0, PALETTE.inkMuted);
+        const rCodeEl = codeCell(cols[0], 1.8, doc.y + 3.0, resConcept?.code ?? bl.line.code, 2.0, PALETTE.inkMuted);
         if (rCodeEl) doc.push(rCodeEl);
         const rUnitEl = cellText(cols[1], 0.6, doc.y + 3.0, resConcept?.unit ?? (bl.percent ? '%' : ''), 2.0, PALETTE.inkMuted);
         if (rUnitEl) doc.push(rUnitEl);
@@ -3592,7 +3613,7 @@ export function budgetReportToSvgPages(
 
       if (i % 2 === 1) doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, PALETTE.zebraBg));
       doc.push(lineEl(doc.pad, doc.y + rowH, doc.widthMm - doc.pad, doc.y + rowH, PALETTE.gridLight, 0.14));
-      const codeEl = cellText(cols[0], 0.8, doc.y + 3.3, res.code, 2.1, accent, { bold: true });
+      const codeEl = codeCell(cols[0], 0.8, doc.y + 3.3, res.code, 2.1, accent, { bold: true });
       if (codeEl) doc.push(codeEl);
       const unitEl = cellText(cols[1], 0.6, doc.y + 3.3, res.unit, 2.1, PALETTE.inkMuted);
       if (unitEl) doc.push(unitEl);
@@ -3735,7 +3756,7 @@ export function budgetReportToSvgPages(
       doc.push(lineEl(doc.pad, doc.y + rowH, doc.widthMm - doc.pad, doc.y + rowH, PALETTE.gridLight, 0.14));
 
       const baseY = doc.y + 3.2;
-      const codeEl = cellText(cols[0], 0.5, baseY, item.code, 1.95, accent, { bold: true });
+      const codeEl = codeCell(cols[0], 0.5, baseY, item.code, 1.95, accent, { bold: true });
       if (codeEl) doc.push(codeEl);
       const unitEl = cellText(cols[1], 0.4, baseY, concept?.unit ?? '', 1.95, PALETTE.inkMuted);
       if (unitEl) doc.push(unitEl);
@@ -3911,7 +3932,7 @@ export function budgetReportToSvgPages(
 
     const baseY = doc.y + 3.3;
     const isPercent = amounts.percentItems.has(row.itemId);
-    const codeEl = cellText(cols[0], 0.6, baseY, row.code, 2.0, accent, { bold: true });
+    const codeEl = codeCell(cols[0], 0.6, baseY, row.code, 2.0, accent, { bold: true });
     if (codeEl) doc.push(codeEl);
     const unitEl = cellText(cols[1], 0.4, baseY, row.unit, 2.0, PALETTE.inkMuted);
     if (unitEl) doc.push(unitEl);
