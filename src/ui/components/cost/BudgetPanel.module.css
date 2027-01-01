@@ -482,6 +482,19 @@
 
 /* Side by side, neither would be readable. */
 @container budget (max-width: 900px) {
+  /* The bars over the table stay in as few lines as they can, also with a wide font. */
+  .totals,
+  .plan {
+    column-gap: 6px;
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+    font-size: var(--text-xs);
+  }
+
+  .totals {
+    column-gap: 10px;
+  }
+
   .main {
     flex-direction: column;
   }

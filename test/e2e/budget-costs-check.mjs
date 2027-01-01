@@ -218,9 +218,17 @@ try {
   // 800 by 600, in the three languages.
   await own2.cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
-  const seen = await own2.ev(`(() => { const t = document.querySelector('${q('budget-table')}'); const r = t.getBoundingClientRect(); return { rows: Math.floor(r.height / 26), scrolls: t.scrollWidth > t.clientWidth, wide: document.documentElement.scrollWidth }; })()`);
+  const measure = () => own2.ev(`(() => { const t = document.querySelector('${q('budget-table')}'); const r = t.getBoundingClientRect(); return { rows: Math.floor(r.height / 26), scrolls: t.scrollWidth > t.clientWidth, wide: document.documentElement.scrollWidth }; })()`);
+  const seen = await measure();
   await own2.shot('small');
-  check('CO7 the window writes in the same budget, and it fits in 800 by 600', seen.rows >= 5 && seen.scrolls && seen.wide <= 800, seen);
+  // With a wider font, as the one of many Linux computers, the bars take more room.
+  await own2.ev(`document.documentElement.style.setProperty('--font-sans', "'DejaVu Sans', Verdana, sans-serif"), true`);
+  await sleep(300);
+  const wideFont = await measure();
+  await own2.shot('small-wide-font');
+  await own2.ev(`document.documentElement.style.removeProperty('--font-sans'), true`);
+  const fits = (at) => at.rows >= 5 && at.scrolls && at.wide <= 800;
+  check('CO7 the window writes in the same budget, and it fits in 800 by 600', fits(seen) && fits(wideFont), { seen, wideFont });
   const texts = {};
   for (const locale of ['gl', 'en', 'es']) {
     await main.ev(`import('/src/shared/i18n/index.ts').then((m) => (m.setLocale('${locale}'), true))`);
