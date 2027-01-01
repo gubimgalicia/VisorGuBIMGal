@@ -150,17 +150,39 @@ try {
   check('S3 closing the reference model moves nothing', same(alone.models[0][4], before.models[1][4]) && alone.models[0][3] === 'placed', alone.models);
 
   // Another tab at the same time starts empty, and leaves the first one's session alone.
-  const second = await run(`const frame = document.createElement('iframe'); frame.src = location.href; document.body.append(frame);
+  const second = await run(`const frame = document.createElement('iframe'); frame.src = location.href; frame.style.width = '1400px'; document.body.append(frame);
     await new Promise((r) => { frame.onload = r; });
     for (let i = 0; i < 200 && !frame.contentWindow.__gubim_dev__; i++) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, 1500));
     const cards = frame.contentDocument.querySelectorAll('.model-card').length;
+    const seen = frame.contentDocument.querySelector('[data-testid="tab-models"]').getAttribute('aria-selected') === 'true';
     const up = !!frame.contentWindow.__gubim_dev__;
     frame.remove();
-    return { cards, up };`);
+    return { cards, up, seen };`);
   await reload();
   await ready(1);
-  check('S4 a second tab does not take the session', second.up && second.cards === 0, second);
+  check('S4 a second tab does not take the session', second.up && second.seen && second.cards === 0, second);
+
+  // The page before is still there for a moment, and the new one is busy for longer than what it waits for it.
+  const slow = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `{
+      const request = LockManager.prototype.request;
+      LockManager.prototype.request = function (name, options, take) {
+        if (name !== 'visor-gubim-scene') return request.apply(this, arguments);
+        if (options.ifAvailable) return Promise.resolve(take(null));
+        const asked = request.apply(this, arguments);
+        window.__wasBusy = true;
+        for (const end = performance.now() + 3600; performance.now() < end; );
+        return asked;
+      };
+    }`
+  });
+  await reload();
+  const back = await ready(1).then(() => true, () => false);
+  check('S11 a slow start does not leave the session behind', back && (await ev('window.__wasBusy === true')), { back });
+  await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: slow.identifier });
+  await reload();
+  await ready(1);
 
   // The card's button works while the model is still on its way back.
   const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {

@@ -376,6 +376,6 @@ Since 2027-01-01 the user has asked both chats not to wait at the STOPs: write t
 | Second review | 4, in the fixes of rounds 1 to 6 (2 medium, 2 low) | 4 | 0 | `c9e15c5` |
 | Interface, second pass | 9 changes of look and use: the half of chat B, done by A | 9 | 0 | `1099d64` |
 | Main screen, asked by the user | 5: the budget and the planner inside the tab «4D», icons without a name, tabs named with initials, no way to start with a budget, and no room for the model in a small window | 5 | 0 | `b784608` |
-| CI before the release | 2: with a wide font the costs took a row from the table, and after a new code the cursor was lost, so the next code went to the first chapter | 2 | 0 | `bcee750`, the commit of this line |
+| CI before the release | 3: with a wide font the costs took a row from the table; after a new code the cursor was lost, so the next code went to the first chapter; and after a reload in a slow computer the models did not come back | 3 | 0 | `bcee750`, `2eb06f3`, the commit of this line |
 
 Chat B stopped after round 1, and the user asked A to finish without it. R1-B02, where they disagreed, stays as A left it: an order does not change what its item is going to cost until it goes past it.
