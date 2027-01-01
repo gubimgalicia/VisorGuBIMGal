@@ -450,6 +450,12 @@ function findExistingSafetyChapter(read: Pick<ReadBudget, 'budget' | 'amounts'>)
   return null;
 }
 
+/** The items of the work itself, without those of the chapter of safety: they are means, and not part of what is built. */
+export function workLeavesOf(read: Pick<ReadBudget, 'budget' | 'amounts'>): BudgetItem[] {
+  const safety = findExistingSafetyChapter(read);
+  return read.budget.root.children.filter((child) => child.id !== safety?.id).flatMap(leavesOf);
+}
+
 /** Full evaluation of the Safety & Health Study: budget, categories, risk matrix, thresholds and warnings. */
 export function evaluateSafetyStudy(read: Pick<ReadBudget, 'budget' | 'amounts'>): SafetySummary {
   const { budget, amounts } = read;
@@ -506,7 +512,8 @@ export function evaluateSafetyStudy(read: Pick<ReadBudget, 'budget' | 'amounts'>
   }
 
   const safetyPem = roundTo(safetyPemRaw, dec);
-  const workPem = amounts.pem;
+  const existing = findExistingSafetyChapter(read);
+  const workPem = roundTo(amounts.pem - (existing?.pem ?? 0), dec);
   const shareOfPemPct = workPem > 0 ? roundTo((safetyPem / workPem) * 100, 2) : 0;
 
   const byCategory: SafetyCategorySummary[] = SAFETY_CATEGORIES.map((category) => {
@@ -532,7 +539,6 @@ export function evaluateSafetyStudy(read: Pick<ReadBudget, 'budget' | 'amounts'>
     });
   }
 
-  const existing = findExistingSafetyChapter(read);
   const existingChapter = existing
     ? { ...existing, difference: roundTo(safetyPem - existing.pem, dec) }
     : null;
@@ -770,7 +776,7 @@ export function suggestSafetyStudy(
   const meta = safetyMetaOf(read.budget);
   const req = evaluateSafetyRequirement(read.budget, read.amounts, meta);
 
-  const leaves = leavesOf(read.budget.root).filter((it) => !read.amounts.percentItems.has(it.id));
+  const leaves = workLeavesOf(read).filter((it) => !read.amounts.percentItems.has(it.id));
   const existingTable = extraTable(read.budget, 'safety');
   const existingCodes = new Set(Object.values(existingTable).map((m) => m.code.toUpperCase()));
 

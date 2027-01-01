@@ -619,6 +619,7 @@ export const WasteManagementDialog: Component<{
                       </tbody>
                     </table>
                   </div>
+                  <p class={styles.muted} data-testid="waste-separation-law">{t('costTools.waste.separationLaw')}</p>
                 </div>
 
                 <div>

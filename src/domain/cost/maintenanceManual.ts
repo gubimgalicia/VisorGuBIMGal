@@ -20,6 +20,7 @@ import {
 import { roundTo } from './measurement';
 import type { ReadBudget } from './readBudget';
 import type { Budget, BudgetItem } from './types';
+import { workLeavesOf } from './safetyHealth';
 
 export interface MaintenanceOccurrence {
   yearIndex: number;
@@ -644,7 +645,7 @@ export function suggestMaintenancePlan(
 ): { rows: ExtraRow[]; created: number } {
   const norm = (locale || 'es').trim().toLowerCase();
   const lang: 'es' | 'gl' | 'en' = norm.startsWith('gl') ? 'gl' : norm.startsWith('en') ? 'en' : 'es';
-  const leaves = leavesOf(read.budget.root).filter((it) => !read.amounts.percentItems.has(it.id));
+  const leaves = workLeavesOf(read).filter((it) => !read.amounts.percentItems.has(it.id));
   const existing = extraTable(read.budget, 'maintenance');
   const existingCodes = new Set(Object.values(existing).map((t) => t.code.toUpperCase()));
 

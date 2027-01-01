@@ -130,6 +130,23 @@ function fmtPct(value: number, locale: string): string {
   }
 }
 
+const fmtNumber = (value: number, locale: string): string => {
+  try {
+    return new Intl.NumberFormat(locale || 'es-ES', { maximumFractionDigits: 6, useGrouping: false }).format(value);
+  } catch {
+    return String(value);
+  }
+};
+
+const RATE_NAMES = {
+  es: { vat: 'IVA', overhead: 'gastos generales', profit: 'beneficio industrial', discount: 'baja' },
+  gl: { vat: 'IVE', overhead: 'gastos xerais', profit: 'beneficio industrial', discount: 'baixa' },
+  en: { vat: 'VAT', overhead: 'overhead', profit: 'profit', discount: 'discount' }
+} as const;
+
+/** What asks for a change, and not for an answer. */
+const ORDER = /^(?:por favor,?\s+|please\s+)?(?:sub[ea]|subir|incrementar?|aumentar?|baj[ae]|bajar|baix[ae]|baixar|reduc[ei]r?|cambi[ae]r?|pon|pone?r|poñer|fix[ae]r?|fij[ae]r?|a[ñn]ad[ei]r?|engad[ei]r?|crear?|borrar?|elimin[ae]r?|quitar?|mover?|increase|raise|decrease|lower|reduce|scale|set|change|add|new|create|delete|remove|move)\s/i;
+
 /**
  * Builds the exact, redacted context payload according to the chosen `DataSharingScope`.
  * Under `localOnly`, returns `allowed: false` and empty payload so zero budget data can ever be sent.
@@ -487,7 +504,7 @@ export function runLocalAssistant(
   // --- 1. Edit commands (propose with exact preview, never apply automatically) ---
 
   // 1a. Scale prices: "sube precios 5%", "baja precios 3% en C01", "increase prices 10%"
-  const scaleRe = /(sube|subir|incrementa|aumenta|baja|bajar|baixa|baixar|reduce|reducir|increase|raise|decrease|lower|scale)\s+(?:los\s+|os\s+)?(?:precios?|prezos?|prices?)\s+(?:un\s+|by\s+)?(-?[\d.,]+)\s*%?(?:\s+(?:en|in|de|del|do|no|of)\s+(?:el\s+|o\s+|the\s+)?(?:cap[ií]tulo\s+|chapter\s+)?([a-z0-9._-]+))?(.*)$/i;
+  const scaleRe = /(sube|subir|incrementa|aumenta|baja|bajar|baixa|baixar|reduce|reducir|increase|raise|decrease|lower|scale)\s+(?:los\s+|os\s+|the\s+)?(?:precios?|prezos?|prices?)\s+(?:un\s+|by\s+)?(-?[\d.,]+)\s*%?(?:\s+(?:en|in|de|del|do|no|of)\s+(?:el\s+|o\s+|the\s+)?(?:cap[ií]tulo\s+|chapter\s+)?([a-z0-9._-]+))?(.*)$/i;
   const scaleMatch = raw.match(scaleRe);
   if (scaleMatch) {
     // What is left unread could say where, or to what: the whole budget is not changed because of it.
@@ -538,7 +555,7 @@ export function runLocalAssistant(
   }
 
   // 1b. Change single item price: "cambia precio HOR01 a 150", "set price HOR01 to 150"
-  const priceItemRe = /(?:cambia|cambiar|pon|poner|poñer|fixa|fija|set)\s+(?:el\s+|o\s+)?(?:precio|prezo|price)\s+(?:de\s+|of\s+)?([a-z0-9._/-]+)\s+(?:a|to|=)\s*([\d.,]+)/i;
+  const priceItemRe = /(?:cambia|cambiar|pon|poner|poñer|fixa|fija|set)\s+(?:el\s+|o\s+|the\s+)?(?:precio|prezo|price)\s+(?:de\s+|of\s+)?([a-z0-9._/-]+)\s+(?:a|to|=)\s*([\d.,]+)/i;
   const priceItemMatch = raw.match(priceItemRe);
   if (priceItemMatch) {
     const item = findItemByCodeToken(budget, priceItemMatch[1]);
@@ -576,7 +593,7 @@ export function runLocalAssistant(
   }
 
   // 1c. Change single item quantity: "cambia medicion HOR01 a 200", "set quantity HOR01 to 200"
-  const qtyItemRe = /(?:cambia|cambiar|pon|poner|poñer|fixa|fija|set)\s+(?:la\s+|a\s+)?(?:medici[oó]n|cantidad|cantidade|quantity|qty)\s+(?:de\s+|of\s+)?([a-z0-9._/-]+)\s+(?:a|to|=)\s*(-?[\d.,]+)/i;
+  const qtyItemRe = /(?:cambia|cambiar|pon|poner|poñer|fixa|fija|set)\s+(?:la\s+|a\s+|the\s+)?(?:medici[oó]n|cantidad|cantidade|quantity|qty)\s+(?:de\s+|of\s+)?([a-z0-9._/-]+)\s+(?:a|to|=)\s*(-?[\d.,]+)/i;
   const qtyItemMatch = raw.match(qtyItemRe);
   if (qtyItemMatch) {
     const places = itemsByCodeToken(budget, qtyItemMatch[1]);
@@ -612,10 +629,10 @@ export function runLocalAssistant(
       const action: AssistantProposedAction = {
         summary:
           lang === 'en'
-            ? `Set quantity of ${item.code} to ${quantity}`
+            ? `Set quantity of ${item.code} to ${fmtNumber(quantity, locale)}`
             : lang === 'gl'
-              ? `Cambiar medición de ${item.code} a ${quantity}`
-              : `Cambiar medición de ${item.code} a ${quantity}`,
+              ? `Cambiar medición de ${item.code} a ${fmtNumber(quantity, locale)}`
+              : `Cambiar medición de ${item.code} a ${fmtNumber(quantity, locale)}`,
         change
       };
       return {
@@ -628,14 +645,14 @@ export function runLocalAssistant(
   }
 
   // 1d. Change general rate (VAT / overhead / profit / discount): "cambia IVA a 10%"
-  const rateRe = /(?:cambia|cambiar|pon|poner|poñer|set)\s+(?:el\s+|o\s+)?(iva|vat|gastos generales|gastos xerais|overhead|beneficio|profit|baja|baixa|discount)\s+(?:a|al|to|=)\s*([\d.,]+)\s*%?/i;
+  const rateRe = /(?:cambia|cambiar|pon|poner|poñer|set)\s+(?:el\s+|la\s+|los\s+|o\s+|a\s+|os\s+|the\s+)?(iva|ive|vat|gastos generales|gastos xerais|overhead|beneficio|profit|baja|baixa|discount)\s+(?:a|al|ao|to|=)\s*([\d.,]+)\s*%?/i;
   const rateMatch = raw.match(rateRe);
   if (rateMatch) {
     const token = searchable(rateMatch[1]);
     const val = amountIn(rateMatch[2], locale);
     if (val !== null && val >= 0 && val <= 100) {
       const key =
-        /iva|vat/.test(token)
+        /iva|ive|vat/.test(token)
           ? 'vat'
           : /gastos|overhead/.test(token)
             ? 'overhead'
@@ -646,10 +663,10 @@ export function runLocalAssistant(
       const action: AssistantProposedAction = {
         summary:
           lang === 'en'
-            ? `Change ${key} rate to ${val}%`
+            ? `Change ${RATE_NAMES.en[key]} to ${fmtNumber(val, locale)}%`
             : lang === 'gl'
-              ? `Cambiar porcentaxe (${key}) ao ${val} %`
-              : `Cambiar porcentaje (${key}) al ${val} %`,
+              ? `Cambiar ${RATE_NAMES.gl[key]} ao ${fmtNumber(val, locale)} %`
+              : `Cambiar ${RATE_NAMES.es[key]} al ${fmtNumber(val, locale)} %`,
         change
       };
       return {
@@ -687,6 +704,19 @@ export function runLocalAssistant(
       source: 'local',
       text: action.summary,
       proposal: { action, preview: previewAssistantChange(read, change) }
+    };
+  }
+
+  // What asks for a change is not answered with a summary: it would seem done.
+  if (ORDER.test(raw)) {
+    return {
+      source: 'local',
+      text:
+        lang === 'en'
+          ? 'That order was not understood, and nothing is proposed. What can be asked for: “increase prices 5% in CHAPTER”, “set price CODE to 150”, “set quantity CODE to 20”, “set VAT to 10%” or “add chapter CODE Title”.'
+          : lang === 'gl'
+            ? 'Non se entende a orde, e non se propón nada. Podes pedir: «subir prezos 5% en CAPÍTULO», «cambiar prezo CÓDIGO a 150», «cambiar medición CÓDIGO a 20», «cambiar IVE a 10%» ou «engadir capítulo CÓDIGO Título».'
+            : 'No se entiende la orden, y no se propone nada. Puedes pedir: «subir precios 5% en CAPÍTULO», «cambiar precio CÓDIGO a 150», «cambiar medición CÓDIGO a 20», «cambiar IVA a 10%» o «añadir capítulo CÓDIGO Título».'
     };
   }
 
@@ -752,7 +782,7 @@ export function runLocalAssistant(
   }
 
   // 2c. Audit / diagnostics (zero price, zero quantity, missing cost A3, missing 3D GUIDs)
-  if (/(\baudit|\brevisa|\berrores|\berros|sin precio|sen prezo|sin coste|sen custo|\bcero\b|\bzero\b|\bmissing\b|\bfallo|\bincidencia)/.test(norm)) {
+  if (/(\baudit|\brevisa|\berrores|\berros|sin precio|sen prezo|without price|sin coste|sen custo|without cost|\bcero\b|\bzero\b|\bmissing\b|\bfallo|\bincidencia)/.test(norm)) {
     const zeroPrice = leaves.filter((it) => !amounts.percentItems.has(it.id) && (amounts.items.get(it.id)?.price ?? 0) === 0);
     const zeroQty = leaves.filter((it) => !amounts.percentItems.has(it.id) && it.quantity === 0);
     const negativeQty = leaves.filter((it) => it.quantity < 0);

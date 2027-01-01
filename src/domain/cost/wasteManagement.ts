@@ -15,6 +15,7 @@ import { leavesOf } from './costLinks';
 import { roundTo } from './measurement';
 import type { ReadBudget } from './readBudget';
 import { conceptOf, type Budget, type BudgetItem } from './types';
+import { workLeavesOf } from './safetyHealth';
 import {
   defaultWasteStudyConfig,
   WASTE_CATEGORIES,
@@ -856,7 +857,7 @@ export function suggestWasteRules(
   const rows: ExtraRow[] = [];
   const seenConcepts = new Set<string>();
 
-  for (const item of leavesOf(budget.root)) {
+  for (const item of workLeavesOf(read)) {
     if (amounts.percentItems.has(item.id)) continue;
     if (seenConcepts.has(item.concept)) continue;
     seenConcepts.add(item.concept);
@@ -1037,7 +1038,7 @@ export function wasteStudyToMarkdown(
       `| ${s.fractions[c.fraction]} | ${formatNum(c.thresholdT, locale, 1)} t | ${formatNum(c.actualT, locale, 3)} t | ${c.mandatory ? s.separationMandatory : s.separationOptional} |`
     );
   }
-  lines.push('');
+  lines.push('', s.separationLaw, '');
 
   lines.push(`## 3. ${s.sectionPrevention}`);
   lines.push('');
@@ -1125,6 +1126,7 @@ export function wasteStudyToHtml(
 <thead><tr><th>${escapeHtml(s.colFraction)}</th><th class="num">${escapeHtml(s.colThreshold)}</th><th class="num">${escapeHtml(s.colEstimated)}</th><th>${escapeHtml(s.colObligation)}</th></tr></thead>
 <tbody>${sepRows}</tbody>
 </table>
+<p>${escapeHtml(s.separationLaw)}</p>
 <h2>3. ${escapeHtml(s.sectionPrevention)}</h2>
 <pre class="note">${escapeHtml(study.preventionNotes.trim() || s.defaultPrevention)}</pre>
 <h2>4. ${escapeHtml(s.sectionSeparationOps)}</h2>
@@ -1195,7 +1197,8 @@ export async function wasteStudyToExcelBytes(
       { value: c.thresholdT, style: 'quantity' },
       { value: c.actualT, style: 'quantity' },
       c.mandatory ? s.separationMandatory : s.separationOptional
-    ])
+    ]),
+    [s.separationLaw]
   ];
 
   const catRows: XlsxCellInput[][] = [

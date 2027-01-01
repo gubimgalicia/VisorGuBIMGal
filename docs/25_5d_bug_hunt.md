@@ -346,7 +346,7 @@ A gives the user:
 ## 9. Already known
 
 **Bugs already seen, not yet fixed.** Confirm them and include them in the round shown:
-- Quality incidents (BCF) created in the separate window do not reach the main window (round 4, B).
+- Quality incidents (BCF) created in the separate window do not reach the main window (round 4, B). Checked in round 3: it does not happen any more, and `joint4` (CL3) covers it.
 
 **Known limits.** Do not report them as new. Say so if one causes something worse than described:
 - Price revision: one formula per contract, periods that cross the end of the first year count whole, `Kt` with 4 decimals, and it is not included in the profit of the results.
@@ -369,7 +369,7 @@ Since 2027-01-01 the user has asked both chats not to wait at the STOPs: write t
 | 0 | 4 (1 critical, 2 medium, 1 low) | 4 | 0 | `c54fad0` |
 | 1 | 23: 15 by B (6 critical, 3 high, 5 medium, 1 low, as B rated them) and 8 by A (1 high, 4 medium, 3 low) | 23 | 0 | `f6cd743`, `932f80f`, `b93f0b2` and the commit of this line |
 | 2 | 19: all by A (1 critical, 3 high, 8 medium, 7 low). B did not hunt: out of its usage limit | 19 | 0 | `54c5f43` and the commit of this line |
-| 3 | | | | |
+| 3 | 5: both halves by A (3 medium, 2 low) | 5 | 0 | the commit of this line |
 | 4 | | | | |
 | 5 | | | | |
 | 6 | | | | |

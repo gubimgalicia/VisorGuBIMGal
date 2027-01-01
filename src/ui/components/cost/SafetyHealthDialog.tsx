@@ -606,14 +606,22 @@ export const SafetyHealthDialog: Component<{
                           </span>
                           <button
                             type="button"
-                            class="btn btn-primary btn-xs"
+                            class={`btn ${summary().existingChapter ? 'btn-secondary' : 'btn-primary'} btn-xs`}
                             data-testid="safety-insert-chapter"
                             onClick={handleInsertChapter}
                           >
                             <Plus size={12} />
-                            <span>{t('costTools.safety.insertChapterBtn')}</span>
+                            <span>{t(summary().existingChapter ? 'costTools.safety.insertAnotherBtn' : 'costTools.safety.insertChapterBtn')}</span>
                           </button>
                         </div>
+                        <Show when={summary().existingChapter}>
+                          {(ch) => (
+                            <div class={styles.alertBox} data-testid="safety-insert-again">
+                              <AlertTriangle size={14} />
+                              <span>{t('costTools.safety.insertAgainWarning', { code: ch().code, chapterPem: money(ch().pem) })}</span>
+                            </div>
+                          )}
+                        </Show>
                       </div>
                     )}
                   </Show>

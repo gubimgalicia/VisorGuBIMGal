@@ -9,10 +9,10 @@ import type { BcfTopic } from '../bcf/bcfTypes';
 import { writeXlsxWorkbook, type XlsxCellInput, type XlsxWriteSheet } from '../spreadsheet/xlsxWriter';
 import { extraTable, type ExtraRow } from './budgetExtras';
 import { findItem, titleOf } from './budgetRows';
-import { leavesOf } from './costLinks';
 import { roundTo } from './measurement';
 import type { ReadBudget } from './readBudget';
 import { conceptOf, type Budget } from './types';
+import { workLeavesOf } from './safetyHealth';
 import {
   QUALITY_CATEGORIES,
   type QualityCategory,
@@ -335,7 +335,7 @@ export function suggestQualityPlan(
   let keyBase = qualityChecksOf(budget).reduce((m, [k]) => Math.max(m, numSuffix(k)), 0);
   let codeOffset = 0;
 
-  for (const item of leavesOf(budget.root)) {
+  for (const item of workLeavesOf(read)) {
     if (amounts.percentItems.has(item.id) || existingItemIds.has(item.id) || item.quantity <= 0) continue;
     const concept = conceptOf(budget, item.concept);
     if (!concept) continue;

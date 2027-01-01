@@ -2630,6 +2630,8 @@ export function budgetReportToSvgPages(
         doc.push(textEl(sX[3] + 1, doc.y + 3.1, c.mandatory ? ws.separationMandatory : ws.separationOptional, 1.95, c.mandatory ? PALETTE.warnInk : PALETTE.inkMuted, { bold: c.mandatory }));
         doc.advance(4.6);
       }
+      doc.advance(1.5);
+      if (doc.canContinue) emitPaginatedLines(doc, wrapText(ws.separationLaw, doc.contentW - 2, 2.1), doc.pad + 1, 2.1, 3.2, PALETTE.ink);
       doc.advance(3.0);
     }
 
