@@ -124,6 +124,38 @@ try {
     { whileMoving, overAbout, settled }
   );
 
+  // U3b: someone who turns the model from the start, with pauses shorter than a second
+  await load('?latest=1.1.0');
+  await waitFor(`!!document.querySelector('[data-testid="update-available-btn"]')`);
+  const mouse = (type, x, y, held) =>
+    cdp.send('Input.dispatchMouseEvent', { type, x, y, button: held || type !== 'mouseMoved' ? 'left' : 'none', buttons: held ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
+  const began = Date.now();
+  let heldOpen = false;
+  let shownAfter = null;
+  while (shownAfter === null && Date.now() - began < 15000) {
+    await mouse('mousePressed', 600, 400, true);
+    for (let i = 1; i <= 8; i++) {
+      await mouse('mouseMoved', 600 + i * 6, 400 + i * 2, true);
+      await sleep(30);
+    }
+    // The button stays down with the mouse still: the model is being held.
+    await sleep(600);
+    heldOpen ||= await isOpen();
+    await mouse('mouseReleased', 648, 416, false);
+    await sleep(600);
+    if (await isOpen()) shownAfter = Date.now() - began;
+  }
+  check('U3b it also appears to someone who keeps turning the model, never with the button down', shownAfter !== null && !heldOpen, { shownAfter, heldOpen });
+  await load('');
+  await waitFor('__shell.checks >= 1');
+  await ev(`__shell.latest = '1.2.0'`);
+  await waitFor(`${DIALOG}?.open`);
+  await click('update-prompt-install');
+  await click('update-prompt-later');
+  const early = { installs: await ev('__shell.installs'), open: await isOpen() };
+  check('U3c a click that was on its way as it opens does nothing', early.installs === 0 && early.open, early);
+  await sleep(1000);
+
   // U4: download, hidden, failure
   await click('update-prompt-install');
   await waitFor(`!!${DIALOG}?.querySelector('progress')`);

@@ -3,10 +3,10 @@ import { Portal } from 'solid-js/web';
 import { Download } from './icons';
 import { t } from '../i18n';
 import { downloadPercent, ensureInitialized, installUpdate, updateStatus } from './UpdateControl';
-import { isQuiet, versionToOffer } from './updateTiming';
+import { CLICK_GUARD_MS, isQuiet, versionToOffer } from './updateTiming';
 import styles from './UpdatePrompt.module.css';
 
-const INPUT_EVENTS = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const;
+const INPUT_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'keydown'] as const;
 
 function isEditing(): boolean {
   const el = document.activeElement;
@@ -24,6 +24,7 @@ export const UpdatePrompt: Component = () => {
   /** The update was started here, so a failure is told here too. */
   const [started, setStarted] = createSignal(false);
   const [version, setVersion] = createSignal('');
+  let openedAt = -Infinity;
 
   const offer = createMemo(() => versionToOffer(updateStatus(), postponed()));
   const state = createMemo(() => updateStatus().state);
@@ -33,14 +34,22 @@ export const UpdatePrompt: Component = () => {
   createEffect(() => {
     const next = offer();
     if (!next || open()) return;
-    let last = performance.now();
-    const onInput = () => (last = performance.now());
+    const since = performance.now();
+    let last = since;
+    /** A mouse button is down, even if the mouse is still: the model is being turned. */
+    let held = false;
+    const onInput = (e: Event) => {
+      last = performance.now();
+      if (e instanceof PointerEvent) held = e.type !== 'pointercancel' && e.buttons !== 0;
+    };
     for (const name of INPUT_EVENTS) window.addEventListener(name, onInput, { capture: true, passive: true });
     const timer = setInterval(() => {
-      if (!isQuiet(performance.now() - last, isEditing())) return;
+      const now = performance.now();
+      if (held || !isQuiet(now - last, isEditing(), now - since)) return;
       // «About» shows the same update, and walking holds the mouse.
       if (document.querySelector('[aria-modal="true"]') || document.pointerLockElement) return;
       setVersion(next);
+      openedAt = now;
       setOpen(true);
     }, 250);
     onCleanup(() => {
@@ -63,6 +72,10 @@ export const UpdatePrompt: Component = () => {
     setPostponed(version());
     if (!working()) setStarted(false);
     setOpen(false);
+  };
+
+  const onButton = (action: () => void) => () => {
+    if (performance.now() - openedAt >= CLICK_GUARD_MS) action();
   };
 
   const install = () => {
@@ -120,11 +133,11 @@ export const UpdatePrompt: Component = () => {
             <p>{t('updater.promptRestart')}</p>
           </div>
           <div class={styles.actions}>
-            <button type="button" class="btn btn-secondary" data-testid="update-prompt-later" onClick={close}>
+            <button type="button" class="btn btn-secondary" data-testid="update-prompt-later" onClick={onButton(close)}>
               {working() ? t('updater.hide') : t('updater.later')}
             </button>
             <Show when={!working()}>
-              <button type="button" class="btn btn-primary" data-testid="update-prompt-install" onClick={install}>
+              <button type="button" class="btn btn-primary" data-testid="update-prompt-install" onClick={onButton(install)}>
                 <Download size={14} />
                 <span>{failed() ? t('updater.retry') : t('updater.installNow')}</span>
               </button>

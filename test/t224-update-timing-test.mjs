@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {
+  PATIENCE_MS,
   QUIET_EDITING_MS,
   QUIET_MS,
+  SHORT_QUIET_MS,
   isQuiet,
   shouldRecheck,
   versionToOffer
@@ -48,6 +50,13 @@ test('the pop-up waits for a pause, longer in a text field', () => {
   assert.equal(isQuiet(QUIET_MS, false), true);
   assert.equal(isQuiet(QUIET_MS, true), false);
   assert.equal(isQuiet(QUIET_EDITING_MS, true), true);
+});
+
+test('whoever never stops gets it at a short pause, but not while writing', () => {
+  assert.equal(isQuiet(SHORT_QUIET_MS, false, PATIENCE_MS - 1), false);
+  assert.equal(isQuiet(SHORT_QUIET_MS - 1, false, PATIENCE_MS), false);
+  assert.equal(isQuiet(SHORT_QUIET_MS, false, PATIENCE_MS), true);
+  assert.equal(isQuiet(QUIET_MS, true, PATIENCE_MS), false);
 });
 
 console.log(`\nt224-update-timing-test: ${passed}/${passed} pass`);
