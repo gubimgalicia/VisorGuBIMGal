@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
-import { titleOf } from '../../../domain/cost/budgetRows';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import {
   decodeDxf,
@@ -34,7 +33,6 @@ import {
   type PlanScale
 } from '../../../domain/cost/planMeasure';
 import type { ReadBudget } from '../../../domain/cost/readBudget';
-import { conceptOf } from '../../../domain/cost/types';
 import { getIntlLocale, t } from '../../i18n';
 import {
   AlertTriangle,
@@ -50,6 +48,7 @@ import {
 import type { BudgetPanelStore } from './budgetBridge';
 import { formatEditable, formatMoney, formatPlain, parseAmount } from './costFormat';
 import { keepFocusInside } from './keepFocusInside';
+import { LeafPicker } from './LeafPicker';
 import styles from './PlanMeasureDialog.module.css';
 
 type ToolMode = 'calibrate' | 'length' | 'area' | 'count' | 'entity' | 'pan';
@@ -1234,24 +1233,16 @@ export const PlanMeasureDialog: Component<{
           <aside class={styles.sidebar}>
             <div class={styles.sideSection}>
               <h3 class={styles.sectionHeading}>{t('costTools.planMeasure.targetItemHeading')}</h3>
-              <select
-                class="select"
-                aria-label={t('costTools.planMeasure.targetItemHeading')}
-                data-testid="plan-target-item"
+              <LeafPicker
+                budget={props.read.budget}
+                items={leafItems()}
                 value={targetItemId()}
-                onChange={(e) => setTargetItemId(e.currentTarget.value)}
-              >
-                <For each={leafItems()}>
-                  {(it) => {
-                    const c = conceptOf(props.read.budget, it.concept);
-                    return (
-                      <option value={it.id} selected={it.id === targetItemId()}>
-                        {`${it.code} (${c?.unit ?? ''}) — ${titleOf(props.read.budget, it.concept)}`}
-                      </option>
-                    );
-                  }}
-                </For>
-              </select>
+                withUnit
+                label={t('costTools.planMeasure.targetItemHeading')}
+                testid="plan-target-item"
+                onPick={setTargetItemId}
+                onRefuse={(text) => setBanner({ kind: 'error', text })}
+              />
             </div>
 
             <Show when={dxfLayers().length > 1}>
@@ -1334,20 +1325,15 @@ export const PlanMeasureDialog: Component<{
                           {formatMeasurementValue(m)}
                         </span>
                       </div>
-                      <select
-                        class={`select ${styles.measureTarget}`}
-                        aria-label={t('costTools.planMeasure.targetItemHeading')}
+                      <LeafPicker
+                        budget={props.read.budget}
+                        items={leafItems()}
                         value={m.targetItemId}
-                        onChange={(e) => updateMeasurement(m.id, { targetItemId: e.currentTarget.value })}
-                      >
-                        <For each={leafItems()}>
-                          {(it) => (
-                            <option value={it.id} selected={it.id === m.targetItemId}>
-                              {`${it.code} — ${titleOf(props.read.budget, it.concept)}`}
-                            </option>
-                          )}
-                        </For>
-                      </select>
+                        class={`select ${styles.measureTarget}`}
+                        label={t('costTools.planMeasure.targetItemHeading')}
+                        onPick={(targetItemId) => updateMeasurement(m.id, { targetItemId })}
+                        onRefuse={(text) => setBanner({ kind: 'error', text })}
+                      />
                     </div>
                   )}
                 </For>

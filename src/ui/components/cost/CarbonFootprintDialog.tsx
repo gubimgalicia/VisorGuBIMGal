@@ -252,9 +252,12 @@ export const CarbonFootprintDialog: Component<{
     const loc = getIntlLocale();
     const area = areaText().trim() === '' ? 0 : parseAmount(areaText(), loc);
     const life = lifespanText().trim() === '' ? 50 : parseAmount(lifespanText(), loc);
+    const refuse = (text: string) => setNotice({ kind: 'error', text: t('cost.edit.notNumber', { text }) });
+    if (area === null || area < 0) return refuse(areaText());
+    if (life === null || life < 0 || life > 500) return refuse(lifespanText());
     const next: CarbonStudyMeta = {
-      areaM2: area !== null && area >= 0 ? area : storedStudy().areaM2,
-      lifespanYears: life !== null && life >= 0 && life <= 500 ? life : storedStudy().lifespanYears,
+      areaM2: area,
+      lifespanYears: life,
       methodologyNote: methodologyNote()
     };
     applyRows([['carbonStudy', 'study', next]], t('costTools.carbon.savedStudyNotice'));

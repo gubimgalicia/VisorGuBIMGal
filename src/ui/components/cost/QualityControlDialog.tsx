@@ -34,6 +34,7 @@ import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { formatEditable, formatMoney, parseAmount } from './costFormat';
 import { keepFocusInside } from './keepFocusInside';
+import { LeafPicker } from './LeafPicker';
 import styles from './QualityControlDialog.module.css';
 
 const ROW_PX = 28;
@@ -182,12 +183,14 @@ export const QualityControlDialog: Component<{
     const sel = selectedCheck();
     if (!sel) return;
     const loc = getIntlLocale();
-    const plannedRaw = parseAmount(plannedDraft(), loc);
-    const plannedCount = plannedRaw !== null && plannedRaw >= 1 ? Math.round(plannedRaw) : sel.check.plannedCount;
-    const lotRaw = lotSizeDraft().trim() === '' ? null : parseAmount(lotSizeDraft(), loc);
-    const lotSize = lotRaw !== null && lotRaw > 0 ? lotRaw : null;
-    const costRaw = unitCostDraft().trim() === '' ? 0 : parseAmount(unitCostDraft(), loc);
-    const unitCost = costRaw !== null && costRaw >= 0 ? costRaw : sel.check.unitCost;
+    const planned = parseAmount(plannedDraft(), loc);
+    const lotSize = lotSizeDraft().trim() === '' ? null : parseAmount(lotSizeDraft(), loc);
+    const unitCost = unitCostDraft().trim() === '' ? 0 : parseAmount(unitCostDraft(), loc);
+    const refuse = (text: string) => setNotice({ kind: 'error', text: t('cost.edit.notNumber', { text }) });
+    if (planned === null || planned < 1) return refuse(plannedDraft());
+    if (lotSizeDraft().trim() !== '' && (lotSize === null || lotSize <= 0)) return refuse(lotSizeDraft());
+    if (unitCost === null || unitCost < 0) return refuse(unitCostDraft());
+    const plannedCount = Math.round(planned);
 
     const chosenItemId = itemDraft().trim() || null;
     const linked = chosenItemId ? findItem(props.read.budget.root, chosenItemId) : null;
@@ -626,12 +629,15 @@ export const QualityControlDialog: Component<{
                           </label>
                           <label class={styles.field}>
                             <span class={styles.fieldLabel}>{t('costTools.quality.colItem')}</span>
-                            <select class="select" value={itemDraft()} onChange={(e) => setItemDraft(e.currentTarget.value)}>
-                              <option value="">{t('costTools.quality.generalItemOption')}</option>
-                              <For each={budgetLeaves()}>
-                                {(it) => <option value={it.id}>{`${it.code} — ${titleOf(props.read.budget, it.concept)}`}</option>}
-                              </For>
-                            </select>
+                            <LeafPicker
+                              budget={props.read.budget}
+                              items={budgetLeaves()}
+                              value={itemDraft()}
+                              none={t('costTools.quality.generalItemOption')}
+                              testid="quality-item"
+                              onPick={setItemDraft}
+                              onRefuse={(text) => setNotice({ kind: 'error', text })}
+                            />
                           </label>
                           <div class={styles.formGrid}>
                             <label class={styles.field}>
@@ -646,11 +652,11 @@ export const QualityControlDialog: Component<{
                           <div class={styles.formGrid}>
                             <label class={styles.field}>
                               <span class={styles.fieldLabel}>{t('costTools.quality.colPlanned')}</span>
-                              <input type="text" class="input" value={plannedDraft()} onInput={(e) => setPlannedDraft(e.currentTarget.value)} />
+                              <input type="text" class="input" data-testid="quality-planned" value={plannedDraft()} onInput={(e) => setPlannedDraft(e.currentTarget.value)} />
                             </label>
                             <label class={styles.field}>
                               <span class={styles.fieldLabel}>{t('costTools.quality.colLotSize')}</span>
-                              <input type="text" class="input" value={lotSizeDraft()} onInput={(e) => setLotSizeDraft(e.currentTarget.value)} />
+                              <input type="text" class="input" data-testid="quality-lot-size" value={lotSizeDraft()} onInput={(e) => setLotSizeDraft(e.currentTarget.value)} />
                             </label>
                             <label class={styles.field}>
                               <span class={styles.fieldLabel}>{t('costTools.quality.colUnitCost')}</span>

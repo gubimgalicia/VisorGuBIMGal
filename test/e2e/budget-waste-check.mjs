@@ -111,6 +111,15 @@ try {
   const savedNotice = await text('waste-notice');
   check('C2-2-items-and-study', Boolean(savedNotice && savedNotice.length > 0), { savedNotice });
 
+  // R4-A01: a floor area that is no number is not saved, and no packaging is worked out from another one
+  await ev(`(() => { const el = document.querySelector('${q('waste-area')}'); el.value = '12abc'; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); return true; })()`);
+  await click(q('waste-save-study'));
+  const refusedArea = await text('waste-notice');
+  await click(q('waste-tab-summary'));
+  await click(q('waste-add-packaging'));
+  const packaging = await ev(`(async () => (await import('/src/ui/stores/budgetStore.ts')).budgetStore.getState().read.budget.extras?.wasteStudy?.study?.extraLines.length ?? 0)()`);
+  check('C2-5-area-that-is-no-number', /12abc/.test(refusedArea) && packaging === 0, { refusedArea, packaging });
+
   // C2-3: 800x600 viewport, Tab focus trap, gl/en locales, Escape close
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
   await sleep(100);

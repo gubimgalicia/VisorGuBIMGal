@@ -6,6 +6,8 @@ interface LazyRowsProps<T> {
   items: readonly T[];
   /** Height of a row. An estimate is enough: a block that has been drawn keeps its real height. */
   rowPx: number;
+  /** One of many lists, below the first: it draws nothing until it is near. */
+  waits?: boolean;
   children: (item: T) => JSX.Element;
 }
 
@@ -16,7 +18,7 @@ interface LazyRowsProps<T> {
 export function LazyRows<T>(props: LazyRowsProps<T>): JSX.Element {
   let list!: HTMLDivElement;
   // Kept when the items change, so that the list is never blank until the observer answers.
-  const [near, setNear] = createSignal<ReadonlySet<number>>(new Set([0]));
+  const [near, setNear] = createSignal<ReadonlySet<number>>(new Set(props.waits ? [] : [0]));
   const blocks = createMemo(() => {
     const out: { rows: readonly T[]; height: number }[] = [];
     for (let i = 0; i < props.items.length; i += ROWS_PER_BLOCK) {

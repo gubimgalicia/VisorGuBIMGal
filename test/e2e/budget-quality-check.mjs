@@ -158,6 +158,43 @@ try {
   const hasP = await checkKind('purchases', 'Contrato');
   const hasI = await checkKind('invoices', 'FAC-C4');
   check('C4-3-report-dialog-c4-b2-b3-b4', hasQ && hasP && hasI && errors.length === 0, { hasQ, hasP, hasI, errors });
+
+  // R4-A01 to A03: a lot that is no number is told; and with many items, any of them can be chosen and the
+  // specifications draw only what is seen
+  await ev(`document.querySelector('${q('budget-report-dialog')} [data-testid="budget-report-close"], ${q('budget-report-dialog')} button[aria-label]')?.focus(); true`);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await waitFor(`!${has('budget-report-dialog')}`);
+  await ev(`(async () => {
+    const { budgetStore } = await import('/src/ui/stores/budgetStore.ts');
+    const items = Array.from({ length: 900 }, (_, i) => 'P' + i);
+    const of = (from) => items.slice(from, from + 300).map((code) => code + '\\\\1\\\\2\\\\').join('');
+    const text = '~V|x|FIEBDC-3/2020|t||ANSI|~C|R##||Muchas|0|~D|R##|A#\\\\1\\\\1\\\\B#\\\\1\\\\1\\\\C#\\\\1\\\\1\\\\|~C|A#||A|0|~C|B#||B|0|~C|C#||C|0|~D|A#|' + of(0) + '|~D|B#|' + of(300) + '|~D|C#|' + of(600) + '|' + items.map((code) => '~C|' + code + '|m2|Partida ' + code + '|3|~T|' + code + '|Texto|').join('');
+    await budgetStore.open(new File([text], 'muchas.bc3'));
+    return true;
+  })()`);
+  const write = (id, value) => ev(`(() => { const el = document.querySelector('${q(id)}'); el.value = ${JSON.stringify(value)}; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); return el.value; })()`);
+  const stored = (table) => ev(`(async () => Object.values((await import('/src/ui/stores/budgetStore.ts')).budgetStore.getState().read.budget.extras?.['${table}'] ?? {})[0])()`);
+  await click(q('quality-open'));
+  await click(q('quality-add'));
+  await waitFor(has('quality-item'));
+  const shownItem = await write('quality-item', 'P899');
+  await write('quality-lot-size', '2o');
+  await click(q('quality-save-check'));
+  const refusedLot = await text('quality-notice');
+  await write('quality-lot-size', '20');
+  await click(q('quality-save-check'));
+  const saved = await stored('quality');
+  check('C4-4-lot-and-item', /2o/.test(refusedLot) && saved.lotSize === 20 && saved.itemId === 'C/P899' && shownItem.startsWith('P899'), { refusedLot, lot: saved.lotSize, item: saved.itemId, shownItem });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await waitFor(`!${has('quality-dialog')}`);
+  await click(q('specs-open'));
+  await waitFor(has('specs-item-P0'));
+  await sleep(300);
+  const cards = () => ev(`document.querySelectorAll('[data-testid^="specs-item-"]').length`);
+  const drawn = await cards();
+  await ev(`(() => { const el = document.querySelector('${q('specs-preview')}'); el.scrollTop = el.scrollHeight; return true; })()`);
+  await waitFor(has('specs-item-P899'));
+  check('C4-5-specifications-of-many-items', drawn > 0 && drawn <= 200 && (await cards()) <= 300 && errors.length === 0, { drawn, errors });
 } catch (err) {
   check('C4-fatal', false, { error: String(err), errors });
 } finally {

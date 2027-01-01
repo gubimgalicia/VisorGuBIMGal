@@ -13,6 +13,7 @@ import { useStore } from '../../stores/useStore';
 import { generateBudgetPdfInWorker } from '../../viewer/budgetReportRunner';
 import { AlertTriangle, Download, FileText, Printer, Search, X } from '../icons';
 import { keepFocusInside } from './keepFocusInside';
+import { LazyRows } from '../LazyRows';
 import styles from './SpecificationsDialog.module.css';
 
 function sanitizeStem(name: string): string {
@@ -399,7 +400,7 @@ export const SpecificationsDialog: Component<{
               )}
             </Show>
 
-            <div class={styles.previewScroll} data-testid="specs-preview">
+            <div class={styles.previewScroll} data-lazy-scroll data-testid="specs-preview">
               <Show when={specDoc().generalConditions && !query().trim()}>
                 <section class={styles.docBlock}>
                   <h3 class={styles.partTitle}>{`1. ${t('costTools.specs.partGeneral')}`}</h3>
@@ -412,7 +413,7 @@ export const SpecificationsDialog: Component<{
                 fallback={<p class={styles.missingText}>{t('costTools.specs.emptyPreview')}</p>}
               >
                 <For each={filteredChapters()}>
-                  {(ch) => (
+                  {(ch, i) => (
                     <section class={styles.docBlock} data-testid={`specs-chapter-${ch.code}`}>
                       <h3 class={styles.chapterHead}>{`${ch.code} — ${ch.title}`}</h3>
                       <Show when={ch.longText}>
@@ -430,7 +431,7 @@ export const SpecificationsDialog: Component<{
                           </For>
                         </ul>
                       </Show>
-                      <For each={ch.items}>
+                      <LazyRows items={ch.items} rowPx={90} waits={i() > 0}>
                         {(item) => (
                           <div class={styles.itemCard} data-testid={`specs-item-${item.code}`}>
                             <div class={styles.itemHead}>
@@ -467,7 +468,7 @@ export const SpecificationsDialog: Component<{
                             </Show>
                           </div>
                         )}
-                      </For>
+                      </LazyRows>
                     </section>
                   )}
                 </For>
@@ -476,7 +477,7 @@ export const SpecificationsDialog: Component<{
               <Show when={specDoc().resources.length > 0}>
                 <section class={styles.docBlock} data-testid="specs-resources-section">
                   <h3 class={styles.partTitle}>{t('costTools.specs.partResources')}</h3>
-                  <For each={specDoc().resources}>
+                  <LazyRows items={specDoc().resources} rowPx={60}>
                     {(res) => (
                       <div class={styles.itemCard}>
                         <div class={styles.itemHead}>
@@ -503,7 +504,7 @@ export const SpecificationsDialog: Component<{
                         </Show>
                       </div>
                     )}
-                  </For>
+                  </LazyRows>
                 </section>
               </Show>
             </div>

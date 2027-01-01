@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, type Component } from 'solid-js';
 import type { ExtraRow } from '../../../domain/cost/budgetExtras';
-import { searchable, titleOf } from '../../../domain/cost/budgetRows';
+import { searchable } from '../../../domain/cost/budgetRows';
 import { leavesOf } from '../../../domain/cost/costLinks';
 import {
   MAINTENANCE_MANUAL_KEY,
@@ -31,6 +31,7 @@ import type { BudgetPanelStore } from './budgetBridge';
 import type { BudgetTools } from './budgetTools';
 import { formatEditable, formatMoney, parseAmount } from './costFormat';
 import { keepFocusInside } from './keepFocusInside';
+import { LeafPicker } from './LeafPicker';
 import styles from './MaintenanceManualDialog.module.css';
 
 const ROW_PX = 28;
@@ -631,16 +632,15 @@ export const MaintenanceManualDialog: Component<{
 
                         <label class={styles.field}>
                           <span class={styles.fieldLabel}>{t('costTools.maintenance.linkedItemLabel')}</span>
-                          <select class="select" value={itemDraft()} onChange={(e) => setItemDraft(e.currentTarget.value)}>
-                            <option value="">{t('costTools.maintenance.noLinkedItem')}</option>
-                            <For each={budgetLeaves().slice(0, 400)}>
-                              {(leaf) => (
-                                <option value={leaf.id}>
-                                  {leaf.code} — {titleOf(props.read.budget, leaf.concept)}
-                                </option>
-                              )}
-                            </For>
-                          </select>
+                          <LeafPicker
+                            budget={props.read.budget}
+                            items={budgetLeaves()}
+                            value={itemDraft()}
+                            none={t('costTools.maintenance.noLinkedItem')}
+                            testid="maintenance-item"
+                            onPick={setItemDraft}
+                            onRefuse={(text) => setNotice({ kind: 'error', text })}
+                          />
                         </label>
 
                         <div class={styles.formGrid}>

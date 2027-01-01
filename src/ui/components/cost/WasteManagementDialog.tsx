@@ -232,14 +232,18 @@ export const WasteManagementDialog: Component<{
     );
   };
 
+  const refuseText = (text: string) => setNotice({ kind: 'error', text: t('cost.edit.notNumber', { text }) });
+
   const handleSaveStudyForm = () => {
     const loc = getIntlLocale();
     const parsedArea = areaText().trim() === '' ? 0 : parseAmount(areaText(), loc);
     const parsedCont = parseAmount(containerText(), loc);
+    if (parsedArea === null || parsedArea < 0) return refuseText(areaText());
+    if (parsedCont === null || parsedCont <= 0) return refuseText(containerText());
     saveStudyPatch({
       workType: workType(),
-      areaM2: parsedArea !== null && parsedArea >= 0 ? parsedArea : storedStudy().areaM2,
-      containerM3: parsedCont !== null && parsedCont > 0 ? parsedCont : storedStudy().containerM3,
+      areaM2: parsedArea,
+      containerM3: parsedCont,
       preventionNotes: preventionNotes(),
       separationNotes: separationNotes(),
       destinationNotes: destinationNotes()
@@ -248,7 +252,8 @@ export const WasteManagementDialog: Component<{
 
   const handleAddPackaging = () => {
     const parsedArea = areaText().trim() === '' ? storedStudy().areaM2 : parseAmount(areaText(), getIntlLocale());
-    const area = parsedArea !== null && parsedArea > 0 ? parsedArea : 100;
+    if (parsedArea === null || parsedArea < 0) return refuseText(areaText());
+    const area = parsedArea > 0 ? parsedArea : 100;
     const generated = packagingLinesForArea(area);
     const existing = storedStudy().extraLines.filter((l) => !l.id.startsWith('pkg-'));
     saveStudyPatch({ areaM2: area, extraLines: [...existing, ...generated] });
