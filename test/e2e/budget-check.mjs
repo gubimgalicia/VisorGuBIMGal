@@ -525,6 +525,33 @@ try {
   await shot('other-budget');
   check('B17 another budget does not change what the baseline froze', after[0] === frozen && after[1].startsWith(earned.slice(0, 5)) && after[2] === null && /certificaciones/.test(offered), { after, offered });
 
+  await click(q('dock-view-budget'));
+  // In a small window the bars would take all the room under the model.
+  const inSmall = `(() => { const t = document.querySelector('${q('budget-table')}').getBoundingClientRect(); return { rows: Math.round(Math.min(t.bottom, innerHeight) - t.top), covers: document.querySelector('${q('workspace')}').inert }; })()`;
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const shrunk = await ev(inSmall);
+  await click(q('budget-close'));
+  await waitFor(`!${has('budget-panel')}`);
+  await click('.tab-s4d');
+  await click(q('s4d-open-budget'));
+  await waitFor(has('budget-table'));
+  await sleep(300);
+  const overModel = await ev(inSmall);
+  await shot('small');
+  await click(q('budget-maximise'));
+  await sleep(300);
+  const underModel = await ev(inSmall);
+  await click(q('budget-close'));
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await sleep(300);
+  await click('.tab-s4d');
+  await click(q('s4d-open-budget'));
+  await waitFor(has('budget-table'));
+  await sleep(300);
+  const later = await ev(inSmall);
+  check('B26 in a small window the budget goes over the model, and it is not kept for a big one', shrunk.covers && overModel.covers && overModel.rows > 200 && !underModel.covers && !later.covers, { shrunk, overModel, underModel, later });
+
   check('B9 no errors in the console', errors.length === 0, errors.slice(0, 5));
 } catch (err) {
   await shot('failed').catch(() => {});

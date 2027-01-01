@@ -67,8 +67,15 @@
 
 .row2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* A date has a width of its own, wider than its half. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
+}
+
+.row2 input,
+.row2 select {
+  width: 100%;
+  min-width: 0;
 }
 
 .field {

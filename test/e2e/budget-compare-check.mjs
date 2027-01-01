@@ -146,16 +146,17 @@ try {
 
   // 800x600 viewport + gl and en locales
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
-  await sleep(100);
-  // Under the model there is room for a few rows, and with all of the window for many.
-  const height = (least) => ev(`(() => {
+  await sleep(400);
+  // In a small window it goes over the model by itself, with room for many rows. Under the model there is for a few.
+  const shown = () => ev(`(() => {
     const r = document.querySelector('${q('budget-compare-panel')}').getBoundingClientRect();
-    return r.width <= 800 && r.left >= 0 && r.height > ${least};
+    return { inside: r.width <= 800 && r.left >= 0, height: Math.round(r.height) };
   })()`);
-  const docked = await height(80);
+  const over = await shown();
   await click(q('budget-maximise'));
-  await sleep(100);
-  const fits800 = docked && (await height(200));
+  await sleep(400);
+  const under = await shown();
+  const fits800 = over.inside && over.height > 200 && under.inside && under.height > 80;
   await ev(`(async () => { const { setLocale } = await import('/src/ui/i18n/index.ts'); setLocale('gl'); return true; })()`);
   await sleep(80);
   const glTab = await text('budget-compare-budgets-tab');
@@ -166,7 +167,7 @@ try {
   check(
     'A1-4 fits 800x600, works in gl/en locales, zero console errors',
     fits800 && glTab?.includes('outro orzamento') && enTab?.includes('another budget') && errors.length === 0,
-    { fits800, glTab, enTab, errors }
+    { over, under, glTab, enTab, errors }
   );
 } catch (err) {
   check('A1-fatal', false, String(err));

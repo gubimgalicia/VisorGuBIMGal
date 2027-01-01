@@ -4138,7 +4138,7 @@ export const en: I18nCatalogue = {
       partTechnical: 'Particular Technical Specifications by Chapter & Item',
       partResources: 'Materials & Resources Specifications',
       clauseGeneral: 'Technical clause',
-      noSpecNote: 'No technical description or BC3 specification clauses (~L/~Q/~J) defined.',
+      noSpecNote: 'No technical description and no specification clauses.',
       defaultGeneralText: 'Works shall be executed in strict compliance with the design documents, applicable technical standards and the Site Management instructions. All materials shall be first quality, carry required conformity markings, and be approved prior to installation.',
       sourcesHeading: 'Specification sources',
       includeLongTexts: 'Chapter and item long descriptions',

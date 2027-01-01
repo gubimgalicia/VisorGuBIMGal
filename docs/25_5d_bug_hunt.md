@@ -373,6 +373,7 @@ Since 2027-01-01 the user has asked both chats not to wait at the STOPs: write t
 | 4 | 3: both halves by A (3 medium) | 3 | 0 | `130fea6` |
 | 5 | 0. Complete stories worked out apart: 750 made-up works and the 8 real budgets. Nobody else to swap eyes with | 0 | 0 | |
 | 6 | 1 high (numbers in Galician follow the language of the browser) and 12 changes of look and use | 13 | 0 | `ce3e2c5`, `8fb1df6` |
-| Second review | 4, in the fixes of rounds 1 to 6 (2 medium, 2 low) | 4 | 0 | the commit of this line |
+| Second review | 4, in the fixes of rounds 1 to 6 (2 medium, 2 low) | 4 | 0 | `c9e15c5` |
+| Interface, second pass | 9 changes of look and use: the half of chat B, done by A | 9 | 0 | the commit of this line |
 
 Chat B stopped after round 1, and the user asked A to finish without it. R1-B02, where they disagreed, stays as A left it: an order does not change what its item is going to cost until it goes past it.

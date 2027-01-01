@@ -65,14 +65,14 @@ export const ChangeOrdersPanel: Component<{ store: BudgetPanelStore; read: ReadB
           <Plus size={12} />
           <span>{t('cost.orders.create')}</span>
         </button>
-        <button type="button" class="btn btn-secondary btn-xs" data-testid="budget-orders-undo" disabled={!props.canUndo} onClick={() => (setProblem(null), props.store.undoEdit())}>
-          {t('cost.edit.undo')}
-        </button>
         <dl class={styles.totals}>
           <Figure label={t('cost.orders.now')} title={t('cost.orders.nowTitle', { applied: signed(known()?.applied ?? 0) })} testid="budget-orders-now" value={money(props.read.amounts.pem)} />
           <Figure label={t('cost.orders.withApproved')} testid="budget-orders-approved" value={known() ? money(known()!.approved) : '…'} />
           <Figure label={t('cost.orders.withPending')} title={t('cost.orders.pendingTitle')} testid="budget-orders-pending" value={known() ? money(known()!.pending) : '…'} />
         </dl>
+        <button type="button" class={`btn btn-secondary btn-xs ${styles.undo}`} data-testid="budget-orders-undo" disabled={!props.canUndo} onClick={() => (setProblem(null), props.store.undoEdit())}>
+          {t('cost.edit.undo')}
+        </button>
       </div>
       <Show when={(known()?.unfit ?? 0) > 0}>
         <p class={edit.problem} data-testid="budget-orders-unfit">

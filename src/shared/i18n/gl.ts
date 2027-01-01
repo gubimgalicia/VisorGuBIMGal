@@ -4138,7 +4138,7 @@ export const gl: I18nCatalogue = {
       partTechnical: 'Condicións Técnicas Particulares por Capítulos e Partidas',
       partResources: 'Condicións de Materiais e Recursos',
       clauseGeneral: 'Prescrición técnica',
-      noSpecNote: 'Sen texto técnico nin cláusulas de prego (~L/~Q/~J) definidas.',
+      noSpecNote: 'Sen texto técnico nin cláusulas de prego.',
       defaultGeneralText: 'As obras executaranse con estrita suxeición ao proxecto, ás normas técnicas vixentes e ás instrucións da Dirección Facultativa. Todos os materiais serán de primeira calidade, disporán de marcado CE cando lles sexa aplicable e deberán ser aprobados antes da súa posta en obra.',
       sourcesHeading: 'Fontes do prego',
       includeLongTexts: 'Textos longos de capítulos e partidas',

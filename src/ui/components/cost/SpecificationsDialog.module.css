@@ -171,7 +171,7 @@
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -235,7 +235,7 @@
   margin: 0;
   font-size: 13px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .chapterHead {
@@ -270,7 +270,7 @@
 .code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .unit {
@@ -286,7 +286,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
   margin-left: auto;
 }
 

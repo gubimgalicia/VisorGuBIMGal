@@ -4138,7 +4138,7 @@ export const es = {
       partTechnical: 'Condiciones Técnicas Particulares por Capítulos y Partidas',
       partResources: 'Condiciones de Materiales y Recursos',
       clauseGeneral: 'Prescripción técnica',
-      noSpecNote: 'Sin texto técnico ni cláusulas de pliego (~L/~Q/~J) definidas.',
+      noSpecNote: 'Sin texto técnico ni cláusulas de pliego.',
       defaultGeneralText: 'Las obras se ejecutarán con estricta sujeción al proyecto, a las normas técnicas vigentes y a las instrucciones de la Dirección Facultativa. Todos los materiales serán de primera calidad, dispondrán de marcado CE cuando les sea aplicable y deberán ser aprobados antes de su puesta en obra.',
       sourcesHeading: 'Fuentes del pliego',
       includeLongTexts: 'Textos largos de capítulos y partidas',

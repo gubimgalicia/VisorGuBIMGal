@@ -295,8 +295,10 @@ try {
   await sleep(300);
   const written = readBudget(new Uint8Array(readFileSync(file))).value;
   const now = await store(`[s.read.amounts.pem, s.read.amounts.total, s.read.amounts.items.size]`);
+  // What went well is not said in the colour of a warning.
+  const plain = await main.ev(`(() => { const p = document.querySelector('${q('budget-file-notice')}'); const probe = p.appendChild(document.createElement('i')); probe.style.color = 'var(--status-warn)'; const warn = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(p).color !== warn; })()`);
   check('BE11 the saved file has the same money, and the sign of unsaved changes goes',
-    unsaved && String([written.amounts.pem, written.amounts.total, written.amounts.items.size]) === String(now) && !(await main.ev(`document.querySelector('${q('budget-save')}').hasAttribute('data-unsaved')`)),
+    unsaved && plain && String([written.amounts.pem, written.amounts.total, written.amounts.items.size]) === String(now) && !(await main.ev(`document.querySelector('${q('budget-save')}').hasAttribute('data-unsaved')`)),
     { unsaved, now, notice: await main.text('budget-file-notice') });
 
   // Another session goes on from here.

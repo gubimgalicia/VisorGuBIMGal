@@ -35,6 +35,9 @@ export function clampDockHeight(height: number, available: number): number {
   return Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(height, available - MIN_VIEWER_HEIGHT)));
 }
 
+/** Under the model, the bars of the budget would leave less than some four rows of its table: they take more lines in a narrow window. */
+export const tooSmallToDock = (width: number, height: number): boolean => height < (width < 1000 ? 720 : 560);
+
 /** Storage may be blocked: the choice then lasts until the page closes. */
 export function loadPlace(): GanttPlace {
   try {

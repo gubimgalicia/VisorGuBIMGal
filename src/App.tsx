@@ -13,7 +13,7 @@ import { LEFT_TABS } from './domain/session/workspaceTabs';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
 import { applyEdit, budgetHostTransport, createBudgetHost, type BudgetHostState, type BudgetRequest } from './ui/components/cost/budgetBridge';
 import { GanttDock, type DockView } from './ui/components/gantt/GanttDock';
-import { loadPlace, savePlace, type GanttPlace } from './ui/components/gantt/ganttPlace';
+import { loadPlace, savePlace, tooSmallToDock, type GanttPlace } from './ui/components/gantt/ganttPlace';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisLayersPanel } from './ui/components/GisLayersPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
@@ -222,7 +222,19 @@ export default function App() {
   const [dockView, setDockView] = createSignal<DockView | null>(null);
   const [ganttDocked, setGanttDocked] = createSignal(false);
   const [ganttPlace, setGanttPlace] = createSignal(loadPlace());
-  const changeGanttPlace = (patch: Partial<GanttPlace>) => savePlace(setGanttPlace((last) => ({ ...last, ...patch })));
+  /** In a small window the budget is over the model, until the user says otherwise. It is no preference to keep. */
+  const [isSmall, setIsSmall] = createSignal(false);
+  const noRoom = () => tooSmallToDock(window.innerWidth, window.innerHeight);
+  const [lacksRoom, setLacksRoom] = createSignal(noRoom());
+  const measureRoom = () => setLacksRoom(noRoom());
+  window.addEventListener('resize', measureRoom);
+  onCleanup(() => window.removeEventListener('resize', measureRoom));
+  const changeGanttPlace = (patch: Partial<GanttPlace>) => {
+    if (patch.maximised !== undefined) setIsSmall(false);
+    savePlace(setGanttPlace((last) => ({ ...last, ...patch })));
+  };
+  const dockPlace = createMemo<GanttPlace>(() => ({ ...ganttPlace(), maximised: ganttPlace().maximised || isSmall() }));
+  createEffect(on([dockView, lacksRoom], ([view, lacks]) => setIsSmall(view === 'budget' && lacks)));
   const windowChannel = openWindowChannelId();
   let ganttPopupRef: Window | null = null;
   let budgetPopupRef: Window | null = null;
@@ -3079,7 +3091,7 @@ export default function App() {
       <div
         class={`workspace ${shellStyles.workspace}`}
         data-testid="workspace"
-        inert={dockView() !== null && ganttPlace().maximised}
+        inert={dockView() !== null && dockPlace().maximised}
       >
         {/* 44px Left Icon Rail */}
         <nav
@@ -3652,7 +3664,7 @@ export default function App() {
           onIsolateItem={isolateItem}
           snapshot={ganttHostSnapshot()}
           onCommand={dispatchGanttCommand}
-          place={ganttPlace()}
+          place={dockPlace()}
           onPlace={changeGanttPlace}
           onDetach={detachGantt}
           onClose={closeDock}

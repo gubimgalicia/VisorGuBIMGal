@@ -190,15 +190,16 @@ try {
   await waitFor(has('offers-cards'));
   const persistedSelected = await ev(`document.querySelector('${q(`offer-card-${norteId}`)}')?.getAttribute('data-selected')`);
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
-  await sleep(100);
-  const rect800Docked = await ev(`(() => {
+  await sleep(400);
+  // In a small window it goes over the model by itself.
+  const rect800Max = await ev(`(() => {
     const el = document.querySelector('${q('offers-panel')}');
     const r = el.getBoundingClientRect();
     return { left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height), overflowX: el.scrollWidth > el.clientWidth + 1 };
   })()`);
   await click(q('budget-maximise'));
-  await sleep(100);
-  const rect800Max = await ev(`(() => {
+  await sleep(400);
+  const rect800Docked = await ev(`(() => {
     const el = document.querySelector('${q('offers-panel')}');
     const r = el.getBoundingClientRect();
     return { left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height), overflowX: el.scrollWidth > el.clientWidth + 1 };

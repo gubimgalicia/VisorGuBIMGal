@@ -124,6 +124,8 @@ try {
     const hasSvg = await ev(`!!document.querySelector('${q('report-preview-stage')} svg')`);
     if (hasSvg) seenReports.push(kind);
   }
+  const room = await ev(`(() => { const date = document.querySelector('${q('budget-report-dialog')} input[type="date"]'); let side = date.parentElement; while (!/auto|scroll/.test(getComputedStyle(side).overflowY)) side = side.parentElement; return [side.scrollWidth, side.clientWidth]; })()`);
+  check('R7 the fields of a report have room beside the preview', room[0] <= room[1], { room });
   check('R1 all 8 report types render live SVG preview in the dialog', seenReports.length === 8, { seenReports });
 
   // R2: Export PDF via worker and verify real %PDF-1.4 bytes downloaded

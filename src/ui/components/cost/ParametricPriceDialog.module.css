@@ -50,7 +50,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
   border: 1px solid var(--accent);
 }
 
@@ -233,7 +233,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .resultUnit {

@@ -811,16 +811,16 @@ function cellText(
 /** Under this, in millimetres, nobody reads it on paper. */
 const SMALLEST = 1.4;
 
-/** A code, whole: two that are cut may look the same. It is written smaller where it has no room. */
-function codeText(x: number, y: number, code: string, width: number, fontSizeMm: number, fill: string, opts?: { bold?: boolean }): string {
+/** A text of a table, whole: two codes that are cut may look the same. It is written smaller where it has no room. */
+function wholeText(x: number, y: number, text: string, width: number, fontSizeMm: number, fill: string, opts?: { bold?: boolean }): string {
   const isBold = Boolean(opts?.bold);
-  const wide = textWidthMm(code, fontSizeMm, isBold);
+  const wide = textWidthMm(text, fontSizeMm, isBold);
   const size = wide > width ? Math.max(SMALLEST, Math.floor((fontSizeMm * width * 100) / wide) / 100) : fontSizeMm;
-  return textEl(x, y, truncateText(code, width, size, isBold), size, fill, opts);
+  return textEl(x, y, truncateText(text, width, size, isBold), size, fill, opts);
 }
 
 const codeCell = (col: Pick<ResolvedCol, 'x' | 'w'>, offsetX: number, y: number, code: string, fontSizeMm: number, fill: string, opts?: { bold?: boolean }): string =>
-  col.w <= 0 ? '' : codeText(col.x + offsetX, y, code, Math.max(0, col.w - offsetX - 0.6), fontSizeMm, fill, opts);
+  col.w <= 0 ? '' : wholeText(col.x + offsetX, y, code, Math.max(0, col.w - offsetX - 0.6), fontSizeMm, fill, opts);
 
 function cellRightText(
   col: Pick<ResolvedCol, 'x' | 'w'>,
@@ -1525,7 +1525,7 @@ export function budgetReportToSvgPages(
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
       doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, section(1, ms.secPlan), 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
-      const colW = [16, 28, doc.contentW - 16 - 28 - 18 - 22 - 12 - 22, 18, 22, 12, 22];
+      const colW = [16, 28, doc.contentW - 16 - 28 - 18 - 28 - 12 - 22, 18, 28, 12, 22];
       const xs: number[] = [];
       let cx = doc.pad;
       for (const cw of colW) { xs.push(cx); cx += cw; }
@@ -1545,11 +1545,11 @@ export function budgetReportToSvgPages(
         const rowH = 4.8 + Math.max(0, title.length - 1) * 2.6;
         if (!doc.canContinue || !doc.ensureSpace(rowH)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(codeText(xs[0] + 1, doc.y + 3.3, row.task.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
-        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ms.systems[row.task.system], colW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(xs[0] + 1, doc.y + 3.3, row.task.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(wholeText(xs[1] + 1, doc.y + 3.3, ms.systems[row.task.system], colW[1] - 2, 1.85, PALETTE.inkMuted));
         title.forEach((line, at) => doc.push(textEl(xs[2] + 1, doc.y + 3.3 + at * 2.6, line, 1.9, PALETTE.ink)));
-        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(ms.everyMonths.replace('{months}', String(row.task.frequencyMonths)), colW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(xs[4] + 1, doc.y + 3.3, truncateText(ms.roles[row.task.responsible], colW[4] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(xs[3] + 1, doc.y + 3.3, ms.everyMonths.replace('{months}', String(row.task.frequencyMonths)), colW[3] - 2, 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(xs[4] + 1, doc.y + 3.3, ms.roles[row.task.responsible], colW[4] - 2, 1.85, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, String(row.resolvedGuids.length), 1.9, PALETTE.ink));
         doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(row.horizonCost), 1.9, PALETTE.ink, { bold: true }));
         doc.advance(rowH);
@@ -1645,8 +1645,8 @@ export function budgetReportToSvgPages(
       const missingMark = r.missing > 0 ? ` [${strings.doc.resultsMissingTag.replace('{count}', String(r.missing))}]` : '';
       const bg = item.chapter ? PALETTE.subChapterBg : PALETTE.bg;
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
-      doc.push(codeText(xs[0] + 1 + Math.min(depth, 3) * 1.5, doc.y + 3.3, item.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: item.chapter }));
-      doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(`${titleOf(budget, item.concept)}${missingMark}`, colW[1] - 2, 1.9), 1.9, r.missing > 0 ? PALETTE.warnInk : PALETTE.ink, { bold: item.chapter }));
+      doc.push(wholeText(xs[0] + 1 + Math.min(depth, 3) * 1.5, doc.y + 3.3, item.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: item.chapter }));
+      doc.push(wholeText(xs[1] + 1, doc.y + 3.3, `${titleOf(budget, item.concept)}${missingMark}`, colW[1] - 2, 1.9, r.missing > 0 ? PALETTE.warnInk : PALETTE.ink, { bold: item.chapter }));
       doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, r.planned !== null ? fmt.money(r.planned) : '-', 1.9, PALETTE.ink));
       doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.money(r.spent), 1.9, PALETTE.ink));
       doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, r.final !== null ? fmt.money(r.final) : '-', 1.9, PALETTE.ink));
@@ -1791,8 +1791,8 @@ export function budgetReportToSvgPages(
         if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
         doc.push(textEl(xs[0] + 1, doc.y + 3.2, r.date, 1.85, PALETTE.ink));
-        doc.push(textEl(xs[1] + 1, doc.y + 3.2, truncateText(r.number, colW[1] - 2, 1.85), 1.85, PALETTE.ink, { bold: true }));
-        doc.push(textEl(xs[2] + 1, doc.y + 3.2, truncateText(r.name, colW[2] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(wholeText(xs[1] + 1, doc.y + 3.2, r.number, colW[1] - 2, 1.85, PALETTE.ink, { bold: true }));
+        doc.push(wholeText(xs[2] + 1, doc.y + 3.2, r.name, colW[2] - 2, 1.85, PALETTE.ink));
         doc.push(textEl(xs[3] + 1, doc.y + 3.2, r.account, 1.85, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.2, fmt.money(r.base), 1.85, PALETTE.ink));
         doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.2, fmt.money(r.vat), 1.85, PALETTE.ink));
@@ -1878,7 +1878,7 @@ export function budgetReportToSvgPages(
       doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 6.0, accent));
       doc.push(textEl(doc.pad + 1.5, doc.y + 4.1, section(2, ss.secBudget), 2.4, PALETTE.headerInk, { bold: true }));
       doc.advance(7.2);
-      const colW = [18, 30, doc.contentW - 18 - 30 - 10 - 16 - 20 - 22, 10, 16, 20, 22];
+      const colW = [18, 36, doc.contentW - 18 - 36 - 10 - 16 - 20 - 22, 10, 16, 20, 22];
       const xs: number[] = [];
       let cx = doc.pad;
       for (const cw of colW) { xs.push(cx); cx += cw; }
@@ -1898,10 +1898,10 @@ export function budgetReportToSvgPages(
         const rowH = 4.8 + Math.max(0, title.length - 1) * 2.6;
         if (!doc.canContinue || !doc.ensureSpace(rowH)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, rowH, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(codeText(xs[0] + 1, doc.y + 3.3, row.measure.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
-        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ss.categories[row.measure.category], colW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(xs[0] + 1, doc.y + 3.3, row.measure.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(wholeText(xs[1] + 1, doc.y + 3.3, ss.categories[row.measure.category], colW[1] - 2, 1.85, PALETTE.inkMuted));
         title.forEach((line, at) => doc.push(textEl(xs[2] + 1, doc.y + 3.3 + at * 2.6, line, 1.9, PALETTE.ink)));
-        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(row.measure.unit, colW[3] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(wholeText(xs[3] + 1, doc.y + 3.3, row.measure.unit, colW[3] - 2, 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, fmt.num(row.measure.quantity, budget.decimals.quantity), 1.9, PALETTE.ink));
         doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.price(row.measure.unitPrice), 1.9, PALETTE.ink));
         doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(row.amount), 1.9, PALETTE.ink, { bold: true }));
@@ -2004,13 +2004,13 @@ export function budgetReportToSvgPages(
         if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
         const bg = row.status === 'nonConforming' ? '#fff7ed' : PALETTE.bg;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
-        doc.push(codeText(xs[0] + 1, doc.y + 3.3, row.check.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
-        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(row.check.title, colW[1] - 2, 1.9), 1.9, PALETTE.ink));
-        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(row.check.itemCode || '-', colW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
-        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(row.check.standard || '-', colW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(xs[0] + 1, doc.y + 3.3, row.check.code, colW[0] - 2, 1.9, PALETTE.ink, { bold: true }));
+        doc.push(wholeText(xs[1] + 1, doc.y + 3.3, row.check.title, colW[1] - 2, 1.9, PALETTE.ink));
+        doc.push(wholeText(xs[2] + 1, doc.y + 3.3, row.check.itemCode || '-', colW[2] - 2, 1.9, PALETTE.inkMuted));
+        doc.push(wholeText(xs[3] + 1, doc.y + 3.3, row.check.standard || '-', colW[3] - 2, 1.85, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, String(row.check.plannedCount), 1.9, PALETTE.ink));
         doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, String(row.executedCount), 1.9, PALETTE.ink));
-        doc.push(textEl(xs[6] + 1, doc.y + 3.3, truncateText(qs.statuses[row.status], colW[6] - 2, 1.9), 1.9, row.status === 'nonConforming' ? PALETTE.warnInk : PALETTE.ink));
+        doc.push(wholeText(xs[6] + 1, doc.y + 3.3, qs.statuses[row.status], colW[6] - 2, 1.9, row.status === 'nonConforming' ? PALETTE.warnInk : PALETTE.ink));
         doc.push(rightTextEl(xs[7] + colW[7] - 1, doc.y + 3.3, fmt.money(row.estimatedCost), 1.9, PALETTE.ink));
         doc.advance(4.8);
       }
@@ -2050,14 +2050,14 @@ export function budgetReportToSvgPages(
         const bg = r.result.status === 'fail' ? '#fff7ed' : PALETTE.bg;
         const bcfLabel = r.result.bcfTopicGuid ? (r.bcfStatus ?? r.result.bcfTopicGuid.slice(0, 8)) : '-';
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, bg, PALETTE.gridLight, 0.14));
-        doc.push(codeText(rX[0] + 1, doc.y + 3.1, check.code, rW[0] - 2, 1.85, PALETTE.ink));
-        doc.push(textEl(rX[1] + 1, doc.y + 3.1, truncateText(r.result.lot || '-', rW[1] - 2, 1.85), 1.85, PALETTE.ink));
-        doc.push(textEl(rX[2] + 1, doc.y + 3.1, truncateText(r.result.date || '-', rW[2] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(rX[3] + 1, doc.y + 3.1, truncateText(r.result.lab || '-', rW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(rX[4] + 1, doc.y + 3.1, truncateText(r.result.measuredValue || '-', rW[4] - 2, 1.85), 1.85, PALETTE.ink));
-        doc.push(textEl(rX[5] + 1, doc.y + 3.1, truncateText(r.result.requiredValue || '-', rW[5] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(rX[6] + 1, doc.y + 3.1, truncateText(qs.resultStatuses[r.result.status], rW[6] - 2, 1.85), 1.85, r.result.status === 'fail' ? PALETTE.warnInk : PALETTE.ink));
-        doc.push(textEl(rX[7] + 1, doc.y + 3.1, truncateText(bcfLabel, rW[7] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(rX[0] + 1, doc.y + 3.1, check.code, rW[0] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(rX[1] + 1, doc.y + 3.1, r.result.lot || '-', rW[1] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(rX[2] + 1, doc.y + 3.1, r.result.date || '-', rW[2] - 2, 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(rX[3] + 1, doc.y + 3.1, r.result.lab || '-', rW[3] - 2, 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(rX[4] + 1, doc.y + 3.1, r.result.measuredValue || '-', rW[4] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(rX[5] + 1, doc.y + 3.1, r.result.requiredValue || '-', rW[5] - 2, 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(rX[6] + 1, doc.y + 3.1, qs.resultStatuses[r.result.status], rW[6] - 2, 1.85, r.result.status === 'fail' ? PALETTE.warnInk : PALETTE.ink));
+        doc.push(wholeText(rX[7] + 1, doc.y + 3.1, bcfLabel, rW[7] - 2, 1.85, PALETTE.inkMuted));
         doc.advance(4.6);
       }
     }
@@ -2128,11 +2128,11 @@ export function budgetReportToSvgPages(
             ...(qSum.expired ? ['exp'] : [])
           ].join(', ');
           doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
-          doc.push(textEl(qX[0] + 1, doc.y + 3.1, truncateText(supplierName(budget, qt.supplier) || qt.supplier, qW[0] - 2, 1.9), 1.9, PALETTE.ink));
+          doc.push(wholeText(qX[0] + 1, doc.y + 3.1, supplierName(budget, qt.supplier) || qt.supplier, qW[0] - 2, 1.9, PALETTE.ink));
           doc.push(rightTextEl(qX[1] + qW[1] - 1, doc.y + 3.1, qSum.rank === null ? '-' : String(qSum.rank), 1.9, PALETTE.ink, { bold: qSum.rank === 1 }));
           doc.push(rightTextEl(qX[2] + qW[2] - 1, doc.y + 3.1, fmt.money(qSum.total), 1.9, PALETTE.ink));
           doc.push(rightTextEl(qX[3] + qW[3] - 1, doc.y + 3.1, qSum.difference === null ? '-' : fmt.money(qSum.difference), 1.9, PALETTE.inkMuted));
-          doc.push(textEl(qX[4] + 1, doc.y + 3.1, truncateText(flags || '-', qW[4] - 2, 1.85), 1.85, flags ? PALETTE.warnInk : PALETTE.inkMuted));
+          doc.push(wholeText(qX[4] + 1, doc.y + 3.1, flags || '-', qW[4] - 2, 1.85, flags ? PALETTE.warnInk : PALETTE.inkMuted));
           doc.advance(4.6);
         });
         if (costsHint && doc.canContinue && doc.ensureSpace(4.0)) {
@@ -2176,10 +2176,10 @@ export function budgetReportToSvgPages(
         const probs = contractProblems(readLite, ct);
         const diff = roundTo(exp.agreed - exp.expected, budget.decimals.amount);
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, probs.size > 0 ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(cX[0] + 1, doc.y + 3.3, truncateText(ct.number || '-', cW[0] - 2, 1.9), 1.9, PALETTE.ink));
-        doc.push(textEl(cX[1] + 1, doc.y + 3.3, truncateText(ct.title || '-', cW[1] - 2, 1.9), 1.9, PALETTE.ink));
-        doc.push(textEl(cX[2] + 1, doc.y + 3.3, truncateText(supplierName(budget, ct.supplier) || '-', cW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
-        doc.push(textEl(cX[3] + 1, doc.y + 3.3, truncateText(catalogueOf(options.locale).cost.contracts.status[ct.status], cW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(cX[0] + 1, doc.y + 3.3, ct.number || '-', cW[0] - 2, 1.9, PALETTE.ink));
+        doc.push(wholeText(cX[1] + 1, doc.y + 3.3, ct.title || '-', cW[1] - 2, 1.9, PALETTE.ink));
+        doc.push(wholeText(cX[2] + 1, doc.y + 3.3, supplierName(budget, ct.supplier) || '-', cW[2] - 2, 1.9, PALETTE.inkMuted));
+        doc.push(wholeText(cX[3] + 1, doc.y + 3.3, catalogueOf(options.locale).cost.contracts.status[ct.status], cW[3] - 2, 1.85, PALETTE.inkMuted));
         doc.push(rightTextEl(cX[4] + cW[4] - 1, doc.y + 3.3, fmt.money(sums.base), 1.9, PALETTE.ink));
         doc.push(rightTextEl(cX[5] + cW[5] - 1, doc.y + 3.3, fmt.money(diff), 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(cX[6] + cW[6] - 1, doc.y + 3.3, fmt.money(sums.due), 1.9, PALETTE.ink, { bold: true }));
@@ -2266,8 +2266,8 @@ export function budgetReportToSvgPages(
         if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
         const prog = contractProgress(budget, key, ct);
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(pX[0] + 1, doc.y + 3.1, truncateText(ct.number || '-', pW[0] - 2, 1.85), 1.85, PALETTE.ink));
-        doc.push(textEl(pX[1] + 1, doc.y + 3.1, truncateText(ct.title || '-', pW[1] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(wholeText(pX[0] + 1, doc.y + 3.1, ct.number || '-', pW[0] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(pX[1] + 1, doc.y + 3.1, ct.title || '-', pW[1] - 2, 1.85, PALETTE.ink));
         doc.push(rightTextEl(pX[2] + pW[2] - 1, doc.y + 3.1, fmt.money(prog.base.ordered), 1.85, PALETTE.ink));
         doc.push(rightTextEl(pX[3] + pW[3] - 1, doc.y + 3.1, fmt.money(prog.base.invoiced), 1.85, PALETTE.ink));
         doc.push(rightTextEl(pX[4] + pW[4] - 1, doc.y + 3.1, fmt.money(prog.base.paid), 1.85, PALETTE.ink));
@@ -2295,9 +2295,9 @@ export function budgetReportToSvgPages(
         if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
         const probs = deliveryProblems(budget, key, del);
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, probs.count > 0 ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(dX[0] + 1, doc.y + 3.1, truncateText(del.number || '-', dW[0] - 2, 1.85), 1.85, PALETTE.ink));
-        doc.push(textEl(dX[1] + 1, doc.y + 3.1, truncateText(del.date || '-', dW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(dX[2] + 1, doc.y + 3.1, truncateText(supplierName(budget, del.supplier) || '-', dW[2] - 2, 1.85), 1.85, PALETTE.ink));
+        doc.push(wholeText(dX[0] + 1, doc.y + 3.1, del.number || '-', dW[0] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(dX[1] + 1, doc.y + 3.1, del.date || '-', dW[1] - 2, 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(dX[2] + 1, doc.y + 3.1, supplierName(budget, del.supplier) || '-', dW[2] - 2, 1.85, PALETTE.ink));
         doc.push(rightTextEl(dX[3] + dW[3] - 1, doc.y + 3.1, String(del.lines.length), 1.85, PALETTE.ink));
         doc.push(rightTextEl(dX[4] + dW[4] - 1, doc.y + 3.1, String(probs.count), 1.85, probs.count > 0 ? PALETTE.warnInk : PALETTE.inkMuted));
         doc.advance(4.6);
@@ -2336,10 +2336,10 @@ export function budgetReportToSvgPages(
         const probs = invoiceProblems(budget, key, inv, periods);
         const party = inv.kind === 'issued' ? inv.customer || dStr.purchasesIssued : supplierName(budget, inv.supplier) || '-';
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, probs.count > 0 ? '#fff7ed' : PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(iX[0] + 1, doc.y + 3.1, truncateText(inv.number || '-', iW[0] - 2, 1.85), 1.85, PALETTE.ink));
-        doc.push(textEl(iX[1] + 1, doc.y + 3.1, truncateText(inv.date || '-', iW[1] - 2, 1.85), 1.85, PALETTE.inkMuted));
-        doc.push(textEl(iX[2] + 1, doc.y + 3.1, truncateText(party, iW[2] - 2, 1.85), 1.85, PALETTE.ink));
-        doc.push(textEl(iX[3] + 1, doc.y + 3.1, truncateText(catalogueOf(options.locale).cost.invoices.status[inv.status], iW[3] - 2, 1.85), 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(iX[0] + 1, doc.y + 3.1, inv.number || '-', iW[0] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(iX[1] + 1, doc.y + 3.1, inv.date || '-', iW[1] - 2, 1.85, PALETTE.inkMuted));
+        doc.push(wholeText(iX[2] + 1, doc.y + 3.1, party, iW[2] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(iX[3] + 1, doc.y + 3.1, catalogueOf(options.locale).cost.invoices.status[inv.status], iW[3] - 2, 1.85, PALETTE.inkMuted));
         doc.push(rightTextEl(iX[4] + iW[4] - 1, doc.y + 3.1, fmt.money(sums.base), 1.85, PALETTE.ink));
         doc.push(rightTextEl(iX[5] + iW[5] - 1, doc.y + 3.1, fmt.money(sums.vat), 1.85, PALETTE.inkMuted));
         doc.push(rightTextEl(iX[6] + iW[6] - 1, doc.y + 3.1, fmt.money(sums.due), 1.85, PALETTE.ink, { bold: true }));
@@ -2432,8 +2432,8 @@ export function budgetReportToSvgPages(
       for (const ch of summary.byChapter) {
         if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(codeText(xs[0] + 1, doc.y + 3.3, ch.code, colW[0] - 2, 1.95, PALETTE.ink));
-        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(ch.title, colW[1] - 2, 1.95), 1.95, PALETTE.ink));
+        doc.push(wholeText(xs[0] + 1, doc.y + 3.3, ch.code, colW[0] - 2, 1.95, PALETTE.ink));
+        doc.push(wholeText(xs[1] + 1, doc.y + 3.3, ch.title, colW[1] - 2, 1.95, PALETTE.ink));
         doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, fmt.money(ch.pemAmount), 1.95, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.num(ch.gwpKgCo2e, 2), 1.95, PALETTE.ink, { bold: true }));
         doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, `${fmt.num(ch.shareGwpPct, 1)}%`, 1.95, PALETTE.inkMuted));
@@ -2477,12 +2477,12 @@ export function budgetReportToSvgPages(
       for (const r of topRes) {
         if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(codeText(rX[0] + 1, doc.y + 3.1, r.code, rW[0] - 2, 1.9, PALETTE.ink));
-        doc.push(textEl(rX[1] + 1, doc.y + 3.1, truncateText(r.summary, rW[1] - 2, 1.9), 1.9, PALETTE.ink));
+        doc.push(wholeText(rX[0] + 1, doc.y + 3.1, r.code, rW[0] - 2, 1.9, PALETTE.ink));
+        doc.push(wholeText(rX[1] + 1, doc.y + 3.1, r.summary, rW[1] - 2, 1.9, PALETTE.ink));
         doc.push(rightTextEl(rX[2] + rW[2] - 1, doc.y + 3.1, `${fmt.num(r.totalQuantity, 2)} ${r.unit}`, 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(rX[3] + rW[3] - 1, doc.y + 3.1, fmt.num(r.gwpKgCo2e, 2), 1.9, PALETTE.ink, { bold: true }));
         doc.push(rightTextEl(rX[4] + rW[4] - 1, doc.y + 3.1, `${fmt.num(r.shareGwpPct, 1)}%`, 1.9, PALETTE.inkMuted));
-        doc.push(textEl(rX[5] + 1, doc.y + 3.1, truncateText(cs.sources[r.source], rW[5] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(wholeText(rX[5] + 1, doc.y + 3.1, cs.sources[r.source], rW[5] - 2, 1.9, PALETTE.inkMuted));
         doc.advance(4.6);
       }
       doc.advance(3.0);
@@ -2510,8 +2510,8 @@ export function budgetReportToSvgPages(
       for (const el of topEls) {
         if (!doc.canContinue || !doc.ensureSpace(4.6)) break;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.6, PALETTE.bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(eX[0] + 1, doc.y + 3.1, truncateText(el.guid, eW[0] - 2, 1.85), 1.85, PALETTE.ink));
-        doc.push(textEl(eX[1] + 1, doc.y + 3.1, truncateText(el.itemCodes.join(', '), eW[1] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(wholeText(eX[0] + 1, doc.y + 3.1, el.guid, eW[0] - 2, 1.85, PALETTE.ink));
+        doc.push(wholeText(eX[1] + 1, doc.y + 3.1, el.itemCodes.join(', '), eW[1] - 2, 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(eX[2] + eW[2] - 1, doc.y + 3.1, fmt.num(el.gwpKgCo2e, 2), 1.9, PALETTE.ink, { bold: true }));
         doc.push(rightTextEl(eX[3] + eW[3] - 1, doc.y + 3.1, `${fmt.num(el.shareOfModelGwpPct, 1)}%`, 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(eX[4] + eW[4] - 1, doc.y + 3.1, fmt.num(el.energyMj, 1), 1.9, PALETTE.ink));
@@ -2607,10 +2607,10 @@ export function budgetReportToSvgPages(
         if (!doc.canContinue || !doc.ensureSpace(4.8)) break;
         const bg = r.hazardous ? '#fff7ed' : PALETTE.bg;
         doc.push(boxPoly(doc.pad, doc.y, doc.contentW, 4.8, bg, PALETTE.gridLight, 0.14));
-        doc.push(textEl(xs[0] + 1, doc.y + 3.3, truncateText(r.ler, colW[0] - 2, 1.95), 1.95, r.hazardous ? PALETTE.warnInk : PALETTE.ink, { bold: r.hazardous }));
-        doc.push(textEl(xs[1] + 1, doc.y + 3.3, truncateText(r.name, colW[1] - 2, 1.95), 1.95, PALETTE.ink));
-        doc.push(textEl(xs[2] + 1, doc.y + 3.3, truncateText(ws.categories[r.category], colW[2] - 2, 1.9), 1.9, PALETTE.inkMuted));
-        doc.push(textEl(xs[3] + 1, doc.y + 3.3, truncateText(ws.treatments[r.treatment], colW[3] - 2, 1.9), 1.9, PALETTE.inkMuted));
+        doc.push(wholeText(xs[0] + 1, doc.y + 3.3, r.ler, colW[0] - 2, 1.95, r.hazardous ? PALETTE.warnInk : PALETTE.ink, { bold: r.hazardous }));
+        doc.push(wholeText(xs[1] + 1, doc.y + 3.3, r.name, colW[1] - 2, 1.95, PALETTE.ink));
+        doc.push(wholeText(xs[2] + 1, doc.y + 3.3, ws.categories[r.category], colW[2] - 2, 1.9, PALETTE.inkMuted));
+        doc.push(wholeText(xs[3] + 1, doc.y + 3.3, ws.treatments[r.treatment], colW[3] - 2, 1.9, PALETTE.inkMuted));
         doc.push(rightTextEl(xs[4] + colW[4] - 1, doc.y + 3.3, fmt.num(r.volumeM3, 3), 1.95, PALETTE.ink));
         doc.push(rightTextEl(xs[5] + colW[5] - 1, doc.y + 3.3, fmt.num(r.weightT, 3), 1.95, PALETTE.ink));
         doc.push(rightTextEl(xs[6] + colW[6] - 1, doc.y + 3.3, fmt.money(r.cost), 1.95, PALETTE.ink));

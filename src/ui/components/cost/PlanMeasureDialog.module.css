@@ -331,7 +331,7 @@
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
   white-space: nowrap;
 }
 

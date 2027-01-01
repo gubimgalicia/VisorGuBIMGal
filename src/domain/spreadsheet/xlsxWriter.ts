@@ -143,7 +143,7 @@ function renderCellXml(ref: string, input: XlsxCellInput, fallbackStyleIdx?: num
   if (isCellSpec(input)) {
     value = input.value;
     formula = input.formula;
-    if (input.style !== undefined) styleIdx = STYLE_INDEX[input.style];
+    if (input.style !== undefined && !(input.style === 'default' && styleIdx !== undefined)) styleIdx = STYLE_INDEX[input.style];
   } else {
     value = input;
   }
@@ -182,6 +182,17 @@ function renderCellXml(ref: string, input: XlsxCellInput, fallbackStyleIdx?: num
   return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escapeXml(value.slice(0, MAX_TEXT_LENGTH))}</t></is></c>`;
 }
 
+/** A plain text that does not fit in its column, where the next cell would hide the rest of it. */
+function isCut(row: readonly XlsxCellInput[], col: number, width: number): boolean {
+  const cell = row[col];
+  if (isCellSpec(cell) && (cell.formula || (cell.style ?? 'default') !== 'default')) return false;
+  const value = isCellSpec(cell) ? cell.value : cell;
+  if (typeof value !== 'string' || value.length <= width) return false;
+  const next = row[col + 1];
+  const beside = isCellSpec(next) ? (next.formula ?? next.value) : next;
+  return beside !== undefined && beside !== null && beside !== '';
+}
+
 function buildWorksheetXml(sheet: XlsxWriteSheet): string {
   // A loop, not `Math.max(...rows)`: one argument per row overflows the stack past ~100k rows.
   let colCount = Math.max(sheet.headers.length, sheet.colWidths?.length ?? 0, 1);
@@ -198,7 +209,8 @@ function buildWorksheetXml(sheet: XlsxWriteSheet): string {
 
   if (sheet.colWidths && sheet.colWidths.length > 0) {
     for (let i = 0; i < colCount; i++) {
-      if (sheet.colWidths[i] !== undefined) colWidths[i] = sheet.colWidths[i];
+      // A heading is in bold, and it is never cut.
+      if (sheet.colWidths[i] !== undefined) colWidths[i] = Math.max(sheet.colWidths[i], Math.min(48, (sheet.headers[i]?.length ?? 0) + 2));
     }
   } else {
     sheet.headers.forEach((h, i) => bumpWidth(i, h));
@@ -234,7 +246,7 @@ function buildWorksheetXml(sheet: XlsxWriteSheet): string {
     const row = sheet.rows[r];
     const parts: string[] = [];
     for (let c = 0; c < row.length; c++) {
-      const xml = renderCellXml(`${indexToColumnLetters(c)}${excelRow}`, row[c]);
+      const xml = renderCellXml(`${indexToColumnLetters(c)}${excelRow}`, row[c], isCut(row, c, colWidths[c]) ? STYLE_INDEX.wrap : undefined);
       if (xml) parts.push(xml);
     }
     rowXmls.push(`<row r="${excelRow}">${parts.join('')}</row>`);
@@ -294,7 +306,7 @@ function buildStylesXml(options?: XlsxWorkbookOptions): string {
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
     `<cellXfs count="18">` +
     // 0: default
-    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>` +
     // 1: header (exact existing style)
     `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
     // 2: title
@@ -306,15 +318,15 @@ function buildStylesXml(options?: XlsxWorkbookOptions): string {
     // 5: total
     `<xf numFmtId="0" fontId="3" fillId="5" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>` +
     // 6: number
-    `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+    `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>` +
     // 7: quantity
-    `<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+    `<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>` +
     // 8: money
-    `<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+    `<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>` +
     // 9: price
-    `<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+    `<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>` +
     // 10: percent
-    `<xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+    `<xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>` +
     // 11: chapterMoney
     `<xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>` +
     // 12: subtotalMoney

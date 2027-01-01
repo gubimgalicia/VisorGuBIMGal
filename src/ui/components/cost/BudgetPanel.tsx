@@ -539,7 +539,7 @@ export const BudgetPanel: Component<{
         </Show>
         <Show when={props.files.notice()}>
           {(said) => (
-            <p class={`${styles.notice} ${said().failed ? '' : edit.said}`} data-testid="budget-file-notice">
+            <p class={`${styles.notice} ${said().failed ? '' : styles.done}`} data-testid="budget-file-notice">
               <span>{said().text}</span>
               <button type="button" class={styles.iconBtn} title={t('common.close')} aria-label={t('common.close')} onClick={() => props.files.dismissNotice()}>
                 <X size={12} />
