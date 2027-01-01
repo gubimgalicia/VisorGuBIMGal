@@ -9,6 +9,9 @@ export function roundTo(value: number, decimals: number): number {
   return (Math.sign(value) * Math.floor(scaled * (1 + 4 * Number.EPSILON) + 0.5)) / scale || 0;
 }
 
+/** A measurement with its factor. A percentage, by its code, is a part, and keeps the decimals that it needs. */
+export const withFactor = (measured: number, factor: number, code: string, decimals: number): number => roundTo(measured * factor, /[%&]/.test(code) ? 10 : decimals);
+
 const MAX_NESTING = 50;
 const DEGREES = Math.PI / 180;
 /** The value of pi that the format gives. */

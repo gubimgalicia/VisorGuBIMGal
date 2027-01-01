@@ -3,7 +3,7 @@ import { encodeId, isElementId } from './bc3Read';
 import { extraOf, extrasAfter, filesNamedBy, isExtraTable, TABLES, withFilesHere, withRows, type ExtraRow } from './budgetExtras';
 import { put, type IdChange } from './budgetPatch';
 import { carryIndex, directUsers, isNamed, keysWithCode, usersOf } from './conceptIndex';
-import { lineValue, roundTo } from './measurement';
+import { lineValue, roundTo, withFactor } from './measurement';
 import { carryPriceSetCount, conceptsInTree, conceptWithSets, fittedPrices, MAX_PRICE_SETS, priceAt, pricedAt, priceSetCount, setIn, withPriceAt, type PriceSet } from './priceSets';
 import {
   conceptOf,
@@ -933,7 +933,7 @@ const unlabelled = (item: BudgetItem): BudgetItem => {
 function measuredAs(item: BudgetItem, measured: number, factor: number | undefined, { decimals }: Budget): BudgetItem {
   const { factor: _, measured: __, ...rest } = item;
   if (factor === undefined || factor === 1) return { ...rest, quantity: measured };
-  return { ...rest, quantity: roundTo(measured * factor, decimals.quantity), factor, measured };
+  return { ...rest, quantity: withFactor(measured, factor, item.code, decimals.quantity), factor, measured };
 }
 
 /** The measurement with other decimals, before the factor. What was written by hand is rounded. */

@@ -143,7 +143,8 @@ const TESTS = [
   'test/t313-budget-assistant-test.mjs',
   'test/t277-round-five-review-test.mjs',
   'test/t278-hunt-round-zero-test.mjs',
-  'test/t279-hunt-round-one-test.mjs'
+  'test/t279-hunt-round-one-test.mjs',
+  'test/t280-hunt-round-two-test.mjs'
 ];
 
 const PARALLEL = 4;

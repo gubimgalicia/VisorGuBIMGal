@@ -3,7 +3,7 @@ import { isBc3EnvironmentalRecord } from './bc3Environmental';
 import { isBc3ParametricRecord } from './parametricPrices';
 import { isBc3SpecRecord } from './bc3Specs';
 import { decodeBc3, type Bc3Charset } from './charset';
-import { lineValue, roundTo } from './measurement';
+import { lineValue, roundTo, withFactor } from './measurement';
 import {
   DEFAULT_DECIMALS,
   type BreakdownLine,
@@ -878,7 +878,7 @@ class TreeBuilder {
       code: concept.code,
       chapter,
       children: [],
-      quantity: factor === 1 ? measured : roundTo(measured * factor, this.decimals.quantity),
+      quantity: factor === 1 ? measured : withFactor(measured, factor, concept.code, this.decimals.quantity),
       ...(factor === 1 ? {} : { factor, measured }),
       ...(at.child?.percentCodes ? { percentCodes: at.child.percentCodes } : {}),
       lines: chapter ? [] : (measurement?.lines ?? []),
