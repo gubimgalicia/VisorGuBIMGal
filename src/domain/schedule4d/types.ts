@@ -49,6 +49,25 @@ export type StationAdvance = 'forward' | 'backward' | 'fixed';
 
 export const STATION_ADVANCES: readonly StationAdvance[] = ['forward', 'backward', 'fixed'];
 
+/** What the output of a crew is measured in: m³, m², m or units. */
+export type ProductionMeasure = 'volume' | 'area' | 'length' | 'count';
+
+export const PRODUCTION_MEASURES: readonly ProductionMeasure[] = ['volume', 'area', 'length', 'count'];
+
+/** The work of a task and how fast it is done, to calculate its duration. */
+export interface StepProduction {
+  measure: ProductionMeasure;
+  /** Output of one crew in a day of the task's calendar. */
+  rate_per_day: number;
+  crews: number;
+  /** Which resource those crews are. Their number is `crews`: it is not repeated in `assignments`. */
+  crew_id?: string;
+  /** Last quantity accepted, kept so that the plan works without the model. 0 until measured. */
+  quantity: number;
+  /** The user wrote another duration: it is kept, and the calculated one is only shown. */
+  manual_duration?: boolean;
+}
+
 /** Calendar configuration controlling whether durations/lags count calendar days or working days. */
 export interface WorkCalendar {
   mode: 'calendar' | 'workdays';
@@ -56,6 +75,47 @@ export interface WorkCalendar {
   workdays?: number[];
   /** Non-working ISO YYYY-MM-DD dates (holidays). */
   holidays?: string[];
+}
+
+/** One more calendar of the plan, for the tasks that name it in `calendar_id`. */
+export interface NamedCalendar extends WorkCalendar {
+  id: string;
+  name: string;
+}
+
+export type ResourceKind = 'crew' | 'machine';
+
+export const RESOURCE_KINDS: readonly ResourceKind[] = ['crew', 'machine'];
+
+export interface PlanResource {
+  id: string;
+  name: string;
+  kind: ResourceKind;
+  /** Units available. May be 0 or have decimals (half a day). */
+  units: number;
+  /** Changes of availability, by date. `units` holds before the first one. */
+  availability?: Array<{ from_date: string; units: number }>;
+}
+
+export interface StepAssignment {
+  resource_id: string;
+  units: number;
+}
+
+/** Part of an item of the budget that a task carries out (docs/21). */
+export interface StepCostLink {
+  /** `BudgetItem.id`: the codes from the first chapter down. */
+  item_id: string;
+  /** Above 0 and up to 1. All the tasks of an item add up to 1 at most; the rest is not scheduled. */
+  share: number;
+}
+
+/** Delay given to a task by levelling. A field of its own, so that no user constraint is overwritten. */
+export interface StepLeveling {
+  /** The task does not start before this date. */
+  start_date: string;
+  /** Its start before levelling: the engine stores the calculated date, and the old one would be lost. */
+  original_date: string;
 }
 
 /** High-level 3D visualization preset for inspecting the model on a specific 4D date. */
@@ -131,6 +191,18 @@ export interface ScheduleStep {
   notes?: string;
   /** Optional 4D constructability installation method, equipment & maneuver overrides. */
   install?: StepInstallSpec;
+  /** Quantity and output from which the duration is calculated. It changes no date by itself. */
+  production?: StepProduction;
+  /** One of the plan's `calendars`. Without it, or once deleted, the project calendar applies. */
+  calendar_id?: string;
+  /** Resources it needs every working day, besides the crews of `production` (see `demandOf`). */
+  assignments?: StepAssignment[];
+  /** Items of the budget that it carries out, whole or in part. They change no date. */
+  cost_links?: StepCostLink[];
+  /** What it has really cost so far, written by the user. Never calculated. */
+  actual_cost?: number;
+  /** Ignored by tasks that have started and by `MSO` and `MFO`. Remove it with `withoutLeveling`. */
+  leveling?: StepLeveling;
 }
 
 /** Dates of a task in the baseline, with the same meaning as in `ScheduleStep`. */
@@ -138,13 +210,32 @@ export interface BaselineDates {
   start_date: string;
   end_date: string;
   duration_days: number;
+  /** What it cost when the baseline was saved: a new price must not change the past. */
+  cost?: number;
+  /** Of `ScheduleBaseline.work`. */
+  calendar_id?: string;
 }
 
 /** The approved plan, to compare the current dates with. */
 export interface ScheduleBaseline {
+  /** Which one of `baselines` it is. Absent in plans from before there were several. */
+  id?: string;
+  name?: string;
   saved_on?: string;
+  /** Of the costs of its tasks: an ISO code, or empty when the budget named none. */
+  currency?: string;
+  /** Working days when it was saved: a new holiday must not change the past. Absent in older ones. */
+  work?: Pick<ConstructionSchedule, 'calendar' | 'calendars'>;
   steps: Record<string, BaselineDates>;
 }
+
+export interface NamedBaseline extends ScheduleBaseline {
+  id: string;
+  name: string;
+}
+
+/** As many as MS Project keeps. */
+export const MAX_BASELINES = 11;
 
 /** Root 4D construction schedule document. */
 export interface ConstructionSchedule {
@@ -154,9 +245,16 @@ export interface ConstructionSchedule {
   start_date: string;
   /** Optional working-day calendar configuration (defaults to calendar days when omitted). */
   calendar?: WorkCalendar;
+  /** Other calendars, for the tasks that do not follow the project one. */
+  calendars?: NamedCalendar[];
+  /** Crews and machines that the tasks share. */
+  resources?: PlanResource[];
   /** Last day whose progress is recorded; remaining work is forecast from the next one. */
   status_date?: string;
+  /** The active baseline: the one that the chart, the variance and the 3D view compare with. */
   baseline?: ScheduleBaseline;
+  /** Every saved baseline, the active one included. Never changed in place: copies share them. */
+  baselines?: NamedBaseline[];
   /** Metres to keep between two crews that advance along the alignment. None when absent. */
   crew_distance_m?: number;
   /** Optional project-wide default construction method (precast vs. cast-in-situ). */
@@ -254,6 +352,19 @@ export function isValidStationAdvance(raw: unknown): raw is StationAdvance {
   return STATION_ADVANCES.includes(raw as StationAdvance);
 }
 
+export function isValidStepProduction(raw: unknown): raw is StepProduction {
+  const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  return (
+    isRecord(raw) &&
+    PRODUCTION_MEASURES.includes(raw.measure as ProductionMeasure) &&
+    positive(raw.rate_per_day) &&
+    positive(raw.crews) &&
+    (raw.quantity === 0 || positive(raw.quantity)) &&
+    (raw.manual_duration === undefined || typeof raw.manual_duration === 'boolean') &&
+    (raw.crew_id === undefined || typeof raw.crew_id === 'string')
+  );
+}
+
 export function isValidCrewDistance(raw: unknown): raw is number {
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0;
 }
@@ -272,6 +383,71 @@ export function isValidWorkCalendar(raw: unknown): raw is WorkCalendar {
     return false;
   }
   return true;
+}
+
+const hasIdAndName = (raw: Record<string, unknown>): boolean =>
+  typeof raw.id === 'string' && Boolean(raw.id.trim()) && typeof raw.name === 'string';
+
+const isValidUnits = (raw: unknown): raw is number =>
+  typeof raw === 'number' && Number.isFinite(raw) && raw >= 0;
+
+export function isValidNamedCalendar(raw: unknown): raw is NamedCalendar {
+  return isRecord(raw) && hasIdAndName(raw) && isValidWorkCalendar(raw);
+}
+
+export function isValidPlanResource(raw: unknown): raw is PlanResource {
+  return (
+    isRecord(raw) &&
+    hasIdAndName(raw) &&
+    RESOURCE_KINDS.includes(raw.kind as ResourceKind) &&
+    isValidUnits(raw.units) &&
+    (raw.availability === undefined ||
+      (Array.isArray(raw.availability) &&
+        raw.availability.every((a) => isRecord(a) && isValidIsoDate(a.from_date) && isValidUnits(a.units))))
+  );
+}
+
+export function isValidStepAssignment(raw: unknown): raw is StepAssignment {
+  return (
+    isRecord(raw) &&
+    typeof raw.resource_id === 'string' &&
+    Boolean(raw.resource_id.trim()) &&
+    isValidUnits(raw.units)
+  );
+}
+
+function isValidStepCostLink(raw: unknown): raw is StepCostLink {
+  return (
+    isRecord(raw) &&
+    typeof raw.item_id === 'string' &&
+    raw.item_id !== '' &&
+    typeof raw.share === 'number' &&
+    raw.share > 0 &&
+    raw.share <= 1
+  );
+}
+
+/** The good ones. A wrong link is no reason to reject the plan, so `isValidScheduleStep` does not look at them. */
+export function cleanCostLinks(raw: unknown): StepCostLink[] | undefined {
+  const links = (Array.isArray(raw) ? raw : []).filter(isValidStepCostLink);
+  return links.length > 0 ? links.map(({ item_id, share }) => ({ item_id, share })) : undefined;
+}
+
+export function isValidStepLeveling(raw: unknown): raw is StepLeveling {
+  return isRecord(raw) && isValidIsoDate(raw.start_date) && isValidIsoDate(raw.original_date);
+}
+
+/** All of them valid and no id twice. */
+function isListOf<T extends { id: string }>(raw: unknown, isValid: (item: unknown) => item is T): raw is T[] {
+  return Array.isArray(raw) && raw.every(isValid) && new Set(raw.map((item) => item.id)).size === raw.length;
+}
+
+/** The task without its levelling delay, back on the start it had: `start_date` holds the delayed one. */
+export function withoutLeveling(step: ScheduleStep): ScheduleStep {
+  if (!step.leveling) return step;
+  const { leveling, ...rest } = step;
+  // A real start is not the work of levelling.
+  return step.actual_start ? rest : { ...rest, start_date: leveling.original_date };
 }
 
 /**
@@ -333,6 +509,15 @@ export function isValidScheduleStep(raw: unknown): raw is ScheduleStep {
   if (raw.install !== undefined && !isValidStepInstallSpec(raw.install)) {
     return false;
   }
+  if (raw.production !== undefined && !isValidStepProduction(raw.production)) return false;
+  if (raw.calendar_id !== undefined && typeof raw.calendar_id !== 'string') return false;
+  if (
+    raw.assignments !== undefined &&
+    (!Array.isArray(raw.assignments) || !raw.assignments.every(isValidStepAssignment))
+  ) {
+    return false;
+  }
+  if (raw.leveling !== undefined && !isValidStepLeveling(raw.leveling)) return false;
   if (!Array.isArray(raw.ifc_guids) || !raw.ifc_guids.every((g) => typeof g === 'string')) return false;
   return true;
 }
@@ -341,6 +526,12 @@ export function isValidBaseline(raw: unknown): raw is ScheduleBaseline {
   return (
     isRecord(raw) &&
     (raw.saved_on === undefined || isValidIsoDate(raw.saved_on)) &&
+    (raw.id === undefined || typeof raw.id === 'string') &&
+    (raw.name === undefined || typeof raw.name === 'string') &&
+    (raw.work === undefined ||
+      (isRecord(raw.work) &&
+        (raw.work.calendar === undefined || isValidWorkCalendar(raw.work.calendar)) &&
+        (raw.work.calendars === undefined || isListOf(raw.work.calendars, isValidNamedCalendar)))) &&
     isRecord(raw.steps) &&
     Object.values(raw.steps).every(
       (s) =>
@@ -353,14 +544,26 @@ export function isValidBaseline(raw: unknown): raw is ScheduleBaseline {
   );
 }
 
+export function isValidBaselineList(raw: unknown): raw is NamedBaseline[] {
+  return (
+    Array.isArray(raw) &&
+    raw.length <= MAX_BASELINES &&
+    raw.every((b) => isValidBaseline(b) && Boolean(b.id) && b.name !== undefined) &&
+    new Set(raw.map((b) => b.id)).size === raw.length
+  );
+}
+
 export function isValidConstructionSchedule(raw: unknown): raw is ConstructionSchedule {
   if (!isRecord(raw)) return false;
   if (typeof raw.project_name !== 'string') return false;
   if (!isValidIsoDate(raw.start_date)) return false;
   if (raw.calendar !== undefined && !isValidWorkCalendar(raw.calendar)) return false;
+  if (raw.calendars !== undefined && !isListOf(raw.calendars, isValidNamedCalendar)) return false;
+  if (raw.resources !== undefined && !isListOf(raw.resources, isValidPlanResource)) return false;
   if (raw.status_date !== undefined && !isValidIsoDate(raw.status_date)) return false;
   if (raw.crew_distance_m !== undefined && !isValidCrewDistance(raw.crew_distance_m)) return false;
   if (raw.baseline !== undefined && !isValidBaseline(raw.baseline)) return false;
+  if (raw.baselines !== undefined && !isValidBaselineList(raw.baselines)) return false;
   if (raw.default_method !== undefined && !isValidConstructionMethod(raw.default_method)) return false;
   if (
     raw.site_equipment !== undefined &&

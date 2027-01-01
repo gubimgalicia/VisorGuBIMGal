@@ -8,7 +8,7 @@
   background: var(--surface-canvas);
 }
 
-/* 44px Left Icon Rail */
+/* Left rail: icons with their name */
 .leftRail {
   width: var(--rail-width);
   flex-shrink: 0;
@@ -43,6 +43,20 @@
   flex: none;
 }
 
+.leftRail .railBtn:has(.railLabel) {
+  flex-direction: column;
+  gap: 3px;
+  width: 58px;
+  height: 44px;
+  padding: 0;
+}
+
+.railLabel {
+  font-size: 10px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
 .railBtn:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
@@ -56,7 +70,7 @@
 .railBtnActive::before {
   content: '';
   position: absolute;
-  left: -5px;
+  left: -3px;
   top: 6px;
   bottom: 6px;
   width: 3px;

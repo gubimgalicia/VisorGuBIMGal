@@ -56,7 +56,8 @@ const CHECKED_ATTRS = new Set(['title', 'placeholder', 'aria-label', 'alt']);
 export const I18N_ALLOW_LIST = new Map([
   ['VisorGuBIMGal', 'Application brand name (Header)'],
   ['.ifc', 'File extension shown in the open menu (Header)'],
-  ['.xml, .landxml', 'File extensions shown in the open menu (Header)']
+  ['.xml, .landxml', 'File extensions shown in the open menu (Header)'],
+  ['.bc3', 'File extension shown in the open menu (Header)']
 ]);
 
 function isAllowedLiteral(text) {

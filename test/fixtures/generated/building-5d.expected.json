@@ -1,0 +1,290 @@
+{
+  "pem": "26048.91",
+  "pec": "30998.20",
+  "withVat": "37507.82",
+  "linked": "24848.91",
+  "unlinked": "1200.00",
+  "chapters": {
+    "01": "739.82",
+    "02": "11192.40",
+    "03": "12546.69",
+    "04": "1570.00"
+  },
+  "items": {
+    "01.01": {
+      "unit": "m3",
+      "quantity": "4.320",
+      "price": "86.88",
+      "amount": "375.32",
+      "guids": 6
+    },
+    "01.02": {
+      "unit": "kg",
+      "quantity": "270.000",
+      "price": "1.35",
+      "amount": "364.50",
+      "guids": 6
+    },
+    "02.01": {
+      "unit": "m3",
+      "quantity": "3.024",
+      "price": "310.25",
+      "amount": "938.20",
+      "guids": 12
+    },
+    "02.02": {
+      "unit": "m2",
+      "quantity": "158.000",
+      "price": "64.90",
+      "amount": "10254.20",
+      "guids": 2
+    },
+    "03.01": {
+      "unit": "m2",
+      "quantity": "197.120",
+      "price": "38.75",
+      "amount": "7638.40",
+      "guids": 8
+    },
+    "03.02": {
+      "unit": "m2",
+      "quantity": "394.240",
+      "price": "12.45",
+      "amount": "4908.29",
+      "guids": 8
+    },
+    "04.01": {
+      "unit": "u",
+      "quantity": "2.000",
+      "price": "185.00",
+      "amount": "370.00",
+      "guids": 2
+    },
+    "04.02": {
+      "unit": "u",
+      "quantity": "1.000",
+      "price": "1200.00",
+      "amount": "1200.00",
+      "guids": 0
+    }
+  },
+  "tasks": {
+    "T1": {
+      "start_date": "2027-01-11",
+      "end_date": "2027-01-16",
+      "quantities": {
+        "01.01": "4.320",
+        "01.02": "270.000"
+      }
+    },
+    "T2": {
+      "start_date": "2027-01-18",
+      "end_date": "2027-01-22",
+      "quantities": {
+        "02.01": "1.512"
+      }
+    },
+    "T3": {
+      "start_date": "2027-01-22",
+      "end_date": "2027-01-29",
+      "quantities": {
+        "02.02": "80.000"
+      }
+    },
+    "T4": {
+      "start_date": "2027-01-29",
+      "end_date": "2027-02-04",
+      "quantities": {
+        "02.01": "1.512"
+      }
+    },
+    "T5": {
+      "start_date": "2027-02-04",
+      "end_date": "2027-02-11",
+      "quantities": {
+        "02.02": "78.000"
+      }
+    },
+    "T6": {
+      "start_date": "2027-01-29",
+      "end_date": "2027-02-06",
+      "quantities": {
+        "03.01": "98.560",
+        "03.02": "197.120"
+      }
+    },
+    "T7": {
+      "start_date": "2027-02-11",
+      "end_date": "2027-02-19",
+      "quantities": {
+        "03.01": "98.560",
+        "03.02": "197.120"
+      }
+    },
+    "T8": {
+      "start_date": "2027-02-19",
+      "end_date": "2027-02-23",
+      "quantities": {
+        "04.01": "2.000"
+      }
+    }
+  },
+  "elements": {
+    "2Bc3$5D_Gubim000000000": {
+      "name": "Zapata Z1",
+      "volume": 0.72
+    },
+    "2Bc35DGubim00000000001": {
+      "name": "Zapata Z2",
+      "volume": 0.72
+    },
+    "2Bc35DGubim00000000002": {
+      "name": "Zapata Z3",
+      "volume": 0.72
+    },
+    "2Bc35DGubim00000000003": {
+      "name": "Zapata Z4",
+      "volume": 0.72
+    },
+    "2Bc35DGubim00000000004": {
+      "name": "Zapata Z5",
+      "volume": 0.72
+    },
+    "2Bc35DGubim00000000005": {
+      "name": "Zapata Z6",
+      "volume": 0.72
+    },
+    "2Bc35DGubim00000000006": {
+      "name": "Parrilla Z1",
+      "volume": 0.02,
+      "kg": 45
+    },
+    "2Bc35DGubim00000000007": {
+      "name": "Parrilla Z2",
+      "volume": 0.02,
+      "kg": 45
+    },
+    "2Bc35DGubim00000000008": {
+      "name": "Parrilla Z3",
+      "volume": 0.02,
+      "kg": 45
+    },
+    "2Bc35DGubim00000000009": {
+      "name": "Parrilla Z4",
+      "volume": 0.02,
+      "kg": 45
+    },
+    "2Bc35DGubim00000000010": {
+      "name": "Parrilla Z5",
+      "volume": 0.02,
+      "kg": 45
+    },
+    "2Bc35DGubim00000000011": {
+      "name": "Parrilla Z6",
+      "volume": 0.02,
+      "kg": 45
+    },
+    "2Bc35DGubim00000000012": {
+      "name": "Pilar PB-1",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000013": {
+      "name": "Pilar PB-2",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000014": {
+      "name": "Pilar PB-3",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000015": {
+      "name": "Pilar PB-4",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000016": {
+      "name": "Pilar PB-5",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000017": {
+      "name": "Pilar PB-6",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000018": {
+      "name": "Forjado PB",
+      "volume": 16
+    },
+    "2Bc35DGubim00000000019": {
+      "name": "Muro PB-1",
+      "volume": 5.6
+    },
+    "2Bc35DGubim00000000020": {
+      "name": "Muro PB-2",
+      "volume": 5.6
+    },
+    "2Bc35DGubim00000000021": {
+      "name": "Muro PB-3",
+      "volume": 4.256
+    },
+    "2Bc35DGubim00000000022": {
+      "name": "Muro PB-4",
+      "volume": 4.256
+    },
+    "2Bc35DGubim00000000023": {
+      "name": "Inodoro PB",
+      "volume": 0.096
+    },
+    "2Bc35DGubim00000000024": {
+      "name": "Pilar P1-1",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000025": {
+      "name": "Pilar P1-2",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000026": {
+      "name": "Pilar P1-3",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000027": {
+      "name": "Pilar P1-4",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000028": {
+      "name": "Pilar P1-5",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000029": {
+      "name": "Pilar P1-6",
+      "volume": 0.252
+    },
+    "2Bc35DGubim00000000030": {
+      "name": "Forjado P1",
+      "volume": 16
+    },
+    "2Bc35DGubim00000000031": {
+      "name": "Muro P1-1",
+      "volume": 5.6
+    },
+    "2Bc35DGubim00000000032": {
+      "name": "Muro P1-2",
+      "volume": 5.6
+    },
+    "2Bc35DGubim00000000033": {
+      "name": "Muro P1-3",
+      "volume": 4.256
+    },
+    "2Bc35DGubim00000000034": {
+      "name": "Muro P1-4",
+      "volume": 4.256
+    },
+    "2Bc35DGubim00000000035": {
+      "name": "Inodoro P1",
+      "volume": 0.096
+    }
+  },
+  "modelDiffers": {
+    "02.02": {
+      "budget": "158.000",
+      "model": "160.000"
+    }
+  }
+}

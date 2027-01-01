@@ -1,0 +1,262 @@
+/* Resource demand histogram aligned with the Gantt timeline. Uses only tokens.css variables. */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: var(--surface-panel);
+  border-top: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface-rail);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.titleGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.select {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  max-width: 240px;
+}
+
+.metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-variant-numeric: var(--font-numeric);
+}
+
+.metric {
+  color: var(--text-secondary);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-base);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.badgeOk {
+  color: var(--status-ok);
+  border-color: var(--status-ok);
+}
+
+.badgeOverload {
+  color: var(--status-danger);
+  border-color: var(--status-danger);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.badgeOverload:hover {
+  background: var(--surface-hover);
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.swatchNormal {
+  background: var(--accent-strong);
+  border: 1px solid var(--accent);
+}
+
+.swatchOverload {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--status-danger),
+    var(--status-danger) 2px,
+    var(--surface-base) 2px,
+    var(--surface-base) 5px
+  );
+  border: 1px solid var(--status-danger);
+}
+
+.swatchCapacity {
+  height: 0;
+  border-top: 2px dashed var(--status-warn);
+  border-radius: 0;
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.closeBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.emptyState {
+  padding: var(--space-3);
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.chartViewport {
+  position: relative;
+  overflow: hidden;
+  height: 112px;
+  background: var(--surface-base);
+}
+
+.yAxisOverlay {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34px;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--surface-base) 70%, transparent);
+}
+
+.yTickLabel {
+  position: absolute;
+  left: 4px;
+  transform: translateY(-50%);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: var(--font-numeric);
+  color: var(--text-muted);
+}
+
+.chartTrack {
+  position: relative;
+  height: 112px;
+  will-change: transform;
+}
+
+.svg {
+  display: block;
+}
+
+.gridLine {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+}
+
+.baseline {
+  stroke: var(--border-default);
+  stroke-width: 1;
+}
+
+.barGroup {
+  cursor: pointer;
+}
+
+.barGroup:hover .barNormal,
+.barGroup:focus-visible .barNormal {
+  fill: var(--accent);
+}
+
+.barNormal {
+  fill: var(--accent-strong);
+  stroke: var(--accent);
+  stroke-width: 0.75;
+  transition: fill var(--transition-fast);
+}
+
+.hatchBg {
+  fill: var(--surface-elevated);
+}
+
+.hatchStroke {
+  stroke: var(--status-danger);
+  stroke-width: 2.5;
+}
+
+.barExcess {
+  stroke: var(--status-danger);
+  stroke-width: 1.25;
+}
+
+.excessText {
+  fill: var(--status-danger);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: var(--font-numeric);
+  pointer-events: none;
+}
+
+.capacityLine {
+  fill: none;
+  stroke: var(--status-warn);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  pointer-events: none;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px var(--space-3);
+  background: var(--surface-rail);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-variant-numeric: var(--font-numeric);
+}
+
+.readout {
+  color: var(--text-primary);
+}

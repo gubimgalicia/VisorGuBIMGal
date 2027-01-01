@@ -16,16 +16,23 @@ const ON_STOREY = 20_000;
 const LOOSE = 130;
 const FAILING = 1_000;
 const BLOCKING = 300;
+const ON_MAP = 1_000;
 const FIRST = 100_001;
 const source = readFileSync(path.join(REPO, 'public/samples/SimpleWall.ifc'), 'utf8');
 const storey = /#(\d+)\s*=\s*IFCBUILDINGSTOREY\(/i.exec(source)[1];
 const guid = (n) => `0Tree${String(n).padStart(17, '0')}`;
 const [, wallPlacement, wallShape] = /IFCWALL\w*\((?:[^,]*,){5}\s*(#\d+)\s*,\s*(#\d+)/i.exec(source);
-/** With `inWall`, the added elements have the shape and the place of the wall. */
-function writeModel(name, onStorey, loose, inWall = false) {
+/** With `inWall`, the added elements have the shape and the place of the wall; with `apart`, only the shape, on the map. */
+function writeModel(name, onStorey, loose, inWall = false, apart = false) {
   const added = ['#100000=IFCPRODUCTDEFINITIONSHAPE($,$,());'];
-  const [placement, shape] = inWall ? [wallPlacement, wallShape] : ['$', '#100000'];
+  const [place, shape] = inWall ? [wallPlacement, wallShape] : ['$', '#100000'];
   for (let i = 0; i < onStorey + loose; i++) {
+    const placement = apart ? `#${200_002 + i * 3}` : place;
+    if (apart) {
+      const at = 200_000 + i * 3;
+      added.push(`#${at}=IFCCARTESIANPOINT((${(i % 40) * 6000}.,${3000 + Math.floor(i / 40) * 3000}.,0.));`);
+      added.push(`#${at + 1}=IFCAXIS2PLACEMENT3D(#${at},$,$);`, `#${at + 2}=IFCLOCALPLACEMENT(${wallPlacement},#${at + 1});`);
+    }
     const label = i < onStorey ? `Storey wall ${i + 1}` : `Loose wall ${i - onStorey + 1}`;
     added.push(`#${FIRST + i}=IFCBUILDINGELEMENTPROXY('${guid(i)}',$,'${label}',$,$,${placement},${shape},$,$);`);
   }
@@ -33,12 +40,19 @@ function writeModel(name, onStorey, loose, inWall = false) {
   if (refs) added.push(`#${FIRST + onStorey + loose}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(999_999)}',$,$,$,(${refs}),#${storey});`);
   const end = source.lastIndexOf('ENDSEC;');
   const file = path.resolve(outDir, name);
-  writeFileSync(file, `${source.slice(0, end)}${added.join('\n')}\n${source.slice(end)}`);
+  if (apart) {
+    const context = /#(\d+)\s*=\s*IFCGEOMETRICREPRESENTATIONCONTEXT\(/i.exec(source)[1];
+    added.push(`#300000=IFCPROJECTEDCRS('EPSG:25829',$,'ETRS89',$,'UTM','29N',$);`);
+    added.push(`#300001=IFCMAPCONVERSION(#${context},#300000,537000.,4747000.,0.,1.,0.,1.);`);
+  }
+  const text = `${source.slice(0, end)}${added.join('\n')}\n${source.slice(end)}`;
+  writeFileSync(file, apart ? text.replace(/FILE_SCHEMA\s*\(\('IFC2X3'\)\)/i, "FILE_SCHEMA(('IFC4'))") : text);
   return file;
 }
 const ifcPath = writeModel(`tree-${mode}.ifc`, ON_STOREY, LOOSE);
 const failingPath = writeModel(`ids-${mode}.ifc`, 0, FAILING);
 const blockedPath = writeModel(`audit-${mode}.ifc`, 0, BLOCKING, true);
+const mapPath = writeModel(`map-${mode}.ifc`, 0, ON_MAP, true, true);
 const required = (name) =>
   `<property dataType="IFCLABEL"><propertySet><simpleValue>Pset_X</simpleValue></propertySet><baseName><simpleValue>${name}</simpleValue></baseName></property>`;
 const idsPath = path.resolve(outDir, `rules-${mode}.ids`);
@@ -208,6 +222,15 @@ try {
   check('T6 the audit lists every obstacle in the way, and few are drawn at once', kept > 0 && audit.kernel && audit.swept === BLOCKING && issues.names === BLOCKING && issues.blank === 0 && issues.most < 250, { kept, audit, issues });
   const list = await cdp.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(path.join(outDir, `audit-${mode}.png`), Buffer.from(list.data, 'base64'));
+
+  // Many walls apart, over 3000 lines. Without its short sides, the outline of a wall is in two pieces.
+  await openModel(mapPath);
+  await ev(`(async () => { (await import('/src/ui/stores/workspaceStore.ts')).workspaceStore.setGisExpanded(true); return true; })()`);
+  await waitFor(`(document.querySelector('.gis-model-contour-line')?.getAttribute('d') ?? '').length > 10`, 30000);
+  const lines = await ev(`(() => { const d = document.querySelector('.gis-model-contour-line').getAttribute('d'); return { pieces: d.split('M').length - 1, badge: !!document.querySelector('[data-testid="gis-detail-badge"]') }; })()`);
+  check('T7 the map draws the whole outline of every wall', lines.pieces >= ON_MAP && lines.pieces < ON_MAP * 1.1 && !lines.badge, lines);
+  const map = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(path.join(outDir, `map-${mode}.png`), Buffer.from(map.data, 'base64'));
 } catch (err) {
   check('HARNESS', false, String(err));
 }

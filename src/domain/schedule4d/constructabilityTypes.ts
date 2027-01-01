@@ -182,6 +182,9 @@ export interface ConstructabilityIssue {
   maneuver: ResolvedManeuverKind;
   primaryElement: IssueElementMeta;
   obstacleElement?: IssueElementMeta;
+  /** Every element in conflict, for issues between two tasks; the two above are an example. */
+  primaryElements?: readonly IssueElementMeta[];
+  obstacleElements?: readonly IssueElementMeta[];
   secondaryStepId?: string;
   secondaryStepName?: string;
   equipmentId?: string;

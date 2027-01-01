@@ -1,7 +1,7 @@
 import { createStore } from './createStore';
 import type { ClashPresetId } from '../viewer/clashDetector';
 
-export interface ClashRulePrefsState {
+export interface ClashRulePrefs {
   preset: ClashPresetId;
   classA: string;
   classB: string;
@@ -14,6 +14,11 @@ export interface ClashRulePrefsState {
   mergeToleranceText: string;
 }
 
+export interface ClashRulePrefsState extends ClashRulePrefs {
+  /** The browser could not keep them as they are now for the next session. */
+  notSaved: boolean;
+}
+
 function initialClashRulePrefsState(): ClashRulePrefsState {
   return {
     preset: 'all-vs-all',
@@ -24,7 +29,8 @@ function initialClashRulePrefsState(): ClashRulePrefsState {
     clearanceText: '0',
     ignoreBelowText: '0',
     showIgnored: false,
-    mergeToleranceText: '20'
+    mergeToleranceText: '20',
+    notSaved: false
   };
 }
 
@@ -39,12 +45,16 @@ export function createClashStore() {
   return {
     ...store,
 
-    setRulePrefs(patch: Partial<ClashRulePrefsState>): void {
+    setRulePrefs(patch: Partial<ClashRulePrefs>): void {
       store.setState(patch);
     },
 
-    hydrate(prefs: ClashRulePrefsState): void {
+    hydrate(prefs: ClashRulePrefs): void {
       store.setState({ ...prefs });
+    },
+
+    setNotSaved(notSaved: boolean): void {
+      store.setState({ notSaved });
     }
   };
 }

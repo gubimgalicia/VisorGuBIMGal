@@ -86,7 +86,7 @@ async function launchOnce({ chrome, args, port, profileDir, timeoutMs }) {
   throw new Error(`Chrome did not start (${reason}): ${chrome}${detail}`);
 }
 
-export async function launch({ port, profileDir }) {
+export async function launch({ port, profileDir, width = 1400 }) {
   const chrome = process.env.CHROME_PATH || DEFAULT_CHROME[process.platform];
   const args = [
     '--headless=new',
@@ -97,7 +97,7 @@ export async function launch({ port, profileDir }) {
     '--disable-component-update',
     '--disable-background-networking',
     '--disable-default-apps',
-    '--window-size=1400,900',
+    `--window-size=${width},900`,
     '--force-device-scale-factor=1',
     '--enable-unsafe-webgpu',
     '--ignore-gpu-blocklist',
@@ -152,8 +152,14 @@ export async function connect(wsUrl) {
       for (const fn of listeners.get(msg.method) ?? []) fn(msg.params);
     }
   };
+  // A page that has gone answers nothing: whoever waits for it would wait for ever.
+  ws.onclose = () => {
+    for (const { reject } of pending.values()) reject(new Error('the page was closed'));
+    pending.clear();
+  };
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState > 1) return reject(new Error('the page was closed'));
       const id = nextId++;
       pending.set(id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params }));

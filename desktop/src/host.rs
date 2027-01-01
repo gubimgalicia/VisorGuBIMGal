@@ -667,7 +667,7 @@ extern "system" fn popup_window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
     }
 }
 
-fn open_internal_popup_window(args: ICoreWebView2NewWindowRequestedEventArgs) {
+fn open_internal_popup_window(args: ICoreWebView2NewWindowRequestedEventArgs, name: &str) {
     let Ok(deferral) = (unsafe { args.GetDeferral() }) else {
         return;
     };
@@ -677,7 +677,7 @@ fn open_internal_popup_window(args: ICoreWebView2NewWindowRequestedEventArgs) {
         }
         return;
     };
-    let title = format!("VisorGuBIMGal v{} — Gantt 4D", updater::current_version());
+    let title = format!("VisorGuBIMGal v{} — {name}", updater::current_version());
     let Ok(popup_hwnd) = create_popup_window(&title) else {
         unsafe {
             let _ = args.SetHandled(true);
@@ -976,8 +976,8 @@ fn add_handlers(webview: &ICoreWebView2) -> windows::core::Result<()> {
                 let Some(args) = args else { return Ok(()) };
                 let uri = read_pwstr(|p| args.Uri(p)).unwrap_or_default();
                 let dev = with_shell(|s| s.dev_url.clone()).flatten();
-                if logic::is_internal_popup_url(&uri, dev.as_deref()) {
-                    open_internal_popup_window(args);
+                if let Some(name) = logic::internal_popup_name(&uri, dev.as_deref()) {
+                    open_internal_popup_window(args, name);
                 } else {
                     args.SetHandled(true)?;
                     open_external(&uri);

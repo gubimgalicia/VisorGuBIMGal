@@ -1,4 +1,4 @@
-import { isValidIsoDate, type WorkCalendar } from './types';
+import { isValidIsoDate, type ConstructionSchedule, type ScheduleStep, type WorkCalendar } from './types';
 
 const MS_PER_DAY = 86_400_000;
 /** A century, as in `ganttLayout.ts`: stops the search when the holidays leave no working day. */
@@ -23,17 +23,66 @@ function addCalendarDaysMs(utcMs: number, days: number): number {
   return utcMs + Math.round(days) * MS_PER_DAY;
 }
 
+/** The calendars of a plan. */
+export type PlanCalendars = Pick<ConstructionSchedule, 'calendar' | 'calendars'>;
+
+/** The calendar of a task: its own, or the project one when it has none or it was deleted. */
+export function calendarOf(
+  plan: PlanCalendars,
+  step: Pick<ScheduleStep, 'calendar_id'>
+): WorkCalendar | undefined {
+  if (!step.calendar_id) return plan.calendar;
+  return plan.calendars?.find((c) => c.id === step.calendar_id) ?? plan.calendar;
+}
+
+/** The calendar that a task had in the baseline. Older ones did not keep it, and then it is the one of now. */
+export function baselineCalendarOf(
+  plan: PlanCalendars & Pick<ConstructionSchedule, 'baseline'>,
+  id: string,
+  step: Pick<ScheduleStep, 'calendar_id'> | undefined
+): WorkCalendar | undefined {
+  const { work, steps } = plan.baseline ?? {};
+  if (work) return calendarOf(work, steps?.[id] ?? {});
+  // A deleted task counts in the project calendar: its own is no longer known.
+  return calendarOf(plan, step ?? {});
+}
+
 export interface CompiledWorkCalendar {
   isWorkdaysMode: boolean;
   workdayMask: number; // bitmask of UTC weekdays (0..6)
   holidays: ReadonlySet<string>;
+  /** The same holidays as days since 1970: a search looks at many dates, and need not write each one. */
+  holidayDays: ReadonlySet<number>;
 }
+
+const EVERY_DAY: CompiledWorkCalendar = {
+  isWorkdaysMode: false,
+  workdayMask: 0x7f,
+  holidays: new Set(),
+  holidayDays: new Set()
+};
+
+interface CompiledEntry {
+  mode: WorkCalendar['mode'];
+  workdays: WorkCalendar['workdays'];
+  holidays: WorkCalendar['holidays'];
+  compiled: CompiledWorkCalendar;
+}
+/** A plan asks for the same few calendars many thousands of times. Their lists are never changed in place. */
+const compiledCalendars = new WeakMap<WorkCalendar, CompiledEntry>();
 
 /** Precompiles a `WorkCalendar` into a fast weekday bitmask + holiday set. */
 export function compileWorkCalendar(calendar?: WorkCalendar): CompiledWorkCalendar {
-  if (!calendar || calendar.mode !== 'workdays') {
-    return { isWorkdaysMode: false, workdayMask: 0x7f, holidays: new Set() };
-  }
+  if (!calendar || calendar.mode !== 'workdays') return EVERY_DAY;
+  const { mode, workdays, holidays } = calendar;
+  const known = compiledCalendars.get(calendar);
+  if (known && known.mode === mode && known.workdays === workdays && known.holidays === holidays) return known.compiled;
+  const compiled = compileWorkdays(calendar);
+  compiledCalendars.set(calendar, { mode, workdays, holidays, compiled });
+  return compiled;
+}
+
+function compileWorkdays(calendar: WorkCalendar): CompiledWorkCalendar {
   const days =
     calendar.workdays && calendar.workdays.length > 0 ? calendar.workdays : DEFAULT_WORKDAYS;
   let mask = 0;
@@ -48,15 +97,28 @@ export function compileWorkCalendar(calendar?: WorkCalendar): CompiledWorkCalend
   for (const h of calendar.holidays ?? []) {
     if (isValidIsoDate(h)) holidays.add(h);
   }
-  return { isWorkdaysMode: true, workdayMask: mask, holidays };
+  const holidayDays = new Set([...holidays].map((h) => parseUtcMs(h) / MS_PER_DAY));
+  return { isWorkdaysMode: true, workdayMask: mask, holidays, holidayDays };
+}
+
+/** Whether both have the same working days, however they are written. */
+export function sameWorkingDays(a?: WorkCalendar, b?: WorkCalendar): boolean {
+  if (a === b) return true;
+  const [x, y] = [compileWorkCalendar(a), compileWorkCalendar(b)];
+  return (
+    x.isWorkdaysMode === y.isWorkdaysMode &&
+    x.workdayMask === y.workdayMask &&
+    x.holidays.size === y.holidays.size &&
+    [...x.holidays].every((day) => y.holidays.has(day))
+  );
 }
 
 function isWorkingDayMs(utcMs: number, compiled: CompiledWorkCalendar): boolean {
   if (!compiled.isWorkdaysMode) return true;
-  const dow = new Date(utcMs).getUTCDay();
+  const day = utcMs / MS_PER_DAY;
+  const dow = (((day + 4) % 7) + 7) % 7; // 1970-01-01 was a Thursday
   if ((compiled.workdayMask & (1 << dow)) === 0) return false;
-  if (compiled.holidays.size > 0 && compiled.holidays.has(formatUtcMs(utcMs))) return false;
-  return true;
+  return !compiled.holidayDays.has(day);
 }
 
 /** True when `isoDate` is a working day under `calendar` (always true in calendar-days mode). */

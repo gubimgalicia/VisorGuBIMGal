@@ -1,11 +1,13 @@
 import { createSignal, For, Show, type Component } from 'solid-js';
-import { BookmarkPlus, X } from './icons';
+import { AlertTriangle, BookmarkPlus, X } from './icons';
 import type { SavedView } from '../viewer/savedViews';
 import { t } from '../i18n';
 
 interface SavedViewsBarProps {
   views: readonly SavedView[];
   nextIndex: number;
+  /** The browser could not keep them. */
+  notSaved: boolean;
   onSave: (name: string) => void;
   onApply: (view: SavedView) => void;
   onDelete: (id: string) => void;
@@ -47,6 +49,13 @@ export const SavedViewsBar: Component<SavedViewsBarProps> = (props) => {
           <BookmarkPlus size={14} />
         </button>
       </div>
+
+      <Show when={props.notSaved}>
+        <p class="session-not-saved" role="status" data-testid="views-not-saved">
+          <AlertTriangle size={14} />
+          <span>{t('savedViews.notSaved')}</span>
+        </p>
+      </Show>
 
       <Show when={props.views.length > 0}>
         <ul class="saved-views-list">

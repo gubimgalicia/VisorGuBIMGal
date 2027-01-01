@@ -9,6 +9,7 @@ import {
 } from '../../../domain/schedule4d/scheduleHealth';
 import type { ConstructionSchedule } from '../../../domain/schedule4d/types';
 import { t } from '../../i18n';
+import { LazyRows } from '../LazyRows';
 import {
   AlertCircle,
   AlertTriangle,
@@ -194,7 +195,8 @@ export const ScheduleHealthPanel: Component<ScheduleHealthPanelProps> = (props) 
         </div>
       </Show>
 
-      <div class={styles.body}>
+      {/* `panel-body` lets LazyRows attach its IntersectionObserver to this scroll container. */}
+      <div class={`${styles.body} panel-body`}>
         <Show
           when={props.schedule.steps.length > 0}
           fallback={
@@ -250,28 +252,26 @@ export const ScheduleHealthPanel: Component<ScheduleHealthPanelProps> = (props) 
                   <Show when={isExpanded(finding.check)}>
                     <div class={styles.cardBody}>
                       <p class={styles.hint}>{checkHint(finding.check)}</p>
-                      <ul class={styles.stepList}>
-                        <For each={finding.stepIds}>
-                          {(stepId) => {
-                            const label = () => stepNameById().get(stepId) ?? stepId;
-                            return (
-                              <li>
-                                <button
-                                  type="button"
-                                  class={styles.stepBtn}
-                                  onClick={() => props.onSelectStep(stepId)}
-                                  title={t('planning.health.selectTaskTitle', { name: label() })}
-                                >
-                                  <span class={styles.stepName}>{label()}</span>
-                                  <Show when={label() !== stepId}>
-                                    <span class={styles.stepId}>{stepId}</span>
-                                  </Show>
-                                </button>
-                              </li>
-                            );
-                          }}
-                        </For>
-                      </ul>
+                      <LazyRows items={finding.stepIds} rowPx={30}>
+                        {(stepId) => {
+                          const label = () => stepNameById().get(stepId) ?? stepId;
+                          return (
+                            <div role="listitem" class={styles.stepWrap}>
+                              <button
+                                type="button"
+                                class={styles.stepBtn}
+                                onClick={() => props.onSelectStep(stepId)}
+                                title={t('planning.health.selectTaskTitle', { name: label() })}
+                              >
+                                <span class={styles.stepName}>{label()}</span>
+                                <Show when={label() !== stepId}>
+                                  <span class={styles.stepId}>{stepId}</span>
+                                </Show>
+                              </button>
+                            </div>
+                          );
+                        }}
+                      </LazyRows>
                     </div>
                   </Show>
                 </section>

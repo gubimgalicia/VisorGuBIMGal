@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Header } from './ui/components/Header';
 import { ModelsPanel } from './ui/components/ModelsPanel';
 import { SpatialTreePanel } from './ui/components/SpatialTreePanel';
@@ -11,7 +11,9 @@ import { stationsOfSteps, type ElementSpans } from './domain/schedule4d/stepStat
 import type { StepStations } from './domain/schedule4d/timeLocation';
 import { LEFT_TABS } from './domain/session/workspaceTabs';
 import { svgsToPdf } from './ui/viewer/svgToPdf';
-import { GanttWorkspace } from './ui/components/gantt/GanttPlannerWindow';
+import { applyEdit, budgetHostTransport, createBudgetHost, type BudgetHostState, type BudgetRequest } from './ui/components/cost/budgetBridge';
+import { GanttDock, type DockView } from './ui/components/gantt/GanttDock';
+import { loadPlace, savePlace, tooSmallToDock, type GanttPlace } from './ui/components/gantt/ganttPlace';
 import { SectionDxfPanel } from './ui/components/SectionDxfPanel';
 import { GisLayersPanel } from './ui/components/GisLayersPanel';
 import { GisMapPanel } from './ui/components/GisMapPanel';
@@ -70,6 +72,7 @@ import {
   extractDeclaredQuantities,
   type SelectedQuantities
 } from './ui/viewer/elementQuantities';
+import { measureSteps } from './ui/viewer/stepQuantities';
 import { applySavedView, captureSavedView, type SavedView } from './ui/viewer/savedViews';
 import { MeasureOverlay } from './ui/components/MeasureOverlay';
 import { AlignmentOverlay } from './ui/components/AlignmentOverlay';
@@ -77,6 +80,9 @@ import { ConstructabilityOverlay } from './ui/components/ConstructabilityOverlay
 import {
   buildConstructabilityBcfTopic,
   buildConstructabilityIssueIsolation,
+  issueObstacleElements,
+  issueObstacleRgba,
+  issuePrimaryElements,
   formatConstructabilityIssueTitle,
   ISSUE_OBSTACLE_RGBA,
   ISSUE_PRIMARY_RGBA
@@ -124,15 +130,12 @@ import {
   todayIsoUtc,
   build4dVisualSnapshot,
   findUnlinkedElements,
-  generateScheduleFromModel
+  generateScheduleFromModel,
+  resolveSharedPlan,
+  stepBindingKey
 } from './domain/schedule4d/schedule';
+import { chooseImportedProject, importScheduleFile, saveScheduleFile } from './ui/stores/scheduleFiles';
 import {
-  exportMsProjectXml,
-  exportScheduleCsv,
-  serializeScheduleJson
-} from './domain/schedule4d/exchange';
-import {
-  buildDetachedGanttUrl,
   createGanttBridgeTransport,
   type DetachedModelSummary,
   type DetachedSelectionSummary,
@@ -141,8 +144,25 @@ import {
   type GanttPlannerToHostMsg,
   type ScheduleExportFormat
 } from './domain/schedule4d/ganttBridge';
+import type { MeasureState } from './domain/schedule4d/quantityDuration';
 import { resolveCadShortcut } from './ui/viewer/cadShortcuts';
 import { createSceneSession } from './ui/stores/sceneSession';
+import { buildWindowUrl, openWindowChannelId } from './domain/windowBridge';
+import { titleOf, findItem } from './domain/cost/budgetRows';
+import { isExtrasFile } from './domain/cost/extrasFile';
+import { codesOf, costLinks, isCodeProperty, itemsOfElement } from './domain/cost/costLinks';
+import { allocateCost, proposeCostLinks, withoutStale, withShare } from './domain/cost/costTasks';
+import { earnedValue, linkedCosts, type PlanCosts } from './domain/schedule4d/earnedValue';
+import type { PlanMonth } from './domain/cost/cashFlow';
+import { costCurve } from './domain/cost/costSchedule';
+import { certificationCurveSamples } from './domain/cost/certification';
+import { createBudgetTools } from './ui/components/cost/budgetTools';
+import { createBudgetFiles } from './ui/components/cost/budgetFiles';
+import type { BudgetPlan, BudgetStep, LinkReport } from './ui/components/cost/BudgetPlanBar';
+import { createElementIndex, elementsOfItem, elementsOfSteps, itemColors, type ItemElements } from './ui/viewer/budgetElements';
+import { bcfStore } from './ui/stores/bcfStore';
+import { budgetStore } from './ui/stores/budgetStore';
+import type { CostLinksByStep } from './ui/stores/schedule4dStore';
 import { onClearSession, startSessionSync } from './ui/stores/sessionSync';
 import { sessionPersistence } from './infrastructure/storage/sessionDb';
 import type {
@@ -178,7 +198,7 @@ import {
 import { formatLength, formatNumber, getIntlLocale, t } from './ui/i18n';
 import shellStyles from './ui/styles/WorkspaceShell.module.css';
 
-const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf'];
+const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'dxf', 'schedule4d', 'ids', 'bcf'];
 
 /** Equality of memos that build an object: the same value in every field. */
 function sameFields<T extends object>(a: T, b: T): boolean {
@@ -198,10 +218,30 @@ export default function App() {
   const selectionSetsState = useStore(selectionSetsStore);
   const pluginState = useStore(pluginRegistry);
 
-  const [ganttModalOpen, setGanttModalOpen] = createSignal(false);
-  const [ganttPopupBlocked, setGanttPopupBlocked] = createSignal(false);
-  const ganttChannelId = `s4d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  /** What is open under the model. The planner may be in its own window meanwhile. */
+  const [dockView, setDockView] = createSignal<DockView | null>(null);
+  const [ganttDocked, setGanttDocked] = createSignal(false);
+  const [ganttPlace, setGanttPlace] = createSignal(loadPlace());
+  /** In a small window the budget is over the model, until the user says otherwise. It is no preference to keep. */
+  const [isSmall, setIsSmall] = createSignal(false);
+  const noRoom = () => tooSmallToDock(window.innerWidth, window.innerHeight);
+  const [lacksRoom, setLacksRoom] = createSignal(noRoom());
+  const measureRoom = () => setLacksRoom(noRoom());
+  window.addEventListener('resize', measureRoom);
+  onCleanup(() => window.removeEventListener('resize', measureRoom));
+  const changeGanttPlace = (patch: Partial<GanttPlace>) => {
+    if (patch.maximised !== undefined) setIsSmall(false);
+    savePlace(setGanttPlace((last) => ({ ...last, ...patch })));
+  };
+  const dockPlace = createMemo<GanttPlace>(() => ({ ...ganttPlace(), maximised: ganttPlace().maximised || isSmall() }));
+  createEffect(on([dockView, lacksRoom], ([view, lacks]) => setIsSmall(view === 'budget' && lacks)));
+  const windowChannel = openWindowChannelId();
   let ganttPopupRef: Window | null = null;
+  let budgetPopupRef: Window | null = null;
+  const [budgetDetached, setBudgetDetached] = createSignal(false);
+  const [budgetNotice, setBudgetNotice] = createSignal<string | null>(null);
+  /** Under the model or in its own window. */
+  const budgetOnScreen = createMemo(() => dockView() === 'budget' || budgetDetached());
 
   const [isExportingCsv, setIsExportingCsv] = createSignal(false);
   const [isExportingGlb, setIsExportingGlb] = createSignal(false);
@@ -424,11 +464,128 @@ export default function App() {
 
   const ganttStations = createMemo(computeStations);
 
+  const [measured4d, setMeasured4d] = createSignal<MeasureState | null>(null);
+  let measuring4d: AbortController | null = null;
+  const cancelMeasure4d = (): void => {
+    measuring4d?.abort();
+    measuring4d = null;
+    if (measured4d()?.status === 'measuring') setMeasured4d(null);
+  };
+  // Other models, other quantities.
+  const matchesReset4d = createMemo(() => schedule4dState().matchesResetCount);
+  createEffect(
+    on(
+      matchesReset4d,
+      () => {
+        cancelMeasure4d();
+        setMeasured4d(null);
+      },
+      { defer: true }
+    )
+  );
+  const handleMeasureSteps = async (requestId: string, stepIds: readonly string[]): Promise<void> => {
+    cancelMeasure4d();
+    const run = new AbortController();
+    measuring4d = run;
+    const state: MeasureState = { requestId, status: 'measuring', done: 0, total: 0, steps: {} };
+    setMeasured4d(state);
+    try {
+      // A binding just edited is still being matched: its old elements would be measured.
+      while (schedule4dStore.getState().matchesStale) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (run.signal.aborted) return;
+      }
+      const { schedule, stepMatches } = schedule4dStore.getState();
+      const steps = (schedule?.steps ?? []).filter((s) => stepIds.includes(s.id));
+      let shownAt = 0;
+      const quantities = await measureSteps({
+        stepIds: steps.map((s) => s.id),
+        stepMatches,
+        models: models(),
+        spatialTrees: spatialTrees(),
+        kernel,
+        signal: run.signal,
+        onProgress: (done, total) => {
+          // Each update sends the whole plan to the planner window.
+          if (run.signal.aborted || performance.now() - shownAt < 500) return;
+          shownAt = performance.now();
+          setMeasured4d({ ...state, done, total });
+        }
+      });
+      if (run.signal.aborted) return;
+      setMeasured4d({
+        ...state,
+        status: 'done',
+        steps: Object.fromEntries(
+          steps.map((s) => [s.id, { binding: stepBindingKey(s), quantities: quantities[s.id] }])
+        )
+      });
+    } catch (err) {
+      if (run.signal.aborted) return;
+      setMeasured4d({ ...state, status: 'failed', message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  // What each task costs. Here, as the planner snapshot below reads it at once.
+  const budgetState = useStore(budgetStore);
+  const budgetRead = useStoreSelector(budgetStore, (s) => s.read);
+  const budgetLinks = createMemo(() => {
+    const read = budgetRead();
+    return read && read.budget.kind !== 'priceBank' ? costLinks(read.budget, read.amounts) : null;
+  });
+  const certifications = useStoreSelector(budgetStore, (s) => s.certifications);
+  const planSteps = createMemo(() => schedule4dState().schedule?.steps ?? null);
+  const costAllocation = createMemo(() => {
+    const read = budgetRead();
+    const steps = planSteps();
+    return read && steps && budgetLinks() ? allocateCost(read.budget, read.amounts, steps) : null;
+  });
+  const planCosts = createMemo((): PlanCosts | null => {
+    const read = budgetRead();
+    const allocation = costAllocation();
+    if (!read || !allocation) return null;
+    // Links to another budget say nothing about this one, and are not a plan without costs.
+    if (allocation.byStep.size === 0 && allocation.stale > 0) return null;
+    return {
+      currency: read.budget.currency,
+      decimals: Math.abs(read.budget.decimals.amount),
+      byStep: Object.fromEntries(
+        [...allocation.byStep].map(([id, costs]) => [id, costs.reduce((sum, c) => sum + c.amount, 0)])
+      ),
+      linked: allocation.linked,
+      unlinked: allocation.unlinked,
+      certified: certificationCurveSamples(read.budget, read.amounts, certifications())
+    };
+  });
+  /** Only in one currency: what was earned in another says nothing of this budget. */
+  const planEarned = createMemo(() => {
+    const { schedule } = schedule4dState();
+    const costs = planCosts();
+    return schedule && costs && (schedule.baseline?.currency ?? costs.currency) === costs.currency ? earnedValue(schedule, costs) : null;
+  });
+  /** For the cash flow of the budget: only while it is on screen, as it goes over every day of the plan. */
+  const bcfTopics = useStoreSelector(bcfStore, (s) => s.project.topics);
+  const bcfTopicNames = createMemo(() => bcfTopics().map(({ guid, title, topicStatus }) => ({ guid, title, topicStatus })));
+  const planMonths = createMemo(
+    (): readonly PlanMonth[] | null => {
+      const { schedule } = schedule4dState();
+      const costs = planCosts();
+      if (!budgetOnScreen() || !schedule || !costs || costs.linked === 0) return null;
+      const byStep = new Map(Object.entries(costs.byStep).map(([id, amount]) => [id, [{ amount }]]));
+      const { linked, unlinked, decimals } = costs;
+      const { monthly } = costCurve({ schedule: resolveSharedPlan(schedule).schedule }, { byStep, linked, unlinked, total: linked + unlinked }, { decimals });
+      return monthly.map(({ month, planned }) => ({ month, amount: planned }));
+    },
+    null,
+    { equals: (a, b) => a === b || (a !== null && b !== null && a.length === b.length && a.every((m, i) => sameFields(m, b[i]))) }
+  );
+  const [ganttNotice, setGanttNotice] = createSignal<GanttHostSnapshot['notice']>(null);
   const ganttHostSnapshot = createMemo((): GanttHostSnapshot => {
     const s4d = schedule4dState();
     return {
       schedule: s4d.schedule,
       activeDate: s4d.activeDate,
+      playback: s4d.playback,
       enabled: s4d.enabled,
       visualPreset: s4d.visualPreset,
       ghostPending: s4d.ghostPending,
@@ -437,15 +594,20 @@ export default function App() {
       unscheduledMode: s4d.unscheduledMode,
       showCriticalPath: s4d.showCriticalPath,
       selectedStepId: s4d.selectedStepId,
+      notSaved: s4d.notSaved,
       canUndo: s4d.canUndo,
       canRedo: s4d.canRedo,
       stepMatchCounts: stepMatchCounts4d(),
+      costs: planCosts(),
       issueCountsByStepId: s4d.constructabilityReport?.byStepId,
       modelSummary: ganttModelSummary(),
       selectedElement: ganttSelectedSummary(),
       alignments: ganttAlignments(),
       activeAlignmentId: ganttAlignment()?.id ?? null,
       stations: ganttStations(),
+      measured: measured4d(),
+      importReport: s4d.importReport,
+      notice: ganttNotice(),
       locale: uiLocale()
     };
   }, undefined, { equals: sameFields });
@@ -535,45 +697,28 @@ export default function App() {
     void handleFrameMatches(unlinked.unlinkedByModel);
   };
 
-  const handleExportSchedule4d = async (format: ScheduleExportFormat): Promise<void> => {
-    const sched = schedule4dStore.getState().schedule;
-    if (!sched) return;
-    if (format === 'json') {
-      const filename = t('schedule4d.jsonFilename');
-      await filePort.saveFile({
-        defaultName: filename,
-        content: serializeScheduleJson(sched),
-        mimeType: 'application/json;charset=utf-8',
-        filterName: 'JSON',
-        extensions: ['json']
-      });
-      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
-    } else if (format === 'xml') {
-      const filename = t('schedule4d.xmlFilename');
-      await filePort.saveFile({
-        defaultName: filename,
-        content: exportMsProjectXml(sched),
-        mimeType: 'application/xml;charset=utf-8',
-        filterName: 'MS Project XML',
-        extensions: ['xml']
-      });
-      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
-    } else {
-      const filename = t('schedule4d.csvFilename');
-      await filePort.saveFile({
-        defaultName: filename,
-        content: exportScheduleCsv(sched),
-        mimeType: 'text/csv;charset=utf-8',
-        filterName: 'CSV',
-        extensions: ['csv']
-      });
-      workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+  /** The planner may be in another window, which does not see the status bar. */
+  const tellPlanner = (text: string, failed?: boolean): void => {
+    workspaceStore.setStatusText(text);
+    setGanttNotice((last) => ({ id: (last?.id ?? 0) + 1, text, ...(failed ? { failed } : {}) }));
+  };
+  const tellSaved = async (saving: Promise<string | null>): Promise<void> => {
+    try {
+      const filename = await saving;
+      if (filename) tellPlanner(t('schedule4d.exportedStatus', { filename }));
+    } catch (err) {
+      tellPlanner(t('schedule4d.saveError', { message: err instanceof Error ? err.message : t('common.unknownError') }), true);
     }
   };
 
-  const handlePrintGantt = async (request: GanttPrintRequest): Promise<void> => {
+  const handleExportSchedule4d = async (format: ScheduleExportFormat): Promise<string | null> => {
     const sched = schedule4dStore.getState().schedule;
-    if (!sched) return;
+    return sched ? saveScheduleFile(filePort, resolveSharedPlan(sched).schedule, format) : null;
+  };
+
+  const handlePrintGantt = async (request: GanttPrintRequest): Promise<string | null> => {
+    const sched = schedule4dStore.getState().schedule;
+    if (!sched) return null;
     const pages = ganttToSvgPages(sched, { ...request, title: sched.project_name, locale: getIntlLocale() });
     const filename = t('gantt.printFilename');
     const saved = await filePort.saveFile({
@@ -590,7 +735,7 @@ export default function App() {
       filterName: 'PDF',
       extensions: ['pdf']
     });
-    if (saved) workspaceStore.setStatusText(t('schedule4d.exportedStatus', { filename }));
+    return saved ? filename : null;
   };
 
   const dispatchGanttCommand = (msg: GanttPlannerToHostMsg): void => {
@@ -638,6 +783,12 @@ export default function App() {
       case 'set-calendar':
         schedule4dStore.setCalendar(msg.calendar);
         break;
+      case 'set-calendars':
+        schedule4dStore.setCalendars(msg.calendars);
+        break;
+      case 'set-resources':
+        schedule4dStore.setResources(msg.resources);
+        break;
       case 'set-tracking':
         schedule4dStore.setTracking(msg.patch);
         break;
@@ -671,46 +822,467 @@ export default function App() {
         handleHighlightUnlinked4d();
         break;
       case 'print-gantt':
-        void handlePrintGantt(msg.request);
+        void tellSaved(handlePrintGantt(msg.request));
         break;
       case 'show-time-location':
         setStationsWanted(msg.open);
+        break;
+      case 'measure-steps':
+        void handleMeasureSteps(msg.requestId, msg.stepIds);
+        break;
+      case 'cancel-measure':
+        if (measured4d()?.requestId === msg.requestId) cancelMeasure4d();
         break;
       case 'set-active-alignment':
         alignmentStore.setActiveId(msg.alignmentId);
         break;
       case 'export-schedule':
-        void handleExportSchedule4d(msg.format);
+        void tellSaved(handleExportSchedule4d(msg.format));
+        break;
+      case 'import-schedule':
+        importScheduleFile(msg.name, msg.bytes);
+        break;
+      case 'choose-import-project':
+        chooseImportedProject(msg.projectId);
+        break;
+      case 'close-import-report':
+        schedule4dStore.setImportReport(null);
+        break;
+      case 'set-playing':
+        schedule4dStore.setPlaying('planner', msg.playing);
         break;
       case 'ready':
       case 'ping':
       case 'planner-closing':
+      case 'dock-planner':
         break;
     }
   };
 
-  const ganttBridge = createGanttBridgeTransport(ganttChannelId, 'host');
+  const ganttBridge = createGanttBridgeTransport(windowChannel.id, 'host');
 
-  const handleOpenDetachedGantt = (): void => {
-    if (ganttPopupRef && !ganttPopupRef.closed) {
-      ganttPopupRef.focus();
-      schedule4dStore.setDetachedOpen(true);
-      setGanttModalOpen(false);
+  const dockGantt = (): void => {
+    changeGanttPlace({ where: 'docked' });
+    setGanttDocked(true);
+    setDockView('plan');
+  };
+
+  const closeDock = (): void => {
+    setGanttDocked(false);
+    setDockView(null);
+  };
+
+  // The selected item of the budget in the 3D view, and the items of the selected element.
+  const budgetSelectedId = useStoreSelector(budgetStore, (s) => s.selectedId);
+  const indexElementsOf = createElementIndex(kernel);
+  const [itemElements, setItemElements] = createSignal<ItemElements | null>(null);
+  let itemTicket = 0;
+  createEffect(() => {
+    const ticket = ++itemTicket;
+    const id = budgetSelectedId();
+    const links = budgetLinks();
+    const read = budgetRead();
+    const trees = spatialTrees();
+    const ready = models().filter((m) => m.status === 'ready');
+    const hidden = new Set(ready.filter((m) => !m.visible).map((m) => m.id));
+    const item = budgetOnScreen() && read && id !== null ? findItem(read.budget.root, id) : null;
+    if (!item || !links || ready.length === 0) {
+      setItemElements(null);
       return;
     }
-    const popupUrl = buildDetachedGanttUrl(window.location.href, ganttChannelId);
-    const popup = window.open(popupUrl, 'gubim-gantt-4d', 'width=1360,height=780,resizable=yes');
-    if (popup) {
-      ganttPopupRef = popup;
-      setGanttPopupBlocked(false);
-      setGanttModalOpen(false);
-      schedule4dStore.setDetachedOpen(true);
-      ganttBridge.send({ kind: 'snapshot', payload: ganttHostSnapshot() });
-    } else {
-      // Browser blocked popups: open full interactive Gantt workspace in an embedded modal fallback.
-      setGanttPopupBlocked(true);
-      setGanttModalOpen(true);
+    void indexElementsOf(ready.map((m) => ({ id: m.id, tree: trees[m.id] ?? null })))
+      .then((index) => {
+        if (ticket === itemTicket) setItemElements(elementsOfItem(item, links, index, hidden));
+      })
+      .catch((err: unknown) => {
+        // A model closed meanwhile starts this again.
+        if (ticket !== itemTicket) return;
+        setItemElements(null);
+        console.error('Budget elements:', err);
+      });
+  });
+  const itemTitle = (id: string): string => {
+    const read = budgetRead();
+    const item = read && findItem(read.budget.root, id);
+    return item ? `${item.code} ${titleOf(read.budget, item.concept)}`.trim() : id;
+  };
+  const itemColorScheme = createMemo(() => {
+    const elements = itemElements();
+    return elements && elements.found > 0 ? itemColors(elements, itemTitle(elements.itemId)) : null;
+  });
+  const elementCost = createMemo(() => {
+    const element = displaySelectedElement();
+    const links = budgetLinks();
+    const read = budgetRead();
+    if (!element || !links || !read) return null;
+    const codes = element.propertySets.flatMap((set) =>
+      set.properties.filter((p) => isCodeProperty(p.name)).flatMap((p) => codesOf(String(p.value ?? '')))
+    );
+    const shares = itemsOfElement(links, element.globalId, codes);
+    return shares.length > 0 ? { budget: read.budget, shares } : null;
+  });
+  const NO_ITEMS: readonly string[] = [];
+  /** The items of the selected element, for the table to point at them. Without an amount, the last ones. */
+  const markedItems = createMemo(() => {
+    const shares = elementCost()?.shares;
+    if (!shares) return NO_ITEMS;
+    return [...shares].sort((a, b) => (b.amount ?? -Infinity) - (a.amount ?? -Infinity)).map((s) => s.item.id);
+  });
+  const isolateItem = (): void => {
+    const elements = itemElements();
+    if (!elements) return;
+    // The 4D view decides what is seen while it is on.
+    schedule4dStore.setEnabled(false);
+    handleIsolate({ by: 'search', label: itemTitle(elements.itemId), matches: elements.matches });
+    void handleFrameMatches(elements.matches);
+  };
+
+  // How the items of the budget get their tasks.
+  const [linkReport, setLinkReport] = createSignal<(LinkReport & { after: unknown }) | null>(null);
+  const [linking, setLinking] = createSignal(false);
+  createEffect(on(budgetRead, () => setLinkReport(null), { defer: true }));
+  const autoLinkCosts = async (): Promise<void> => {
+    const read = budgetRead();
+    const links = budgetLinks();
+    if (!read || !links || linking()) return;
+    setLinking(true);
+    try {
+      const trees = spatialTrees();
+      const ready = models().filter((m) => m.status === 'ready');
+      const index = await indexElementsOf(ready.map((m) => ({ id: m.id, tree: trees[m.id] ?? null })));
+      const { schedule, stepMatches } = schedule4dStore.getState();
+      // The budget or the plan may have been closed meanwhile.
+      if (!schedule || budgetRead() !== read) return;
+      const { byStep, open } = elementsOfSteps(schedule.steps, stepMatches, index);
+      const proposal = proposeCostLinks(read.budget, links, schedule.steps, byStep, open);
+      schedule4dStore.setCostLinks(proposal.changes);
+      setLinkReport({
+        linked: proposal.linked.length,
+        doubtful: proposal.doubtful.map((id) => findItem(read.budget.root, id)?.code ?? id),
+        after: schedule4dStore.getState().schedule
+      });
+    } catch (err) {
+      console.error('Budget links:', err);
+      workspaceStore.setStatusText(t('cost.linkFailed'));
+    } finally {
+      setLinking(false);
     }
+  };
+  const budgetPlan = createMemo((): BudgetPlan | null => {
+    const steps = planSteps();
+    const allocation = costAllocation();
+    if (!steps || !allocation) return null;
+    const report = linkReport();
+    const { matchesStale } = schedule4dState();
+    return {
+      steps,
+      allocation,
+      busy: linking() || (matchesStale && models().some((m) => m.status === 'ready')),
+      report,
+      onAutoLink: () => void autoLinkCosts(),
+      onRemoveStale: () => {
+        const read = budgetRead();
+        if (read) schedule4dStore.setCostLinks(withoutStale(read.budget, steps));
+      },
+      onSetShare: (itemId, stepId, share) => schedule4dStore.setCostLinks(withShare(steps, itemId, stepId, share)),
+      onUndo:
+        report && report.after === schedule4dState().schedule
+          ? () => {
+              setLinkReport(null);
+              schedule4dStore.undo();
+            }
+          : null,
+      onDismiss: () => setLinkReport(null)
+    };
+  });
+
+  const budgetTools = createBudgetTools({
+    store: budgetStore,
+    active: budgetOnScreen,
+    read: budgetRead,
+    links: budgetLinks,
+    models,
+    spatialTrees,
+    indexElements: indexElementsOf,
+    kernel,
+    schedule: () => schedule4dState().schedule,
+    allocation: costAllocation,
+    earnedValue: planEarned,
+    planMonths,
+    topics: bcfTopicNames,
+    addTopic: (topic) => bcfStore.addPendingTopic(topic),
+    picked: () => displaySelectedElement()?.globalId || null,
+    filePort
+  });
+
+  /** What came of the last file that the budget window asked to save. */
+  const [savedFile, setSavedFile] = createSignal<BudgetHostState['savedFile']>(null);
+  const budgetFiles = createBudgetFiles({
+    store: budgetStore,
+    filePort,
+    picked: () => displaySelectedElement()?.globalId || null
+  });
+  // The tasks name the items of the budget: a new code is new for them too.
+  budgetStore.onRename((move, token, restore) => schedule4dStore.renameCostItems(move.ids, token, restore as CostLinksByStep | undefined));
+  // The user has painted the model in another way: the budget does not go on saying that it is its colours.
+  createEffect(
+    on(
+      () => displayState().colorOverrideMode,
+      (mode, before) => {
+        if (before !== 'budget-item' || mode === 'budget-item' || mode === 'schedule-4d') return;
+        if (untrack(budgetTools.scheme) === null) return;
+        budgetStore.select(null);
+        budgetTools.setColors('item');
+      },
+      { defer: true }
+    )
+  );
+
+  const openBudgetFile = (file: File): void => {
+    if (budgetDetached()) budgetPopupRef?.focus();
+    else setDockView('budget');
+    if (isExtrasFile(file.name)) budgetFiles.openData(file);
+    else void budgetStore.open(file);
+  };
+
+  const dockBudget = (): void => {
+    changeGanttPlace({ budget: 'docked' });
+    setDockView('budget');
+  };
+  const detachBudget = (): void => {
+    setBudgetNotice(null);
+    if (budgetPopupRef && !budgetPopupRef.closed) {
+      budgetPopupRef.focus();
+    } else {
+      const url = buildWindowUrl(window.location.href, 'budget', windowChannel.id);
+      const popup = window.open(url, 'gubim-budget-5d', 'width=1360,height=780,resizable=yes');
+      if (!popup) {
+        // Not a choice of the user: the next time the window is tried again.
+        setDockView('budget');
+        setBudgetNotice(t('cost.popupBlocked'));
+        return;
+      }
+      budgetPopupRef = popup;
+    }
+    // From now on, and not when it answers: what is painted in the model would come and go.
+    setBudgetDetached(true);
+    if (dockView() === 'budget') setDockView(null);
+    changeGanttPlace({ budget: 'window' });
+  };
+  /** Where it was the last time. */
+  const handleOpenBudget = (): void => {
+    if (budgetDetached() || ganttPlace().budget === 'window') detachBudget();
+    else dockBudget();
+  };
+
+  /** Only what the budget reads of a task: a change of dates is no news for it. */
+  const budgetSteps = createMemo(
+    () => planSteps()?.map(({ id, name, kind, cost_links }): BudgetStep => ({ id, name, kind, cost_links })) ?? null,
+    null,
+    { equals: (a, b) => a === b || (a !== null && b !== null && a.length === b.length && a.every((s, i) => sameFields(s, b[i]))) }
+  );
+  /** Without the plan that it goes with, which would travel whole. */
+  const linkReportOnly = createMemo(() => {
+    const report = linkReport();
+    return report && { linked: report.linked, doubtful: report.doubtful };
+  });
+  const budgetKeys = new WeakMap<object, string>();
+  const keyOfBudget = (read: object | null): string | null => {
+    if (!read) return null;
+    const key = budgetKeys.get(read) ?? crypto.getRandomValues(new Uint32Array(2)).join('-');
+    budgetKeys.set(read, key);
+    return key;
+  };
+  const collectBudget = (): BudgetHostState => {
+    const state = budgetStore.getState();
+    const plan = budgetPlan();
+    return {
+      key: keyOfBudget(state.base),
+      source: state.read && state.source,
+      reading: state.reading,
+      error: state.error,
+      selectedId: state.selectedId,
+      notSaved: state.notSaved,
+      certifications: state.certifications,
+      certification: state.certification,
+      replaced: state.replaced,
+      elsewhere: state.elsewhere,
+      shown: state.shown,
+      canGoBack: state.undo !== null,
+      certificationSteps: state.history.length,
+      revision: state.revision,
+      saved: state.saved,
+      dataSaved: state.dataSaved,
+      move: state.move,
+      effect: state.effect,
+      editsLost: state.editsLost,
+      undoSteps: state.past.length,
+      redoSteps: state.future.length,
+      saving: budgetFiles.saving(),
+      fileNotice: budgetFiles.notice(),
+      savedFile: savedFile(),
+      picked: budgetFiles.picked(),
+      marked: markedItems(),
+      steps: plan && budgetSteps(),
+      linking: plan?.busy ?? false,
+      linkReport: plan && linkReportOnly(),
+      canUndoLinks: Boolean(plan?.onUndo),
+      elements: itemElements(),
+      hasModels: budgetTools.hasModels(),
+      colors: budgetTools.colors(),
+      comparison: budgetTools.comparison(),
+      canPropose: budgetTools.propose() !== null,
+      picking: budgetTools.picking(),
+      earnedValue: budgetTools.earnedValue(),
+      planMonths: budgetTools.planMonths(),
+      topics: budgetTools.topics(),
+      notice: budgetTools.notice(),
+      locale: uiLocale()
+    };
+  };
+  const actOnBudget = (request: BudgetRequest): void => {
+    switch (request.do) {
+      case 'open':
+        return void budgetStore.open(request.file);
+      case 'close':
+        return budgetStore.close();
+      case 'go-back':
+        return budgetStore.undo();
+      case 'dismiss-undo':
+        return budgetStore.dismissUndo();
+      case 'adopt':
+        return budgetStore.adoptCertifications();
+      case 'dismiss-error':
+        return budgetStore.dismissError();
+      case 'select':
+        return budgetStore.select(request.id);
+      case 'edit':
+        // Another tab may have changed the budget meanwhile. The window will see it when it hears the answer.
+        if (budgetStore.getState().revision === request.from) budgetStore.edit(request.change, request.to);
+        return;
+      case 'undo-edit':
+        return budgetStore.undoEdit();
+      case 'redo-edit':
+        return budgetStore.redoEdit();
+      case 'dismiss-effect':
+        return budgetStore.dismissEffect();
+      case 'save':
+        return budgetFiles.save();
+      case 'save-data':
+        return budgetFiles.saveData();
+      case 'open-data':
+        return budgetFiles.openData(request.file);
+      case 'create':
+        return budgetFiles.create(request.title);
+      case 'dismiss-file-notice':
+        return budgetFiles.dismissNotice();
+      case 'charset':
+        return void budgetStore.setCharset(request.charset);
+      case 'select-certification':
+        return budgetStore.selectCertification(request.number);
+      case 'remove-certification':
+        return budgetStore.removeCertification(request.number);
+      case 'undo-certification':
+        return budgetStore.undoCertification();
+      case 'edit-certification': {
+        // Another tab may have removed it: there is nothing to change then.
+        const now = budgetStore.getState().certifications.find((c) => c.number === request.edit.was);
+        if (now) budgetStore.putCertification(applyEdit(now, request.edit), now.number);
+        return;
+      }
+      case 'add-certification':
+        return budgetTools.addCertification();
+      case 'propose':
+        return budgetTools.propose()?.();
+      case 'dismiss-notice':
+        return budgetTools.dismissNotice();
+      case 'import-certification':
+        return budgetTools.importCertification(request.file);
+      case 'export-certification':
+        return budgetTools.exportCertification(request);
+      case 'save-file': {
+        const { id } = request;
+        return void budgetTools.saveFile!(request.file).then(
+          (saved) => setSavedFile({ id, saved }),
+          (err: unknown) => setSavedFile({ id, saved: false, error: err instanceof Error ? err.message : String(err) })
+        );
+      }
+      case 'colors':
+        return budgetTools.setColors(request.colors);
+      case 'compare':
+        return budgetTools.compare();
+      case 'stop-comparing':
+        return budgetTools.stopComparing();
+      case 'show-elements':
+        return budgetTools.showElements(request.guids);
+      case 'add-topic':
+        return budgetTools.addTopic(request.topic);
+      case 'picking':
+        return budgetTools.setPicking(request.guids);
+      case 'frame':
+        return void handleFrameMatches(itemElements()?.matches ?? {});
+      case 'isolate':
+        return isolateItem();
+      case 'auto-link':
+        return budgetPlan()?.onAutoLink();
+      case 'remove-stale':
+        return budgetPlan()?.onRemoveStale();
+      case 'undo-links':
+        return budgetPlan()?.onUndo?.();
+      case 'dismiss-report':
+        return budgetPlan()?.onDismiss();
+      case 'set-share':
+        return budgetPlan()?.onSetShare(request.itemId, request.stepId, request.share);
+    }
+  };
+  const budgetHost = createBudgetHost({
+    transport: budgetHostTransport(windowChannel.id),
+    collect: () => untrack(collectBudget),
+    act: (request) => untrack(() => actOnBudget(request)),
+    draft: () => budgetStore.draft()?.patch ?? null,
+    onDock: dockBudget,
+    onOpen: (open) => {
+      setBudgetDetached(open);
+      if (open) return;
+      budgetPopupRef = null;
+      // What its comparison had painted goes with it.
+      budgetTools.showElements(null);
+      budgetTools.setPicking(null);
+    }
+  });
+  createEffect(() => {
+    if (!budgetDetached()) return;
+    budgetState();
+    collectBudget();
+    budgetHost.changed();
+  });
+
+  const detachGantt = (): void => {
+    if (ganttPopupRef && !ganttPopupRef.closed) {
+      ganttPopupRef.focus();
+    } else {
+      const popupUrl = buildWindowUrl(window.location.href, 'gantt', windowChannel.id);
+      const popup = window.open(popupUrl, 'gubim-gantt-4d', 'width=1360,height=780,resizable=yes');
+      if (!popup) {
+        // Not a choice of the user: the next time the window is tried again.
+        setGanttDocked(true);
+        setDockView('plan');
+        tellPlanner(t('gantt.popupBlockedNotice'), true);
+        return;
+      }
+      ganttPopupRef = popup;
+    }
+    setGanttDocked(false);
+    if (dockView() === 'plan') setDockView(null);
+    changeGanttPlace({ where: 'window' });
+    schedule4dStore.setDetachedOpen(true);
+    ganttBridge.send({ kind: 'snapshot', payload: ganttHostSnapshot() });
+  };
+
+  /** Where it was the last time. */
+  const handleOpenGantt = (): void => {
+    if (detachedGanttOpen() || ganttPlace().where === 'window') detachGantt();
+    else dockGantt();
   };
 
   // Push live snapshots to the detached 2nd-monitor Gantt window whenever relevant state changes.
@@ -747,12 +1319,16 @@ export default function App() {
     const snap4d = visual4dSnapshot();
     // An inspected issue shows its own two colours until the user leaves it.
     if (inspecting4d()) return;
-    if (snap4d) {
+    // The item that the user is looking at goes over the 4D colours, which come back after it.
+    const item = budgetTools.scheme() ?? (budgetTools.colors() === 'item' ? itemColorScheme() : null);
+    if (item) {
+      displayStore.applyColorOverride(item, 'budget-item');
+    } else if (snap4d) {
       displayStore.applyColorOverride(
         { colorsByModel: snap4d.colorsByModel, legend: snap4d.legend },
         'schedule-4d'
       );
-    } else if (displayStore.getState().colorOverrideMode === 'schedule-4d') {
+    } else if (['schedule-4d', 'budget-item'].includes(displayStore.getState().colorOverrideMode ?? '')) {
       displayStore.clearColorOverride();
     }
   });
@@ -918,14 +1494,21 @@ export default function App() {
       }
       if (msg.kind === 'planner-closing') {
         schedule4dStore.setDetachedOpen(false);
+        schedule4dStore.setPlaying('planner', false);
         setStationsWanted(false);
+        cancelMeasure4d();
         ganttPopupRef = null;
+        return;
+      }
+      if (msg.kind === 'dock-planner') {
+        dockGantt();
         return;
       }
       dispatchGanttCommand(msg);
     });
     const onBeforeUnloadGantt = () => {
       ganttBridge.send({ kind: 'host-closing' });
+      budgetHost.closing();
     };
     window.addEventListener('beforeunload', onBeforeUnloadGantt);
 
@@ -933,6 +1516,8 @@ export default function App() {
       stopGanttBridge();
       ganttBridge.send({ kind: 'host-closing' });
       ganttBridge.dispose();
+      budgetHost.dispose();
+      windowChannel.stop();
       window.removeEventListener('beforeunload', onBeforeUnloadGantt);
       stopSessionSync();
       stopClearHook();
@@ -1022,15 +1607,15 @@ export default function App() {
             label: t('constructability.legendPrimary'),
             hex: '#f59e0b',
             rgba: ISSUE_PRIMARY_RGBA,
-            count: 1
+            count: issuePrimaryElements(issue).length
           },
           ...(issue.obstacleElement
             ? [
                 {
                   label: t('constructability.legendObstacle'),
-                  hex: '#ef4444',
-                  rgba: ISSUE_OBSTACLE_RGBA,
-                  count: 1
+                  hex: `#${rgbaU32ToBcfHex(issueObstacleRgba(issue))}`,
+                  rgba: issueObstacleRgba(issue),
+                  count: issueObstacleElements(issue).length
                 }
               ]
             : [])
@@ -1038,8 +1623,12 @@ export default function App() {
       },
       'clash'
     );
-    const b = issue.primaryElement.box;
-    const o = issue.obstacleElement?.box;
+    const around = (elements: readonly { box: readonly number[] }[]) =>
+      [0, 1, 2, 3, 4, 5].map((i) =>
+        elements.reduce((v, el) => (i < 3 ? Math.min(v, el.box[i]) : Math.max(v, el.box[i])), i < 3 ? Infinity : -Infinity)
+      );
+    const b = around(issuePrimaryElements(issue));
+    const o = issue.obstacleElement ? around(issueObstacleElements(issue)) : undefined;
     const pad = 2.0;
     renderer.fitToBounds(
       {
@@ -1071,17 +1660,17 @@ export default function App() {
     const camera = renderer.getCameraPose();
     const snapshotResult = await captureCanvasSnapshot();
 
-    const guidPrimary = await resolveRefToGuid(issue.primaryElement.ref);
-    const guidObstacle = issue.obstacleElement
-      ? await resolveRefToGuid(issue.obstacleElement.ref)
-      : null;
-    const guids = [guidPrimary, guidObstacle].filter((g): g is string => Boolean(g));
+    const guidsOf = async (elements: readonly { ref: ElementRef }[]) =>
+      (await Promise.all(elements.map((el) => resolveRefToGuid(el.ref)))).filter((g): g is string => Boolean(g));
+    const guidsPrimary = await guidsOf(issuePrimaryElements(issue));
+    const guidsObstacle = await guidsOf(issueObstacleElements(issue));
+    const guids = [...new Set([...guidsPrimary, ...guidsObstacle])];
     const coloring: { color: string; ifcGuids: string[] }[] = [];
-    if (guidPrimary) {
-      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_PRIMARY_RGBA), ifcGuids: [guidPrimary] });
+    if (guidsPrimary.length > 0) {
+      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_PRIMARY_RGBA), ifcGuids: guidsPrimary });
     }
-    if (guidObstacle) {
-      coloring.push({ color: rgbaU32ToBcfHex(ISSUE_OBSTACLE_RGBA), ifcGuids: [guidObstacle] });
+    if (guidsObstacle.length > 0) {
+      coloring.push({ color: rgbaU32ToBcfHex(issueObstacleRgba(issue)), ifcGuids: guidsObstacle });
     }
 
     const viewpoint = buildBcfViewpoint({
@@ -2473,7 +3062,7 @@ export default function App() {
   };
 
   // The header's IFC and LandXML pickers, also offered by the viewport while it is empty.
-  let openers: { ifc: () => void; landXml: () => void } | undefined;
+  let openers: { ifc: () => void; landXml: () => void; budget: () => void } | undefined;
 
   return (
     <div class="app-container" data-testid="app-shell">
@@ -2495,11 +3084,20 @@ export default function App() {
         onToggleRightDrawer={() => workspaceStore.toggleRightDrawer()}
         locale={workspaceState().locale}
         onChangeLocale={(loc) => workspaceStore.setLocale(loc)}
+        onOpenBudgetFile={openBudgetFile}
         registerOpeners={(next) => (openers = next)}
+        onOpenPlanner={handleOpenGantt}
+        onOpenBudget={handleOpenBudget}
+        isPlannerOpen={dockView() === 'plan' || detachedGanttOpen()}
+        isBudgetOpen={dockView() === 'budget' || budgetDetached()}
       />
 
-      <div class={`workspace ${shellStyles.workspace}`} data-testid="workspace">
-        {/* 44px Left Icon Rail */}
+      <div
+        class={`workspace ${shellStyles.workspace}`}
+        data-testid="workspace"
+        inert={dockView() !== null && dockPlace().maximised}
+      >
+        {/* Left rail */}
         <nav
           class={shellStyles.leftRail}
           data-testid="left-rail"
@@ -2518,7 +3116,7 @@ export default function App() {
             title={t('app.tabs.models')}
           >
             <Layers size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.models')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.models')}</span>
           </button>
           <button
             type="button"
@@ -2530,7 +3128,7 @@ export default function App() {
             title={t('app.tabs.tree')}
           >
             <FolderTree size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.tree')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.tree')}</span>
           </button>
           <button
             type="button"
@@ -2542,7 +3140,7 @@ export default function App() {
             title={t('app.tabs.search')}
           >
             <Search size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.search')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.search')}</span>
           </button>
           <button
             type="button"
@@ -2554,7 +3152,7 @@ export default function App() {
             title={t('app.tabs.compare')}
           >
             <GitCompareArrows size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.compare')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.compare')}</span>
           </button>
           <button
             type="button"
@@ -2566,7 +3164,7 @@ export default function App() {
             title={t('app.tabs.clash')}
           >
             <AlertTriangle size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.clash')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.clash')}</span>
           </button>
           <button
             type="button"
@@ -2578,7 +3176,7 @@ export default function App() {
             title={t('app.tabs.gis')}
           >
             <MapIcon size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.gis')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.gis')}</span>
           </button>
           <div class={shellStyles.railSpacer} />
           <button
@@ -2697,6 +3295,7 @@ export default function App() {
             onOpenFile={(file) => void loadIfcFile(file)}
             onOpenFiles={(files) => void loadIfcFiles(files)}
             onOpenLandXmlFiles={(files) => void handleOpenLandXmlFiles(files)}
+            onOpenBudgetFile={openBudgetFile}
             onSelectElement={(ref) => void handleSelectElement(ref)}
             onHoverElement={selectionStore.setHoveredRef}
             onInitError={workspaceStore.setRendererError}
@@ -2717,6 +3316,7 @@ export default function App() {
             isEmpty={models().length === 0 && alignmentState().entries.length === 0}
             onRequestOpenIfc={() => openers?.ifc()}
             onRequestOpenLandXml={() => openers?.landXml()}
+            onRequestOpenBudget={() => openers?.budget()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
             <div role="status" class={shellStyles.srOnly} data-testid="quiet-status">{quietStatus()}</div>
@@ -2787,6 +3387,7 @@ export default function App() {
                 onChangeColorByMode={handleChangeColorByMode}
                 onChangeColorPropName={displayStore.setColorByPropName}
                 savedViews={viewsState().savedViews}
+                savedViewsNotSaved={viewsState().notSaved}
                 nextSavedViewIndex={viewsState().nextIndex}
                 onSaveView={handleSaveView}
                 onApplyView={handleApplySavedView}
@@ -2878,17 +3479,6 @@ export default function App() {
             <button
               type="button"
               role="tab"
-              aria-selected={workspaceState().rightTab === 'schedule4d'}
-              class={`tab-btn tab-s4d ${workspaceState().rightTab === 'schedule4d' ? 'active' : ''}`}
-              data-testid="tab-schedule4d"
-              onClick={() => workspaceStore.setRightTab('schedule4d')}
-            >
-              <Activity size={13} />
-              <span>{t('app.tabs.schedule4d')}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={workspaceState().rightTab === 'dxf'}
               class={`tab-btn ${workspaceState().rightTab === 'dxf' ? 'active' : ''}`}
               data-testid="tab-dxf"
@@ -2897,6 +3487,18 @@ export default function App() {
               <Scissors size={13} />
               <span>{t('app.tabs.dxf')}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceState().rightTab === 'schedule4d'}
+              class={`tab-btn tab-s4d ${workspaceState().rightTab === 'schedule4d' ? 'active' : ''}`}
+              data-testid="tab-schedule4d"
+              onClick={() => workspaceStore.setRightTab('schedule4d')}
+            >
+              <Activity size={13} />
+              <span>{t('app.tabs.schedule4d')}</span>
+            </button>
+            <span class="tab-group-break" role="presentation" />
             <button
               type="button"
               role="tab"
@@ -2942,7 +3544,15 @@ export default function App() {
 
           <div class="panel-body">
             <Show when={workspaceState().rightTab === 'props'}>
-              <PropertiesPanel element={displaySelectedElement()} quantities={selectedQuantities()} />
+              <PropertiesPanel
+                element={displaySelectedElement()}
+                quantities={selectedQuantities()}
+                cost={elementCost()}
+                onOpenBudgetItem={(id) => {
+                  handleOpenBudget();
+                  budgetStore.show(id);
+                }}
+              />
             </Show>
             <div style={{ display: workspaceState().rightTab === 'qto' ? 'block' : 'none' }}>
               <QtoPanel
@@ -2969,9 +3579,15 @@ export default function App() {
                 onIsolate={handleIsolate}
                 modelSummary={ganttModelSummary()}
                 selectedElement={ganttSelectedSummary()}
-                onOpenDetachedGantt={handleOpenDetachedGantt}
+                onOpenGantt={handleOpenGantt}
+                costs={linkedCosts(planCosts())}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}
+                measured={measured4d()}
+                onMeasureStep={(requestId, stepId) => void handleMeasureSteps(requestId, [stepId])}
+                onCancelMeasure={(requestId) => {
+                  if (measured4d()?.requestId === requestId) cancelMeasure4d();
+                }}
                 onHighlightUnlinked={handleHighlightUnlinked4d}
                 onStartPickEquipmentBase={handleStartPickEquipmentBase}
                 onCancelPickEquipmentBase={handleCancelPickEquipmentBase}
@@ -3034,35 +3650,29 @@ export default function App() {
         </aside>
       </div>
 
-      {/* Embedded Gantt Planner Fallback (shown when browser blocks popup windows) */}
-      <Show when={ganttModalOpen()}>
-        <div
-          class="gantt-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('gantt.windowTitle')}
-          data-testid="gantt-modal-fallback"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              setGanttModalOpen(false);
-            }
-          }}
-        >
-          <div class="gantt-modal-sheet">
-            <Show when={ganttPopupBlocked()}>
-              <div class="gantt-modal-notice">{t('gantt.popupBlockedNotice')}</div>
-            </Show>
-            <div class="gantt-modal-body">
-              <GanttWorkspace
-                snapshot={ganttHostSnapshot()}
-                onCommand={dispatchGanttCommand}
-                onDetach={handleOpenDetachedGantt}
-                onClose={() => setGanttModalOpen(false)}
-              />
-            </div>
-          </div>
-        </div>
+      <Show when={dockView() !== null}>
+        <GanttDock
+          view={dockView() ?? 'budget'}
+          onView={(view) => (view === 'plan' ? handleOpenGantt() : handleOpenBudget())}
+          hasPlan={ganttDocked()}
+          itemElements={itemElements()}
+          budgetStore={budgetStore}
+          markedItems={markedItems()}
+          budgetNotice={budgetNotice()}
+          onDismissBudgetNotice={() => setBudgetNotice(null)}
+          onDetachBudget={detachBudget}
+          budgetPlan={budgetPlan()}
+          budgetTools={budgetTools}
+          budgetFiles={budgetFiles}
+          onFrameItem={() => void handleFrameMatches(itemElements()?.matches ?? {})}
+          onIsolateItem={isolateItem}
+          snapshot={ganttHostSnapshot()}
+          onCommand={dispatchGanttCommand}
+          place={dockPlace()}
+          onPlace={changeGanttPlace}
+          onDetach={detachGantt}
+          onClose={closeDock}
+        />
       </Show>
     </div>
   );

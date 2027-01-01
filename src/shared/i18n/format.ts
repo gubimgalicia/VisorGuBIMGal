@@ -38,6 +38,21 @@ export function getIntlLocale(locale: LocaleId = getLocale()): string {
   return INTL_LOCALES[locale] ?? locale;
 }
 
+const known = new Map<string, string>();
+
+/**
+ * The language that `Intl` has to write and read in for that one. Some browsers know no Galician and would use their
+ * own language: `1,250` became 1250 in one in English. Numbers are written in Galician as in Spanish.
+ */
+export function intlTag(locale: string): string {
+  let tag = known.get(locale);
+  if (tag === undefined) {
+    const isMissing = /^gl\b/i.test(locale) && Intl.NumberFormat.supportedLocalesOf(locale).length === 0;
+    known.set(locale, (tag = isMissing ? 'es-ES' : locale));
+  }
+  return tag;
+}
+
 export function subscribeLocale(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -68,7 +83,7 @@ export function formatNumber(
   options?: Intl.NumberFormatOptions,
   locale: LocaleId = getLocale()
 ): string {
-  return new Intl.NumberFormat(getIntlLocale(locale), options).format(value);
+  return new Intl.NumberFormat(intlTag(getIntlLocale(locale)), options).format(value);
 }
 
 /**
@@ -81,7 +96,29 @@ export function formatDate(
 ): string {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat(getIntlLocale(locale), options).format(date);
+  return new Intl.DateTimeFormat(intlTag(getIntlLocale(locale)), options).format(date);
+}
+
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * An ISO date (`2026-01-05`) as people read it: `05 ene 2026`. The month goes in letters, so day and
+ * month cannot be confused with those of the date fields, which follow the browser.
+ */
+export function formatDay(iso: string, locale: LocaleId = getLocale()): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return iso;
+  let formatter = dayFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(intlTag(getIntlLocale(locale)), {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC'
+    });
+    dayFormatters.set(locale, formatter);
+  }
+  return formatter.format(time);
 }
 
 /**
@@ -103,7 +140,7 @@ export function formatFixed(
   const locale = options?.locale ?? getLocale();
   const decimalStyle = options?.decimalStyle ?? 'dot';
   const minFrac = options?.minimumFractionDigits ?? decimals;
-  const nf = new Intl.NumberFormat(getIntlLocale(locale), {
+  const nf = new Intl.NumberFormat(intlTag(getIntlLocale(locale)), {
     minimumFractionDigits: minFrac,
     maximumFractionDigits: decimals,
     useGrouping: false
@@ -133,7 +170,7 @@ export function formatLength(
   const includeUnit = options?.unit ?? true;
   const signPrefix = options?.signed ? (meters >= 0 ? '+' : '-') : '';
   const magnitude = options?.signed ? Math.abs(meters) : meters;
-  const nf = new Intl.NumberFormat(getIntlLocale(locale), {
+  const nf = new Intl.NumberFormat(intlTag(getIntlLocale(locale)), {
     ...(includeUnit ? { style: 'unit' as const, unit: 'meter', unitDisplay: 'short' as const } : {}),
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -171,4 +208,18 @@ export function formatBytes(
     locale: options?.locale
   });
   return `${num} ${units[unitIdx]}`;
+}
+
+const monthFormatters = new Map<LocaleId, Intl.DateTimeFormat>();
+
+/** Month of a date, such as "ene 2027". */
+export function formatMonth(iso: string, locale: LocaleId = getLocale()): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return iso;
+  let formatter = monthFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(intlTag(getIntlLocale(locale)), { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    monthFormatters.set(locale, formatter);
+  }
+  return formatter.format(time);
 }

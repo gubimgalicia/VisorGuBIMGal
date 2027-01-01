@@ -1,3 +1,59 @@
+interface JpegInfo {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  components: 1 | 3;
+}
+
+const JPEG_DATA_URL_RE = /^data:image\/jpe?g;base64,([A-Za-z0-9+/=\r\n\s]+)$/i;
+const MAX_PDF_IMAGE_BYTES = 512 * 1024;
+
+function decodeJpegDataUrl(dataUrl: string): JpegInfo | null {
+  const m = JPEG_DATA_URL_RE.exec(dataUrl.trim());
+  if (!m) return null;
+  const clean = m[1].replace(/[\r\n\s]+/g, '');
+  if (clean.length === 0 || clean.length % 4 !== 0) return null;
+  let bytes: Uint8Array;
+  try {
+    const bin = atob(clean);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } catch {
+    return null;
+  }
+  if (bytes.length < 4 || bytes.length > MAX_PDF_IMAGE_BYTES || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return null;
+  }
+  let i = 2;
+  while (i + 3 < bytes.length) {
+    if (bytes[i] !== 0xff) return null;
+    while (i < bytes.length && bytes[i] === 0xff) i++;
+    if (i >= bytes.length) return null;
+    const marker = bytes[i++];
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (i + 1 >= bytes.length) return null;
+    const segLen = (bytes[i] << 8) | bytes[i + 1];
+    if (segLen < 2 || i + segLen > bytes.length) return null;
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && segLen >= 8) {
+      const height = (bytes[i + 3] << 8) | bytes[i + 4];
+      const width = (bytes[i + 5] << 8) | bytes[i + 6];
+      const comps = bytes[i + 7];
+      if (width > 0 && height > 0 && (comps === 1 || comps === 3)) {
+        return { bytes, width, height, components: comps };
+      }
+      return null;
+    }
+    i += segLen;
+  }
+  return null;
+}
+
 /**
  * Minimal zero-dependency vector PDF 1.4 generator for 2D plan/section SVGs.
  *
@@ -9,6 +65,7 @@
 
 export type PdfScale = 50 | 100 | 200;
 export type PdfPaper = 'A4' | 'A3';
+export type PdfOrientation = 'landscape' | 'portrait';
 
 export const PDF_SCALES: readonly PdfScale[] = [50, 100, 200];
 export const PDF_PAPERS: readonly PdfPaper[] = ['A4', 'A3'];
@@ -25,8 +82,19 @@ export const PT_PER_MM = 72 / 25.4;
 export const PDF_MARGIN_MM = 10;
 export const PDF_FOOTER_MM = 8;
 
-export function paperSizePt(paper: PdfPaper): { widthPt: number; heightPt: number } {
+export function paperDimensionsMm(
+  paper: PdfPaper,
+  orientation: PdfOrientation = 'landscape'
+): { widthMm: number; heightMm: number } {
   const { widthMm, heightMm } = PAPER_DIMENSIONS_MM[paper];
+  return orientation === 'portrait' ? { widthMm: heightMm, heightMm: widthMm } : { widthMm, heightMm };
+}
+
+export function paperSizePt(
+  paper: PdfPaper,
+  orientation: PdfOrientation = 'landscape'
+): { widthPt: number; heightPt: number } {
+  const { widthMm, heightMm } = paperDimensionsMm(paper, orientation);
   return {
     widthPt: widthMm * PT_PER_MM,
     heightPt: heightMm * PT_PER_MM
@@ -34,8 +102,11 @@ export function paperSizePt(paper: PdfPaper): { widthPt: number; heightPt: numbe
 }
 
 /** Printable drawing viewport inside the page margins and footer strip, in millimetres. */
-export function printableAreaMm(paper: PdfPaper): { widthMm: number; heightMm: number } {
-  const { widthMm, heightMm } = PAPER_DIMENSIONS_MM[paper];
+export function printableAreaMm(
+  paper: PdfPaper,
+  orientation: PdfOrientation = 'landscape'
+): { widthMm: number; heightMm: number } {
+  const { widthMm, heightMm } = paperDimensionsMm(paper, orientation);
   return {
     widthMm: widthMm - 2 * PDF_MARGIN_MM,
     heightMm: heightMm - 2 * PDF_MARGIN_MM - PDF_FOOTER_MM
@@ -55,13 +126,14 @@ export function checkPdfScaleFit(
   svgText: string,
   scale: PdfScale,
   paper: PdfPaper,
-  metresPerUnit = 1
+  metresPerUnit = 1,
+  orientation: PdfOrientation = 'landscape'
 ): PdfScaleFit {
   const [, , vw, vh] = parseViewBox(svgText);
   const mmPerUnit = metresPerUnit * (1000 / scale);
   const drawingWidthMm = vw * mmPerUnit;
   const drawingHeightMm = vh * mmPerUnit;
-  const { widthMm: printableWidthMm, heightMm: printableHeightMm } = printableAreaMm(paper);
+  const { widthMm: printableWidthMm, heightMm: printableHeightMm } = printableAreaMm(paper, orientation);
   const fits = drawingWidthMm <= printableWidthMm + 1e-6 && drawingHeightMm <= printableHeightMm + 1e-6;
   return { fits, drawingWidthMm, drawingHeightMm, printableWidthMm, printableHeightMm };
 }
@@ -69,12 +141,18 @@ export function checkPdfScaleFit(
 export interface SvgToPdfOptions {
   scale: PdfScale;
   paper: PdfPaper;
+  /** Page orientation (default `'landscape'`). */
+  orientation?: PdfOrientation;
   /** Optional sheet title printed in the lower-left of the frame footer. */
   title?: string;
   /** Optional footer scale/paper label printed in the lower-right of the frame footer. */
   footerLabel?: string;
+  /** Optional per-page footer labels (takes precedence over `footerLabel` for that page index). */
+  pageFooterLabels?: readonly string[];
   /** Metres per SVG viewBox unit (default 1, matching `exportDrawing({ units: 'm' })`). */
   metresPerUnit?: number;
+  /** Optional callback receiving characters outside WinAnsi that had to be replaced with `?`. */
+  onUnencodableChars?: (chars: readonly string[]) => void;
 }
 
 export interface PdfInspection {
@@ -85,7 +163,9 @@ export interface PdfInspection {
   hasEof: boolean;
   mediaBox: [number, number, number, number] | null;
   objectCount: number;
+  pageCount: number;
   contentStream: string;
+  contentStreams: string[];
 }
 
 interface StyleState {
@@ -95,6 +175,8 @@ interface StyleState {
   strokeLinejoin: string;
   strokeDasharray: number[];
   fontSize: number;
+  fontWeight: string;
+  fontStyle: string;
 }
 
 const DEFAULT_STYLE: StyleState = {
@@ -103,7 +185,9 @@ const DEFAULT_STYLE: StyleState = {
   strokeWidth: 0.01,
   strokeLinejoin: 'miter',
   strokeDasharray: [],
-  fontSize: 0.2
+  fontSize: 0.2,
+  fontWeight: 'normal',
+  fontStyle: 'normal'
 };
 
 const CP1252_EXTRAS: Record<number, number> = {
@@ -153,23 +237,84 @@ function unescapeXml(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-/** Encodes text as a PDF literal string using WinAnsiEncoding (with octal escapes for >= 0x80). */
-function pdfString(text: string): string {
-  let out = '(';
-  for (const ch of text) {
+/** Clean WinAnsi fallbacks for common technical, typographic, space, and extended-Latin characters. */
+const WINANSI_FALLBACKS: Readonly<Record<number, string>> = {
+  // Typographic spaces (Intl.NumberFormat frequently emits U+202F narrow no-break space)
+  0x2000: ' ', 0x2001: ' ', 0x2002: ' ', 0x2003: ' ', 0x2004: ' ', 0x2005: ' ',
+  0x2006: ' ', 0x2007: ' ', 0x2008: ' ', 0x2009: ' ', 0x200a: ' ', 0x202f: ' ', 0x205f: ' ',
+  // Zero-width / soft hyphen
+  0x00ad: '', 0x200b: '', 0x200c: '', 0x200d: '', 0xfeff: '',
+  // Dashes and minus signs (U+2212 minus is used in formatted negative numbers)
+  0x2010: '-', 0x2011: '-', 0x2012: '-', 0x2212: '-',
+  // Quotes and primes
+  0x2032: "'", 0x2033: '"', 0x2116: 'No.',
+  // Math, engineering, and Greek technical symbols
+  0x2264: '<=', 0x2265: '>=', 0x2260: '!=', 0x2248: '~',
+  0x2192: '->', 0x2190: '<-', 0x2194: '<->',
+  0x2205: '\u00d8', 0x03a6: '\u00d8', 0x03c6: '\u00f8', 0x03d5: '\u00f8',
+  0x03bc: '\u00b5', 0x03a9: 'Ohm', 0x2126: 'Ohm',
+  0x03c0: 'pi', 0x0394: 'Delta', 0x03b1: 'alpha', 0x03b2: 'beta', 0x03b3: 'gamma',
+  0x2211: 'Sum', 0x221a: 'sqrt', 0x221e: 'inf',
+  // Superscripts and subscripts outside Latin-1 (CO2, m4, etc.)
+  0x2070: '0', 0x2074: '4', 0x2075: '5', 0x2076: '6', 0x2077: '7', 0x2078: '8', 0x2079: '9',
+  0x207a: '+', 0x207b: '-',
+  0x2080: '0', 0x2081: '1', 0x2082: '2', 0x2083: '3', 0x2084: '4',
+  0x2085: '5', 0x2086: '6', 0x2087: '7', 0x2088: '8', 0x2089: '9',
+  // Extended Latin letters that do not decompose to ASCII under NFD
+  0x0141: 'L', 0x0142: 'l', 0x0110: 'D', 0x0111: 'd', 0x0126: 'H', 0x0127: 'h',
+  0x0130: 'I', 0x0131: 'i', 0x0132: 'IJ', 0x0133: 'ij', 0x013f: 'L\u00b7', 0x0140: 'l\u00b7',
+  0x014a: 'N', 0x014b: 'n', 0x0166: 'T', 0x0167: 't'
+};
+
+function winAnsiByte(code: number): number | null {
+  if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) return code;
+  if (code in CP1252_EXTRAS) return CP1252_EXTRAS[code];
+  if (code === 0x09 || code === 0x0a || code === 0x0d) return 0x20;
+  return null;
+}
+
+/**
+ * Maps a Unicode string into WinAnsi-safe text using NFC normalization, typographic/math fallbacks,
+ * and diacritic stripping for extended Latin letters. Returns the mapped string plus any distinct
+ * characters that still had no WinAnsi representation (emitted as `?`).
+ */
+export function sanitizeForWinAnsi(text: string): { text: string; replaced: string[] } {
+  const nfc = text.normalize('NFC');
+  let out = '';
+  const unencodable = new Set<string>();
+  for (const ch of nfc) {
     const code = ch.codePointAt(0) ?? 0x3f;
-    let byte: number;
-    if (code >= 0x20 && code <= 0x7e) {
-      byte = code;
-    } else if (code >= 0xa0 && code <= 0xff) {
-      byte = code;
-    } else if (code in CP1252_EXTRAS) {
-      byte = CP1252_EXTRAS[code];
-    } else if (code === 0x09 || code === 0x0a || code === 0x0d) {
-      byte = 0x20;
-    } else {
-      byte = 0x3f; // '?'
+    if (winAnsiByte(code) !== null) {
+      out += ch;
+      continue;
     }
+    const mapped = WINANSI_FALLBACKS[code];
+    if (mapped !== undefined) {
+      out += mapped;
+      continue;
+    }
+    // Extended Latin with combining diacritics (e.g. Č, ć, ř, ș, ğ, ă, ő, ū) -> base letter.
+    const stripped = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (stripped.length > 0 && [...stripped].every((c) => winAnsiByte(c.codePointAt(0) ?? 0) !== null)) {
+      out += stripped;
+      continue;
+    }
+    unencodable.add(ch);
+    out += '?';
+  }
+  return { text: out, replaced: [...unencodable] };
+}
+
+/** Encodes text as a PDF literal string using WinAnsiEncoding (with octal escapes for >= 0x80). */
+function pdfString(text: string, unencodableOut?: Set<string>): string {
+  const { text: safe, replaced } = sanitizeForWinAnsi(text);
+  if (unencodableOut) {
+    for (const ch of replaced) unencodableOut.add(ch);
+  }
+  let out = '(';
+  for (const ch of safe) {
+    const code = ch.codePointAt(0) ?? 0x3f;
+    const byte = winAnsiByte(code) ?? 0x3f;
 
     if (byte === 0x28 || byte === 0x29 || byte === 0x5c) {
       out += '\\' + String.fromCharCode(byte);
@@ -246,7 +391,20 @@ function applyStyle(parent: StyleState, attrs: Record<string, string>): StyleSta
     const fs = parseFloat(attrs['font-size']);
     if (Number.isFinite(fs) && fs > 0) next.fontSize = fs;
   }
+  if (attrs['font-weight'] !== undefined) {
+    next.fontWeight = attrs['font-weight'].trim().toLowerCase();
+  }
+  if (attrs['font-style'] !== undefined) {
+    next.fontStyle = attrs['font-style'].trim().toLowerCase();
+  }
   return next;
+}
+
+function pdfFontResource(style: StyleState): '/F1' | '/F2' | '/F3' {
+  const isBold = style.fontWeight === 'bold' || Number(style.fontWeight) >= 600;
+  if (isBold) return '/F2';
+  if (style.fontStyle === 'italic' || style.fontStyle === 'oblique') return '/F3';
+  return '/F1';
 }
 
 function parseViewBox(svgText: string): [number, number, number, number] {
@@ -400,14 +558,33 @@ export function svgToPdf(svgText: string, options: SvgToPdfOptions): Uint8Array 
   return svgsToPdf([svgText], options);
 }
 
-/** One PDF with a sheet for each SVG, all with the same paper, scale and footer. */
-export function svgsToPdf(svgTexts: readonly string[], options: SvgToPdfOptions): Uint8Array {
-  const { widthPt, heightPt } = paperSizePt(options.paper);
-  return assemblePdf(widthPt, heightPt, svgTexts.map((svg) => pageContent(svg, options)));
+interface PdfImageEntry {
+  name: string;
+  jpeg: JpegInfo;
 }
 
-function pageContent(svgText: string, options: SvgToPdfOptions): string {
-  const { widthPt: pageW, heightPt: pageH } = paperSizePt(options.paper);
+/** One PDF with a sheet for each SVG, all with the same paper, scale and footer. */
+export function svgsToPdf(svgTexts: readonly string[], options: SvgToPdfOptions): Uint8Array {
+  const orientation = options.orientation ?? 'landscape';
+  const { widthPt, heightPt } = paperSizePt(options.paper, orientation);
+  const unencodable = new Set<string>();
+  const imageRegistry = new Map<string, PdfImageEntry>();
+  const streams = svgTexts.map((svg, idx) => pageContent(svg, options, idx, unencodable, imageRegistry));
+  if (unencodable.size > 0 && options.onUnencodableChars) {
+    options.onUnencodableChars([...unencodable]);
+  }
+  return assemblePdf(widthPt, heightPt, streams, [...imageRegistry.values()]);
+}
+
+function pageContent(
+  svgText: string,
+  options: SvgToPdfOptions,
+  pageIndex: number,
+  unencodable: Set<string>,
+  imageRegistry: Map<string, PdfImageEntry>
+): string {
+  const orientation = options.orientation ?? 'landscape';
+  const { widthPt: pageW, heightPt: pageH } = paperSizePt(options.paper, orientation);
   const metresPerUnit = options.metresPerUnit ?? 1;
   // At 1:scale, 1 real metre is (1000 / scale) mm on paper.
   const ptPerUnit = metresPerUnit * (1000 / options.scale) * PT_PER_MM;
@@ -443,15 +620,16 @@ function pageContent(svgText: string, options: SvgToPdfOptions): string {
   const footerFontPt = 8;
   const footerTextY = marginPt + (footerPt - footerFontPt) / 2 + 1.5;
   const titleText = (options.title ?? 'guBIM').trim();
-  const rightLabel = (options.footerLabel ?? `1:${options.scale} - ${options.paper}`).trim();
+  const rawFooter = options.pageFooterLabels?.[pageIndex] ?? options.footerLabel ?? `1:${options.scale} - ${options.paper}`;
+  const rightLabel = rawFooter.trim();
   ops.push('q');
   ops.push('0.15 0.19 0.25 rg');
   if (titleText.length > 0) {
-    ops.push(`BT /F1 ${fmt(footerFontPt)} Tf ${fmt(frameX + 6)} ${fmt(footerTextY)} Td ${pdfString(titleText)} Tj ET`);
+    ops.push(`BT /F1 ${fmt(footerFontPt)} Tf ${fmt(frameX + 6)} ${fmt(footerTextY)} Td ${pdfString(titleText, unencodable)} Tj ET`);
   }
   const approxRightWidth = rightLabel.length * footerFontPt * 0.52;
   const rightX = Math.max(frameX + frameW / 2, frameX + frameW - approxRightWidth - 6);
-  ops.push(`BT /F1 ${fmt(footerFontPt)} Tf ${fmt(rightX)} ${fmt(footerTextY)} Td ${pdfString(rightLabel)} Tj ET`);
+  ops.push(`BT /F1 ${fmt(footerFontPt)} Tf ${fmt(rightX)} ${fmt(footerTextY)} Td ${pdfString(rightLabel, unencodable)} Tj ET`);
   ops.push('Q');
 
   // Clipped drawing viewport.
@@ -478,8 +656,9 @@ function pageContent(svgText: string, options: SvgToPdfOptions): string {
       const text = unescapeXml(rawBody).trim();
       if (text.length > 0 && Number.isFinite(x) && Number.isFinite(y)) {
         const fontPt = Math.max(3, style.fontSize * ptPerUnit);
+        const fontRes = pdfFontResource(style);
         ops.push(`${fmt(fillRgb[0])} ${fmt(fillRgb[1])} ${fmt(fillRgb[2])} rg`);
-        ops.push(`BT /F1 ${fmt(fontPt)} Tf ${fmt(mapX(x))} ${fmt(mapY(y))} Td ${pdfString(text)} Tj ET`);
+        ops.push(`BT ${fontRes} ${fmt(fontPt)} Tf ${fmt(mapX(x))} ${fmt(mapY(y))} Td ${pdfString(text, unencodable)} Tj ET`);
       }
       continue;
     }
@@ -500,6 +679,32 @@ function pageContent(svgText: string, options: SvgToPdfOptions): string {
     if (tag === 'svg' || tag === 'g') {
       if (!selfClosing) {
         stack.push(applyStyle(currentStyle(), attrs));
+      }
+      continue;
+    }
+
+    if (tag === 'image') {
+      const href = attrs.href ?? attrs['xlink:href'] ?? '';
+      const x = parseFloat(attrs.x ?? 'NaN');
+      const y = parseFloat(attrs.y ?? 'NaN');
+      const w = parseFloat(attrs.width ?? 'NaN');
+      const h = parseFloat(attrs.height ?? 'NaN');
+      if (href && [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) {
+        let entry = imageRegistry.get(href);
+        if (!entry) {
+          const jpeg = decodeJpegDataUrl(href);
+          if (jpeg) {
+            entry = { name: `/Im${imageRegistry.size + 1}`, jpeg };
+            imageRegistry.set(href, entry);
+          }
+        }
+        if (entry) {
+          const wPt = w * ptPerUnit;
+          const hPt = h * ptPerUnit;
+          const tx = mapX(x);
+          const ty = mapY(y + h);
+          ops.push(`q ${fmt(wPt)} 0 0 ${fmt(hPt)} ${fmt(tx)} ${fmt(ty)} cm ${entry.name} Do Q`);
+        }
       }
       continue;
     }
@@ -564,7 +769,12 @@ function pageContent(svgText: string, options: SvgToPdfOptions): string {
   return ops.join('\n') + '\n';
 }
 
-function assemblePdf(pageW: number, pageH: number, contentStreams: readonly string[]): Uint8Array {
+function assemblePdf(
+  pageW: number,
+  pageH: number,
+  contentStreams: readonly string[],
+  images: readonly PdfImageEntry[] = []
+): Uint8Array {
   const encoder = new TextEncoder();
 
   const chunks: Uint8Array[] = [];
@@ -580,12 +790,31 @@ function assemblePdf(pageW: number, pageH: number, contentStreams: readonly stri
   pushAscii('%PDF-1.4\n');
   pushBytes(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
 
-  // Objects 3, 4 and 5 are the first page, the font and its content; each further page adds two.
+  // Check whether any page references Bold (/F2) or Oblique (/F3) so single-font PDFs keep exact 5-object layout.
+  const usesBold = contentStreams.some((s) => s.includes('/F2 '));
+  const usesItalic = contentStreams.some((s) => s.includes('/F3 '));
+
+  // Objects 3, 4 and 5 are the first page, /F1 font and its content; extra fonts and image XObjects go after all pages.
   const pageObject = (page: number) => (page === 0 ? 3 : 4 + 2 * page);
+  const lastPageContentObj = contentStreams.length === 1 ? 5 : pageObject(contentStreams.length - 1) + 1;
+  let nextExtraObj = lastPageContentObj + 1;
+  const boldObj = usesBold ? nextExtraObj++ : 0;
+  const italicObj = usesItalic ? nextExtraObj++ : 0;
+  const imageObjs = images.map((img) => ({ objNum: nextExtraObj++, img }));
+  const fontDict = [
+    '/F1 4 0 R',
+    ...(boldObj ? [`/F2 ${boldObj} 0 R`] : []),
+    ...(italicObj ? [`/F3 ${italicObj} 0 R`] : [])
+  ].join(' ');
+  const xObjectDict =
+    imageObjs.length > 0
+      ? ` /XObject << ${imageObjs.map(({ objNum, img }) => `${img.name} ${objNum} 0 R`).join(' ')} >>`
+      : '';
+
   const writePage = (page: number) => () =>
     pushAscii(
       `${pageObject(page)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageW)} ${fmt(pageH)}] ` +
-        `/Resources << /Font << /F1 4 0 R >> >> /Contents ${page === 0 ? 5 : pageObject(page) + 1} 0 R >>\nendobj\n`
+        `/Resources << /Font << ${fontDict} >>${xObjectDict} >> /Contents ${page === 0 ? 5 : pageObject(page) + 1} 0 R >>\nendobj\n`
     );
   const writeContent = (page: number) => () => {
     const bytes = encoder.encode(contentStreams[page]);
@@ -604,7 +833,32 @@ function assemblePdf(pageW: number, pageH: number, contentStreams: readonly stri
         '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n'
       ),
     writeContent(0),
-    ...contentStreams.slice(1).flatMap((_, i) => [writePage(i + 1), writeContent(i + 1)])
+    ...contentStreams.slice(1).flatMap((_, i) => [writePage(i + 1), writeContent(i + 1)]),
+    ...(boldObj
+      ? [
+          () =>
+            pushAscii(
+              `${boldObj} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n`
+            )
+        ]
+      : []),
+    ...(italicObj
+      ? [
+          () =>
+            pushAscii(
+              `${italicObj} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>\nendobj\n`
+            )
+        ]
+      : []),
+    ...imageObjs.map(({ objNum, img }) => () => {
+      const colorSpace = img.jpeg.components === 1 ? '/DeviceGray' : '/DeviceRGB';
+      pushAscii(
+        `${objNum} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${img.jpeg.width} /Height ${img.jpeg.height} ` +
+          `/ColorSpace ${colorSpace} /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.jpeg.bytes.length} >>\nstream\n`
+      );
+      pushBytes(img.jpeg.bytes);
+      pushAscii('\nendstream\nendobj\n');
+    })
   ];
 
   const offsets: number[] = [];
@@ -680,8 +934,15 @@ export function inspectPdf(bytes: Uint8Array): PdfInspection {
     mediaBox = [Number(mbMatch[1]), Number(mbMatch[2]), Number(mbMatch[3]), Number(mbMatch[4])];
   }
 
-  const streamMatch = /stream\r?\n([\s\S]*?)endstream/.exec(text);
-  const contentStream = streamMatch ? streamMatch[1] : '';
+  const contentStreams: string[] = [];
+  const streamRe = /stream\r?\n([\s\S]*?)endstream/g;
+  let sm: RegExpExecArray | null;
+  while ((sm = streamRe.exec(text)) !== null) {
+    contentStreams.push(sm[1]);
+  }
+  const contentStream = contentStreams[0] ?? '';
+  const pageCountMatch = /\/Type\s+\/Pages\b[^>]*\/Count\s+(\d+)/.exec(text);
+  const pageCount = pageCountMatch ? Number(pageCountMatch[1]) : contentStreams.length;
 
   return {
     header,
@@ -691,6 +952,8 @@ export function inspectPdf(bytes: Uint8Array): PdfInspection {
     hasEof,
     mediaBox,
     objectCount,
-    contentStream
+    pageCount,
+    contentStream,
+    contentStreams
   };
 }

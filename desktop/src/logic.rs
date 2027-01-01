@@ -354,17 +354,19 @@ pub fn is_app_url(url: &str, dev_url: Option<&str>) -> bool {
     false
 }
 
-/// True when `url` is an internal same-origin secondary view (currently `?view=gantt`) that
-/// should open in a native child WebView2 window instead of the external OS browser.
-pub fn is_internal_popup_url(url: &str, dev_url: Option<&str>) -> bool {
+/// The name of the internal same-origin secondary view of `url` (the planner or the budget), which
+/// opens in a native child WebView2 window instead of the external OS browser.
+pub fn internal_popup_name(url: &str, dev_url: Option<&str>) -> Option<&'static str> {
     if !is_app_url(url, dev_url) {
-        return false;
+        return None;
     }
     let without_hash = url.split('#').next().unwrap_or(url);
-    let Some((_, query)) = without_hash.split_once('?') else {
-        return false;
-    };
-    query.split('&').any(|pair| pair == "view=gantt")
+    let (_, query) = without_hash.split_once('?')?;
+    query.split('&').find_map(|pair| match pair {
+        "view=gantt" => Some("Gantt 4D"),
+        "view=budget" => Some("BC3 5D"),
+        _ => None,
+    })
 }
 
 pub fn is_external_web_url(url: &str) -> bool {
@@ -846,17 +848,27 @@ mod tests {
         assert!(!is_app_url("http://localhost:5173/", None));
         assert!(is_app_url("http://localhost:5173/", Some("http://localhost:5173")));
         assert!(!is_app_url("http://localhost:51730/", Some("http://localhost:5173/")));
-        assert!(is_internal_popup_url(
-            "https://app.gubim.localhost/index.html?view=gantt&channel=abc",
-            None
-        ));
-        assert!(is_internal_popup_url(
-            "http://localhost:5173/?channel=abc&view=gantt",
-            Some("http://localhost:5173")
-        ));
-        assert!(!is_internal_popup_url("https://app.gubim.localhost/index.html", None));
-        assert!(!is_internal_popup_url("https://app.gubim.localhost/index.html#view=gantt", None));
-        assert!(!is_internal_popup_url("https://evil.example.com/?view=gantt", None));
+        assert_eq!(
+            internal_popup_name(
+                "https://app.gubim.localhost/index.html?view=gantt&channel=abc",
+                None
+            ),
+            Some("Gantt 4D")
+        );
+        assert_eq!(
+            internal_popup_name(
+                "http://localhost:5173/?channel=abc&view=gantt",
+                Some("http://localhost:5173")
+            ),
+            Some("Gantt 4D")
+        );
+        assert_eq!(
+            internal_popup_name("https://app.gubim.localhost/index.html?view=budget&channel=abc", None),
+            Some("BC3 5D")
+        );
+        assert!(internal_popup_name("https://app.gubim.localhost/index.html", None).is_none());
+        assert!(internal_popup_name("https://app.gubim.localhost/index.html#view=gantt", None).is_none());
+        assert!(internal_popup_name("https://evil.example.com/?view=gantt", None).is_none());
         assert!(is_external_web_url("https://www.ign.es/"));
         assert_eq!(without_verbatim_prefix(Path::new(r"\\?\D:\app")), PathBuf::from(r"D:\app"));
         assert_eq!(

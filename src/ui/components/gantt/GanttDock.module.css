@@ -1,0 +1,67 @@
+.dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  background: var(--surface-base);
+}
+
+/* Over the viewer, which keeps its size: the 3D view is not drawn again on the way back. */
+.maximised {
+  position: fixed;
+  inset: var(--topbar-height) 0 0;
+  z-index: var(--z-topbar);
+}
+
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+}
+
+.away {
+  visibility: hidden;
+}
+
+.views {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 0 var(--space-2);
+  background: var(--surface-rail);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.view,
+.viewActive {
+  padding: 3px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.view:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.viewActive {
+  border-bottom-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.view:focus-visible,
+.viewActive:focus-visible {
+  outline-offset: -2px;
+}

@@ -1,5 +1,6 @@
 import L from 'leaflet';
 import { DEFAULT_GALICIA_CENTER } from '../../domain/coordinates/Coordinates';
+import { linesToPaint, MAX_PAINTED_POINTS } from '../../domain/gis/gisProjection';
 
 export interface MapMarkerData {
   id: string;
@@ -29,6 +30,19 @@ export interface MapModelZenithalData {
   imageUrl: string;
   bounds: [[number, number], [number, number]];
 }
+
+/** A polyline that paints what `linesToPaint` says. Leaflet has already clipped `_parts` to the view. */
+const ModelLines = L.Polyline.extend({
+  _simplifyPoints(this: { _parts: L.Point[][]; options: { onPaint?: (complete: boolean) => void } }) {
+    const { parts, complete } = linesToPaint(this._parts, MAX_PAINTED_POINTS);
+    this._parts = parts;
+    (L.Polyline.prototype as unknown as { _simplifyPoints(): void })._simplifyPoints.call(this);
+    this.options.onPaint?.(complete);
+  }
+}) as unknown as new (
+  latLngs: L.LatLng[][],
+  options: L.PolylineOptions & { onPaint?: (complete: boolean) => void }
+) => L.Polyline;
 
 export class LeafletService {
   private map: L.Map | null = null;
@@ -136,9 +150,16 @@ export class LeafletService {
   }
 
   /** Renders georeferenced BIM vector plan contours and footprint polygons (G1 mode a). */
-  updateModelContours(contours: MapModelContourData[], fitBounds = false): void {
+  updateModelContours(
+    contours: MapModelContourData[],
+    fitBounds = false,
+    onDetail?: (complete: boolean) => void
+  ): void {
     if (!this.contoursLayer || !this.map) return;
     this.contoursLayer.clearLayers();
+    /** Models with lines in view that are not painted. */
+    const incomplete = new Set<string>();
+    onDetail?.(true);
     if (contours.length === 0) return;
 
     const bounds = L.latLngBounds([]);
@@ -168,7 +189,7 @@ export class LeafletService {
           })
         );
         // Subtle light halo under dark/blue CAD edges for contrast on both PNOA orthophoto and OSM.
-        L.polyline(multiLatLngs, {
+        new ModelLines(multiLatLngs, {
           color: '#ffffff',
           weight: 2.6,
           opacity: 0.55,
@@ -176,12 +197,17 @@ export class LeafletService {
           className: 'gis-model-contour-halo'
         }).addTo(this.contoursLayer);
 
-        L.polyline(multiLatLngs, {
+        new ModelLines(multiLatLngs, {
           color: '#005bbf',
           weight: 1.3,
           opacity: 0.95,
           interactive: false,
-          className: 'gis-model-contour-line'
+          className: 'gis-model-contour-line',
+          onPaint: (complete) => {
+            if (complete) incomplete.delete(item.id);
+            else incomplete.add(item.id);
+            onDetail?.(incomplete.size === 0);
+          }
         }).addTo(this.contoursLayer);
       }
     }

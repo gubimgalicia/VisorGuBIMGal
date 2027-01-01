@@ -1,6 +1,8 @@
 //! Dual-channel signed desktop updater (E6):
-//! - `stable` (default): `https://github.com/gubimgalicia/VisorGuBIMGal`
-//! - `beta` (opt-in): `https://github.com/NickNunes26/VisorGuBIMGal`
+//! - `stable`: `https://github.com/gubimgalicia/VisorGuBIMGal`
+//! - `beta`: `https://github.com/NickNunes26/VisorGuBIMGal`
+//!
+//! Until the user picks one, a beta version follows `beta` and any other version `stable`.
 //!
 //! Security model:
 //! 1. Manifests (`latest.json`) are fetched over HTTPS via Windows WinHTTP (never plain HTTP,
@@ -386,12 +388,21 @@ fn prefs_path() -> PathBuf {
         .join("updater.json")
 }
 
-pub fn load_channel_from(path: &Path) -> UpdateChannel {
+/// The channel of an app whose user never picked one: a beta comes from the beta repository, and
+/// the stable one would never offer it the next beta.
+pub fn default_channel(version: &str) -> UpdateChannel {
+    match parse_semver(version) {
+        Some(v) if v.prerelease.first().is_some_and(|p| p == "beta") => UpdateChannel::Beta,
+        _ => UpdateChannel::Stable,
+    }
+}
+
+pub fn load_channel_from(path: &Path, version: &str) -> UpdateChannel {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<UpdaterPrefs>(&text).ok())
         .map(|p| p.channel)
-        .unwrap_or(UpdateChannel::Stable)
+        .unwrap_or_else(|| default_channel(version))
 }
 
 pub fn save_channel_to(path: &Path, channel: UpdateChannel) -> Result<(), String> {
@@ -404,7 +415,7 @@ pub fn save_channel_to(path: &Path, channel: UpdateChannel) -> Result<(), String
 }
 
 pub fn load_channel() -> UpdateChannel {
-    load_channel_from(&prefs_path())
+    load_channel_from(&prefs_path(), current_version())
 }
 
 pub fn save_channel(channel: UpdateChannel) -> Result<(), String> {
@@ -809,9 +820,15 @@ mod tests {
     fn prefs_round_trip() {
         let dir = std::env::temp_dir().join(format!("gubim-updater-test-{}", std::process::id()));
         let path = dir.join("updater.json");
-        assert_eq!(load_channel_from(&path), UpdateChannel::Stable);
+        // Nothing picked yet: the version decides.
+        assert_eq!(load_channel_from(&path, "0.1.3"), UpdateChannel::Stable);
+        assert_eq!(load_channel_from(&path, "0.1.3-beta.6.1"), UpdateChannel::Beta);
+        assert_eq!(load_channel_from(&path, "0.1.3-rc.1"), UpdateChannel::Stable);
+        // The user's choice wins, whatever the version.
         save_channel_to(&path, UpdateChannel::Beta).unwrap();
-        assert_eq!(load_channel_from(&path), UpdateChannel::Beta);
+        assert_eq!(load_channel_from(&path, "0.1.3"), UpdateChannel::Beta);
+        save_channel_to(&path, UpdateChannel::Stable).unwrap();
+        assert_eq!(load_channel_from(&path, "0.1.3-beta.6.1"), UpdateChannel::Stable);
         let _ = fs::remove_dir_all(&dir);
     }
 }

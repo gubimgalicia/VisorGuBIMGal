@@ -36,8 +36,12 @@ import {
   type QtoGroupBy,
   type QtoGroupRow
 } from '../viewer/qtoEngine';
-import { alignmentStore, selectionSetsStore, useStore } from '../stores';
+import { alignmentStore, budgetStore, selectionSetsStore, useStore } from '../stores';
 import { formatFixed, t } from '../i18n';
+import type { Bc3WriteWarning } from '../../domain/cost/bc3Write';
+import { Bc3ExportDialog } from './cost/Bc3ExportDialog';
+import { BudgetRulesDialog } from './cost/BudgetRulesDialog';
+import { writtenText } from './cost/budgetTools';
 
 interface QtoPanelProps {
   models: ModelRecord[];
@@ -59,11 +63,9 @@ const MAX_GROUP_ELEMENTS = 100;
 async function saveOutputWithFallback(
   filePort: Pick<FilePort, 'saveFile'> | undefined,
   options: SaveFileOptions
-): Promise<void> {
-  if (filePort) {
-    await filePort.saveFile(options);
-    return;
-  }
+): Promise<boolean> {
+  // False when the user cancels it: nothing was saved, and nothing is said.
+  if (filePort) return Boolean(await filePort.saveFile(options));
   const blobPart =
     typeof options.content === 'string'
       ? options.content
@@ -77,6 +79,7 @@ async function saveOutputWithFallback(
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
 }
 
 function formatVol(val: number): string {
@@ -99,6 +102,7 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
 
   const alignmentState = useStore(alignmentStore);
   const setsState = useStore(selectionSetsStore);
+  const openBudget = useStore(budgetStore);
 
   const activeAlignmentEntry = createMemo(() => {
     const st = alignmentState();
@@ -122,6 +126,10 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
   const [progress, setProgress] = createSignal<{ done: number; total: number } | null>(null);
   const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
+  const [bc3Open, setBc3Open] = createSignal(false);
+  const [rulesOpen, setRulesOpen] = createSignal(false);
+  const [bc3AllModelRows, setBc3AllModelRows] = createSignal<QtoElementRow[] | null>(null);
+  const [bc3LoadingHidden, setBc3LoadingHidden] = createSignal(false);
   let abortController: AbortController | null = null;
 
   const qaTolerancePct = createMemo(() => {
@@ -145,6 +153,8 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
         abortController?.abort();
         abortController = null;
         setRows(null);
+        setBc3AllModelRows(null);
+        setBc3Open(false);
         setEvaluatedSets([]);
         setExpandedKeys(new Set<string>());
         setStatusMessage(null);
@@ -214,6 +224,7 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
 
       setEvaluatedSets(evalSets);
       setRows(collected);
+      setBc3AllModelRows(null);
       setExpandedKeys(new Set<string>());
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -296,14 +307,14 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
     try {
       const csv = buildQtoSummaryCsv(agg.groups, agg.totals, groupBy());
       const filename = t('qto.csvFilename');
-      await saveOutputWithFallback(props.filePort, {
+      const saved = await saveOutputWithFallback(props.filePort, {
         defaultName: filename,
         content: csv,
         mimeType: 'text/csv;charset=utf-8',
         filterName: 'CSV',
         extensions: ['csv']
       });
-      setStatusMessage(t('qto.exportedStatus', { filename }));
+      if (saved) setStatusMessage(t('qto.exportedStatus', { filename }));
     } catch (err) {
       reportExportFailure(err);
     }
@@ -316,14 +327,67 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
       const sheets = buildQtoWorkbookSheets(agg.groups, agg.totals, agg.visibleRows, groupBy());
       const bytes = await writeXlsxWorkbook(sheets);
       const filename = t('qto.xlsxFilename');
-      await saveOutputWithFallback(props.filePort, {
+      const saved = await saveOutputWithFallback(props.filePort, {
         defaultName: filename,
         content: bytes,
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         filterName: 'Excel',
         extensions: ['xlsx']
       });
-      setStatusMessage(t('qto.exportedStatus', { filename }));
+      if (saved) setStatusMessage(t('qto.exportedStatus', { filename }));
+    } catch (err) {
+      reportExportFailure(err);
+    }
+  };
+
+  const hiddenReadyModelsCount = createMemo(() => {
+    const ready = readyModels();
+    const visible = ready.filter((m) => m.visible);
+    return visible.length > 0 ? ready.length - visible.length : 0;
+  });
+
+  const handleIncludeHiddenForBc3 = async () => {
+    if (bc3LoadingHidden() || readyModels().length === 0) return;
+    setBc3LoadingHidden(true);
+    try {
+      let allowedByModel: Record<ModelId, number[]> | null = null;
+      const scopeId = scopeSetId();
+      if (scopeId) {
+        const scopeSet = savedSets().find((s) => s.id === scopeId);
+        if (scopeSet) {
+          const [evaluated] = await evalSelectionSetsList([scopeSet]);
+          allowedByModel = evaluated.result.matches;
+        }
+      }
+      const collected = await collectQtoRows({
+        models: readyModels(),
+        spatialTrees: props.spatialTrees,
+        kernel: props.kernel,
+        allowedByModel,
+        alignment: activeAlignment(),
+        includeHiddenModels: true,
+        qaTolerancePct: qaTolerancePct()
+      });
+      setBc3AllModelRows(collected);
+    } catch (err) {
+      reportExportFailure(err);
+    } finally {
+      setBc3LoadingHidden(false);
+    }
+  };
+
+  const handleExportBc3 = async (payload: { bytes: Uint8Array; filename: string; warnings: readonly Bc3WriteWarning[] }) => {
+    try {
+      const saved = await saveOutputWithFallback(props.filePort, {
+        defaultName: payload.filename,
+        content: payload.bytes,
+        mimeType: 'application/octet-stream',
+        filterName: t('costTools.bc3Export.filterName'),
+        extensions: ['bc3']
+      });
+      const changed = writtenText(payload.warnings);
+      const done = t('qto.exportedStatus', { filename: payload.filename });
+      if (saved) setStatusMessage(changed ? `${done} ${changed}` : done);
     } catch (err) {
       reportExportFailure(err);
     }
@@ -437,6 +501,15 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
                 <span>{t('qto.cancelBtn')}</span>
               </button>
             </Show>
+            <button
+              type="button"
+              class="btn btn-secondary btn-xs"
+              data-testid="qto-rules-btn"
+              onClick={() => setRulesOpen(true)}
+              title={t('costTools.rules.openTitle')}
+            >
+              <span>{t('costTools.rules.openBtn')}</span>
+            </button>
           </div>
         </div>
 
@@ -556,6 +629,16 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
                   >
                     <Download size={12} />
                     <span>{t('qto.exportCsvBtn')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-xs"
+                    data-testid="qto-export-bc3-btn"
+                    onClick={() => setBc3Open(true)}
+                    title={t('costTools.bc3Export.openTitle')}
+                  >
+                    <Download size={12} />
+                    <span>{t('costTools.bc3Export.openBtn')}</span>
                   </button>
                 </div>
 
@@ -713,9 +796,43 @@ export const QtoPanel: Component<QtoPanelProps> = (props) => {
                     </div>
                   </div>
                 </Show>
+
+                <Show when={bc3Open()}>
+                  <Bc3ExportDialog
+                    rows={bc3AllModelRows() ?? rows() ?? []}
+                    defaultGroupBy={groupBy()}
+                    defaultTitle={readyModels()[0]?.fileName.replace(/\.ifc$/i, '')}
+                    pkBinSizeM={pkBinSizeM()}
+                    selectionSets={evaluatedSets()}
+                    hiddenModelsOmitted={bc3AllModelRows() ? 0 : hiddenReadyModelsCount()}
+                    onIncludeHiddenModels={() => void handleIncludeHiddenForBc3()}
+                    loadingHidden={bc3LoadingHidden()}
+                    onExport={handleExportBc3}
+                    onClose={() => setBc3Open(false)}
+                  />
+                </Show>
               </>
             );
           }}
+        </Show>
+        <Show when={rulesOpen()}>
+          <BudgetRulesDialog
+            models={readyModels()}
+            spatialTrees={props.spatialTrees}
+            kernel={props.kernel}
+            openBudget={openBudget().read?.budget ?? null}
+            openAmounts={openBudget().read?.amounts ?? null}
+            defaultTitle={readyModels()[0]?.fileName.replace(/\.ifc$/i, '')}
+            onSelectAndFrame={props.onSelectAndFrame}
+            onIsolate={props.onIsolate}
+            onSaveFile={(opts) => saveOutputWithFallback(props.filePort, opts)}
+            onOpenBudgetBytes={(bytes, filename) => {
+              const file = new File([bytes as Uint8Array<ArrayBuffer>], filename, { type: 'application/octet-stream' });
+              void budgetStore.open(file);
+            }}
+            onEdit={(change) => budgetStore.edit(change)}
+            onClose={() => setRulesOpen(false)}
+          />
         </Show>
       </div>
     </Show>

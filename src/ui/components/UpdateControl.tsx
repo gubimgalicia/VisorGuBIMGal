@@ -3,6 +3,7 @@ import { Download, RefreshCw, ShieldCheck } from './icons';
 import type { UpdateChannel, UpdateStatus } from '../../domain/updater/UpdatePort';
 import { updatePort } from '../../infrastructure/composition';
 import { t } from '../i18n';
+import { RECHECK_MS, shouldRecheck } from './updateTiming';
 
 const [status, setStatus] = createSignal<UpdateStatus>({
   supported: updatePort.supported,
@@ -12,9 +13,11 @@ const [status, setStatus] = createSignal<UpdateStatus>({
 });
 const [manualErrorVisible, setManualErrorVisible] = createSignal(false);
 
+export { status as updateStatus };
+
 let initialized = false;
 
-function ensureInitialized(): void {
+export function ensureInitialized(): void {
   if (initialized || !updatePort.supported) return;
   initialized = true;
   updatePort.onStatus((next) => setStatus(next));
@@ -28,9 +31,26 @@ function ensureInitialized(): void {
       }
     })
     .catch(() => {});
+  setInterval(() => {
+    if (shouldRecheck(status().state)) void updatePort.checkForUpdates().catch(() => {});
+  }, RECHECK_MS);
 }
 
-function downloadPercent(st: UpdateStatus): number {
+/** Downloads, verifies and installs the update that was found; the app then restarts. */
+export async function installUpdate(): Promise<void> {
+  setManualErrorVisible(true);
+  try {
+    await updatePort.installUpdate();
+  } catch (err) {
+    setStatus((prev) => ({
+      ...prev,
+      state: 'error',
+      error: err instanceof Error ? err.message : String(err)
+    }));
+  }
+}
+
+export function downloadPercent(st: UpdateStatus): number {
   const p = st.progress;
   if (!p || p.total <= 0) return 0;
   return Math.max(0, Math.min(100, Math.round((p.downloaded / p.total) * 100)));
@@ -165,19 +185,6 @@ export const UpdateControl: Component = () => {
     }
   };
 
-  const onInstall = async () => {
-    setManualErrorVisible(true);
-    try {
-      await updatePort.installUpdate();
-    } catch (err) {
-      setStatus((prev) => ({
-        ...prev,
-        state: 'error',
-        error: err instanceof Error ? err.message : String(err)
-      }));
-    }
-  };
-
   return (
     <Show when={status().supported}>
       <div
@@ -271,7 +278,7 @@ export const UpdateControl: Component = () => {
               type="button"
               class="btn btn-primary btn-sm"
               data-testid="updater-install-btn"
-              onClick={() => void onInstall()}
+              onClick={() => void installUpdate()}
             >
               <Download size={13} />
               <span>{t('updater.installNow')}</span>

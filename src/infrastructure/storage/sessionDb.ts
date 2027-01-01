@@ -1,5 +1,9 @@
+import { cleanCertifications, type Certification } from '../../domain/cost/certification';
+import type { BudgetDraft } from '../../domain/cost/budgetStep';
+import type { Bc3Charset } from '../../domain/cost/charset';
 import { isValidSelectionSet, type SelectionSet } from '../../domain/selection/selectionSets';
 import {
+  cleanCostLinks,
   isValidConstructionSchedule,
   isValidIsoDate,
   rollPlanDates,
@@ -28,7 +32,7 @@ export const SESSION_DB_VERSION = 1;
 export const SESSION_STORE_NAME = 'records';
 export const SESSION_SCHEMA_VERSION = 1;
 
-export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui' | 'selectionSets' | 'schedule4d' | 'scene';
+export type SessionSectionKey = 'views' | 'bcf' | 'clash' | 'ui' | 'selectionSets' | 'schedule4d' | 'budget' | 'scene';
 /** A model's file is kept whole, under its model's id. */
 export type SessionRecordKey = SessionSectionKey | `file:${string}`;
 
@@ -94,6 +98,21 @@ export interface PersistedSchedule4dData {
   visualPreset?: Visual4dPreset;
 }
 
+export interface PersistedBudgetData {
+  name: string;
+  /** The BC3 file as it was opened. */
+  file: Blob;
+  charset: Bc3Charset | null;
+  /** Against the items of the file. Absent in sessions from before they existed. */
+  certifications?: Certification[];
+  /** When each one last changed, those removed included: another tab may have the same budget. */
+  clock?: Array<[number: number, at: number]>;
+  /** Of the bytes of the file, and the revision when it was changed. */
+  print?: string;
+  /** What was changed since the file was opened. */
+  draft?: BudgetDraft;
+}
+
 export interface LoadedSession {
   views: PersistedViewsData | null;
   bcf: PersistedBcfData | null;
@@ -111,6 +130,8 @@ export interface SessionSummary {
   selectionSetsCount: number;
   hasClashPrefs: boolean;
   hasUiPrefs: boolean;
+  /** A plan or a budget. */
+  hasWork: boolean;
 }
 
 export interface SessionBackend {
@@ -334,6 +355,34 @@ export function sanitizeSelectionSetsPayload(raw: unknown): PersistedSelectionSe
   return { sets };
 }
 
+const CHARSETS: ReadonlySet<unknown> = new Set<Bc3Charset>(['ANSI', '850', '437', 'UTF-8']);
+
+/** Only its outline: who puts the changes back also looks at what they add up to. */
+const isDraft = (raw: unknown): raw is BudgetDraft =>
+  isRecord(raw) &&
+  typeof raw.revision === 'string' &&
+  (raw.saved === null || typeof raw.saved === 'string') &&
+  typeof raw.pem === 'number' &&
+  isRecord(raw.patch) &&
+  isRecord(raw.patch.fields) &&
+  Array.isArray(raw.patch.concepts);
+
+export function sanitizeBudgetPayload(raw: unknown): PersistedBudgetData | null {
+  const data = unwrapEnvelope(raw);
+  if (!isRecord(data) || typeof data.name !== 'string' || !(data.file instanceof Blob)) return null;
+  return {
+    name: data.name,
+    file: data.file,
+    charset: CHARSETS.has(data.charset) ? (data.charset as Bc3Charset) : null,
+    certifications: cleanCertifications(data.certifications),
+    ...(Array.isArray(data.clock)
+      ? { clock: data.clock.filter((e): e is [number, number] => Array.isArray(e) && Number.isInteger(e[0]) && Number.isFinite(e[1])) }
+      : {}),
+    ...(typeof data.print === 'string' ? { print: data.print } : {}),
+    ...(isDraft(data.draft) ? { draft: data.draft } : {})
+  };
+}
+
 export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData | null {
   const data = unwrapEnvelope(raw);
   if (!isRecord(data)) return null;
@@ -375,6 +424,10 @@ export function sanitizeSchedule4dPayload(raw: unknown): PersistedSchedule4dData
         ...(s.links ? { links: s.links.map((l) => ({ ...l })) } : {}),
         ...(s.constraint ? { constraint: { ...s.constraint } } : {}),
         ...(s.install ? { install: { ...s.install } } : {}),
+        ...(s.assignments ? { assignments: s.assignments.map((a) => ({ ...a })) } : {}),
+        ...(s.cost_links ? { cost_links: cleanCostLinks(s.cost_links) } : {}),
+        ...(s.actual_cost === undefined || (Number.isFinite(s.actual_cost) && s.actual_cost >= 0) ? {} : { actual_cost: undefined }),
+        ...(s.leveling ? { leveling: { ...s.leveling } } : {}),
         ifc_guids: [...s.ifc_guids]
       }))
     },
@@ -577,15 +630,18 @@ export function createSessionPersistence(backend: SessionBackend) {
       }
     },
 
-    async saveViews(data: PersistedViewsData): Promise<void> {
+    /** Whether they were stored. */
+    async saveViews(data: PersistedViewsData): Promise<boolean> {
       try {
         await backend.put('views', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 
-    async saveBcf(data: PersistedBcfData): Promise<void> {
+    /** Whether it was stored. */
+    async saveBcf(data: PersistedBcfData): Promise<boolean> {
       try {
         const serializableProject = {
           ...data.project,
@@ -598,16 +654,19 @@ export function createSessionPersistence(backend: SessionBackend) {
             activeTopicGuid: data.activeTopicGuid
           })
         );
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 
-    async saveClashPrefs(data: PersistedClashPrefs): Promise<void> {
+    /** Whether it was stored. */
+    async saveClashPrefs(data: PersistedClashPrefs): Promise<boolean> {
       try {
         await backend.put('clash', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 
@@ -619,19 +678,42 @@ export function createSessionPersistence(backend: SessionBackend) {
       }
     },
 
-    async saveSelectionSets(data: PersistedSelectionSetsData): Promise<void> {
+    /** Whether it was stored. */
+    async saveSelectionSets(data: PersistedSelectionSetsData): Promise<boolean> {
       try {
         await backend.put('selectionSets', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
       }
     },
 
-    async saveSchedule4d(data: PersistedSchedule4dData): Promise<void> {
+    /** Whether it was stored. */
+    async saveSchedule4d(data: PersistedSchedule4dData): Promise<boolean> {
       try {
         await backend.put('schedule4d', wrapEnvelope(data));
+        return true;
       } catch {
-        // Ignore quota / private-mode storage errors
+        return false;
+      }
+    },
+
+    /** Apart from `loadAll`, which also runs to count what is stored: a price bank takes tens of MB. */
+    async loadBudget(): Promise<PersistedBudgetData | null> {
+      try {
+        return sanitizeBudgetPayload(await backend.get('budget'));
+      } catch {
+        return null;
+      }
+    },
+
+    /** Whether it was stored. Null forgets the budget. */
+    async saveBudget(data: PersistedBudgetData | null): Promise<boolean> {
+      try {
+        await (data ? backend.put('budget', wrapEnvelope(data)) : backend.delete('budget'));
+        return true;
+      } catch {
+        return false;
       }
     },
 
@@ -679,10 +761,11 @@ export function createSessionPersistence(backend: SessionBackend) {
           bcfTopicsCount: 0,
           selectionSetsCount: 0,
           hasClashPrefs: false,
-          hasUiPrefs: false
+          hasUiPrefs: false,
+          hasWork: false
         };
       }
-      const [loaded, scene] = await Promise.all([this.loadAll(), this.loadScene()]);
+      const [loaded, scene, keys] = await Promise.all([this.loadAll(), this.loadScene(), backend.keys()]);
       return {
         available: true,
         modelsCount: scene?.models.length ?? 0,
@@ -690,7 +773,8 @@ export function createSessionPersistence(backend: SessionBackend) {
         bcfTopicsCount: loaded.bcf?.project.topics.length ?? 0,
         selectionSetsCount: loaded.selectionSets?.sets.length ?? 0,
         hasClashPrefs: loaded.clash !== null,
-        hasUiPrefs: loaded.ui !== null
+        hasUiPrefs: loaded.ui !== null,
+        hasWork: Boolean(loaded.schedule4d?.schedule) || keys.includes('budget')
       };
     },
 

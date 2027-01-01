@@ -150,17 +150,39 @@ try {
   check('S3 closing the reference model moves nothing', same(alone.models[0][4], before.models[1][4]) && alone.models[0][3] === 'placed', alone.models);
 
   // Another tab at the same time starts empty, and leaves the first one's session alone.
-  const second = await run(`const frame = document.createElement('iframe'); frame.src = location.href; document.body.append(frame);
+  const second = await run(`const frame = document.createElement('iframe'); frame.src = location.href; frame.style.width = '1400px'; document.body.append(frame);
     await new Promise((r) => { frame.onload = r; });
     for (let i = 0; i < 200 && !frame.contentWindow.__gubim_dev__; i++) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, 1500));
     const cards = frame.contentDocument.querySelectorAll('.model-card').length;
+    const seen = frame.contentDocument.querySelector('[data-testid="tab-models"]').getAttribute('aria-selected') === 'true';
     const up = !!frame.contentWindow.__gubim_dev__;
     frame.remove();
-    return { cards, up };`);
+    return { cards, up, seen };`);
   await reload();
   await ready(1);
-  check('S4 a second tab does not take the session', second.up && second.cards === 0, second);
+  check('S4 a second tab does not take the session', second.up && second.seen && second.cards === 0, second);
+
+  // The page before is still there for a moment, and the new one is busy for longer than what it waits for it.
+  const slow = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `{
+      const request = LockManager.prototype.request;
+      LockManager.prototype.request = function (name, options, take) {
+        if (name !== 'visor-gubim-scene') return request.apply(this, arguments);
+        if (options.ifAvailable) return Promise.resolve(take(null));
+        const asked = request.apply(this, arguments);
+        window.__wasBusy = true;
+        for (const end = performance.now() + 3600; performance.now() < end; );
+        return asked;
+      };
+    }`
+  });
+  await reload();
+  const back = await ready(1).then(() => true, () => false);
+  check('S11 a slow start does not leave the session behind', back && (await ev('window.__wasBusy === true')), { back });
+  await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: slow.identifier });
+  await reload();
+  await ready(1);
 
   // The card's button works while the model is still on its way back.
   const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -177,6 +199,72 @@ try {
   await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   await openModel(BUILDING, 1);
   await sleep(800);
+
+  // A browser with no room for the views nor the issues.
+  const seen = (id) => `!!document.querySelector('[data-testid="${id}"]')`;
+  const addView = () => ev(`document.querySelector('.saved-view-add').click(); true`);
+  const addTopic = (title) => ev(`(() => { const el = document.querySelector('.bcf-new-topic-title'); el.value = '${title}'; el.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('.bcf-add-topic-btn').click(); return true; })()`);
+  await run(`workspaceStore.setState({ activeDockTool: 'views', rightTab: 'bcf', rightDrawerOpen: true });`);
+  await waitFor(`!!document.querySelector('.saved-view-add') && !!document.querySelector('.bcf-add-topic-btn')`);
+  const quiet = !(await ev(seen('views-not-saved'))) && !(await ev(seen('bcf-not-saved')));
+  await ev(`(() => { const put = (window.__put = IDBObjectStore.prototype.put); IDBObjectStore.prototype.put = function (value, key) {
+    if (key === 'views' || key === 'bcf') throw new DOMException('full', 'QuotaExceededError'); return put.call(this, value, key); }; return true; })()`);
+  await addView();
+  await addTopic('Sin sitio');
+  await waitFor(`${seen('views-not-saved')} && ${seen('bcf-not-saved')}`, 5000);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const told = {};
+  for (const locale of ['gl', 'en', 'es']) {
+    await run(`workspaceStore.setLocale('${locale}');`);
+    await sleep(100);
+    told[locale] = await ev(`['views-not-saved', 'bcf-not-saved'].map((id) => { const el = document.querySelector('[data-testid="' + id + '"]'); const r = el.getBoundingClientRect(); return [el.textContent, r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 0]; })`);
+  }
+  await shot('not-saved-800');
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await ev(`IDBObjectStore.prototype.put = window.__put; true`);
+  await addView();
+  await addTopic('Con sitio');
+  await waitFor(`!${seen('views-not-saved')} && !${seen('bcf-not-saved')}`, 5000);
+  check('S9 views and issues that cannot be stored are told, in the three languages, until a save works',
+    quiet && new Set(Object.values(told).flat().map(([text]) => text)).size === 6 && Object.values(told).flat().every(([, fits]) => fits), { quiet, told });
+
+  // The same for the selection sets and the clash rules, each in its tab.
+  const typeClearance = (value) => ev(`(() => { const el = document.querySelector('.clash-clearance-input'); el.value = '${value}'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  const addSet = (name) => run(`const { selectionSetsStore } = await import('/src/ui/stores/selectionSetsStore.ts');
+    selectionSetsStore.addSet({ name: '${name}', logic: 'all', criteria: [{ kind: 'class', value: 'IfcWall' }] }); return true;`);
+  const kinds = {
+    'clash-not-saved': { open: async () => { await run(`workspaceStore.setLeftTab('clash');`); await waitFor(`!!document.querySelector('.clash-clearance-input')`, 5000); }, change: (n) => typeClearance(20 + n) },
+    'selset-not-saved': { open: async () => { await run(`workspaceStore.setLeftTab('search');`); await waitFor(seen('search-tab-sets'), 5000); await ev(`document.querySelector('[data-testid="search-tab-sets"]').click(); true`); }, change: (n) => addSet(`Muros ${n}`) }
+  };
+  const toldThere = {};
+  for (const [id, { open, change }] of Object.entries(kinds)) {
+    await open();
+    const before = await ev(seen(id));
+    await ev(`(() => { const put = (window.__put = IDBObjectStore.prototype.put); IDBObjectStore.prototype.put = function (value, key) {
+      if (key === 'clash' || key === 'selectionSets') throw new DOMException('full', 'QuotaExceededError'); return put.call(this, value, key); }; return true; })()`);
+    await change(1);
+    await waitFor(seen(id), 5000);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    const texts = [];
+    let fits = true;
+    for (const locale of ['gl', 'en', 'es']) {
+      await run(`workspaceStore.setLocale('${locale}');`);
+      await sleep(100);
+      const [text, whole] = await ev(`(() => { const el = document.querySelector('[data-testid="${id}"]'); const r = el.getBoundingClientRect(); return [el.textContent, r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 0]; })()`);
+      texts.push(text);
+      fits &&= whole;
+    }
+    await shot(`${id}-800`);
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await ev(`IDBObjectStore.prototype.put = window.__put; true`);
+    await change(2);
+    await waitFor(`!${seen(id)}`, 5000);
+    toldThere[id] = { before, texts, fits };
+  }
+  check('S10 selection sets and clash rules that cannot be stored are told too',
+    Object.values(toldThere).every(({ before, texts, fits }) => !before && new Set(texts).size === 3 && fits), toldThere);
 
   await ev(`[...document.querySelectorAll('header button')].find((b) => /Acerca/.test(b.textContent))?.click(); true`);
   await waitFor(`!!document.querySelector('[data-testid="session-clear-btn"]')`, 5000);

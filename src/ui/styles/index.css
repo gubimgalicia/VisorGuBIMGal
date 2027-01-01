@@ -86,6 +86,41 @@ body {
   font-family: var(--font-mono);
 }
 
+.header-areas {
+  display: flex;
+  gap: 4px;
+  margin: 0 auto 0 20px;
+}
+
+.header-area {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+}
+
+.header-area:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.header-area.is-open {
+  background: var(--surface-active);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+/* The name of the app and the text of «Acerca de» give way to the tools. */
+@media (max-width: 960px) {
+  .brand-title,
+  .header-actions [data-testid='about-btn'] span {
+    display: none;
+  }
+
+  .header-areas {
+    margin-left: 8px;
+  }
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -582,6 +617,18 @@ body {
   border-bottom: 1px solid var(--border-color);
   padding: 4px;
   gap: 4px;
+}
+
+/* The tabs of the specialists go in a row of their own. */
+/* With a name that says it all, the icon would only take the room of the next tab. */
+.panel-tabs .tab-btn svg {
+  display: none;
+}
+
+.panel-tabs .tab-group-break {
+  flex: 0 0 100%;
+  height: 1px;
+  background: var(--border-subtle);
 }
 
 /* Tabs wrap onto a second row rather than being clipped when the drawer is narrow. */
@@ -2112,6 +2159,24 @@ canvas.bim-viewport:focus-visible {
   margin-bottom: 12px;
 }
 
+.cost-item-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cost-item-link:hover {
+  text-decoration: underline;
+}
+
+.cost-item-quantity {
+  color: var(--text-secondary);
+}
+
 .quantities-badge {
   font-size: 10px;
   font-weight: 500;
@@ -2900,17 +2965,8 @@ canvas.bim-viewport:focus-visible {
 }
 
 .s4d-gantt-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   max-height: max(360px, 60vh);
   overflow-y: auto;
-}
-
-.s4d-phase-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .s4d-phase-header {
@@ -2922,9 +2978,15 @@ canvas.bim-viewport:focus-visible {
   text-transform: uppercase;
   color: var(--text-muted);
   padding: 2px 4px;
+  margin-bottom: 4px;
+}
+
+.s4d-step-card + .s4d-phase-header {
+  margin-top: 8px;
 }
 
 .s4d-step-card {
+  margin-bottom: 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -3020,6 +3082,24 @@ canvas.bim-viewport:focus-visible {
   gap: 4px;
 }
 
+.s4d-not-saved > svg,
+.session-not-saved > svg {
+  flex: none;
+}
+
+.s4d-not-saved,
+.session-not-saved {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--status-warn);
+  border-radius: var(--radius-md);
+  color: var(--status-warn);
+  font-size: 12px;
+}
+
 .s4d-detach-btn {
   width: 100%;
   justify-content: center;
@@ -3072,44 +3152,6 @@ canvas.bim-viewport:focus-visible {
 
 .s4d-step-card.is-selected {
   border-color: var(--accent);
-}
-
-/* Embedded Gantt fallback modal (when browser blocks popups) */
-.gantt-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  background: rgba(2, 6, 23, 0.72);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.gantt-modal-sheet {
-  width: min(1440px, 96vw);
-  height: min(860px, 90vh);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface-base);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-modal);
-  overflow: hidden;
-}
-
-.gantt-modal-notice {
-  padding: 6px 12px;
-  font-size: 12px;
-  color: var(--status-warn);
-  background: var(--surface-panel);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.gantt-modal-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
 }
 
 /* C18: language selector (in «Acerca de» since the header clean-up) */
@@ -3273,8 +3315,14 @@ canvas.bim-viewport:focus-visible {
 
 .viewport-empty-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.viewport-empty-actions .btn {
+  white-space: nowrap;
 }
 
 /* ============================================================================

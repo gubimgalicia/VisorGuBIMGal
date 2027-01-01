@@ -123,9 +123,9 @@ test('moves count working days, and a cycle does not hang', () => {
   const next = B.shiftSteps(p, pick('A', 'B'), 2);
   assert.deepEqual(brief(next.steps), [['A', '2026-01-13', ''], ['B', '2026-01-15', '']]);
   assert.deepEqual(brief(B.shiftSteps({ ...p, steps: next.steps }, pick('A', 'B'), -2).steps), brief(p.steps));
-  const preview = B.previewShift(p.steps, pick('A'), 2, calendar);
+  const preview = B.previewShift(p.steps, pick('A'), 2, { calendar });
   assert.deepEqual([...preview.values()].map((s) => [s.start_date, s.end_date]), [['2026-01-13', '2026-01-15']]);
-  assert.equal(B.previewShift(p.steps, pick('A'), 0, calendar).size, 0);
+  assert.equal(B.previewShift(p.steps, pick('A'), 0, { calendar }).size, 0);
 
   const loop = plan([step('X', '2026-01-05', 1, [fs('Y')]), step('Y', '2026-01-05', 1, [fs('X')])]);
   assert.equal(B.shiftSteps(loop, pick('X', 'Y'), 1).steps.length, 2);

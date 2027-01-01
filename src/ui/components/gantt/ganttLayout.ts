@@ -3,14 +3,18 @@
  * calendar ticks and shading, row flattening, dependency routing, and drag previews.
  * No DOM and no SolidJS, so it runs under plain Node (`test/t191-gantt-layout-bridge-test.mjs`).
  */
+import { intlTag } from '../../../shared/i18n/format';
 import { buildWbsTree, type WbsGroup, type WbsStepNode } from '../../../domain/schedule4d/wbs';
 import type { WbsPlace } from '../../../domain/schedule4d/wbsMove';
+import { calendarOf, sameWorkingDays, type PlanCalendars } from '../../../domain/schedule4d/calendar';
 import type { GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
+import { productionAfterResize } from '../../../domain/schedule4d/quantityDuration';
 import {
   addDaysIso,
   diffDaysIso,
   formatIsoDateUtc,
   parseIsoDateUtc,
+  remainingDays,
   resolveScheduleDates
 } from '../../../domain/schedule4d/schedule';
 import { limitAsDeadline } from '../../../domain/schedule4d/tracking';
@@ -236,7 +240,7 @@ function formatDay(day: number, locale: string, id: string, options: Intl.DateTi
   const key = `${locale}|${id}`;
   let formatter = formatterCache.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' });
+    formatter = new Intl.DateTimeFormat(intlTag(locale), { ...options, timeZone: 'UTC' });
     formatterCache.set(key, formatter);
   }
   return formatter.format(day * MS_PER_DAY);
@@ -352,6 +356,22 @@ export function buildShading(
     previousDay = day;
   }
   return ranges;
+}
+
+/**
+ * Shading of the row of a task with other working days than the project; null when they are the
+ * same and that of the chart is right. Empty when the task works every day.
+ */
+export function buildRowShading(
+  scale: GanttScale,
+  plan: PlanCalendars,
+  step: ScheduleStep,
+  fromPx = 0,
+  toPx = scale.width
+): ShadeRange[] | null {
+  const own = calendarOf(plan, step);
+  if (sameWorkingDays(own, plan.calendar)) return null;
+  return own?.mode === 'workdays' ? buildShading(scale, own, fromPx, toPx) : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -683,13 +703,13 @@ export function removeLinkCommand(
 // Moving and resizing
 // ---------------------------------------------------------------------------
 
-/** Start that the links alone give a linked step; undefined when it has no links. */
+/** Start that the links alone give a linked step, without constraint or levelling; undefined when it has no links. */
 export function linkedStart(schedule: ConstructionSchedule, stepId: string): string | undefined {
   const step = schedule.steps.find((s) => s.id === stepId);
   if (!step) return undefined;
   const ids = new Set(schedule.steps.map((s) => s.id));
   if (!normalizeStepLinks(step).some((l) => ids.has(l.pred_id))) return undefined;
-  const steps = schedule.steps.map((s) => (s === step ? { ...s, constraint: undefined } : s));
+  const steps = schedule.steps.map((s) => (s === step ? { ...s, constraint: undefined, leveling: undefined } : s));
   return resolveScheduleDates({ ...schedule, steps }).schedule.steps.find((s) => s.id === stepId)?.start_date;
 }
 
@@ -713,7 +733,8 @@ export function remainingAfterResize(step: ScheduleStep, durationDays: number): 
  * Gives a step a new start and duration. The links and their lags never change: a linked step is
  * held at its new start by a "start no earlier than" constraint, and a constraint that already sets
  * the date moves with it. `linkStart` (see `linkedStart`) is the earliest the links allow; a step
- * put back there loses the constraint. Returns the same object when nothing changes.
+ * put back there loses the constraint. A new start ends a levelling delay: the user has decided.
+ * `calendar` is that of the task (`calendarOf`). Returns the same object when nothing changes.
  */
 export function rescheduleStep(
   step: ScheduleStep,
@@ -731,6 +752,7 @@ export function rescheduleStep(
     return {
       ...step,
       duration_days: duration,
+      ...productionAfterResize(step.production, duration),
       ...remainingAfterResize(step, duration),
       end_date: addScheduleDays(step.start_date, days, calendar)
     };
@@ -741,9 +763,11 @@ export function rescheduleStep(
     ...step,
     start_date: start,
     duration_days: duration,
+    ...(duration === step.duration_days ? {} : productionAfterResize(step.production, duration)),
     end_date: addScheduleDays(start, duration, calendar)
   };
   if (start === step.start_date) return moved;
+  if (moved.leveling) delete moved.leveling;
   const type = step.constraint?.type;
   if (type === 'MSO') return { ...moved, constraint: { type, date: start } };
   if (type === 'MFO' || type === 'FNET') {
@@ -767,7 +791,8 @@ export type BarDragMode = 'move' | 'resize-start' | 'resize-end';
 /**
  * Applies the dates of a dragged bar. Dragging the finish moves a constraint on it too: otherwise
  * the old date would hold the finish and push the start back. An FNET that the links already meet
- * holds nothing, and stays.
+ * holds nothing, and stays. In a task under way the percentage also takes its part of the new days,
+ * so the days left are stated when it would not give all of them.
  */
 export function applyBarDrag(
   step: ScheduleStep,
@@ -778,6 +803,10 @@ export function applyBarDrag(
   linkStart?: string
 ): ScheduleStep {
   const next = rescheduleStep(step, startIso, durationDays, calendar, linkStart);
+  if (next !== step && mode === 'resize-end' && next.actual_start) {
+    const left = Math.max(1, remainingDays(step) + next.duration_days - step.duration_days);
+    return remainingDays(next) === left ? next : { ...next, remaining_days: left };
+  }
   const type = next.constraint?.type;
   if (next === step || mode !== 'resize-end' || next.actual_start || (type !== 'MFO' && type !== 'FNET')) return next;
   const lastDay = addDaysIso(next.end_date, -1);

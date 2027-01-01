@@ -19,6 +19,16 @@
 //   D6 saving (debug shell, dialog replaced by GUBIM_DESKTOP_TEST_SAVE_DIR): the CSV and GLB
 //      exports land on disk with their real content.
 //   D7 no console errors, exceptions or CSP violations.
+//   D9 (debug shell) a BC3 budget opens under the desktop CSP, is compared with its model through the
+//      native kernel, and a certification and the quantities of the model are saved as BC3 files.
+//   D10 (debug shell) the budget reports are saved as PDF and Excel, with the total of the panel.
+//   D11 (debug shell) the budget in its own window: an item of a price bank, a closed certification, a new price, a
+//      report and the BC3 file, which has the money that both windows show. It goes back under the model.
+//   D12 (debug shell) a budget made from the model by rules, and updated from them as one step to undo.
+//   D13 (debug shell) a photo attached to an item is seen under the desktop CSP, goes into the PDF, and is saved with an
+//      offer in the data file of the budget.
+//   D14 (debug shell) the revision of prices with its indices, the safety study saved as PDF and Excel, a task of the
+//      maintenance manual, and a change of the assistant that is applied.
 //   D8 the shell's own messages (errors, phases, dialogs) follow the page's language.
 // Usage: node test/e2e/desktop-check.mjs [outDir]   (outDir outside the repo; default <tmp>/gubim-desktop)
 import { spawn, spawnSync } from 'node:child_process';
@@ -27,7 +37,12 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync,
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { registerTsResolve } from '../../scripts/lib/ts-resolve.mjs';
 import { connect, sleep } from './cdp.mjs';
+
+registerTsResolve();
+const { readBudget } = await import('../../src/domain/cost/readBudget.ts');
+const { readXlsxRowsByColumnLetters } = await import('../../src/domain/spreadsheet/xlsxReader.ts');
 
 if (process.platform !== 'win32') {
   console.log('desktop-check: Windows only, skipped');
@@ -305,6 +320,274 @@ try {
     { csv: csvPath && path.basename(csvPath), csvLines: csv.split(/\r?\n/).length, glb: glbPath && path.basename(glbPath), glbBytes: glb.length, glbOk }
   );
   await shot(dbg.cdp, 'D6-debug-saved');
+
+  // D9
+  const q = (id) => `[data-testid="${id}"]`;
+  const press = (selector) => dbg.cdp.evaluate(`(document.querySelector('${selector}').click(), true)`);
+  const seen = (id) => dbg.waitFor(`!!document.querySelector('${q(id)}')`, 20000);
+  const textOf = (id) => dbg.cdp.evaluate(`document.querySelector('${q(id)}')?.textContent ?? ''`);
+  const give = async (selector, file) => {
+    const { root } = await dbg.cdp.send('DOM.getDocument');
+    const { nodeId } = await dbg.cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    await dbg.cdp.send('DOM.setFileInputFiles', { nodeId, files: [path.resolve(REPO, 'test/fixtures/generated', file)] });
+  };
+  await give('input[type=file][accept=".ifc"]', 'building-5d.ifc');
+  await dbg.waitFor(`document.querySelectorAll('.model-card[data-status="ready"]').length === 2`, 60000);
+  await give(q('bc3-file-input'), 'building-5d.bc3');
+  await seen('budget-view-compare');
+  await press(q('budget-view-compare'));
+  await seen('budget-compare-run');
+  await press(q('budget-compare-run'));
+  await seen('quantity-compare-panel');
+  const compared = await textOf('quantity-compare-summary');
+  await shot(dbg.cdp, 'D9-compared');
+  await press(q('budget-view-certify'));
+  await press(q('cert-add'));
+  await seen('cert-quantity');
+  await dbg.cdp.evaluate(`(() => { const el = document.querySelector('${q('cert-quantity')}'); el.value = '2'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await press(q('cert-export-btn'));
+  const certPath = await waitFile((n) => n.endsWith('#certificacion001.bc3'));
+  await seen('cert-notice');
+  await press('.tab-qto');
+  await press(q('qto-calculate-btn'));
+  await seen('qto-export-bc3-btn');
+  await press(q('qto-export-bc3-btn'));
+  await seen('bc3-export-confirm-btn');
+  await press(q('bc3-export-confirm-btn'));
+  const qtoPath = await waitFile((n) => n.endsWith('.bc3') && !n.includes('#'));
+  const certText = certPath ? readFileSync(certPath, 'latin1') : '';
+  const qtoText = qtoPath ? readFileSync(qtoPath, 'latin1') : '';
+  const guids = (qtoText.match(/#[0-9A-Za-z_$]{22}/g) ?? []).length;
+  await shot(dbg.cdp, 'D9-saved');
+  check(
+    'D9 a budget is compared with its model, and a certification and the quantities are saved as BC3',
+    /5 coinciden/.test(compared) && /1 difiere/.test(compared) && certText.startsWith('~V|') && certText.includes('~M|') && qtoText.startsWith('~V|') && guids >= 30,
+    { compared, cert: certPath && path.basename(certPath), certBytes: certText.length, qto: qtoPath && path.basename(qtoPath), guids }
+  );
+
+  // D10
+  const plain = (text) => (text ?? '').replace(/[\s\u00a0\u202f]/g, ' ').replace(/ ?€/, '').trim();
+  const number = (text) => Number(plain(text).replace(/\./g, '').replace(',', '.'));
+  /** The first new file like that, once it is whole. */
+  const saved = async (pred, act) => {
+    for (const f of readdirSync(saves).filter(pred)) rmSync(path.join(saves, f));
+    await act();
+    const file = await waitFile(pred);
+    return file && readFileSync(file);
+  };
+  /** Its total, and those of its report on paper and in Excel, saved from there. */
+  const reports = async (page) => {
+    const has = (id) => `!!document.querySelector('${q(id)}')`;
+    const click = async (id) => (await page.waitFor(has(id), 20000), page.cdp.evaluate(`(document.querySelector('${q(id)}').click(), true)`));
+    await click('budget-view-items');
+    const pem = await page.cdp.evaluate(`document.querySelector('${q('budget-pem')}').textContent`);
+    await click('budget-reports-open');
+    await page.waitFor(has('budget-report-dialog'), 20000);
+    await page.cdp.evaluate(`(() => { const el = document.querySelector('${q('report-kind')}'); el.value = 'budget'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    await page.waitFor(`!!document.querySelector('${q('report-preview-stage')} svg')`, 20000);
+    const pdf = await saved((n) => n.endsWith('.pdf'), () => click('report-export-pdf'));
+    await page.waitFor(`!document.querySelector('${q('report-export-excel')}').disabled`, 20000);
+    const book = await saved((n) => n.endsWith('.xlsx'), () => click('report-export-excel'));
+    await page.waitFor(`!document.querySelector('${q('report-export-pdf')}').disabled`, 20000);
+    await page.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await page.waitFor(`!${has('budget-report-dialog')}`, 10000);
+    const paper = pdf ? pdf.toString('latin1') : '';
+    const { rows } = book ? await readXlsxRowsByColumnLetters(new Uint8Array(book), { sheetName: 'Resumen', startRow: 1 }) : { rows: [] };
+    return {
+      pem: plain(pem), pdfBytes: paper.length, onPaper: paper.startsWith('%PDF-1.4') && paper.trimEnd().endsWith('%%EOF') && paper.includes(plain(pem)),
+      xlsxBytes: book?.length ?? 0, inBook: rows.some((r) => Object.values(r.cells).some((v) => Math.abs(Number(v) - number(pem)) < 0.005))
+    };
+  };
+  await press('.tab-s4d');
+  const d10 = await reports(dbg);
+  await shot(dbg.cdp, 'D10-reports');
+  check('D10 the budget reports are saved as PDF and Excel with the total of the panel', d10.pem === '26.048,91' && d10.onPaper && d10.inBook, d10);
+
+  // D11
+  const pressAsUser = (id) => dbg.cdp.send('Runtime.evaluate', { expression: `document.querySelector('${q(id)}').click()`, userGesture: true });
+  const budgetWindows = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter((t) => t.type === 'page' && t.url.includes('view=budget'));
+  await pressAsUser('budget-detach');
+  let target = null;
+  for (let i = 0; i < 100 && !target; i++) {
+    [target] = await budgetWindows();
+    if (!target) await sleep(100);
+  }
+  if (!target) throw new Error('the budget window did not open');
+  const win = { cdp: await connect(target.webSocketDebuggerUrl) };
+  win.cdp.on('Runtime.consoleAPICalled', (p) => p.type === 'error' && dbg.errors.push(`window: ${p.args.map((a) => a.value ?? a.description).join(' ')}`));
+  win.cdp.on('Runtime.exceptionThrown', (p) => dbg.errors.push(`window: ${p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text}`));
+  await win.cdp.send('Runtime.enable');
+  await win.cdp.send('Page.enable');
+  win.waitFor = async (expr, timeout = 20000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < timeout; await sleep(150)) {
+      const v = await win.cdp.evaluate(expr).catch(() => null);
+      if (v) return v;
+    }
+    throw new Error(`timeout in the budget window: ${expr}`);
+  };
+  const there = (id) => `!!document.querySelector('${q(id)}')`;
+  const pressThere = async (id) => (await win.waitFor(there(id)), win.cdp.evaluate(`(document.querySelector('${q(id)}').click(), true)`));
+  const textThere = (id) => win.cdp.evaluate(`document.querySelector('${q(id)}')?.textContent ?? ''`);
+  await win.waitFor(there('budget-totals'));
+  const opened = plain(await textThere('budget-pem'));
+  await pressThere('price-banks-open');
+  await win.waitFor(there('price-banks-dialog'));
+  {
+    const { root } = await win.cdp.send('DOM.getDocument');
+    const { nodeId } = await win.cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: q('price-bank-file-input') });
+    await win.cdp.send('DOM.setFileInputFiles', { nodeId, files: [path.join(REPO, 'test/fixtures/generated/building-5d.bc3')] });
+  }
+  await pressThere('bank-row-02.02');
+  await pressThere('bank-copy-btn');
+  await win.waitFor(there('bank-notice'));
+  await pressThere('price-banks-close');
+  await pressThere('budget-view-certify');
+  await pressThere('cert-close-btn');
+  await win.waitFor(there('cert-closed-badge'));
+  await pressThere('cert-add');
+  await win.waitFor(`!${there('cert-closed-badge')}`);
+  await pressThere('cert-new-price-btn');
+  await win.waitFor(there('new-price-dialog'));
+  await win.cdp.evaluate(`(() => { for (const [id, v] of [['new-price-summary', 'Desde la ventana'], ['new-price-qty', '2'], ['new-price-price', '10,5']]) { const el = document.querySelector('[data-testid="' + id + '"]'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await pressThere('new-price-submit');
+  await win.waitFor(`!${there('new-price-dialog')}`);
+  await sleep(300);
+  const fromWindow = await reports(win);
+  await shot(win.cdp, 'D11-window');
+  const kept = await saved((n) => n === 'building-5d.bc3', () => pressThere('budget-save'));
+  const written = kept && readBudget(new Uint8Array(kept)).value;
+  // It closes its own window, maybe before it answers.
+  await pressThere('budget-dock-btn').catch(() => {});
+  await seen('budget-pem');
+  for (let i = 0; i < 50 && (await budgetWindows()).length > 0; i++) await sleep(100);
+  const docked = { pem: plain(await textOf('budget-pem')), windows: (await budgetWindows()).length };
+  win.cdp.close();
+  // 64,90 of the bank and 2 × 10,50.
+  check('D11 the budget works in its own window: a bank, closing, a new price, reports and the BC3 file, and it goes back',
+    opened === '26.048,91' && fromWindow.pem === '26.134,81' && fromWindow.onPaper && fromWindow.inBook && written?.amounts.pem === 26134.81 &&
+      Object.values(written.budget.concepts).some((c) => c.summary === 'Desde la ventana') && docked.pem === fromWindow.pem && docked.windows === 0,
+    { opened, fromWindow, bc3: written?.amounts.pem ?? null, docked });
+
+  // D12
+  const rulesFile = path.join(OUT, 'reglas.json');
+  writeFileSync(rulesFile, JSON.stringify({ version: 1, name: 'Obra de reglas', rules: [
+    { id: 'a', enabled: true, filter: { ifcClass: 'IfcFooting' }, chapterCode: '01', chapterName: 'Cimentación', itemCode: '01.01', unit: 'm3', summary: 'Zapatas', price: 86.88, measure: 'volume' },
+    { id: 'b', enabled: true, filter: { ifcClass: 'IfcColumn' }, chapterCode: '02', chapterName: 'Estructura', itemCode: '02.01', unit: 'm3', summary: 'Pilares', price: 100, measure: 'volume' }
+  ] }));
+  await press('.tab-qto');
+  await seen('qto-rules-btn');
+  await press(q('qto-rules-btn'));
+  await seen('budget-rules-dialog');
+  await give(q('rules-json-input'), rulesFile);
+  await dbg.waitFor(`document.querySelectorAll('${q('rule-stats')}').length === 2 && !document.querySelector('${q('rules-create-budget')}').disabled`, 40000);
+  await press(q('rules-create-budget'));
+  await dbg.waitFor(`!document.querySelector('${q('budget-rules-dialog')}')`, 20000);
+  await seen('budget-pem');
+  await dbg.waitFor(`!document.querySelector('${q('budget-pem')}').textContent.startsWith('26.134')`, 20000);
+  const made = number(await textOf('budget-pem'));
+  await press('.tab-qto');
+  await press(q('qto-rules-btn'));
+  await seen('budget-rules-dialog');
+  await dbg.waitFor(`document.querySelectorAll('${q('rule-factor')}').length > 0`, 20000);
+  await dbg.cdp.evaluate(`(() => { const el = document.querySelector('${q('rule-factor')}'); el.value = '2'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await seen('rules-tab-diff');
+  await press(q('rules-tab-diff'));
+  await dbg.waitFor(`document.querySelector('${q('rules-apply-update')}')?.disabled === false`, 20000);
+  await press(q('rules-apply-update'));
+  await sleep(500);
+  const updated = number(await textOf('budget-pem'));
+  await shot(dbg.cdp, 'D12-rules');
+  await dbg.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await dbg.waitFor(`!document.querySelector('${q('budget-rules-dialog')}')`, 10000);
+  await press(q('budget-view-items'));
+  if (!(await dbg.cdp.evaluate(`!!document.querySelector('${q('budget-edit-bar')}')`))) await press(q('budget-edit'));
+  await seen('budget-edit-bar');
+  const undoBtn = await dbg.cdp.evaluate(`(() => { const b = [...document.querySelectorAll('${q('budget-edit-bar')} button')].find((x) => /Deshacer/.test(x.title + x.textContent + (x.getAttribute('aria-label') ?? ''))); b?.click(); return !!b; })()`);
+  await sleep(300);
+  const undoneTo = number(await textOf('budget-pem'));
+  // 4,32 m³ of footings, once and then with a factor of 2.
+  check('D12 a budget is made from the model by rules, and updated from them as one step to undo',
+    made > 375.32 && Math.abs(updated - made - 375.32) < 0.011 && undoBtn && undoneTo === made, { made, updated, undoneTo });
+
+  // D13
+  const photo = path.join(OUT, 'foto.png');
+  writeFileSync(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  if (await dbg.cdp.evaluate(`!!document.querySelector('${q('budget-edit-bar')}')`)) await press(q('budget-edit'));
+  const zapatas = `${q('budget-row')}[data-item-id$="01.01"] button[aria-pressed]`;
+  await dbg.waitFor(`!!document.querySelector('${zapatas}')`, 10000);
+  await press(zapatas);
+  await seen('budget-tab-attachments');
+  await press(q('budget-tab-attachments'));
+  await seen('attachment-add-btn');
+  await give(q('attachment-file-input'), photo);
+  const drawn = await dbg.waitFor(`document.querySelector('${q('item-attachments-tab')} img')?.naturalWidth`, 20000);
+  await press(q('budget-reports-open'));
+  await dbg.waitFor(`document.querySelector('${q('report-preview-stage')} svg')?.innerHTML.includes('<image')`, 20000);
+  const withPhoto = await saved((n) => n.endsWith('.pdf'), () => press(q('report-export-pdf')));
+  await dbg.waitFor(`!document.querySelector('${q('report-export-pdf')}').disabled`, 20000);
+  await dbg.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await dbg.waitFor(`!document.querySelector('${q('budget-report-dialog')}')`, 10000);
+  await press(q('budget-view-compare'));
+  await seen('budget-compare-offers-tab');
+  await press(q('budget-compare-offers-tab'));
+  await seen('offers-add-btn');
+  await give(q('offers-file-input'), 'building-5d.bc3');
+  await dbg.waitFor(`document.querySelectorAll('[data-testid^="offer-card-"]').length === 1`, 20000);
+  await shot(dbg.cdp, 'D13-offers');
+  const data = await saved((n) => n.endsWith('.datos5d'), () => press(q('budget-save-data')));
+  const kept5d = data?.toString('latin1') ?? '';
+  const hasImage = withPhoto?.toString('latin1').includes('/DCTDecode') ?? false;
+  check('D13 a photo of an item is seen, printed and saved with an offer in the data file', drawn === 1 && hasImage && kept5d.startsWith('PK') && /files\//.test(kept5d),
+    { drawn, hasImage, dataBytes: kept5d.length });
+
+  // D14
+  const escape = async (id) => {
+    await dbg.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await dbg.waitFor(`!document.querySelector('${q(id)}')`, 10000);
+  };
+  const fill = (id, value) =>
+    dbg.cdp.evaluate(`(() => { const el = document.querySelector('${q(id)}'); el.value = '${value}'; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); return true; })()`);
+  await press(q('budget-view-results'));
+  await seen('results-revision');
+  await press(q('results-revision'));
+  await seen('revision-formula');
+  await fill('revision-formula', '811');
+  await seen('revision-signed');
+  await fill('revision-signed', '2025-01-20');
+  await dbg.waitFor(`document.querySelector('${q('revision-base')}')?.value === '2025-01'`, 10000);
+  await press(q('safety-open'));
+  await seen('safety-dialog');
+  await press(q('safety-suggest'));
+  await seen('safety-kpi-pem');
+  await press(q('safety-tab-docs'));
+  await seen('safety-export-pdf');
+  const safetyPdf = await saved((n) => n.endsWith('seguridad-salud.pdf'), () => press(q('safety-export-pdf')));
+  await dbg.waitFor(`!document.querySelector('${q('safety-export-xlsx')}').disabled`, 20000);
+  const safetyXlsx = await saved((n) => n.endsWith('seguridad-salud.xlsx'), () => press(q('safety-export-xlsx')));
+  await escape('safety-dialog');
+  await press(q('maintenance-open'));
+  await seen('maintenance-dialog');
+  await press(q('maintenance-suggest'));
+  await dbg.waitFor(`document.querySelectorAll('[data-testid^="maintenance-task-"]').length > 0`, 10000);
+  await escape('maintenance-dialog');
+  // Only this view shows the total.
+  await press(q('budget-view-items'));
+  await seen('budget-pem');
+  const pemBefore = number(await textOf('budget-pem'));
+  await press(q('assistant-open'));
+  await seen('assistant-dialog');
+  await fill('assistant-input', 'reducir precios 10%');
+  await press(q('assistant-send'));
+  await seen('assistant-apply-proposal');
+  await press(q('assistant-apply-proposal'));
+  await sleep(500);
+  await shot(dbg.cdp, 'D14-assistant');
+  await escape('assistant-dialog');
+  const pemAfter = number(await textOf('budget-pem'));
+  check('D14 the revision of prices, the safety study, the maintenance manual and the assistant work on the desktop',
+    safetyPdf?.toString('latin1').startsWith('%PDF') && safetyXlsx?.toString('latin1').startsWith('PK') && Math.abs(pemAfter / pemBefore - 0.9) < 0.002,
+    { pdf: safetyPdf?.length, xlsx: safetyXlsx?.length, pemBefore, pemAfter });
+
   const csp2 = await dbg.cdp.evaluate('window.__csp');
   check('D7 debug shell: no console errors, exceptions or CSP violations', dbg.errors.length === 0 && csp2.length === 0, { errors: dbg.errors.slice(0, 5), csp: csp2 });
 
@@ -326,7 +609,7 @@ try {
   check(
     "D4 links to other sites go to the user's browser; the WebView never requests them and stays on the app",
     d4.origin === 'https://app.gubim.localhost' &&
-      d4.models === 1 &&
+      d4.models === 2 &&
       hits.length === 0 &&
       JSON.stringify(handedOver) === JSON.stringify([`${siteUrl}/en-sitio`, `${siteUrl}/ventana-nueva`]),
     { ...d4, hits, handedOver }

@@ -71,7 +71,7 @@
 
   /* Wave 2 workspace geometry (>80% canvas target) */
   --topbar-height: 40px;
-  --rail-width: 44px;
+  --rail-width: 64px;
   --drawer-min-width: 280px;
   --drawer-default-width: 300px;
   --drawer-max-width: 380px;

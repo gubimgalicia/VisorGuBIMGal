@@ -404,7 +404,12 @@ try {
     proc.kill();
   } catch {}
   await sleep(500);
-  rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  try {
+    rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (err) {
+    // Windows may still hold a file of a browser that is closing: it says nothing of the viewer.
+    console.log(`profile left behind: ${err.message}`);
+  }
 }
 const ok = results.length > 0 && results.every(Boolean);
 console.log(`k1 ${mode}: ${results.filter(Boolean).length}/${results.length} pass`);

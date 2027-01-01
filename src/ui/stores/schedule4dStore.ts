@@ -1,6 +1,10 @@
+import type { IdChange } from '../../domain/cost/budgetPatch';
 import { t } from '../i18n';
 import { removeSteps } from '../components/gantt/ganttBulk';
 import { createStore } from './createStore';
+import { endOvertakenLeveling } from '../../domain/schedule4d/leveling';
+import type { ImportReport } from '../../domain/schedule4d/importPlan';
+import { withKnownResources } from '../../domain/schedule4d/resources';
 import {
   resolveScheduleDates,
   scheduleAuditKey,
@@ -18,8 +22,12 @@ import {
   isValidVisual4dPreset,
   normalizeStepLinks,
   type ConstructionSchedule,
+  type NamedBaseline,
+  type NamedCalendar,
+  type PlanResource,
   type ScheduleBaseline,
   type ScheduleStep,
+  type StepCostLink,
   type StepDependency,
   type StepMatchesMap,
   type Visual4dPreset,
@@ -41,6 +49,10 @@ export interface Schedule4dState {
   showCriticalPath: boolean;
   selectedStepId: string | null;
   detachedOpen: boolean;
+  /** The browser could not keep the plan as it is now for the next session. */
+  notSaved: boolean;
+  /** Who plays the simulation. Not saved. */
+  playback: 'planner' | 'panel' | null;
   canUndo: boolean;
   canRedo: boolean;
   /** Transient resolved element matches for the active schedule (not persisted to IndexedDB). */
@@ -58,9 +70,13 @@ export interface Schedule4dState {
   showEquipmentOverlay: boolean;
   /** Equipment ID currently awaiting a 3D viewport click to pick its `[x, y, z]` base position. */
   pickingEquipmentId: string | null;
+  /** What the last import changed or left out. Goes with its plan (not persisted). */
+  importReport: ImportReport | null;
 }
 
 const MAX_HISTORY = 50;
+
+export type CostLinksByStep = ReadonlyMap<string, readonly StepCostLink[]>;
 
 function presetVisualFlags(preset: Visual4dPreset): Pick<
   Schedule4dState,
@@ -103,6 +119,8 @@ function initialSchedule4dState(): Schedule4dState {
     showCriticalPath: true,
     selectedStepId: null,
     detachedOpen: false,
+    notSaved: false,
+    playback: null,
     canUndo: false,
     canRedo: false,
     stepMatches: {},
@@ -113,7 +131,8 @@ function initialSchedule4dState(): Schedule4dState {
     inspectedIssueId: null,
     maneuverScrubT: 0.5,
     showEquipmentOverlay: true,
-    pickingEquipmentId: null
+    pickingEquipmentId: null,
+    importReport: null
   };
 }
 
@@ -132,7 +151,9 @@ function sameData(a: unknown, b: unknown): boolean {
 
 function cloneScheduleSnapshot(schedule: ConstructionSchedule | null): ConstructionSchedule | null {
   if (!schedule) return null;
-  return structuredClone(schedule);
+  // Eleven baselines in each of fifty undo steps add up. They are never changed in place: share them.
+  const { baseline, baselines, ...rest } = schedule;
+  return { ...structuredClone(rest), ...(baseline ? { baseline } : {}), ...(baselines ? { baselines } : {}) };
 }
 
 /**
@@ -144,10 +165,17 @@ export function createSchedule4dStore() {
   const store = createStore<Schedule4dState>(initialSchedule4dState);
   let undoStack: Array<ConstructionSchedule | null> = [];
   let redoStack: Array<ConstructionSchedule | null> = [];
+  /** The plans to go back to, as they were before the items of the budget changed their names. */
+  const renamedFrom = new WeakMap<ConstructionSchedule, { token: object; schedule: ConstructionSchedule }>();
+  /** Undo steps there were just after the last import: with fewer, its plan is gone. */
+  let importedAt = 0;
 
   const pushUndo = (prevSchedule: ConstructionSchedule | null): void => {
     undoStack.push(cloneScheduleSnapshot(prevSchedule));
-    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    if (undoStack.length > MAX_HISTORY) {
+      undoStack.shift();
+      importedAt--;
+    }
     redoStack = [];
   };
 
@@ -161,6 +189,8 @@ export function createSchedule4dStore() {
     store.setState((cur) => ({
       ...initialSchedule4dState(),
       detachedOpen: cur.detachedOpen,
+      // Only a save that works says otherwise: what is stored is still the plan of before.
+      notSaved: cur.notSaved,
       matchesVersion: cur.matchesVersion + 1,
       matchesResetCount: cur.matchesResetCount + 1
     }));
@@ -179,7 +209,8 @@ export function createSchedule4dStore() {
     matchesStale: false,
     constructabilityReport: null,
     inspectedIssueId: null,
-    pickingEquipmentId: null
+    pickingEquipmentId: null,
+    importReport: null
   });
 
   /**
@@ -213,7 +244,8 @@ export function createSchedule4dStore() {
     }
   ): void => {
     const prev = store.getState();
-    const resolved = resolveScheduleDates(nextRaw);
+    // Loading a plan and undo bring their own dates.
+    const resolved = resolveScheduleDates(opts ? nextRaw : endOvertakenLeveling(prev.schedule, nextRaw));
     // An edit that changes nothing must not cost the redo history. Loading a plan and undo go on.
     if (!opts && sameData(prev.schedule, resolved.schedule)) return;
     if (opts?.recordUndo !== false) {
@@ -247,7 +279,8 @@ export function createSchedule4dStore() {
       // Undoing its creation, or another plan, may take away the equipment being placed.
       pickingEquipmentId: resolved.schedule.site_equipment?.some((e) => e.id === cur.pickingEquipmentId)
         ? cur.pickingEquipmentId
-        : null
+        : null,
+      importReport: opts?.resetActiveDate ? null : cur.importReport
     }));
   };
 
@@ -262,6 +295,17 @@ export function createSchedule4dStore() {
         return;
       }
       commitSchedule(raw, { resetActiveDate: true, enable: options?.enable, recordUndo: true });
+    },
+
+    /** A plan read from a file, with what the user should know about it. */
+    loadImported(schedule: ConstructionSchedule, report: ImportReport): void {
+      commitSchedule(schedule, { resetActiveDate: true, enable: true, recordUndo: true });
+      importedAt = undoStack.length;
+      store.setState({ importReport: report });
+    },
+
+    setImportReport(importReport: ImportReport | null): void {
+      store.setState({ importReport });
     },
 
     upsertStep(step: ScheduleStep): void {
@@ -368,6 +412,67 @@ export function createSchedule4dStore() {
       commitSchedule({ ...prev.schedule, steps: nextSteps });
     },
 
+    /** New `cost_links` of some tasks, as one step to undo. */
+    setCostLinks(changes: ReadonlyMap<string, readonly StepCostLink[]>): void {
+      const prev = store.getState();
+      if (!prev.schedule || changes.size === 0) return;
+      commitSchedule({
+        ...prev.schedule,
+        steps: prev.schedule.steps.map((s) => {
+          const links = changes.get(s.id);
+          return links ? { ...s, cost_links: links.length > 0 ? links.map((l) => ({ ...l })) : undefined } : s;
+        })
+      });
+    },
+
+    /**
+     * The items of the budget have other names. It is not a step to undo: the plan is the same, and so are the
+     * ones to go back to, or going back would bring links to nothing. Returns the links that the plan of now
+     * loses, to give them back in `restore` if the items come back. `token` is the same both ways.
+     */
+    renameCostItems({ moved }: IdChange, token: object, restore?: CostLinksByStep): CostLinksByStep {
+      const lost = new Map<string, StepCostLink[]>();
+      const rename = (schedule: ConstructionSchedule, isNow: boolean): ConstructionSchedule => {
+        let changed = false;
+        const steps = schedule.steps.map((step) => {
+          const links = step.cost_links ?? [];
+          const back = (isNow && restore?.get(step.id)) || [];
+          if (back.length === 0 && !links.some((l) => moved.has(l.item_id))) return step;
+          changed = true;
+          const kept: StepCostLink[] = [];
+          for (const link of links) {
+            const item_id = moved.has(link.item_id) ? moved.get(link.item_id)! : link.item_id;
+            if (item_id !== null) kept.push({ ...link, item_id });
+            else if (isNow) lost.set(step.id, [...(lost.get(step.id) ?? []), link]);
+          }
+          const known = new Set(kept.map((l) => l.item_id));
+          kept.push(...back.filter((l) => !known.has(l.item_id)));
+          return { ...step, cost_links: kept.length > 0 ? kept : undefined };
+        });
+        return changed ? { ...schedule, steps } : schedule;
+      };
+      const past = (schedule: ConstructionSchedule | null) => {
+        if (!schedule) return null;
+        const before = renamedFrom.get(schedule);
+        if (before?.token === token) return before.schedule;
+        const next = rename(schedule, false);
+        if (next !== schedule) renamedFrom.set(next, { token, schedule });
+        return next;
+      };
+      undoStack = undoStack.map(past);
+      redoStack = redoStack.map(past);
+      const { schedule } = store.getState();
+      let next = schedule && rename(schedule, true);
+      if (schedule && next !== schedule) {
+        // Untouched meanwhile, it is the same plan again and not a copy with its links in another order.
+        const before = renamedFrom.get(schedule);
+        if (before?.token === token) next = before.schedule;
+        else renamedFrom.set(next!, { token, schedule });
+      }
+      if (next !== schedule) store.setState({ schedule: next });
+      return lost;
+    },
+
     setCalendar(calendar: WorkCalendar): void {
       const prev = store.getState();
       if (!prev.schedule) return;
@@ -381,12 +486,39 @@ export function createSchedule4dStore() {
       });
     },
 
-    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; crew_distance_m?: number }): void {
+    /** Replaces the calendars of the tasks. Those with a deleted one go back to the project calendar. */
+    setCalendars(calendars: readonly NamedCalendar[]): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const known = new Set(calendars.map((c) => c.id));
+      commitSchedule({
+        ...prev.schedule,
+        calendars: calendars.length > 0 ? [...calendars] : undefined,
+        steps: prev.schedule.steps.map((s) =>
+          s.calendar_id && !known.has(s.calendar_id) ? { ...s, calendar_id: undefined } : s
+        )
+      });
+    },
+
+    /** Replaces the resources. A deleted one also leaves the tasks that used it. */
+    setResources(resources: readonly PlanResource[]): void {
+      const prev = store.getState();
+      if (!prev.schedule) return;
+      const known = new Set(resources.map((r) => r.id));
+      commitSchedule({
+        ...prev.schedule,
+        resources: resources.length > 0 ? [...resources] : undefined,
+        steps: prev.schedule.steps.map((s) => withKnownResources(s, (id) => known.has(id)))
+      });
+    },
+
+    setTracking(patch: { status_date?: string | null; baseline?: ScheduleBaseline | null; baselines?: NamedBaseline[] | null; crew_distance_m?: number }): void {
       const prev = store.getState();
       if (!prev.schedule) return;
       const next: ConstructionSchedule = { ...prev.schedule };
       if (patch.status_date !== undefined) next.status_date = patch.status_date ?? undefined;
       if (patch.baseline !== undefined) next.baseline = patch.baseline ?? undefined;
+      if (patch.baselines !== undefined) next.baselines = patch.baselines ?? undefined;
       if (patch.crew_distance_m !== undefined) next.crew_distance_m = patch.crew_distance_m || undefined;
       commitSchedule(next);
     },
@@ -510,6 +642,7 @@ export function createSchedule4dStore() {
       redoStack.push(cloneScheduleSnapshot(prev.schedule));
       if (redoStack.length > MAX_HISTORY) redoStack.shift();
       const restored = undoStack.pop() ?? null;
+      if (undoStack.length < importedAt) store.setState({ importReport: null });
       if (!restored) {
         store.setState(withoutSchedule);
         return true;
@@ -576,6 +709,16 @@ export function createSchedule4dStore() {
     setDetachedOpen(detachedOpen: boolean): void {
       if (store.getState().detachedOpen === detachedOpen) return;
       store.setState({ detachedOpen });
+    },
+
+    setNotSaved(notSaved: boolean): void {
+      store.setState({ notSaved });
+    },
+
+    /** The last one to start plays; stopping does nothing to the other. */
+    setPlaying(who: 'planner' | 'panel', playing: boolean): void {
+      const { playback } = store.getState();
+      if (playing ? playback !== who : playback === who) store.setState({ playback: playing ? who : null });
     },
 
     setStepMatches(stepMatches: StepMatchesMap): void {

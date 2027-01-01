@@ -1,4 +1,5 @@
 import type {
+  IssueElementMeta,
   ConstructabilityIssue,
   ConstructabilityIssueCode
 } from '../../domain/schedule4d/constructabilityTypes';
@@ -74,7 +75,9 @@ export function formatConstructabilityIssueTitle(issue: ConstructabilityIssue): 
     penMm,
     gapMm,
     step: issue.stepName,
-    otherStep: secStep
+    otherStep: secStep,
+    count: issuePrimaryElements(issue).length,
+    otherCount: issueObstacleElements(issue).length
   });
 }
 
@@ -107,6 +110,16 @@ export function formatConstructabilityMarkerPill(issue: ConstructabilityIssue): 
   return t('constructability.markerIssue');
 }
 
+export const issuePrimaryElements = (issue: ConstructabilityIssue): readonly IssueElementMeta[] =>
+  issue.primaryElements ?? [issue.primaryElement];
+
+export const issueObstacleElements = (issue: ConstructabilityIssue): readonly IssueElementMeta[] =>
+  issue.obstacleElements ?? (issue.obstacleElement ? [issue.obstacleElement] : []);
+
+/** Colour of the obstacles of an issue, or of the elements of the other task. */
+export const issueObstacleRgba = (issue: ConstructabilityIssue): number =>
+  issue.category === 'workspace' ? ISSUE_WORKSPACE_RGBA : ISSUE_OBSTACLE_RGBA;
+
 /** Builds a DisplayTarget isolating the issue's primary & obstacle elements with highlight colors. */
 export function buildConstructabilityIssueIsolation(
   issue: ConstructabilityIssue,
@@ -115,37 +128,18 @@ export function buildConstructabilityIssueIsolation(
   displayTarget: DisplayTarget;
   colorsByModel: Map<ModelId, Map<number, number>>;
 } {
-  const matches: Record<ModelId, number[]> = {};
-  const addId = (modelId: ModelId, expressId: number) => {
-    let list = matches[modelId];
-    if (!list) {
-      list = [];
-      matches[modelId] = list;
-    }
-    if (!list.includes(expressId)) list.push(expressId);
-  };
-  addId(issue.primaryElement.ref.modelId, issue.primaryElement.ref.expressId);
-  if (issue.obstacleElement) {
-    addId(issue.obstacleElement.ref.modelId, issue.obstacleElement.ref.expressId);
-  }
-
   const colorsByModel = new Map<ModelId, Map<number, number>>();
-  const setColor = (modelId: ModelId, expressId: number, rgba: number) => {
-    let map = colorsByModel.get(modelId);
-    if (!map) {
-      map = new Map<number, number>();
-      colorsByModel.set(modelId, map);
+  const paint = (elements: readonly IssueElementMeta[], rgba: number) => {
+    for (const { ref } of elements) {
+      let colors = colorsByModel.get(ref.modelId);
+      if (!colors) colorsByModel.set(ref.modelId, (colors = new Map<number, number>()));
+      colors.set(ref.expressId, rgba);
     }
-    map.set(expressId, rgba);
   };
-  setColor(issue.primaryElement.ref.modelId, issue.primaryElement.ref.expressId, ISSUE_PRIMARY_RGBA);
-  if (issue.obstacleElement) {
-    setColor(
-      issue.obstacleElement.ref.modelId,
-      issue.obstacleElement.ref.expressId,
-      issue.category === 'workspace' ? ISSUE_WORKSPACE_RGBA : ISSUE_OBSTACLE_RGBA
-    );
-  }
+  paint(issuePrimaryElements(issue), ISSUE_PRIMARY_RGBA);
+  paint(issueObstacleElements(issue), issueObstacleRgba(issue));
+  const matches: Record<ModelId, number[]> = {};
+  for (const [modelId, colors] of colorsByModel) matches[modelId] = [...colors.keys()];
 
   return {
     displayTarget: { by: 'search', label, matches },

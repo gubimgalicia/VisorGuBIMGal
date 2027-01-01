@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show, type Component } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import {
+import { Calculator, ChartGantt,
   Upload,
   ChevronDown,
   Layers,
@@ -19,6 +19,7 @@ import noticeText from '../../../NOTICE.md?raw';
 import { GeometryCacheControl } from './GeometryCacheControl';
 import { SessionStorageControl } from './SessionStorageControl';
 import { AppVersionTag, UpdateControl, UpdateHeaderBadge } from './UpdateControl';
+import { UpdatePrompt } from './UpdatePrompt';
 import { dismissable } from './dismissable';
 import { getLocale, isLocaleId, setLocale, t, type LocaleId } from '../i18n';
 
@@ -29,6 +30,7 @@ interface HeaderProps {
   onOpenFile: (file: OpenedFileSource) => void;
   onOpenFiles?: (files: readonly OpenedFileSource[]) => void;
   onOpenLandXmlFiles?: (files: readonly File[]) => void;
+  onOpenBudgetFile?: (file: File) => void;
   isGisExpanded: boolean;
   onToggleGis: () => void;
   isTerrainOn: boolean;
@@ -42,12 +44,18 @@ interface HeaderProps {
   locale?: LocaleId;
   onChangeLocale?: (locale: LocaleId) => void;
   /** Hands out the IFC and LandXML pickers, for the viewport's empty state. */
-  registerOpeners?: (openers: { ifc: () => void; landXml: () => void }) => void;
+  registerOpeners?: (openers: { ifc: () => void; landXml: () => void; budget: () => void }) => void;
+  /** The planner and the budget, which are open under the model or in a window of their own. */
+  onOpenPlanner?: () => void;
+  onOpenBudget?: () => void;
+  isPlannerOpen?: boolean;
+  isBudgetOpen?: boolean;
 }
 
 export const Header: Component<HeaderProps> = (props) => {
   let fileInputRef: HTMLInputElement | undefined;
   let landXmlInputRef: HTMLInputElement | undefined;
+  let budgetInputRef: HTMLInputElement | undefined;
   const [showAbout, setShowAbout] = createSignal(false);
 
   createEffect(() => {
@@ -107,7 +115,7 @@ export const Header: Component<HeaderProps> = (props) => {
   const openLandXml = () => landXmlInputRef?.click();
 
   // The viewport's empty state opens files through the same pickers.
-  props.registerOpeners?.({ ifc: () => void openIfc(), landXml: openLandXml });
+  props.registerOpeners?.({ ifc: () => void openIfc(), landXml: openLandXml, budget: () => budgetInputRef?.click() });
 
   const [openMenu, setOpenMenu] = createSignal(false);
   let openMenuRef: HTMLDivElement | undefined;
@@ -131,10 +139,34 @@ export const Header: Component<HeaderProps> = (props) => {
         </Show>
       </div>
 
+      {/* What the work is done with, always in sight. */}
+      <nav class="header-areas" aria-label={t('header.areas')}>
+        <button
+          type="button"
+          class={`btn btn-sm header-area ${props.isPlannerOpen ? 'is-open' : ''}`}
+          data-testid="open-planner"
+          onClick={() => props.onOpenPlanner?.()}
+          title={t('header.openPlannerTitle')}
+        >
+          <ChartGantt size={14} />
+          <span>{t('cost.tabPlan')}</span>
+        </button>
+        <button
+          type="button"
+          class={`btn btn-sm header-area ${props.isBudgetOpen ? 'is-open' : ''}`}
+          data-testid="open-budget"
+          onClick={() => props.onOpenBudget?.()}
+          title={t('header.openBudgetTitle')}
+        >
+          <Calculator size={14} />
+          <span>{t('cost.title')}</span>
+        </button>
+      </nav>
+
       <div class="header-actions">
         {/* One open control: the main part opens an IFC (the native picker on the desktop, which
-            streams large models to the native kernel); the arrow also offers LandXML. Dropping
-            either kind of file on the viewport works too. */}
+            streams large models to the native kernel); the arrow also offers LandXML and BC3. Dropping
+            any of them on the viewport works too. */}
         <input
           ref={fileInputRef}
           type="file"
@@ -151,6 +183,18 @@ export const Header: Component<HeaderProps> = (props) => {
           data-testid="landxml-file-input"
           style={{ display: 'none' }}
           onChange={handleLandXmlChange}
+        />
+        <input
+          ref={budgetInputRef}
+          type="file"
+          accept=".bc3,.datos5d"
+          data-testid="bc3-file-input"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (file) props.onOpenBudgetFile?.(file);
+          }}
         />
         <div class="open-split" ref={openMenuRef}>
           <button
@@ -202,6 +246,20 @@ export const Header: Component<HeaderProps> = (props) => {
                 <span class="open-split-item-label">{t('header.openLandXmlItem')}</span>
                 <span class="open-split-item-hint">.xml, .landxml</span>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="open-split-item"
+                data-testid="open-bc3-btn"
+                title={t('cost.openTitle')}
+                onClick={() => {
+                  setOpenMenu(false);
+                  budgetInputRef?.click();
+                }}
+              >
+                <span class="open-split-item-label">{t('header.openBc3Item')}</span>
+                <span class="open-split-item-hint">.bc3</span>
+              </button>
             </div>
           </Show>
         </div>
@@ -233,6 +291,7 @@ export const Header: Component<HeaderProps> = (props) => {
 
         {/* Desktop update badge (E6) */}
         <UpdateHeaderBadge onOpenAbout={() => setShowAbout(true)} />
+        <UpdatePrompt />
 
         {/* Acerca de Button */}
         <button

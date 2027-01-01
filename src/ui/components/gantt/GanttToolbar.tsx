@@ -1,33 +1,63 @@
-import { createSignal, createUniqueId, For, Show, type Component } from 'solid-js';
+import { createSignal, createUniqueId, For, Show, type Component, type JSX } from 'solid-js';
 import type { GanttHostSnapshot, GanttPlannerToHostMsg } from '../../../domain/schedule4d/ganttBridge';
 import { addDaysIso, todayIsoUtc } from '../../../domain/schedule4d/schedule';
-import { lateStarts, makeBaseline, rescheduleLateStarts, trackingSummary } from '../../../domain/schedule4d/tracking';
-import type { ConstructionSchedule, Visual4dPreset, WorkCalendar } from '../../../domain/schedule4d/types';
-import { t } from '../../i18n';
+import {
+  activeBaseline,
+  addBaseline,
+  baselinesOf,
+  changeActiveBaseline,
+  lateStarts,
+  removeActiveBaseline,
+  rescheduleLateStarts,
+  selectBaseline,
+  trackingSummary,
+  type BaselinePatch
+} from '../../../domain/schedule4d/tracking';
+import {
+  MAX_BASELINES,
+  type ConstructionSchedule,
+  type Visual4dPreset
+} from '../../../domain/schedule4d/types';
+import { formatDay, t } from '../../i18n';
 import { dismissable } from '../dismissable';
 import {
   Activity,
+  Box,
   Calendar,
+  ChartColumn,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
+  Download,
   Eye,
+  FileText,
+  FileUp,
   Flag,
   Focus,
   GitBranch,
+  GitCompareArrows,
   Link2,
   Pause,
   Play,
   Plus,
+  Printer,
   Redo2,
   Route,
+  Ruler,
   ShieldCheck,
+  Sliders,
+  Trash2,
+  Users,
   Undo2,
   Unlink2,
-  X
+  TrendingUp
 } from '../icons';
+import { earnedValue, linkedCosts, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
+import { formatIndex, formatMoney } from '../cost/costFormat';
 import styles from './GanttChart.module.css';
-import { PrintControl } from './PrintControl';
+import { PrintForm } from './PrintControl';
+import { MenuItem, ToolMenu } from './ToolMenu';
 import { GANTT_ZOOMS, isPlausibleDate, type GanttZoom } from './ganttLayout';
 
 export const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
@@ -55,7 +85,12 @@ function presetLabel(preset: Visual4dPreset): string {
   return t('gantt.presetStatus');
 }
 
+/** Lists beside the chart. Only one is open at a time. */
+export type SidePanel = 'calendars' | 'resources' | 'leveling' | 'quality' | 'compare' | 'drivers' | 'paths';
+
 export interface GanttToolbarProps {
+  /** Where the planner is shown, at the end of the row. */
+  windowControls: JSX.Element;
   snapshot: GanttHostSnapshot;
   zoom: GanttZoom;
   onZoom: (zoom: GanttZoom) => void;
@@ -65,131 +100,103 @@ export interface GanttToolbarProps {
   onSpeed: (daysPerSecond: number) => void;
   onActiveDate: (date: string) => void;
   onNewStep: () => void;
-  qualityOpen: boolean;
-  onToggleQuality: () => void;
+  side: SidePanel | null;
+  onToggleSide: (panel: SidePanel) => void;
+  /** Resource histogram under the chart. */
+  loadOpen: boolean;
+  onToggleLoad: () => void;
+  /** Cost curve under the chart. */
+  curveOpen: boolean;
+  onToggleCurve: () => void;
+  durationsOpen: boolean;
+  onToggleDurations: () => void;
+  trackingOpen: boolean;
+  onTrackingOpen: (open: boolean) => void;
   timeLocationOpen: boolean;
   onToggleTimeLocation: () => void;
+  onImport: () => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
 }
 
-const CalendarControl: Component<{
-  calendar: WorkCalendar | undefined;
-  disabled: boolean;
-  onChange: (calendar: WorkCalendar) => void;
-}> = (props) => {
-  let rootRef: HTMLDivElement | undefined;
-  let buttonRef: HTMLButtonElement | undefined;
-  const popoverId = createUniqueId();
-  const radioName = createUniqueId();
-  const [open, setOpen] = createSignal(false);
-  const [draft, setDraft] = createSignal('');
-  dismissable(open, () => setOpen(false), () => rootRef, () => buttonRef);
-
-  const calendar = (): WorkCalendar => props.calendar ?? { mode: 'calendar' };
-  const holidays = () => [...(calendar().holidays ?? [])].sort();
-  const addHoliday = (event: SubmitEvent) => {
-    event.preventDefault();
-    const date = draft();
-    if (!isPlausibleDate(date)) return;
-    setDraft('');
-    if (holidays().includes(date)) return;
-    props.onChange({ ...calendar(), holidays: [...holidays(), date].sort() });
-  };
-
+/** Earned value: what was planned, done and spent, always with what each figure covers. */
+const EarnedSummary: Component<{ schedule: ConstructionSchedule; costs: PlanCosts | null }> = (props) => {
+  const value = () => earnedValue(props.schedule, props.costs);
+  const money = (amount: number) =>
+    formatMoney(amount, {
+      currency: props.schedule.baseline?.currency ?? '',
+      decimals: { amount: props.costs?.decimals ?? 2 }
+    });
+  const index = (n: number | undefined) => (n === undefined ? '—' : formatIndex(n));
   return (
-    <div class={styles.popoverAnchor} ref={rootRef}>
-      <button
-        type="button"
-        ref={buttonRef}
-        class="btn btn-secondary btn-xs"
-        disabled={props.disabled}
-        aria-expanded={open()}
-        aria-controls={popoverId}
-        data-testid="gantt-calendar-btn"
-        onClick={() => setOpen(!open())}
-      >
-        <Calendar size={12} />
-        <span>{t('gantt.calendarLabel')}</span>
-        <ChevronDown size={12} />
-      </button>
-      <Show when={open() && !props.disabled}>
-        <div
-          id={popoverId}
-          class={styles.popover}
-          role="dialog"
-          aria-label={t('gantt.calendarLabel')}
-          data-testid="gantt-calendar-popover"
-        >
-          <label class={styles.option}>
-            <input
-              type="radio"
-              name={radioName}
-              checked={calendar().mode === 'calendar'}
-              onChange={() => props.onChange({ ...calendar(), mode: 'calendar' })}
-            />
-            <span>{t('gantt.calendarModeCalendar')}</span>
-          </label>
-          <label class={styles.option}>
-            <input
-              type="radio"
-              name={radioName}
-              checked={calendar().mode === 'workdays'}
-              onChange={() => props.onChange({ ...calendar(), mode: 'workdays' })}
-            />
-            <span>{t('gantt.calendarModeWorkdays')}</span>
-          </label>
-          <div class={styles.popoverHeader}>{t('gantt.holidaysLabel')}</div>
-          <ul class={styles.holidayList}>
-            <For each={holidays()}>
-              {(date) => (
-                <li>
-                  <span>{date}</span>
-                  <button
-                    type="button"
-                    class={styles.iconBtn}
-                    title={t('gantt.removeHolidayTitle')}
-                    aria-label={`${t('gantt.removeHolidayTitle')}: ${date}`}
-                    onClick={() =>
-                      props.onChange({ ...calendar(), holidays: holidays().filter((h) => h !== date) })
-                    }
-                  >
-                    <X size={12} />
-                  </button>
-                </li>
+    <Show
+      when={value()}
+      fallback={
+        <Show when={linkedCosts(props.costs) && props.schedule.baseline}>
+          <div class={styles.hint} data-testid="gantt-no-frozen-costs">{t('cost.noFrozenCosts')}</div>
+        </Show>
+      }
+    >
+      {(v) => (
+        <>
+          <div class={styles.popoverHeader}>{t('cost.earnedTitle')}</div>
+          <dl class={styles.summary} data-testid="gantt-earned-value">
+            <dt>{t('cost.evBudget')}</dt>
+            <dd>{money(v().budget)}</dd>
+            <Show when={v().planned !== undefined}>
+              <dt>{t('cost.evPlanned')}</dt>
+              <dd>{money(v().planned!)}</dd>
+            </Show>
+            <dt>{t('cost.evEarned')}</dt>
+            <dd>{money(v().earned)}</dd>
+            <Show when={v().planned !== undefined}>
+              <dt title={t('cost.spiTitle')}>{t('cost.spi')}</dt>
+              <dd class={(v().spi ?? 1) < 1 ? styles.criticalText : undefined}>{index(v().spi)}</dd>
+            </Show>
+            <Show when={v().actual}>
+              {(actual) => (
+                <>
+                  <dt>{t('cost.evActual')}</dt>
+                  <dd>{money(actual().cost)}</dd>
+                  <dt title={t('cost.cpiTitle')}>{t('cost.cpi')}</dt>
+                  <dd class={(actual().cpi ?? 1) < 1 ? styles.criticalText : undefined}>{index(actual().cpi)}</dd>
+                </>
               )}
-            </For>
-          </ul>
-          <form class={styles.fieldRow} onSubmit={addHoliday}>
-            <input
-              type="date"
-              class="input"
-              min="1900-01-01"
-              max="2200-12-31"
-              value={draft()}
-              placeholder={t('gantt.holidaysPlaceholder')}
-              aria-label={t('gantt.holidaysLabel')}
-              onInput={(e) => setDraft(e.currentTarget.value)}
-            />
-            <button type="submit" class="btn btn-secondary btn-xs" disabled={!isPlausibleDate(draft())}>
-              {t('gantt.addHolidayBtn')}
-            </button>
-          </form>
-        </div>
-      </Show>
-    </div>
+            </Show>
+          </dl>
+          <Show when={v().planned === undefined}>
+            <div class={styles.hint}>{t('cost.needsStatusDate')}</div>
+          </Show>
+          <div class={styles.hint}>
+            <Show when={v().actual} fallback={t('cost.noActualCosts')}>
+              {(actual) => t('cost.actualCover', { count: actual().tasks, of: actual().of })}
+            </Show>
+          </div>
+          <Show when={v().outside > 0}>
+            <div class={styles.hint}>{t('cost.outsideBaseline', { count: v().outside })}</div>
+          </Show>
+        </>
+      )}
+    </Show>
   );
 };
 
 /** Baseline, status date and how the work stands against the plan. */
 const TrackingControl: Component<{
   schedule: ConstructionSchedule | null;
+  /** What a new baseline freezes. */
+  costs: PlanCosts | null;
+  open: boolean;
+  onOpen: (open: boolean) => void;
   onCommand: (msg: GanttPlannerToHostMsg) => void;
 }> = (props) => {
   let rootRef: HTMLDivElement | undefined;
   let buttonRef: HTMLButtonElement | undefined;
   const popoverId = createUniqueId();
-  const [open, setOpen] = createSignal(false);
-  dismissable(open, () => setOpen(false), () => rootRef, () => buttonRef);
+  const open = () => props.open;
+  dismissable(open, () => props.onOpen(false), () => rootRef, () => buttonRef);
+  const track = (patch: BaselinePatch | null) => {
+    if (patch) props.onCommand({ kind: 'set-tracking', patch });
+  };
 
   return (
     <div class={styles.popoverAnchor} ref={rootRef}>
@@ -201,7 +208,7 @@ const TrackingControl: Component<{
         aria-expanded={open()}
         aria-controls={popoverId}
         data-testid="gantt-tracking-btn"
-        onClick={() => setOpen(!open())}
+        onClick={() => props.onOpen(!open())}
       >
         <Flag size={12} />
         <span>{t('gantt.trackingLabel')}</span>
@@ -211,6 +218,8 @@ const TrackingControl: Component<{
         {(schedule) => {
           const summary = () => trackingSummary(schedule());
           const late = () => lateStarts(schedule()).length;
+          const saved = () => baselinesOf(schedule());
+          const active = () => activeBaseline(schedule());
           return (
             <div
               id={popoverId}
@@ -250,46 +259,86 @@ const TrackingControl: Component<{
                 </button>
               </Show>
               <div class={styles.popoverHeader}>{t('gantt.baselineLabel')}</div>
-              <div class={styles.hint}>
-                {schedule().baseline
-                  ? schedule().baseline!.saved_on
-                    ? t('gantt.baselineSavedOn', { date: schedule().baseline!.saved_on! })
-                    : t('gantt.baselineImported')
-                  : t('gantt.baselineNone')}
-              </div>
-              <div class={styles.fieldRow}>
-                <button
-                  type="button"
-                  class="btn btn-primary btn-xs"
-                  data-testid="gantt-baseline-save"
-                  onClick={() =>
-                    props.onCommand({
-                      kind: 'set-tracking',
-                      patch: { baseline: makeBaseline(schedule(), todayIsoUtc()) }
-                    })
-                  }
-                >
-                  {schedule().baseline ? t('gantt.baselineReplaceBtn') : t('gantt.baselineSaveBtn')}
-                </button>
-                <Show when={schedule().baseline}>
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-xs"
-                    data-testid="gantt-baseline-clear"
-                    onClick={() => props.onCommand({ kind: 'set-tracking', patch: { baseline: null } })}
-                  >
-                    {t('gantt.baselineClearBtn')}
-                  </button>
-                </Show>
-              </div>
+              <Show when={active()} fallback={<div class={styles.hint}>{t('gantt.baselineNone')}</div>}>
+                {(current) => (
+                  <>
+                    <Show when={saved().length > 1}>
+                      <select
+                        class="select"
+                        aria-label={t('gantt.baselineActive')}
+                        title={t('gantt.baselineActive')}
+                        value={current().id}
+                        data-testid="gantt-baseline-active"
+                        onChange={(e) => track(selectBaseline(schedule(), e.currentTarget.value))}
+                      >
+                        <For each={saved()}>
+                          {(b) => (
+                            <option value={b.id} selected={b.id === current().id}>
+                              {b.saved_on ? `${b.name} (${b.saved_on})` : b.name}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                    </Show>
+                    <label class={styles.field}>
+                      <span>{t('gantt.baselineNameLabel')}</span>
+                      <input
+                        class="input"
+                        value={current().name}
+                        data-testid="gantt-baseline-name"
+                        onChange={(e) => {
+                          const name = e.currentTarget.value.trim();
+                          if (name && name !== current().name) track(changeActiveBaseline(schedule(), { name }));
+                          else e.currentTarget.value = current().name;
+                        }}
+                      />
+                    </label>
+                    <div class={styles.hint}>
+                      {current().saved_on
+                        ? t('gantt.baselineSavedOn', { date: formatDay(current().saved_on!) })
+                        : t('gantt.baselineImported')}
+                    </div>
+                    <div class={styles.fieldRow}>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-xs"
+                        data-testid="gantt-baseline-replace"
+                        onClick={() => track(changeActiveBaseline(schedule(), { savedOn: todayIsoUtc(), costs: props.costs }))}
+                      >
+                        {t('gantt.baselineReplaceBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-xs"
+                        data-testid="gantt-baseline-clear"
+                        onClick={() => track(removeActiveBaseline(schedule()))}
+                      >
+                        {t('gantt.baselineClearBtn')}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </Show>
+              <button
+                type="button"
+                class="btn btn-primary btn-xs"
+                disabled={saved().length >= MAX_BASELINES}
+                data-testid="gantt-baseline-save"
+                onClick={() => track(addBaseline(schedule(), todayIsoUtc(), props.costs))}
+              >
+                {saved().length > 0 ? t('gantt.baselineAddBtn') : t('gantt.baselineSaveBtn')}
+              </button>
+              <Show when={saved().length >= MAX_BASELINES}>
+                <div class={styles.hint}>{t('gantt.baselineFull', { max: MAX_BASELINES })}</div>
+              </Show>
               <Show when={summary()}>
                 {(s) => (
                   <dl class={styles.summary} data-testid="gantt-tracking-summary">
                     <dt>{t('gantt.summaryFinish')}</dt>
-                    <dd>{s().finish}</dd>
+                    <dd>{formatDay(s().finish)}</dd>
                     <Show when={s().baselineFinish}>
                       <dt>{t('gantt.summaryBaselineFinish')}</dt>
-                      <dd>{s().baselineFinish}</dd>
+                      <dd>{formatDay(s().baselineFinish!)}</dd>
                       <dt>{t('gantt.colVarianceTitle')}</dt>
                       <dd class={(s().varianceDays ?? 0) > 0 ? styles.criticalText : undefined}>
                         {(s().varianceDays ?? 0) > 0
@@ -308,6 +357,7 @@ const TrackingControl: Component<{
                   </dl>
                 )}
               </Show>
+              <EarnedSummary schedule={schedule()} costs={props.costs} />
             </div>
           );
         }}
@@ -316,20 +366,26 @@ const TrackingControl: Component<{
   );
 };
 
+const ANALYSIS_PANELS: readonly (SidePanel | null)[] = ['quality', 'compare', 'paths', 'drivers'];
+
 export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
   const snap = () => props.snapshot;
   const hasSchedule = () => (snap().schedule?.steps.length ?? 0) > 0;
-  const shiftDate = (days: number) => props.onActiveDate(addDaysIso(snap().activeDate, days));
+  const hasResources = () => hasSchedule() && (snap().schedule?.resources?.length ?? 0) > 0;
+  const shiftDate = (event: MouseEvent, direction: 1 | -1) =>
+    props.onActiveDate(addDaysIso(snap().activeDate, direction * (event.shiftKey ? 7 : 1)));
   const selectedStep = () => snap().schedule?.steps.find((s) => s.id === snap().selectedStepId);
   const element = () => snap().selectedElement;
-  const elementName = () => {
-    const el = element();
-    return el ? el.name || el.type || `#${el.expressId}` : '';
-  };
   const onSelectedStep = (make: (stepId: string) => GanttPlannerToHostMsg) => {
     const step = selectedStep();
     if (step) props.onCommand(make(step.id));
   };
+  const linkSelected = () => onSelectedStep((stepId) => ({ kind: 'link-selected-3d', stepId }));
+  const needsTask = () => (selectedStep() ? undefined : t('gantt.selectTaskFirst'));
+
+  let planRef: HTMLDivElement | undefined;
+  const [printing, setPrinting] = createSignal(false);
+  dismissable(printing, () => setPrinting(false), () => planRef, () => planRef?.querySelector('button'));
 
   return (
     <div class={styles.toolbar}>
@@ -364,21 +420,301 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
         </div>
 
         <div class={styles.group}>
+          <div class={styles.popoverAnchor} ref={planRef}>
+            <ToolMenu
+              label={t('gantt.menuPlan')}
+              icon={<FileText size={12} />}
+              testid="gantt-menu-plan"
+              active={props.side === 'calendars'}
+              onOpen={() => setPrinting(false)}
+            >
+              <MenuItem
+                label={t('gantt.importPlan')}
+                icon={<FileUp size={12} />}
+                title={t('schedule4d.importTitle')}
+                testid="gantt-import"
+                onSelect={() => props.onImport()}
+              />
+              <div class={styles.menuSeparator} role="separator" />
+              <MenuItem
+                label={t('gantt.exportXml')}
+                icon={<Download size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-export-xml"
+                onSelect={() => props.onCommand({ kind: 'export-schedule', format: 'xml' })}
+              />
+              <MenuItem
+                label={t('gantt.exportCsv')}
+                icon={<Download size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-export-csv"
+                onSelect={() => props.onCommand({ kind: 'export-schedule', format: 'csv' })}
+              />
+              <MenuItem
+                label={t('gantt.exportJson')}
+                icon={<Download size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-export-json"
+                onSelect={() => props.onCommand({ kind: 'export-schedule', format: 'json' })}
+              />
+              <MenuItem
+                label={t('gantt.printMenu')}
+                icon={<Printer size={12} />}
+                disabled={!hasSchedule()}
+                testid="gantt-print-btn"
+                onSelect={() => setPrinting(true)}
+              />
+              <div class={styles.menuSeparator} role="separator" />
+              <MenuItem
+                label={t('planning.calendars.btn')}
+                icon={<Calendar size={12} />}
+                disabled={!snap().schedule}
+                testid="gantt-calendars-open"
+                onSelect={() => {
+                  if (props.side !== 'calendars') props.onToggleSide('calendars');
+                }}
+              />
+              <div class={styles.menuSeparator} role="separator" />
+              <MenuItem
+                label={t('gantt.clearPlan')}
+                icon={<Trash2 size={12} />}
+                title={t('schedule4d.clearTitle')}
+                disabled={!snap().schedule}
+                testid="gantt-clear"
+                onSelect={() => props.onCommand({ kind: 'set-schedule', schedule: null })}
+              />
+            </ToolMenu>
+            <Show when={printing() && hasSchedule()}>
+              <PrintForm
+                hasBaseline={Boolean(snap().schedule?.baseline)}
+                onPrint={(request) => props.onCommand({ kind: 'print-gantt', request })}
+                onClose={() => setPrinting(false)}
+              />
+            </Show>
+          </div>
+
+          <ToolMenu
+            label={t('gantt.menuAnalyse')}
+            icon={<Compass size={12} />}
+            testid="gantt-menu-analyse"
+            active={ANALYSIS_PANELS.includes(props.side) || props.durationsOpen || props.timeLocationOpen || props.curveOpen}
+          >
+            <MenuItem
+              label={t('gantt.highlightCritical')}
+              icon={<GitBranch size={12} />}
+              title={t('gantt.criticalPathTitle')}
+              checked={snap().showCriticalPath}
+              testid="gantt-critical"
+              onSelect={() =>
+                props.onCommand({ kind: 'set-visual-opts', patch: { showCriticalPath: !snap().showCriticalPath } })
+              }
+            />
+            <div class={styles.menuSeparator} role="separator" />
+            <MenuItem
+              label={t('planning.drivers.title')}
+              icon={<Compass size={12} />}
+              title={needsTask()}
+              disabled={props.side !== 'drivers' && !selectedStep()}
+              checked={props.side === 'drivers'}
+              testid="gantt-drivers"
+              onSelect={() => props.onToggleSide('drivers')}
+            />
+            <MenuItem
+              label={t('planning.paths.title')}
+              icon={<GitBranch size={12} />}
+              disabled={!hasSchedule()}
+              checked={props.side === 'paths'}
+              testid="gantt-paths"
+              onSelect={() => props.onToggleSide('paths')}
+            />
+            <MenuItem
+              label={t('planning.compare.title')}
+              icon={<GitCompareArrows size={12} />}
+              disabled={!hasSchedule()}
+              checked={props.side === 'compare'}
+              testid="gantt-compare"
+              onSelect={() => props.onToggleSide('compare')}
+            />
+            <MenuItem
+              label={t('planning.health.title')}
+              icon={<ShieldCheck size={12} />}
+              title={t('gantt.qualityTitle')}
+              disabled={!hasSchedule()}
+              checked={props.side === 'quality'}
+              testid="gantt-quality"
+              onSelect={() => props.onToggleSide('quality')}
+            />
+            <div class={styles.menuSeparator} role="separator" />
+            <MenuItem
+              label={t('gantt.production.reviewBtn')}
+              icon={<Ruler size={12} />}
+              title={t('gantt.production.reviewTitle')}
+              disabled={!snap().schedule?.steps.some((s) => s.production)}
+              checked={props.durationsOpen}
+              testid="gantt-durations"
+              onSelect={() => props.onToggleDurations()}
+            />
+            <MenuItem
+              label={t('gantt.timeLocationBtn')}
+              icon={<Route size={12} />}
+              title={snap().alignments?.length ? t('gantt.timeLocationTitle') : t('gantt.alignmentNone')}
+              disabled={!props.timeLocationOpen && (!hasSchedule() || !snap().alignments?.length)}
+              checked={props.timeLocationOpen}
+              testid="gantt-time-location"
+              onSelect={() => props.onToggleTimeLocation()}
+            />
+            <MenuItem
+              label={t('costTools.curve.title')}
+              icon={<TrendingUp size={12} />}
+              title={linkedCosts(snap().costs) ? undefined : t('cost.noCosts')}
+              disabled={!linkedCosts(snap().costs)}
+              checked={props.curveOpen}
+              testid="gantt-cost-curve"
+              onSelect={() => props.onToggleCurve()}
+            />
+          </ToolMenu>
+
+          <ToolMenu
+            label={t('planning.resources.title')}
+            icon={<Users size={12} />}
+            testid="gantt-menu-resources"
+            active={props.side === 'resources' || props.side === 'leveling' || props.loadOpen}
+          >
+            <MenuItem
+              label={t('planning.resources.btnTitle')}
+              icon={<Users size={12} />}
+              disabled={!hasSchedule()}
+              checked={props.side === 'resources'}
+              testid="gantt-resources"
+              onSelect={() => props.onToggleSide('resources')}
+            />
+            <MenuItem
+              label={t('planning.load.title')}
+              icon={<ChartColumn size={12} />}
+              title={hasResources() ? undefined : t('planning.resources.needed')}
+              disabled={!props.loadOpen && !hasResources()}
+              checked={props.loadOpen}
+              testid="gantt-load"
+              onSelect={() => props.onToggleLoad()}
+            />
+            <MenuItem
+              label={t('planning.leveling.title')}
+              icon={<Sliders size={12} />}
+              title={hasResources() ? undefined : t('planning.resources.needed')}
+              disabled={props.side !== 'leveling' && !hasResources()}
+              checked={props.side === 'leveling'}
+              testid="gantt-leveling"
+              onSelect={() => props.onToggleSide('leveling')}
+            />
+          </ToolMenu>
+
+          <ToolMenu
+            label={t('gantt.menu3d')}
+            icon={<Box size={12} />}
+            testid="gantt-menu-3d"
+            active={snap().enabled}
+            fields={
+              <>
+                <label>
+                  <span>{t('gantt.presetLabel')}</span>
+                  <select
+                    class="select"
+                    value={snap().visualPreset}
+                    data-testid="gantt-preset"
+                    onChange={(e) =>
+                      props.onCommand({ kind: 'set-visual-preset', preset: e.currentTarget.value as Visual4dPreset })
+                    }
+                  >
+                    <For each={PRESETS}>{(preset) => <option value={preset}>{presetLabel(preset)}</option>}</For>
+                  </select>
+                </label>
+                <label>
+                  <span>{t('gantt.speedLabel')}</span>
+                  <select class="select" value={props.speed} onChange={(e) => props.onSpeed(Number(e.currentTarget.value))}>
+                    <For each={PLAY_SPEEDS}>
+                      {(days) => <option value={days}>{t('schedule4d.speedOption', { days })}</option>}
+                    </For>
+                  </select>
+                </label>
+              </>
+            }
+          >
+            <MenuItem
+              label={t('gantt.view4d')}
+              icon={<Activity size={12} />}
+              disabled={!hasSchedule() && !snap().enabled}
+              checked={snap().enabled}
+              testid="gantt-enable-3d"
+              onSelect={() => props.onCommand({ kind: 'set-enabled', enabled: !snap().enabled })}
+            />
+            <div class={styles.menuSeparator} role="separator" />
+            <MenuItem
+              label={t('gantt.linkSelectedBtn')}
+              icon={<Link2 size={12} />}
+              title={element() ? (needsTask() ?? t('gantt.linkSelectedTitle')) : t('gantt.noSelectionHint')}
+              disabled={!element() || !selectedStep()}
+              testid="gantt-menu-link-selected"
+              onSelect={linkSelected}
+            />
+            <MenuItem
+              label={t('gantt.focusStepBtn')}
+              icon={<Focus size={12} />}
+              title={needsTask() ?? t('gantt.focusStepTitle')}
+              disabled={!selectedStep()}
+              testid="gantt-focus-3d"
+              onSelect={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: false }))}
+            />
+            <MenuItem
+              label={t('gantt.isolateStepBtn')}
+              icon={<Eye size={12} />}
+              title={needsTask() ?? t('gantt.isolateStepTitle')}
+              disabled={!selectedStep()}
+              testid="gantt-isolate-3d"
+              onSelect={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: true }))}
+            />
+            <MenuItem
+              label={
+                snap().modelSummary.unlinkedCount > 0
+                  ? t('gantt.showUnlinkedCount', { count: snap().modelSummary.unlinkedCount })
+                  : t('gantt.showUnlinked')
+              }
+              icon={<Unlink2 size={12} />}
+              title={t('gantt.unlinkedTitle')}
+              disabled={snap().modelSummary.unlinkedCount === 0}
+              testid="gantt-unlinked"
+              onSelect={() => props.onCommand({ kind: 'highlight-unlinked-3d' })}
+            />
+          </ToolMenu>
+          <TrackingControl
+            schedule={snap().schedule}
+            costs={snap().costs ?? null}
+            open={props.trackingOpen}
+            onOpen={(open) => props.onTrackingOpen(open)}
+            onCommand={(msg) => props.onCommand(msg)}
+          />
+        </div>
+
+        <div class={styles.group} role="group" aria-label={t('gantt.datePickerLabel')}>
           <button
             type="button"
-            class="btn btn-secondary btn-xs"
-            title={t('gantt.prevWeekTitle')}
-            aria-label={t('gantt.prevWeekTitle')}
-            onClick={() => shiftDate(-7)}
+            class={`btn btn-icon ${props.playing ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={!hasSchedule()}
+            title={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
+            aria-label={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
+            data-testid="gantt-play"
+            onClick={() => props.onTogglePlay()}
           >
-            −7
+            <Show when={props.playing} fallback={<Play size={12} />}>
+              <Pause size={12} />
+            </Show>
           </button>
           <button
             type="button"
             class="btn btn-secondary btn-icon"
-            title={t('schedule4d.prevDayTitle')}
+            title={`${t('schedule4d.prevDayTitle')} ${t('gantt.shiftForWeek')}`}
             aria-label={t('schedule4d.prevDayTitle')}
-            onClick={() => shiftDate(-1)}
+            data-testid="gantt-prev-day"
+            onClick={(e) => shiftDate(e, -1)}
           >
             <ChevronLeft size={12} />
           </button>
@@ -401,20 +737,12 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           <button
             type="button"
             class="btn btn-secondary btn-icon"
-            title={t('schedule4d.nextDayTitle')}
+            title={`${t('schedule4d.nextDayTitle')} ${t('gantt.shiftForWeek')}`}
             aria-label={t('schedule4d.nextDayTitle')}
-            onClick={() => shiftDate(1)}
+            data-testid="gantt-next-day"
+            onClick={(e) => shiftDate(e, 1)}
           >
             <ChevronRight size={12} />
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            title={t('gantt.nextWeekTitle')}
-            aria-label={t('gantt.nextWeekTitle')}
-            onClick={() => shiftDate(7)}
-          >
-            +7
           </button>
           <button
             type="button"
@@ -426,33 +754,7 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
           </button>
         </div>
 
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-icon ${props.playing ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            title={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
-            aria-label={props.playing ? t('schedule4d.pauseTitle') : t('schedule4d.playTitle')}
-            data-testid="gantt-play"
-            onClick={() => props.onTogglePlay()}
-          >
-            <Show when={props.playing} fallback={<Play size={12} />}>
-              <Pause size={12} />
-            </Show>
-          </button>
-          <select
-            class="select"
-            value={props.speed}
-            aria-label={t('schedule4d.playTitle')}
-            onChange={(e) => props.onSpeed(Number(e.currentTarget.value))}
-          >
-            <For each={PLAY_SPEEDS}>
-              {(days) => <option value={days}>{t('schedule4d.speedOption', { days })}</option>}
-            </For>
-          </select>
-        </div>
-
-        <div class={styles.segmented} role="group">
+        <div class={styles.segmented} role="group" aria-label={t('gantt.zoomLabel')}>
           <For each={GANTT_ZOOMS}>
             {(zoom) => (
               <button
@@ -467,150 +769,7 @@ export const GanttToolbar: Component<GanttToolbarProps> = (props) => {
             )}
           </For>
         </div>
-
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-xs ${snap().showCriticalPath ? 'btn-primary' : 'btn-secondary'}`}
-            aria-pressed={snap().showCriticalPath}
-            title={t('gantt.criticalPathTitle')}
-            data-testid="gantt-critical"
-            onClick={() =>
-              props.onCommand({
-                kind: 'set-visual-opts',
-                patch: { showCriticalPath: !snap().showCriticalPath }
-              })
-            }
-          >
-            <GitBranch size={12} />
-            <span>{t('gantt.criticalPathLabel')}</span>
-          </button>
-          <CalendarControl
-            calendar={snap().schedule?.calendar}
-            disabled={!snap().schedule}
-            onChange={(calendar) => props.onCommand({ kind: 'set-calendar', calendar })}
-          />
-          <TrackingControl schedule={snap().schedule} onCommand={(msg) => props.onCommand(msg)} />
-        </div>
-      </div>
-
-      <div class={styles.toolRow}>
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-xs ${snap().enabled ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule() && !snap().enabled}
-            aria-pressed={snap().enabled}
-            data-testid="gantt-enable-3d"
-            onClick={() => props.onCommand({ kind: 'set-enabled', enabled: !snap().enabled })}
-          >
-            <Activity size={12} />
-            <span>{snap().enabled ? t('schedule4d.disable3dBtn') : t('schedule4d.enable3dBtn')}</span>
-          </button>
-          <label class={styles.inlineField}>
-            <span>{t('gantt.presetLabel')}</span>
-            <select
-              class="select"
-              value={snap().visualPreset}
-              data-testid="gantt-preset"
-              onChange={(e) =>
-                props.onCommand({
-                  kind: 'set-visual-preset',
-                  preset: e.currentTarget.value as Visual4dPreset
-                })
-              }
-            >
-              <For each={PRESETS}>{(preset) => <option value={preset}>{presetLabel(preset)}</option>}</For>
-            </select>
-          </label>
-        </div>
-
-        <div class={styles.group}>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.qualityOpen ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            aria-pressed={props.qualityOpen}
-            title={t('gantt.qualityTitle')}
-            data-testid="gantt-quality"
-            onClick={() => props.onToggleQuality()}
-          >
-            <ShieldCheck size={12} />
-            <span>{t('gantt.qualityBtn')}</span>
-          </button>
-          <button
-            type="button"
-            class={`btn btn-xs ${props.timeLocationOpen ? 'btn-primary' : 'btn-secondary'}`}
-            disabled={!hasSchedule()}
-            aria-pressed={props.timeLocationOpen}
-            title={t('gantt.timeLocationTitle')}
-            data-testid="gantt-time-location"
-            onClick={() => props.onToggleTimeLocation()}
-          >
-            <Route size={12} />
-            <span>{t('gantt.timeLocationBtn')}</span>
-          </button>
-          <PrintControl
-            disabled={!hasSchedule()}
-            hasBaseline={Boolean(snap().schedule?.baseline)}
-            onPrint={(request) => props.onCommand({ kind: 'print-gantt', request })}
-          />
-        </div>
-
-        <div class={styles.group}>
-          <span class={styles.selectionBadge} data-testid="gantt-3d-selection">
-            <Show when={element()} fallback={t('gantt.noSelectionHint')}>
-              {t('gantt.selectedElementBadge', { name: elementName() })}
-            </Show>
-          </span>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            disabled={!element() || !selectedStep()}
-            title={t('gantt.linkSelectedTitle')}
-            data-testid="gantt-link-selected"
-            onClick={() => onSelectedStep((stepId) => ({ kind: 'link-selected-3d', stepId }))}
-          >
-            <Link2 size={12} />
-            <span>{t('gantt.linkSelectedBtn')}</span>
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            disabled={!selectedStep()}
-            title={t('gantt.focusStepTitle')}
-            data-testid="gantt-focus-3d"
-            onClick={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: false }))}
-          >
-            <Focus size={12} />
-            <span>{t('gantt.focusStepBtn')}</span>
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-icon"
-            disabled={!selectedStep()}
-            title={t('gantt.isolateStepTitle')}
-            aria-label={t('gantt.isolateStepTitle')}
-            onClick={() => onSelectedStep((stepId) => ({ kind: 'focus-step-3d', stepId, isolate: true }))}
-          >
-            <Eye size={12} />
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            disabled={snap().modelSummary.unlinkedCount === 0}
-            title={t('gantt.unlinkedTitle')}
-            data-testid="gantt-unlinked"
-            onClick={() => props.onCommand({ kind: 'highlight-unlinked-3d' })}
-          >
-            <Unlink2 size={12} />
-            <span>
-              {snap().modelSummary.unlinkedCount > 0
-                ? t('gantt.unlinkedCountBadge', { count: snap().modelSummary.unlinkedCount })
-                : t('gantt.unlinkedBtn')}
-            </span>
-          </button>
-        </div>
+        {props.windowControls}
       </div>
     </div>
   );

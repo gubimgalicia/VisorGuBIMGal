@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import {
+  AlertTriangle,
   Camera,
   Download,
   Eye,
@@ -315,6 +316,13 @@ export const BcfPanel: Component<BcfPanelProps> = (props) => {
         style={{ display: 'none' }}
         onChange={(e) => void handleImportFile(e)}
       />
+
+      <Show when={bcfState().notSaved}>
+        <p class="session-not-saved" role="status" data-testid="bcf-not-saved">
+          <AlertTriangle size={14} />
+          <span>{t('bcf.notSaved')}</span>
+        </p>
+      </Show>
 
       {/* Import / Export toolbar */}
       <div style={{ display: 'flex', gap: '6px', 'align-items': 'center' }}>

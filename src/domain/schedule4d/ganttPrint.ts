@@ -1,5 +1,5 @@
-import { en, es, gl, type I18nCatalogue } from '../../shared/i18n';
-import { enumerateNonWorkingRanges } from './calendar';
+import { en, es, gl, type I18nCatalogue, intlTag } from '../../shared/i18n';
+import { calendarOf, enumerateNonWorkingRanges, sameWorkingDays, type NonWorkingSpan } from './calendar';
 import { addDaysIso, diffDaysIso, resolveScheduleDates } from './schedule';
 import { lastDayOf } from './tracking';
 import {
@@ -241,7 +241,7 @@ function startOfNextMonthIso(iso: string): string {
 
 function formatMonthLabel(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat(locale || 'es', {
+    return new Intl.DateTimeFormat(intlTag(locale || 'es'), {
       month: 'short',
       year: 'numeric',
       timeZone: 'UTC'
@@ -254,7 +254,7 @@ function formatMonthLabel(iso: string, locale: string): string {
 function formatDayTick(iso: string, locale: string, includeMonth: boolean): string {
   if (!includeMonth) return iso.slice(8, 10);
   try {
-    return new Intl.DateTimeFormat(locale || 'es', {
+    return new Intl.DateTimeFormat(intlTag(locale || 'es'), {
       day: '2-digit',
       month: 'short',
       timeZone: 'UTC'
@@ -400,6 +400,11 @@ export function ganttToSvgPages(schedule: ConstructionSchedule, options: GanttPr
 
   const { months, subTicks } = buildTicks(chartMin, chartMax, timelineW, options.locale);
   const nonWorking = enumerateNonWorkingRanges(chartMin, chartMax, resolvedSchedule.calendar);
+  /** Non-working days of a task whose calendar is not that of the project. */
+  const ownNonWorking = (step: ScheduleStep): NonWorkingSpan[] | null => {
+    const own = calendarOf(resolvedSchedule, step);
+    return sameWorkingDays(own, resolvedSchedule.calendar) ? null : enumerateNonWorkingRanges(chartMin, chartMax, own);
+  };
   const title = (options.title ?? resolvedSchedule.project_name).trim() || resolvedSchedule.project_name;
   const rangeLabel = `${chartMin} .. ${addDaysIso(chartMax, -1)}`;
 
@@ -520,19 +525,27 @@ export function ganttToSvgPages(schedule: ConstructionSchedule, options: GanttPr
       el.push(boxPoly(pad, bodyTop, widthMm - 2 * pad, 16, PALETTE.bg, PALETTE.border, 0.2));
       el.push(textEl(pad + 4, bodyTop + 9.5, strings.emptySchedule, 3.0, PALETTE.inkMuted));
     } else {
-      // Non-working day shading across the body height.
-      for (const span of nonWorking) {
-        const sx1 = clampX(dateToX(span.startDate));
-        const sx2 = clampX(dateToX(span.endDate));
-        const sw = sx2 - sx1;
-        if (sw <= 0.05) continue;
-        el.push(
-          boxPoly(sx1, bodyTop, sw, gridBottom - bodyTop, span.isHoliday ? PALETTE.holidayBg : PALETTE.weekendBg)
-        );
-        if (span.isHoliday && sw >= 0.6) {
-          el.push(lineEl(sx1 + sw / 2, bodyTop, sx1 + sw / 2, gridBottom, PALETTE.holidayStroke, 0.12, '0.8 1.2'));
+      const shade = (spans: readonly NonWorkingSpan[], top: number, bottom: number) => {
+        for (const span of spans) {
+          const sx1 = clampX(dateToX(span.startDate));
+          const sx2 = clampX(dateToX(span.endDate));
+          const sw = sx2 - sx1;
+          if (sw <= 0.05) continue;
+          el.push(boxPoly(sx1, top, sw, bottom - top, span.isHoliday ? PALETTE.holidayBg : PALETTE.weekendBg));
+          if (span.isHoliday && sw >= 0.6) {
+            el.push(lineEl(sx1 + sw / 2, top, sx1 + sw / 2, bottom, PALETTE.holidayStroke, 0.12, '0.8 1.2'));
+          }
         }
-      }
+      };
+      // Non-working day shading across the body height, and over it that of the tasks with their own calendar.
+      shade(nonWorking, bodyTop, gridBottom);
+      pageRows.forEach((row, i) => {
+        const own = row.kind === 'group' ? null : ownNonWorking(row.step);
+        if (!own) return;
+        const top = bodyTop + i * rowH;
+        el.push(boxPoly(timelineX, top, timelineW, rowH, PALETTE.bg));
+        shade(own, top, top + rowH);
+      });
 
       // Vertical tick grid lines.
       for (const tick of subTicks) {

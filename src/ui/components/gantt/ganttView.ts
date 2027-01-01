@@ -2,6 +2,9 @@
  * What the Gantt table shows: which tasks, in what order and with which columns. Nothing here
  * changes the schedule. No DOM and no SolidJS (`test/t199-gantt-view-test.mjs`).
  */
+import { calendarOf } from '../../../domain/schedule4d/calendar';
+import { frozenCost, type PlanCosts } from '../../../domain/schedule4d/earnedValue';
+import { demandOf } from '../../../domain/schedule4d/resources';
 import { addDaysIso } from '../../../domain/schedule4d/schedule';
 import { finishVariance, lastDayOf } from '../../../domain/schedule4d/tracking';
 import {
@@ -18,7 +21,8 @@ import { buildWbsTree, type WbsNode } from '../../../domain/schedule4d/wbs';
 
 export type GanttColumnId =
   | 'start' | 'finish' | 'duration' | 'percent' | 'variance' | 'float' | 'count'
-  | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline';
+  | 'calendar' | 'resources' | 'predecessors' | 'actualStart' | 'actualFinish' | 'baselineFinish' | 'deadline'
+  | 'cost' | 'earned' | 'actualCost';
 
 /** Every column in the order it is drawn, with its width in pixels. */
 export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> = [
@@ -28,15 +32,20 @@ export const GANTT_COLUMNS: ReadonlyArray<{ id: GanttColumnId; width: number }> 
   { id: 'percent', width: 58 },
   { id: 'variance', width: 60 },
   { id: 'float', width: 60 },
+  { id: 'calendar', width: 120 },
+  { id: 'resources', width: 150 },
   { id: 'predecessors', width: 110 },
-  { id: 'actualStart', width: 92 },
-  { id: 'actualFinish', width: 92 },
+  { id: 'actualStart', width: 116 },
+  { id: 'actualFinish', width: 116 },
   { id: 'baselineFinish', width: 92 },
   { id: 'deadline', width: 92 },
+  { id: 'cost', width: 108 },
+  { id: 'earned', width: 108 },
+  { id: 'actualCost', width: 108 },
   { id: 'count', width: 48 }
 ];
 
-export const DEFAULT_COLUMNS: readonly GanttColumnId[] = ['start', 'duration', 'percent', 'variance', 'float', 'count'];
+export const DEFAULT_COLUMNS: readonly GanttColumnId[] = ['start', 'duration', 'percent', 'variance', 'float', 'cost', 'count'];
 
 /** The task name takes what the other columns leave, and starts at this width. */
 export const NAME_COLUMN_WIDTH = 220;
@@ -49,9 +58,34 @@ export function cleanColumns(raw: unknown): GanttColumnId[] {
   return GANTT_COLUMNS.filter((c) => raw.includes(c.id)).map((c) => c.id);
 }
 
-/** Baseline columns say nothing until there is a baseline. */
-export function shownColumns(chosen: readonly GanttColumnId[], hasBaseline: boolean): GanttColumnId[] {
-  return cleanColumns(chosen).filter((id) => hasBaseline || (id !== 'variance' && id !== 'baselineFinish'));
+/** What the plan has, besides its tasks. */
+export interface ColumnData {
+  baseline: boolean;
+  /** The budget is open, with items in the plan. */
+  costs: boolean;
+  /** The active baseline has costs. */
+  frozenCosts: boolean;
+  /** Somebody wrote what a task has cost. */
+  actualCosts: boolean;
+}
+
+/** Columns of the baseline or the budget say nothing until there is one. */
+export function columnHasData(id: GanttColumnId, data: ColumnData): boolean {
+  if (id === 'variance' || id === 'baselineFinish') return data.baseline;
+  if (id === 'cost') return data.costs;
+  if (id === 'earned') return data.frozenCosts;
+  if (id === 'actualCost') return data.costs || data.frozenCosts || data.actualCosts;
+  return true;
+}
+
+export function shownColumns(chosen: readonly GanttColumnId[], data: ColumnData): GanttColumnId[] {
+  return cleanColumns(chosen).filter((id) => columnHasData(id, data));
+}
+
+/** Cost of the work done in a task, at the cost of the baseline. */
+export function earnedOf(schedule: ConstructionSchedule, step: ScheduleStep): number | undefined {
+  const cost = frozenCost(schedule.baseline, step.id);
+  return cost === undefined ? undefined : (cost * (step.percent_complete ?? 0)) / 100;
 }
 
 // ---------------------------------------------------------------------------
@@ -66,6 +100,8 @@ export interface GanttFilter {
   criticalOnly: boolean;
   /** Only tasks without 3D elements. */
   unlinkedOnly: boolean;
+  /** Only tasks that lack a resource on some day. */
+  overloadedOnly: boolean;
   /** Look-ahead: work in the next weeks after the status date, or after today. 0 for all. */
   weeks: number;
 }
@@ -75,19 +111,38 @@ export const NO_FILTER: GanttFilter = {
   status: 'all',
   criticalOnly: false,
   unlinkedOnly: false,
+  overloadedOnly: false,
   weeks: 0
 };
 
 export function isFiltering(f: GanttFilter): boolean {
-  return f.text.trim() !== '' || f.status !== 'all' || f.criticalOnly || f.unlinkedOnly || f.weeks > 0;
+  return f.text.trim() !== '' || f.status !== 'all' || f.criticalOnly || f.unlinkedOnly || f.overloadedOnly || f.weeks > 0;
 }
 
 export interface GanttViewContext {
   schedule: ConstructionSchedule;
   cpmByStepId?: Record<string, CpmStepMetrics>;
   stepMatchCounts: Record<string, number>;
+  costs?: PlanCosts | null;
   today: string;
+  /** Resources that each task lacks (`overloadedSteps`). */
+  overloaded?: ReadonlyMap<string, readonly string[]>;
 }
+
+/** What the task uses: "Cuadrilla ×2, Grúa ×1". Undefined when it uses nothing. */
+export function resourcesText(
+  schedule: ConstructionSchedule,
+  step: ScheduleStep,
+  format: (units: number) => string = String
+): string | undefined {
+  const names = new Map(schedule.resources?.map((r) => [r.id, r.name]));
+  const parts = demandOf(schedule, step).map((d) => `${names.get(d.resource_id)} ×${format(d.units)}`);
+  return parts.length > 0 ? parts.join(', ') : undefined;
+}
+
+/** Name of the task's own calendar; undefined when it follows that of the project. */
+export const calendarName = (schedule: ConstructionSchedule, step: ScheduleStep): string | undefined =>
+  schedule.calendars?.find((c) => c.id === step.calendar_id)?.name;
 
 /** Text without case or accents: "hormigon" finds "Hormigón". */
 const fold = (text: string): string =>
@@ -95,8 +150,8 @@ const fold = (text: string): string =>
 
 /** Behind its baseline, unable to meet a date, or due to have started by the status date. */
 export function isLate(step: ScheduleStep, ctx: GanttViewContext): boolean {
-  const { baseline, calendar, status_date: status } = ctx.schedule;
-  if ((finishVariance(step, baseline, calendar) ?? 0) > 0) return true;
+  const { baseline, status_date: status } = ctx.schedule;
+  if ((finishVariance(step, baseline, calendarOf(ctx.schedule, step)) ?? 0) > 0) return true;
   if (step.actual_finish) return false;
   if ((ctx.cpmByStepId?.[step.id]?.totalFloatDays ?? 0) < 0) return true;
   return Boolean(status && !step.actual_start && step.start_date <= status);
@@ -131,6 +186,7 @@ export function filterSteps(filter: GanttFilter, ctx: GanttViewContext): Set<str
     if (!hasStatus(step, filter.status, ctx)) return false;
     if (filter.criticalOnly && !ctx.cpmByStepId?.[step.id]?.isCritical) return false;
     if (filter.unlinkedOnly && (ctx.stepMatchCounts[step.id] ?? 0) > 0) return false;
+    if (filter.overloadedOnly && !ctx.overloaded?.has(step.id)) return false;
     // Unfinished work only, and a milestone on the first day counts.
     if (filter.weeks > 0) {
       if (step.actual_finish || step.start_date >= to || lastDayOf(step) < from) return false;
@@ -158,7 +214,7 @@ export function nextSort(current: GanttSort | null, key: GanttSortKey): GanttSor
 }
 
 function sortValue(step: ScheduleStep, key: GanttSortKey, ctx: GanttViewContext): string | number | undefined {
-  const { baseline, calendar } = ctx.schedule;
+  const { baseline } = ctx.schedule;
   const planned = baseline?.steps[step.id];
   switch (key) {
     case 'name':
@@ -172,9 +228,13 @@ function sortValue(step: ScheduleStep, key: GanttSortKey, ctx: GanttViewContext)
     case 'percent':
       return step.percent_complete ?? 0;
     case 'variance':
-      return finishVariance(step, baseline, calendar);
+      return finishVariance(step, baseline, calendarOf(ctx.schedule, step));
     case 'float':
       return step.actual_finish ? undefined : ctx.cpmByStepId?.[step.id]?.totalFloatDays;
+    case 'calendar':
+      return calendarName(ctx.schedule, step);
+    case 'resources':
+      return resourcesText(ctx.schedule, step);
     case 'count':
       return ctx.stepMatchCounts[step.id] ?? 0;
     case 'actualStart':
@@ -185,6 +245,12 @@ function sortValue(step: ScheduleStep, key: GanttSortKey, ctx: GanttViewContext)
       return planned && lastDayOf(planned);
     case 'deadline':
       return step.deadline;
+    case 'cost':
+      return ctx.costs?.byStep[step.id];
+    case 'earned':
+      return earnedOf(ctx.schedule, step);
+    case 'actualCost':
+      return step.actual_cost;
   }
 }
 

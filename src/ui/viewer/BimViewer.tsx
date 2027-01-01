@@ -17,6 +17,7 @@ interface BimViewerProps {
   onOpenFile: (file: File) => void;
   onOpenFiles?: (files: readonly File[]) => void;
   onOpenLandXmlFiles?: (files: readonly File[]) => void;
+  onOpenBudgetFile?: (file: File) => void;
   onSelectElement: (ref: ElementRef | null) => void;
   onHoverElement?: (ref: ElementRef | null) => void;
   onInitError?: (message: string | null) => void;
@@ -40,6 +41,7 @@ interface BimViewerProps {
   isEmpty?: boolean;
   onRequestOpenIfc?: () => void;
   onRequestOpenLandXml?: () => void;
+  onRequestOpenBudget?: () => void;
 }
 
 /** One labelled on/off row in the view settings popover. */
@@ -163,6 +165,8 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
     if (xmlFiles.length > 0) {
       props.onOpenLandXmlFiles?.(xmlFiles);
     }
+    const budget = allFiles.find((f) => f.name.toLowerCase().endsWith('.bc3'));
+    if (budget) props.onOpenBudgetFile?.(budget);
     if (ifcFiles.length === 0) return;
     if (props.onOpenFiles) {
       props.onOpenFiles(ifcFiles);
@@ -313,6 +317,9 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
               </button>
               <button type="button" class="btn btn-secondary" onClick={() => props.onRequestOpenLandXml?.()}>
                 <span>{t('viewer.emptyOpenLandXml')}</span>
+              </button>
+              <button type="button" class="btn btn-secondary" data-testid="viewport-open-budget" onClick={() => props.onRequestOpenBudget?.()}>
+                <span>{t('header.openBc3Item')}</span>
               </button>
             </div>
           </div>

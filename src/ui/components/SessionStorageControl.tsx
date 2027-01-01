@@ -36,14 +36,15 @@ export const SessionStorageControl: Component = () => {
     return (
       s !== null &&
       s.available &&
-      (s.modelsCount > 0 || s.viewsCount > 0 || s.bcfTopicsCount > 0 || s.hasClashPrefs || s.hasUiPrefs)
+      (s.modelsCount > 0 || s.viewsCount > 0 || s.bcfTopicsCount > 0 || s.selectionSetsCount > 0 || s.hasClashPrefs || s.hasUiPrefs || s.hasWork)
     );
   };
 
   const label = () => {
     const s = summary();
     if (s === null || !s.available) return t('session.unavailable');
-    return t('session.summary', { models: s.modelsCount, views: s.viewsCount, topics: s.bcfTopicsCount });
+    const kept = t('session.summary', { models: s.modelsCount, views: s.viewsCount, topics: s.bcfTopicsCount });
+    return s.hasWork ? `${kept} ${t('session.work')}` : kept;
   };
 
   return (

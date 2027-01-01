@@ -3,7 +3,7 @@ import { formatStationPk } from '../../../domain/alignment/landXml';
 import { addDaysIso, diffDaysIso } from '../../../domain/schedule4d/schedule';
 import { lastDayOf } from '../../../domain/schedule4d/tracking';
 import { dayNumber, type StationConflict, type TimeLocationItem } from '../../../domain/schedule4d/timeLocation';
-import { t } from '../../i18n';
+import { formatDay, t } from '../../i18n';
 import { AlertTriangle, CheckCircle2 } from '../icons';
 import styles from './TimeLocationChart.module.css';
 
@@ -17,7 +17,7 @@ export interface TimeLocationChartProps {
 
 /** Smallest drawing; a smaller window scrolls. */
 const MIN_W = 640;
-const MIN_H = 280;
+const MIN_H = 240;
 const MARGIN = { top: 32, right: 24, bottom: 44, left: 96 };
 /** Drawn at most: works that share one place can conflict in thousands of pairs. */
 const MAX_CONFLICTS = 100;
@@ -258,7 +258,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                         y={y() + 4}
                         text-anchor="end"
                       >
-                        {iso}
+                        {formatDay(iso)}
                       </text>
                     </g>
                   );
@@ -299,7 +299,7 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                         x={MARGIN.left + 6}
                         y={Math.max(MARGIN.top + 11, y() - 4)}
                       >
-                        {active()}
+                        {formatDay(active())}
                       </text>
                     </g>
                   );
@@ -327,8 +327,8 @@ export const TimeLocationChart: Component<TimeLocationChartProps> = (props) => {
                       name: item.name,
                       fromPk: formatStationPk(item.fromStation, 0),
                       toPk: formatStationPk(item.toStation, 0),
-                      start: item.start_date,
-                      finish: lastDayOf(item)
+                      start: formatDay(item.start_date),
+                      finish: formatDay(lastDayOf(item))
                     });
 
                   return (

@@ -8,6 +8,8 @@ import styles from './GanttChart.module.css';
 import {
   DEFAULT_COLUMNS,
   GANTT_COLUMNS,
+  columnHasData,
+  type ColumnData,
   isFiltering,
   NO_FILTER,
   type GanttColumnId,
@@ -47,6 +49,10 @@ export function columnLabel(id: GanttColumnId): string {
       return t('gantt.colVariance');
     case 'float':
       return t('gantt.colFloat');
+    case 'calendar':
+      return t('gantt.calendarLabel');
+    case 'resources':
+      return t('planning.resources.title');
     case 'predecessors':
       return t('gantt.colPredecessors');
     case 'actualStart':
@@ -57,6 +63,12 @@ export function columnLabel(id: GanttColumnId): string {
       return t('gantt.colBaselineFinish');
     case 'deadline':
       return t('gantt.deadlineLabel');
+    case 'cost':
+      return t('cost.colCost');
+    case 'earned':
+      return t('cost.colEarned');
+    case 'actualCost':
+      return t('cost.colActualCost');
     default:
       return t('gantt.colElements');
   }
@@ -77,7 +89,8 @@ export interface GanttViewBarProps {
   total: number;
   columns: readonly GanttColumnId[];
   onColumns: (columns: GanttColumnId[]) => void;
-  hasBaseline: boolean;
+  data: ColumnData;
+  hasResources: boolean;
   /** Something is selected that can move in the outline. */
   canMove: boolean;
   /** Rows are in the order of the plan. */
@@ -176,6 +189,17 @@ export const GanttViewBar: Component<GanttViewBarProps> = (props) => {
         />
         <span>{t('gantt.filterUnlinked')}</span>
       </label>
+      <Show when={props.hasResources}>
+        <label class={styles.option} title={t('planning.resources.filterTitle')}>
+          <input
+            type="checkbox"
+            checked={props.filter.overloadedOnly}
+            data-testid="gantt-filter-overloaded"
+            onChange={(e) => patch({ overloadedOnly: e.currentTarget.checked })}
+          />
+          <span>{t('planning.resources.filter')}</span>
+        </label>
+      </Show>
       <Show when={isFiltering(props.filter)}>
         <span class={styles.viewCount} role="status" data-testid="gantt-filter-count">
           {t('gantt.filterCount', { shown: props.shown, total: props.total })}
@@ -232,13 +256,17 @@ export const GanttViewBar: Component<GanttViewBarProps> = (props) => {
           >
             <For each={GANTT_COLUMNS}>
               {(column) => {
-                const needsBaseline = () =>
-                  !props.hasBaseline && (column.id === 'variance' || column.id === 'baselineFinish');
+                const lacks = () => !columnHasData(column.id, props.data);
+                const reason = () => {
+                  if (!lacks()) return undefined;
+                  if (!props.data.baseline && (column.id === 'variance' || column.id === 'baselineFinish')) return t('gantt.baselineNone');
+                  return t(column.id === 'earned' ? 'cost.noFrozenCosts' : 'cost.noCosts');
+                };
                 return (
-                  <label class={styles.option} title={needsBaseline() ? t('gantt.baselineNone') : undefined}>
+                  <label class={styles.option} title={reason()}>
                     <input
                       type="checkbox"
-                      disabled={needsBaseline()}
+                      disabled={lacks()}
                       checked={props.columns.includes(column.id)}
                       data-testid={`gantt-column-${column.id}`}
                       onChange={() => toggleColumn(column.id)}

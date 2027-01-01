@@ -1121,8 +1121,17 @@ export async function runConstructabilityAudit(
               ? a.start_date
               : b.start_date;
 
-        let foundLateral: { elA: IssueElementMeta; elB: IssueElementMeta; zone: Aabb6 } | null = null;
-        let foundOverhead: { elA: IssueElementMeta; elB: IssueElementMeta; zone: Aabb6 } | null = null;
+        // Shown by its first pair of elements, but with all those in conflict.
+        interface Found {
+          elA: IssueElementMeta;
+          elB: IssueElementMeta;
+          zone: Aabb6;
+          allA: Set<IssueElementMeta>;
+          allB: Set<IssueElementMeta>;
+        }
+        let foundLateral: Found | null = null;
+        let foundOverhead: Found | null = null;
+        await breathe();
 
         for (const elA of elemsA) {
           for (const elB of elemsB) {
@@ -1145,9 +1154,13 @@ export async function runConstructabilityAudit(
                     Math.max(elA.box[3], elB.box[3]) + margin * 0.5,
                     Math.max(elA.box[4], elB.box[4]) + margin * 0.5,
                     Math.max(elA.box[5], elB.box[5])
-                  ]
+                  ],
+                  allA: new Set(),
+                  allB: new Set()
                 };
               }
+              foundOverhead.allA.add(elA);
+              foundOverhead.allB.add(elB);
             } else if (aabbOverlaps(elA.box, elB.box, margin)) {
               if (!foundLateral) {
                 foundLateral = {
@@ -1160,17 +1173,19 @@ export async function runConstructabilityAudit(
                     Math.min(elA.box[3] + margin, elB.box[3] + margin),
                     Math.min(elA.box[4] + margin, elB.box[4] + margin),
                     Math.min(elA.box[5] + margin, elB.box[5] + margin)
-                  ]
+                  ],
+                  allA: new Set(),
+                  allB: new Set()
                 };
               }
+              foundLateral.allA.add(elA);
+              foundLateral.allB.add(elB);
             }
-            if (foundLateral && foundOverhead) break;
           }
-          if (foundLateral && foundOverhead) break;
         }
 
         if (foundOverhead) {
-          const { elA, elB, zone } = foundOverhead;
+          const { elA, elB, zone, allA, allB } = foundOverhead;
           issues.push({
             id: `ws-over:${a.id}:${b.id}`,
             severity: 'warning',
@@ -1185,11 +1200,14 @@ export async function runConstructabilityAudit(
             maneuver: 'vertical-drop',
             primaryElement: elA,
             obstacleElement: elB,
+            primaryElements: [...allA],
+            obstacleElements: [...allB],
             point: boxCenter(zone),
             zoneBox: zone
           });
-        } else if (foundLateral) {
-          const { elA, elB, zone } = foundLateral;
+        }
+        if (foundLateral) {
+          const { elA, elB, zone, allA, allB } = foundLateral;
           issues.push({
             id: `ws-lat:${a.id}:${b.id}`,
             severity: 'warning',
@@ -1204,6 +1222,8 @@ export async function runConstructabilityAudit(
             maneuver: 'vertical-drop',
             primaryElement: elA,
             obstacleElement: elB,
+            primaryElements: [...allA],
+            obstacleElements: [...allB],
             point: boxCenter(zone),
             zoneBox: zone
           });

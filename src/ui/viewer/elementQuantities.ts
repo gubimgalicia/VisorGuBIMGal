@@ -19,9 +19,9 @@ export interface MeshQuantities {
 }
 
 export interface DeclaredQuantity {
-  /** Converted to m, m² or m³. */
+  /** Converted to m, m², m³ or kg. */
   value: number;
-  /** Name as written in the file, such as `NetVolume`. */
+  /** Name as written in the file, such as `NetVolume` or `NetWeight`. */
   name: string;
   /** Quantity set it came from, such as `Qto_WallBaseQuantities`. */
   setName: string;
@@ -31,6 +31,7 @@ export interface DeclaredQuantities {
   length?: DeclaredQuantity;
   area?: DeclaredQuantity;
   volume?: DeclaredQuantity;
+  weight?: DeclaredQuantity;
 }
 
 /** Where the volume used for an element comes from. */
@@ -50,12 +51,15 @@ export interface ElementQuantities {
   area: number;
   volume: number;
   volumeSource: VolumeSource;
+  /** Declared weight in kg when available; absent when the element has no convertible weight. */
+  weight?: number;
 }
 
 export interface DetailedElementQuantities extends ElementQuantities {
   declaredLength?: number;
   declaredArea?: number;
   declaredVolume?: number;
+  declaredWeight?: number;
   meshArea: number;
   meshVolume: number;
   meshClosed: boolean;
@@ -63,6 +67,12 @@ export interface DetailedElementQuantities extends ElementQuantities {
   /** Signed percentage `((meshVolume - declaredVolume) / declaredVolume) * 100` when closed mesh and positive declared volume. */
   volumeDiffPct: number | null;
   qaStatus: QtoQaStatus;
+  /** Declared length along the element. Absent when the file only gives its height, width... */
+  usableLength?: number;
+  /** Declared area. Absent when `area` is the surface of the mesh, which adds up every face. */
+  usableArea?: number;
+  /** Declared weight in kg. Absent when the element has no trustworthy weight (never 0 by default). */
+  usableWeight?: number;
 }
 
 const LENGTH_KEYS: readonly string[] = [
@@ -75,6 +85,9 @@ const LENGTH_KEYS: readonly string[] = [
   'perimeter'
 ];
 
+/** Of the keys above, those that measure along the element. */
+const RUN_LENGTH_KEYS = new Set(['netlength', 'length', 'grosslength']);
+
 const AREA_KEYS: readonly string[] = [
   'netarea',
   'netsidearea',
@@ -86,6 +99,16 @@ const AREA_KEYS: readonly string[] = [
 ];
 
 const VOLUME_KEYS: readonly string[] = ['netvolume', 'volume', 'grossvolume'];
+
+const WEIGHT_KEYS: readonly string[] = [
+  'netweight',
+  'weight',
+  'grossweight',
+  'totalweight',
+  'netmass',
+  'mass',
+  'grossmass'
+];
 
 const EMPTY_MESH: MeshQuantities = { area: 0, volume: 0, closed: false, triangles: 0 };
 
@@ -230,10 +253,79 @@ const SI_PREFIXES: ReadonlyArray<readonly [string, number]> = [
   ['d', 1e-1],
   ['k', 1e3],
   ['h', 1e2],
+  ['M', 1e6],
+  ['G', 1e9],
   ['µ', 1e-6],
   ['μ', 1e-6],
   ['n', 1e-9]
 ];
+
+const POUND_KG = 0.45359237;
+
+/** Conversion-based mass units, by lower-cased name, as kg factors. */
+const NAMED_MASS_UNITS: ReadonlyMap<string, number> = new Map([
+  ['kg', 1],
+  ['kilogram', 1],
+  ['kilograms', 1],
+  ['kilogramme', 1],
+  ['kilogrammes', 1],
+  ['kilo', 1],
+  ['kilos', 1],
+  ['g', 1e-3],
+  ['gram', 1e-3],
+  ['grams', 1e-3],
+  ['gramme', 1e-3],
+  ['grammes', 1e-3],
+  ['mg', 1e-6],
+  ['milligram', 1e-6],
+  ['milligrams', 1e-6],
+  ['milligramme', 1e-6],
+  ['milligrammes', 1e-6],
+  ['megagram', 1000],
+  ['megagrams', 1000],
+  ['t', 1000],
+  ['tm', 1000],
+  ['tn', 1000],
+  ['tonne', 1000],
+  ['tonnes', 1000],
+  ['metric ton', 1000],
+  ['metric tons', 1000],
+  ['tonelada', 1000],
+  ['toneladas', 1000],
+  ['lb', POUND_KG],
+  ['lbs', POUND_KG],
+  ['lbm', POUND_KG],
+  ['pound', POUND_KG],
+  ['pounds', POUND_KG],
+  ['pound-mass', POUND_KG],
+  ['avoirdupois pound', POUND_KG],
+  ['oz', POUND_KG / 16],
+  ['ounce', POUND_KG / 16],
+  ['ounces', POUND_KG / 16],
+  ['short ton', POUND_KG * 2000],
+  ['us ton', POUND_KG * 2000],
+  ['long ton', POUND_KG * 2240],
+  ['uk ton', POUND_KG * 2240],
+  ['imperial ton', POUND_KG * 2240]
+]);
+
+/**
+ * Factor that turns a mass value in `unit` into kilograms, or undefined when the unit is not a
+ * mass unit. No unit means the value is already in kilograms. Case-sensitive SI prefixes on `g`
+ * run first so `Mg` (1000 kg) and `mg` (1e-6 kg) do not collide.
+ */
+export function massKgFactor(unit: string | undefined): number | undefined {
+  const label = (unit ?? '').trim();
+  if (!label) return 1;
+  if (label === 'kg') return 1;
+  if (label === 'g') return 1e-3;
+  if (label.endsWith('g')) {
+    const prefix = label.slice(0, -1);
+    const factor = SI_PREFIXES.find(([p]) => p === prefix)?.[1];
+    if (factor !== undefined) return factor * 1e-3;
+  }
+  return NAMED_MASS_UNITS.get(label.toLowerCase());
+}
 
 const FOOT = 0.3048;
 const INCH = 0.0254;
@@ -313,6 +405,40 @@ function candidates(
   return [];
 }
 
+/** Every convertible weight candidate, preferring standard IFC weight names over other IfcQuantityWeight entries. */
+function weightCandidates(details: Pick<ElementDetails, 'propertySets'>): DeclaredQuantity[] {
+  const isWeightQuantity = (prop: ElementDetails['propertySets'][number]['properties'][number]) => {
+    if (prop.kind !== 'quantity') return false;
+    if (prop.type && prop.type.startsWith('IfcQuantity') && prop.type !== 'IfcQuantityWeight') return false;
+    return typeof prop.value === 'number' && Number.isFinite(prop.value) && prop.value >= 0;
+  };
+  for (const key of WEIGHT_KEYS) {
+    const found: DeclaredQuantity[] = [];
+    for (const pset of details.propertySets) {
+      for (const prop of pset.properties) {
+        if (!isWeightQuantity(prop)) continue;
+        if (prop.name.trim().toLowerCase() !== key) continue;
+        const factor = massKgFactor(prop.unit);
+        if (factor === undefined) continue;
+        found.push({ value: (prop.value as number) * factor, name: prop.name, setName: pset.name });
+      }
+    }
+    if (found.length > 0) return found;
+  }
+  // Fallback for localized or custom IfcQuantityWeight names (e.g. `PesoNeto`).
+  const typed: DeclaredQuantity[] = [];
+  for (const pset of details.propertySets) {
+    for (const prop of pset.properties) {
+      if (prop.kind !== 'quantity' || prop.type !== 'IfcQuantityWeight') continue;
+      if (typeof prop.value !== 'number' || !Number.isFinite(prop.value) || prop.value < 0) continue;
+      const factor = massKgFactor(prop.unit);
+      if (factor === undefined) continue;
+      typed.push({ value: prop.value * factor, name: prop.name, setName: pset.name });
+    }
+  }
+  return typed;
+}
+
 /** How far apart two positive values are, as a factor (1 = equal). */
 function ratio(a: number, b: number): number {
   if (a <= 0 || b <= 0) return Infinity;
@@ -349,9 +475,11 @@ export function extractDeclaredQuantities(
   const areas = candidates(details, AREA_KEYS, 2);
   const length = sameSet(candidates(details, LENGTH_KEYS, 1));
   const area = (areas.length > 1 ? nearest(areas, closedMesh && closedMesh.area / 2) : undefined) ?? sameSet(areas);
+  const weight = sameSet(weightCandidates(details));
   if (length) result.length = length;
   if (area) result.area = area;
   if (volume) result.volume = volume;
+  if (weight) result.weight = weight;
   return result;
 }
 
@@ -416,35 +544,44 @@ export function resolveElementQuantitiesDetailed(
 
   const qaStatus = classifyVolumeQaStatus(volumeSource, volumeDiffPct, qaTolerancePct);
 
-  // A rejected volume's set is not trusted for area either.
-  const area = rejected && declared.area?.setName === declared.volume?.setName ? undefined : declared.area;
+  // A rejected volume's set is not trusted for area, length or weight either.
+  const trusted = (q?: DeclaredQuantity) =>
+    rejected && q?.setName === declared.volume?.setName ? undefined : q;
+  const area = trusted(declared.area);
+  const run = trusted(declared.length);
+  const weight = trusted(declared.weight);
   return {
     length: declared.length?.value ?? 0,
     area: area?.value ?? fromMesh.area,
     volume: rejected || !declared.volume ? fromMesh.volume : declared.volume.value,
     volumeSource,
+    weight: weight?.value,
     declaredLength: declared.length?.value,
     declaredArea: declared.area?.value,
     declaredVolume: declared.volume?.value,
+    declaredWeight: declared.weight?.value,
     meshArea: fromMesh.area,
     meshVolume: fromMesh.volume,
     meshClosed: fromMesh.closed,
     triangles: fromMesh.triangles,
     volumeDiffPct,
-    qaStatus
+    qaStatus,
+    usableLength: run && RUN_LENGTH_KEYS.has(run.name.trim().toLowerCase()) ? run.value : undefined,
+    usableArea: area?.value,
+    usableWeight: weight?.value
   };
 }
 
 /**
- * Length, area and volume for one element, preferring the quantities its file declares and
- * falling back to its exact mesh. `volumeSource` says which one the volume is.
+ * Length, area, volume and declared weight for one element, preferring the quantities its file
+ * declares and falling back to its exact mesh. `volumeSource` says which one the volume is.
  */
 export function resolveElementQuantities(
   details: Pick<ElementDetails, 'propertySets'> | null | undefined,
   mesh: ElementMesh | null | undefined
 ): ElementQuantities {
-  const { length, area, volume, volumeSource } = resolveElementQuantitiesDetailed(details, mesh);
-  return { length, area, volume, volumeSource };
+  const { length, area, volume, volumeSource, weight } = resolveElementQuantitiesDetailed(details, mesh);
+  return weight === undefined ? { length, area, volume, volumeSource } : { length, area, volume, volumeSource, weight };
 }
 
 /** What the properties panel shows for the selected element while its mesh is measured. */

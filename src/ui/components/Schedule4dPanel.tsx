@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component } from 'solid-js';
-import { decodeXer, parseXer, type XerImport } from '../../domain/schedule4d/exchangeXer';
+import { PLAN_FILES } from '../../domain/schedule4d/importPlan';
 import {
+  AlertTriangle,
   Activity,
   ChevronLeft,
   ChevronRight,
   Download,
-  ExternalLink,
+  ChartGantt,
   FileCode,
   FileSpreadsheet,
   FileUp,
@@ -22,22 +23,17 @@ import {
   Undo2,
   Unlink2
 } from './icons';
+import { costMeter, type PlanCosts } from '../../domain/schedule4d/earnedValue';
+import { formatMoney } from './cost/costFormat';
 import type { ElementBoxes } from '../../domain/kernel/elementBoxes';
-import type { FilePort, SaveFileOptions } from '../../domain/files/FilePort';
+import type { FilePort } from '../../domain/files/FilePort';
 import type { KernelPort, SpatialTree } from '../../domain/kernel/KernelPort';
 import type { ModelId, ModelRecord } from '../../domain/models/ModelRecord';
 import type { ConstructabilityIssue } from '../../domain/schedule4d/constructabilityTypes';
-import {
-  exportMsProjectXml,
-  exportScheduleCsv,
-  parseMsProjectXmlDetailed,
-  parseScheduleCsv,
-  parseScheduleJson,
-  serializeScheduleJson
-} from '../../domain/schedule4d/exchange';
 import type {
   DetachedModelSummary,
-  DetachedSelectionSummary
+  DetachedSelectionSummary,
+  ScheduleExportFormat
 } from '../../domain/schedule4d/ganttBridge';
 import {
   addDaysIso,
@@ -45,12 +41,14 @@ import {
   diffDaysIso,
   evaluateStepState,
   generateScheduleFromModel,
-  resolveScheduleDates,
+  resolveSharedPlan,
   resolveScheduleElementMatches,
   stepBindingKey,
   type GuidIndexCache,
   type AutoScheduleStrategy
 } from '../../domain/schedule4d/schedule';
+import type { MeasureState } from '../../domain/schedule4d/quantityDuration';
+import { everyBaselineStep } from '../../domain/schedule4d/tracking';
 import type { ScheduleStep, Visual4dPreset } from '../../domain/schedule4d/types';
 import type { DisplayTarget } from '../viewer/displayRule';
 import {
@@ -63,20 +61,27 @@ import {
 import { t } from '../i18n';
 import { ConstructabilitySection } from './ConstructabilitySection';
 import { isPlausibleDate } from './gantt/ganttLayout';
+import { LazyRows } from './LazyRows';
 import { GanttTaskEditor } from './gantt/GanttTaskEditor';
+import { ImportReportView } from './gantt/ImportReportView';
+import { chooseImportedProject, importScheduleFile, saveScheduleFile } from '../stores/scheduleFiles';
 
 interface Schedule4dPanelProps {
   models: ModelRecord[];
   spatialTrees: Record<ModelId, SpatialTree>;
   getElementBoxes?: (modelId: ModelId) => ElementBoxes | undefined;
   kernel: Pick<KernelPort, 'findElements' | 'getElementDetails' | 'elementMesh' | 'detectSweptCollisions'>;
-  filePort?: Pick<FilePort, 'saveFile'>;
+  filePort: Pick<FilePort, 'saveFile'>;
   onIsolate: (target: DisplayTarget) => void;
   modelSummary?: DetachedModelSummary;
   selectedElement?: DetachedSelectionSummary | null;
-  onOpenDetachedGantt?: () => void;
+  onOpenGantt?: () => void;
+  costs?: PlanCosts | null;
   onFocusStep3d?: (stepId: string, isolate: boolean) => void;
   onLinkSelectedToStep?: (stepId: string) => void;
+  measured: MeasureState | null;
+  onMeasureStep: (requestId: string, stepId: string) => void;
+  onCancelMeasure: (requestId: string) => void;
   onHighlightUnlinked?: () => void;
   onStartPickEquipmentBase?: (equipmentId: string) => void;
   onCancelPickEquipmentBase?: () => void;
@@ -87,28 +92,8 @@ interface Schedule4dPanelProps {
 
 const PLAY_SPEEDS: readonly number[] = [1, 5, 15, 30];
 
-async function saveOutputWithFallback(
-  filePort: Pick<FilePort, 'saveFile'> | undefined,
-  options: SaveFileOptions
-): Promise<void> {
-  if (filePort) {
-    await filePort.saveFile(options);
-    return;
-  }
-  const blobPart =
-    typeof options.content === 'string'
-      ? options.content
-      : (options.content as Uint8Array<ArrayBuffer>);
-  const blob = new Blob([blobPart], { type: options.mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = options.defaultName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const PHASE_KEY = 'phase:';
+const STEP_KEY = 'step:';
 
 export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
   let fileInputRef: HTMLInputElement | undefined;
@@ -134,8 +119,17 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
 
   const resolved = createMemo(() => {
     const sched = activeSchedule();
-    return sched ? resolveScheduleDates(sched) : null;
+    return sched ? resolveSharedPlan(sched) : null;
   });
+
+  const stepById = createMemo(() => new Map((resolved()?.schedule.steps ?? []).map((s) => [s.id, s])));
+  const phaseStart = createMemo(() => new Map((resolved()?.phaseGroups ?? []).map((g) => [g.phase, g.start_date])));
+  /** Rows of the list: each phase and its tasks. */
+  const listKeys = createMemo(
+    () => (resolved()?.phaseGroups ?? []).flatMap((g) => [PHASE_KEY + g.phase, ...g.step_ids.map((id) => STEP_KEY + id)]),
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((key, i) => key === b[i]) }
+  );
 
   const currentDayIndex = createMemo(() => {
     const r = resolved();
@@ -219,6 +213,28 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     )
   );
 
+  const costOn = createMemo(() => {
+    const plan = activeSchedule();
+    return props.costs && plan ? costMeter(plan, props.costs) : null;
+  });
+  const costNow = createMemo(() => {
+    const { costs } = props;
+    const cost = costOn()?.(s4dState().activeDate);
+    if (!costs || cost === undefined) return null;
+    return formatMoney(cost, {
+      currency: costs.currency,
+      decimals: { amount: costs.decimals }
+    });
+  });
+
+  // Only the last one to start plays: this panel or the Gantt planner.
+  createEffect(on(playing, (on) => schedule4dStore.setPlaying('panel', on), { defer: true }));
+  onCleanup(() => schedule4dStore.setPlaying('panel', false));
+  const playback = createMemo(() => s4dState().playback);
+  createEffect(() => {
+    if (playback() === 'planner') setPlaying(false);
+  });
+
   // Playback timer
   createEffect(() => {
     if (!playing()) return;
@@ -269,31 +285,6 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     return Object.values(byModel).reduce((sum, ids) => sum + ids.length, 0);
   };
 
-  /** The P6 file just imported, when it has more projects to choose from. */
-  const [xerSource, setXerSource] = createSignal<{ text: string; projects: XerImport['projects']; projectId: string } | null>(
-    null
-  );
-  const importXer = (text: string, chosenId?: string) => {
-    const { schedule, warnings, projects, projectId } = parseXer(text, chosenId);
-    if (schedule.steps.length === 0) throw new Error(t('schedule4d.xerNoTasks'));
-    const notices: string[] = [];
-    const note = (count: number, message: (vars: { count: number }) => string) => {
-      if (count > 0) notices.push(message({ count }));
-    };
-    note(warnings.skippedActivities, (v) => t('schedule4d.xerSkipped', v));
-    note(warnings.externalLinks, (v) => t('schedule4d.xerExternalLinks', v));
-    note(warnings.otherCalendars, (v) => t('schedule4d.xerCalendars', v));
-    note(warnings.unsupportedConstraints, (v) => t('schedule4d.importConstraints', v));
-    note(warnings.shiftedTasks, (v) => t('schedule4d.importShifted', v));
-    setStatusMsg(notices.length > 0 ? notices.join(' ') : null);
-    setXerSource(projects.length > 1 ? { text, projects, projectId } : null);
-    schedule4dStore.setSchedule(schedule, { enable: true });
-  };
-  const showImportError = (err: unknown) =>
-    setErrorMsg(
-      t('schedule4d.importError', { message: err instanceof Error ? err.message : t('common.unknownError') })
-    );
-
   const handleImportFile = async (event: Event & { currentTarget: HTMLInputElement }) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
@@ -301,51 +292,11 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const lower = file.name.toLowerCase();
-      setXerSource(null);
-      if (lower.endsWith('.xer')) {
-        importXer(decodeXer(new Uint8Array(await file.arrayBuffer())));
-        return;
-      }
-      const text = await file.text();
-      let parsed;
-      if (lower.endsWith('.xml')) {
-        const imported = parseMsProjectXmlDetailed(text);
-        parsed = imported.schedule;
-        const notices: string[] = [];
-        if (imported.warnings.nonFinishToStartLinks > 0) {
-          notices.push(
-            t('schedule4d.importNonFsLinks', { count: imported.warnings.nonFinishToStartLinks })
-          );
-        }
-        if (imported.warnings.percentLags > 0) {
-          notices.push(t('schedule4d.importPercentLags', { count: imported.warnings.percentLags }));
-        }
-        if (imported.warnings.summaryLinks > 0) {
-          notices.push(t('schedule4d.importSummaryLinks', { count: imported.warnings.summaryLinks }));
-        }
-        if (imported.warnings.unsupportedConstraints > 0) {
-          notices.push(
-            t('schedule4d.importConstraints', { count: imported.warnings.unsupportedConstraints })
-          );
-        }
-        if (imported.warnings.inactiveTasks > 0) {
-          notices.push(t('schedule4d.importInactive', { count: imported.warnings.inactiveTasks }));
-        }
-        const moved = imported.warnings.movedTasks;
-        if (moved.length > 0) {
-          const names = moved.slice(0, 3).join(', ') + (moved.length > 3 ? '…' : '');
-          notices.push(t('schedule4d.importMovedTasks', { count: moved.length, names }));
-        }
-        if (notices.length > 0) setStatusMsg(notices.join(' '));
-      } else if (lower.endsWith('.csv')) {
-        parsed = parseScheduleCsv(text, file.name.replace(/\.csv$/i, ''));
-      } else {
-        parsed = parseScheduleJson(text);
-      }
-      schedule4dStore.setSchedule(parsed, { enable: true });
+      importScheduleFile(file.name, new Uint8Array(await file.arrayBuffer()));
     } catch (err) {
-      showImportError(err);
+      setErrorMsg(
+        t('schedule4d.importError', { message: err instanceof Error ? err.message : t('common.unknownError') })
+      );
     }
   };
 
@@ -358,39 +309,16 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
     schedule4dStore.setSchedule(sched, { enable: true });
   };
 
-  const handleExport = async (format: 'json' | 'xml' | 'csv') => {
+  const handleExport = async (format: ScheduleExportFormat) => {
     const r = resolved();
     if (!r) return;
-    if (format === 'json') {
-      const filename = t('schedule4d.jsonFilename');
-      await saveOutputWithFallback(props.filePort, {
-        defaultName: filename,
-        content: serializeScheduleJson(r.schedule),
-        mimeType: 'application/json;charset=utf-8',
-        filterName: 'JSON',
-        extensions: ['json']
-      });
-      setStatusMsg(t('schedule4d.exportedStatus', { filename }));
-    } else if (format === 'xml') {
-      const filename = t('schedule4d.xmlFilename');
-      await saveOutputWithFallback(props.filePort, {
-        defaultName: filename,
-        content: exportMsProjectXml(r.schedule),
-        mimeType: 'application/xml;charset=utf-8',
-        filterName: 'MS Project XML',
-        extensions: ['xml']
-      });
-      setStatusMsg(t('schedule4d.exportedStatus', { filename }));
-    } else {
-      const filename = t('schedule4d.csvFilename');
-      await saveOutputWithFallback(props.filePort, {
-        defaultName: filename,
-        content: exportScheduleCsv(r.schedule),
-        mimeType: 'text/csv;charset=utf-8',
-        filterName: 'CSV',
-        extensions: ['csv']
-      });
-      setStatusMsg(t('schedule4d.exportedStatus', { filename }));
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const filename = await saveScheduleFile(props.filePort, r.schedule, format);
+      if (filename) setStatusMsg(t('schedule4d.exportedStatus', { filename }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('common.unknownError'));
     }
   };
 
@@ -438,22 +366,22 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.xml,.csv,.xer"
+        accept={PLAN_FILES}
         style={{ display: 'none' }}
         onChange={(e) => void handleImportFile(e)}
       />
 
-      {/* Detachable 2-Monitor Gantt Planner Launcher */}
-      <Show when={props.onOpenDetachedGantt}>
+      {/* Gantt planner, docked under the model or in its own window */}
+      <Show when={props.onOpenGantt}>
         <div class="s4d-detach-box">
           <button
             type="button"
             class={`btn btn-xs s4d-detach-btn ${s4dState().detachedOpen ? 'btn-secondary' : 'btn-primary'}`}
             data-testid="s4d-detach-gantt-btn"
-            onClick={() => props.onOpenDetachedGantt?.()}
-            title={t('gantt.detachTitle')}
+            onClick={() => props.onOpenGantt?.()}
+            title={t('gantt.openTitle')}
           >
-            <ExternalLink size={12} />
+            <ChartGantt size={12} />
             <span>
               {s4dState().detachedOpen ? t('gantt.focusDetachedBtn') : t('gantt.detachBtn')}
             </span>
@@ -462,6 +390,13 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
             <span class="s4d-detached-badge">{t('gantt.detachedBadge')}</span>
           </Show>
         </div>
+      </Show>
+
+      <Show when={s4dState().notSaved}>
+        <p class="s4d-not-saved" role="status" data-testid="s4d-not-saved">
+          <AlertTriangle size={14} />
+          <span>{t('schedule4d.notSaved')}</span>
+        </p>
       </Show>
 
       {/* Top import & auto-generation bar */}
@@ -554,28 +489,13 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
       <Show when={statusMsg()}>
         <div class="qto-status">{statusMsg()}</div>
       </Show>
-      <Show when={xerSource()}>
-        {(source) => (
-          <label class="qto-status">
-            {t('schedule4d.xerProject')}{' '}
-            <select
-              class="select"
-              value={source().projectId}
-              data-testid="s4d-xer-project"
-              onChange={(e) => {
-                setErrorMsg(null);
-                const { value } = e.currentTarget;
-                try {
-                  importXer(source().text, value);
-                } catch (err) {
-                  e.currentTarget.value = source().projectId;
-                  showImportError(err);
-                }
-              }}
-            >
-              <For each={source().projects}>{(p) => <option value={p.id}>{p.name}</option>}</For>
-            </select>
-          </label>
+      <Show when={s4dState().importReport}>
+        {(report) => (
+          <ImportReportView
+            report={report()}
+            onProject={chooseImportedProject}
+            onClose={() => schedule4dStore.setImportReport(null)}
+          />
         )}
       </Show>
       <Show when={resolving()}>
@@ -593,9 +513,9 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   : null
               }
               steps={resolved()?.schedule.steps ?? []}
-              calendar={resolved()?.schedule.calendar}
+              plan={resolved()?.schedule ?? {}}
               statusDate={resolved()?.schedule.status_date}
-              baseline={resolved()?.schedule.baseline}
+              baseline={everyBaselineStep(resolved()?.schedule ?? {})}
               equipment={resolved()?.schedule.site_equipment ?? []}
               modelSummary={activeModelSummary()}
               selectedElement={props.selectedElement ?? null}
@@ -607,6 +527,10 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               }}
               onLinkSelected={props.onLinkSelectedToStep}
               onUnlinkGuid={(stepId, guid) => schedule4dStore.unlinkGuidsFromStep(stepId, [guid])}
+              matchCount={target.stepId ? stepMatchCount(target.stepId) : 0}
+              measured={props.measured}
+              onMeasure={props.onMeasureStep}
+              onCancelMeasure={props.onCancelMeasure}
             />
           </div>
         )}
@@ -698,6 +622,14 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
                   {s4dState().activeDate}
                 </span>
               </div>
+              <Show when={costNow()}>
+                {(cost) => (
+                  <div class="s4d-date-row" title={t('cost.costUntilTitle')}>
+                    <span class="s4d-date-picker-label">{t('cost.costSoFar')}</span>
+                    <strong class="tabular-nums" data-testid="s4d-cost">{cost()}</strong>
+                  </div>
+                )}
+              </Show>
 
               {/* Exact date inspection picker */}
               <div class="s4d-date-row">
@@ -920,138 +852,135 @@ export const Schedule4dPanel: Component<Schedule4dPanelProps> = (props) => {
               </button>
             </div>
 
-            {/* Phase-grouped Mini-Gantt list */}
-            <div class="s4d-gantt-list">
-              <For each={res().phaseGroups}>
-                {(group) => {
-                  const groupSteps = () => {
-                    const ids = new Set(group.step_ids);
-                    return res().schedule.steps.filter((s) => ids.has(s.id));
-                  };
+            {/* Mini-Gantt list by phase. The rows are plain keys, so an edit draws again only what it changes. */}
+            <div class="s4d-gantt-list" data-lazy-scroll>
+              <LazyRows items={listKeys()} rowPx={54}>
+                {(key) => {
+                  if (key.startsWith(PHASE_KEY)) {
+                    const phase = key.slice(PHASE_KEY.length);
+                    return (
+                      <div role="listitem" class="s4d-phase-header">
+                        <span>{phase}</span>
+                        <span class="tabular-nums">{phaseStart().get(phase)}</span>
+                      </div>
+                    );
+                  }
+                  const id = key.slice(STEP_KEY.length);
+                  // A deleted task keeps its last data until its row goes.
+                  const step = createMemo<ScheduleStep>((last) => stepById().get(id) ?? last, stepById().get(id)!);
                   const cursorPct = () =>
                     Math.max(0, Math.min(100, (currentDayIndex() / Math.max(1, res().totalDays)) * 100));
+                  const state = () => evaluateStepState(step(), s4dState().activeDate);
+                  const isCritical = () =>
+                    s4dState().showCriticalPath &&
+                    Boolean(res().cpmByStepId?.[step().id]?.isCritical);
+                  const leftPct = () =>
+                    (diffDaysIso(res().minDate, step().start_date) / Math.max(1, res().totalDays)) * 100;
+                  // From the dates: a duration may count working days only.
+                  const widthPct = () => {
+                    const days = diffDaysIso(step().start_date, step().end_date);
+                    return Math.min(
+                      100 - leftPct(),
+                      Math.max(1.5, (days / Math.max(1, res().totalDays)) * 100)
+                    );
+                  };
                   return (
-                    <div class="s4d-phase-group">
-                      <div class="s4d-phase-header">
-                        <span>{group.phase}</span>
-                        <span class="tabular-nums">{group.start_date}</span>
+                    <div
+                      role="listitem"
+                      class={`s4d-step-card state-${state()} ${isCritical() ? 'is-critical' : ''} ${s4dState().selectedStepId === step().id ? 'is-selected' : ''}`}
+                      data-s4d-step={step().id}
+                      onClick={() => handleJumpToStep(step())}
+                      title={t('schedule4d.jumpStepTitle', { name: step().name })}
+                    >
+                      <div class="s4d-step-top">
+                        <span class={`s4d-state-dot state-${state()}`} />
+                        <button
+                          type="button"
+                          class="s4d-step-name"
+                          aria-pressed={s4dState().selectedStepId === step().id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleJumpToStep(step());
+                          }}
+                        >
+                          {step().name}
+                        </button>
+                        <span class="s4d-step-meta tabular-nums">
+                          {t('schedule4d.stepElemCount', { count: stepMatchCount(step().id) })}
+                        </span>
+                        <Show when={props.selectedElement && props.onLinkSelectedToStep}>
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              props.onLinkSelectedToStep?.(step().id);
+                            }}
+                            title={t('gantt.linkSelectedTitle')}
+                            aria-label={t('gantt.linkSelectedTitle')}
+                          >
+                            <Link2 size={11} />
+                          </button>
+                        </Show>
+                        <Show when={props.onFocusStep3d && stepMatchCount(step().id) > 0}>
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              props.onFocusStep3d?.(step().id, false);
+                            }}
+                            title={t('gantt.focusStepTitle')}
+                            aria-label={t('gantt.focusStepTitle')}
+                          >
+                            <Focus size={11} />
+                          </button>
+                        </Show>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditorTarget({ stepId: step().id });
+                          }}
+                          title={t('gantt.editStepTitle')}
+                          aria-label={t('gantt.editStepTitle')}
+                        >
+                          <Pencil size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            schedule4dStore.removeStep(step().id);
+                          }}
+                          title={t('schedule4d.deleteStepTitle')}
+                          aria-label={`${t('schedule4d.deleteStepTitle')}: ${step().name}`}
+                        >
+                          <Trash2 size={11} />
+                        </button>
                       </div>
-                      <For each={groupSteps()}>
-                        {(step) => {
-                          const state = () => evaluateStepState(step, s4dState().activeDate);
-                          const isCritical = () =>
-                            s4dState().showCriticalPath &&
-                            Boolean(res().cpmByStepId?.[step.id]?.isCritical);
-                          const leftPct = () =>
-                            (diffDaysIso(res().minDate, step.start_date) / Math.max(1, res().totalDays)) * 100;
-                          // From the dates: a duration may count working days only.
-                          const widthPct = () => {
-                            const days = diffDaysIso(step.start_date, step.end_date);
-                            return Math.min(
-                              100 - leftPct(),
-                              Math.max(1.5, (days / Math.max(1, res().totalDays)) * 100)
-                            );
-                          };
-                          return (
-                            <div
-                              class={`s4d-step-card state-${state()} ${isCritical() ? 'is-critical' : ''} ${s4dState().selectedStepId === step.id ? 'is-selected' : ''}`}
-                              data-s4d-step={step.id}
-                              onClick={() => handleJumpToStep(step)}
-                              title={t('schedule4d.jumpStepTitle', { name: step.name })}
-                            >
-                              <div class="s4d-step-top">
-                                <span class={`s4d-state-dot state-${state()}`} />
-                                <button
-                                  type="button"
-                                  class="s4d-step-name"
-                                  aria-pressed={s4dState().selectedStepId === step.id}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleJumpToStep(step);
-                                  }}
-                                >
-                                  {step.name}
-                                </button>
-                                <span class="s4d-step-meta tabular-nums">
-                                  {t('schedule4d.stepElemCount', { count: stepMatchCount(step.id) })}
-                                </span>
-                                <Show when={props.selectedElement && props.onLinkSelectedToStep}>
-                                  <button
-                                    type="button"
-                                    class="btn btn-ghost btn-icon"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      props.onLinkSelectedToStep?.(step.id);
-                                    }}
-                                    title={t('gantt.linkSelectedTitle')}
-                                    aria-label={t('gantt.linkSelectedTitle')}
-                                  >
-                                    <Link2 size={11} />
-                                  </button>
-                                </Show>
-                                <Show when={props.onFocusStep3d && stepMatchCount(step.id) > 0}>
-                                  <button
-                                    type="button"
-                                    class="btn btn-ghost btn-icon"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      props.onFocusStep3d?.(step.id, false);
-                                    }}
-                                    title={t('gantt.focusStepTitle')}
-                                    aria-label={t('gantt.focusStepTitle')}
-                                  >
-                                    <Focus size={11} />
-                                  </button>
-                                </Show>
-                                <button
-                                  type="button"
-                                  class="btn btn-ghost btn-icon"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setEditorTarget({ stepId: step.id });
-                                  }}
-                                  title={t('gantt.editStepTitle')}
-                                  aria-label={t('gantt.editStepTitle')}
-                                >
-                                  <Pencil size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn btn-ghost btn-icon"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    schedule4dStore.removeStep(step.id);
-                                  }}
-                                  title={t('schedule4d.deleteStepTitle')}
-                                  aria-label={`${t('schedule4d.deleteStepTitle')}: ${step.name}`}
-                                >
-                                  <Trash2 size={11} />
-                                </button>
-                              </div>
-                              <div class="s4d-gantt-track">
-                                <div
-                                  class={`s4d-gantt-bar state-${state()}`}
-                                  style={{
-                                    left: `${leftPct().toFixed(2)}%`,
-                                    width: `${widthPct().toFixed(2)}%`,
-                                    ...(s4dState().useTaskColors && step.color
-                                      ? { background: step.color }
-                                      : {})
-                                  }}
-                                />
-                                <div
-                                  class="s4d-gantt-cursor"
-                                  style={{ left: `${cursorPct().toFixed(2)}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        }}
-                      </For>
+                      <div class="s4d-gantt-track">
+                        <div
+                          class={`s4d-gantt-bar state-${state()}`}
+                          style={{
+                            left: `${leftPct().toFixed(2)}%`,
+                            width: `${widthPct().toFixed(2)}%`,
+                            ...(s4dState().useTaskColors && step().color
+                              ? { background: step().color }
+                              : {})
+                          }}
+                        />
+                        <div
+                          class="s4d-gantt-cursor"
+                          style={{ left: `${cursorPct().toFixed(2)}%` }}
+                        />
+                      </div>
                     </div>
                   );
                 }}
-              </For>
+              </LazyRows>
             </div>
             </Show>
           </>

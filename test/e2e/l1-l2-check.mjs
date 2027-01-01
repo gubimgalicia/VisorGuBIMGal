@@ -38,6 +38,12 @@ const LANDXML = `<?xml version="1.0" encoding="UTF-8"?>
 </LandXML>`;
 const xmlPath = path.join(outDir, `l1-l2-axis-${mode}.xml`);
 writeFileSync(xmlPath, LANDXML, 'utf8');
+const otherPath = path.join(outDir, `l1-l2-other-${mode}.xml`);
+writeFileSync(
+  otherPath,
+  LANDXML.replace('EJE_L1_L2', 'EJE_OTRO').replace(/staStart="[^"]*"/, 'staStart="500"'),
+  'utf8'
+);
 
 const downloads = path.resolve(outDir, `downloads-l1l2-${mode}`);
 rmSync(downloads, { recursive: true, force: true });
@@ -268,6 +274,28 @@ try {
       sameLines &&
       status,
     { zipName, names: names.filter((n) => !n.startsWith('svg/')), titles, sameLines, status }
+  );
+
+  // L2f: what is typed belongs to the alignment, whatever else changes in it. Another one brings its own.
+  await setInput('[data-testid="align-pk-input"]', '110.05');
+  const inputs = () => ev(`['align-pk-input', 'align-pk-start', 'align-pk-end', 'align-pk-step'].map((id) => document.querySelector('[data-testid="' + id + '"]').value)`);
+  const typed = await inputs();
+  const alignments = (body) =>
+    ev(`import('/src/ui/stores/alignmentStore.ts').then(({ alignmentStore: a }) => { const { entries } = a.getState(); ${body}; return true; })`);
+  await alignments('a.toggleVisibility(entries[0].id)');
+  await frames(3);
+  const hidden = await inputs();
+  await alignments('a.toggleVisibility(entries[0].id)');
+  await frames(3);
+  const shown = await inputs();
+  await setFile('[data-testid="landxml-file-input"]', otherPath);
+  await waitFor(`document.querySelector('[data-testid="align-pk-start"]')?.value === '500'`, 5000).catch(() => {});
+  const other = await inputs();
+  check(
+    'L2f hiding the alignment keeps the PKs that were typed, and another alignment brings its own',
+    typed.join() === '110.05,109.92,110.08,0.04' && hidden.join() === typed.join() && shown.join() === typed.join() &&
+      other[1] === '500' && other[0] !== typed[0],
+    { typed, hidden, shown, other }
   );
 } catch (err) {
   check('HARNESS', false, String(err?.stack ?? err));

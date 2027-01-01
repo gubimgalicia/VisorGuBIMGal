@@ -281,10 +281,10 @@ test('the drag preview shows the dates the schedule will give the task', () => {
   // The finish is tied, so a longer task starts earlier.
   assert.deepEqual(drag({ links: [{ pred_id: 'A', type: 'FF', lag_days: 0 }] }, 2), ['2026-01-08', '2026-01-15']);
   assert.deepEqual(drag({ links: [{ pred_id: 'A', type: 'SF', lag_days: 8 }] }, 2), ['2026-01-06', '2026-01-13']);
-  // Half done: four more planned days leave two more days of work.
+  // Half done: the finish goes where it is dragged, not only by the half that the percentage leaves.
   const half = { duration_days: 10, actual_start: '2026-01-05', percent_complete: 50 };
   assert.deepEqual(drag(half, 0, { status_date: '2026-01-09' }), ['2026-01-05', '2026-01-15']);
-  assert.deepEqual(drag(half, 4, { status_date: '2026-01-09' }), ['2026-01-05', '2026-01-17']);
+  assert.deepEqual(drag(half, 4, { status_date: '2026-01-09' }), ['2026-01-05', '2026-01-19']);
 });
 
 test('impossible dates roll over in equipment and in the calendar note of older XML files', () => {

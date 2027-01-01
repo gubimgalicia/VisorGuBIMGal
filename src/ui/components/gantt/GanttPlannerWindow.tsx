@@ -1,12 +1,20 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from 'solid-js';
 import {
   createGanttBridgeTransport,
+  keepUnchanged,
   type AutoScheduleStrategyKind,
   type GanttHostSnapshot,
   type GanttPlannerToHostMsg
 } from '../../../domain/schedule4d/ganttBridge';
-import { addDaysIso, resolveScheduleDates, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { applyLeveling, clearLeveling, isLevelingApplied, levelSchedule } from '../../../domain/schedule4d/leveling';
+import { isOverloaded, overloadedSteps, resourceLoads } from '../../../domain/schedule4d/resourceLoad';
+import { criticalPaths } from '../../../domain/schedule4d/criticalPaths';
+import { PLAN_FILES } from '../../../domain/schedule4d/importPlan';
+import { reviewDurations } from '../../../domain/schedule4d/quantityDuration';
+import { addDaysIso, resolveSharedPlan, stepBindingKey, todayIsoUtc } from '../../../domain/schedule4d/schedule';
+import { explainStart } from '../../../domain/schedule4d/scheduleDrivers';
 import type { ConstructionSchedule, ScheduleStep } from '../../../domain/schedule4d/types';
+import { everyBaselineStep } from '../../../domain/schedule4d/tracking';
 import { wbsParts } from '../../../domain/schedule4d/wbs';
 import { buildTimeLocation, findStationConflicts } from '../../../domain/schedule4d/timeLocation';
 import {
@@ -18,11 +26,14 @@ import {
   type WbsSource
 } from '../../../domain/schedule4d/wbsMove';
 import { getIntlLocale, setLocale, t } from '../../i18n';
-import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, X } from '../icons';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, Maximize2, Minimize2, PanelBottom, Plus, Sparkles, X, XCircle } from '../icons';
+import { createWindowLink } from '../windowLink';
 import styles from './GanttChart.module.css';
 import { GanttBulkBar } from './GanttBulkBar';
 import {
+  applyDurations,
   changeSteps,
+  linkInSequence,
   pasteSteps,
   removeSteps,
   shiftSteps,
@@ -31,13 +42,29 @@ import {
   tasksToClipboard,
   type BulkResult
 } from './ganttBulk';
+import { CalendarsPanel } from './CalendarsPanel';
+import { CompareSidebar } from './CompareSidebar';
+import { CriticalPathsPanel } from './CriticalPathsPanel';
+import { DurationReviewPanel } from './DurationReviewPanel';
 import type { GanttZoom } from './ganttLayout';
+import { newMeasureId } from './production';
+import { ImportReportView } from './ImportReportView';
 import { GanttTaskEditor } from './GanttTaskEditor';
 import { STATION_ADVANCES, type StationAdvance } from '../../../domain/schedule4d/types';
 import { advanceLabel, GanttTimeline } from './GanttTimeline';
+import { LevelingPanel } from './LevelingPanel';
+import { ResourceHistogram } from './ResourceHistogram';
+import { ResourcesPanel } from './ResourcesPanel';
 import { ScheduleHealthPanel } from './ScheduleHealthPanel';
+import { stepCodes } from './ganttView';
+import { blankStep } from './tableEdit';
+import { costCurve } from '../../../domain/cost/costSchedule';
+import { earnedValue, hasFrozenCosts, linkedCosts } from '../../../domain/schedule4d/earnedValue';
+import { CostCurveChart } from '../cost/CostCurveChart';
+import { StatusLine } from './StatusLine';
+import { TaskDriversPanel } from './TaskDriversPanel';
 import { TimeLocationChart } from './TimeLocationChart';
-import { GanttToolbar } from './GanttToolbar';
+import { GanttToolbar, type SidePanel } from './GanttToolbar';
 import {
   cleanColumns,
   compareSteps,
@@ -77,8 +104,11 @@ export interface GanttWorkspaceProps {
   snapshot: GanttHostSnapshot;
   /** Every edit leaves as a bridge command: apply it to the store, or send it to the 3D window. */
   onCommand: (msg: GanttPlannerToHostMsg) => void;
-  /** Shown as buttons when given (embedded planner). */
+  /** Shown as buttons when given: to its own window, under the 3D model, over it, and closed. */
   onDetach?: () => void;
+  onDock?: () => void;
+  maximised?: boolean;
+  onMaximise?: (maximised: boolean) => void;
   onClose?: () => void;
   /** The planner fills its own window: undo and redo keys work wherever the focus is. */
   standalone?: boolean;
@@ -104,15 +134,28 @@ const ownsClipboard = (target: EventTarget | null, copying: boolean): boolean =>
   return selectionStart !== selectionEnd || text();
 };
 
-const EmptySchedule: Component<{ snapshot: GanttHostSnapshot; onCommand: GanttWorkspaceProps['onCommand'] }> = (
-  props
-) => {
+const EmptySchedule: Component<{
+  snapshot: GanttHostSnapshot;
+  onCommand: GanttWorkspaceProps['onCommand'];
+  onImport: () => void;
+  onNewStep: () => void;
+}> = (props) => {
   const generate = (strategy: AutoScheduleStrategyKind) => props.onCommand({ kind: 'auto-generate', strategy });
   const hasModel = () => props.snapshot.modelSummary.readyCount > 0;
   return (
     <div class={styles.empty} data-testid="gantt-empty">
-      <p>{hasModel() ? t('schedule4d.emptyHint') : t('schedule4d.needModel')}</p>
-      <Show when={hasModel()}>
+      <p>{t('gantt.emptyPlan')}</p>
+      <div class={styles.group}>
+        <button type="button" class="btn btn-primary btn-xs" data-testid="gantt-empty-import" onClick={() => props.onImport()}>
+          <FileUp size={12} />
+          <span>{t('gantt.importPlan')}</span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-xs" data-testid="gantt-empty-new" onClick={() => props.onNewStep()}>
+          <Plus size={12} />
+          <span>{t('schedule4d.newStepBtn')}</span>
+        </button>
+      </div>
+      <Show when={hasModel()} fallback={<p>{t('gantt.emptyNoModel')}</p>}>
         <div class={styles.group}>
           <Sparkles size={14} />
           <span>{t('schedule4d.autoGenLabel')}</span>
@@ -145,13 +188,19 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const current = props.snapshot.schedule;
     return current && current.steps.length > 0 ? current : null;
   });
+  /** The plan also without tasks: it keeps its calendars, resources, equipment and baselines. */
+  const plan = (): Partial<ConstructionSchedule> => props.snapshot.schedule ?? {};
   const resolved = createMemo(() => {
     const current = schedule();
-    return current ? resolveScheduleDates(current) : null;
+    return current ? resolveSharedPlan(current) : null;
   });
   const steps = (): ScheduleStep[] => schedule()?.steps ?? [];
 
   const [filter, setFilter] = createSignal<GanttFilter>(NO_FILTER);
+  // Without resources the box of this filter is not shown, so it goes off and stays off.
+  createEffect(() => {
+    if (filter().overloadedOnly && !schedule()?.resources?.length) setFilter({ ...filter(), overloadedOnly: false });
+  });
   const [sort, setSort] = createSignal<GanttSort | null>(null);
   const [columns, setColumns] = createSignal<GanttColumnId[]>(loadColumns());
   const changeColumns = (next: GanttColumnId[]) => {
@@ -159,6 +208,17 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setColumns(clean);
     saveColumns(clean);
   };
+  // Every snapshot brings new objects: the same loads must not draw the histogram again.
+  const loads = createMemo(
+    () => {
+      const plan = resolved();
+      return plan ? resourceLoads(plan) : [];
+    },
+    [],
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
+  );
+  const overloaded = createMemo((): ReadonlyMap<string, readonly string[]> => overloadedSteps(loads()));
+  const costs = () => linkedCosts(props.snapshot.costs);
   const viewContext = createMemo<GanttViewContext | null>(() => {
     const current = schedule();
     return current
@@ -166,7 +226,9 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           schedule: current,
           cpmByStepId: resolved()?.cpmByStepId,
           stepMatchCounts: props.snapshot.stepMatchCounts,
-          today: todayIsoUtc()
+          costs: costs(),
+          today: todayIsoUtc(),
+          overloaded: overloaded()
         }
       : null;
   });
@@ -178,7 +240,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const ctx = viewContext();
     return ctx ? compareSteps(sort(), ctx, getIntlLocale()) : undefined;
   });
-  const drawnColumns = createMemo(() => shownColumns(columns(), Boolean(schedule()?.baseline)));
+  const columnData = createMemo(() => ({
+    baseline: Boolean(schedule()?.baseline),
+    costs: Boolean(costs()),
+    frozenCosts: hasFrozenCosts(schedule()?.baseline),
+    actualCosts: Boolean(schedule()?.steps.some((s) => s.actual_cost !== undefined))
+  }));
+  const drawnColumns = createMemo(() => shownColumns(columns(), columnData()));
 
   // --- Selection and bulk edits -------------------------------------------
 
@@ -250,6 +318,34 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     const current = schedule();
     if (current && selection().size > 0) applyBulk(shiftSteps(current, selection(), days));
   };
+  /** In the order of the outline, whatever the order in which they were picked. */
+  const linkSelection = () => {
+    if (selection().size < 2) return;
+    const order = [...stepCodes(steps()).keys()].filter((id) => selection().has(id));
+    const result = linkInSequence(steps(), order);
+    if (result.added > 0) props.onCommand({ kind: 'batch-update-steps', steps: result.steps });
+    setNotice(
+      [
+        t('gantt.bulkLinked', { count: result.added }),
+        ...(result.skipped > 0 ? [t('gantt.bulkLinkSkipped', { count: result.skipped })] : [])
+      ].join('. ')
+    );
+  };
+  /** Tasks sent to a viewer in another window that are not back yet: the next one goes on from them. */
+  let sent: ScheduleStep[] = [];
+  createEffect(() => {
+    const here = new Set(steps().map((s) => s.id));
+    sent = sent.filter((s) => !here.has(s.id));
+  });
+  const addStep = (name: string) => {
+    const all = [...steps(), ...sent];
+    const lastId = [...stepCodes(steps()).keys()].at(-1);
+    const last = sent.at(-1) ?? steps().find((s) => s.id === lastId);
+    const step = { ...blankStep(all, everyBaselineStep(plan()), last), name, duration_days: 1 };
+    sent.push(step);
+    props.onCommand({ kind: 'upsert-step', step });
+    setRevealed({ stepId: step.id });
+  };
   const deleteSelection = () => {
     if (selection().size === 0) return;
     props.onCommand({ kind: 'batch-update-steps', steps: removeSteps(steps(), selection()) });
@@ -257,17 +353,22 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   };
   const addCopies = (copied: readonly ScheduleStep[]) => {
     if (copied.length === 0) return;
-    const equipment = new Set((schedule()?.site_equipment ?? []).map((e) => e.id));
-    const next = pasteSteps(steps(), copied, selection(), equipment, schedule()?.baseline);
+    const equipment = new Set((plan().site_equipment ?? []).map((e) => e.id));
+    const next = pasteSteps(steps(), copied, selection(), equipment, everyBaselineStep(plan()), plan());
     props.onCommand({ kind: 'batch-update-steps', steps: next.steps });
     setFilter(NO_FILTER);
     select(new Set(next.added), next.added[0]);
-    setNotice(t('gantt.bulkPasted', { count: next.added.length }));
+    setNotice(
+      [
+        t('gantt.bulkPasted', { count: next.added.length }),
+        ...(next.incomplete > 0 ? [t('planning.resources.pasteIncomplete', { count: next.incomplete })] : [])
+      ].join('. ')
+    );
   };
   const handleCopy = (event: ClipboardEvent) => {
     if (editing() || selection().size === 0 || ownsClipboard(event.target, true)) return;
     if (!event.clipboardData || rootRef.closest('[inert]')) return;
-    const { tasks, text } = tasksToClipboard(steps(), selection());
+    const { tasks, text } = tasksToClipboard(steps(), selection(), schedule() ?? {});
     event.clipboardData.setData(TASKS_MIME, tasks);
     event.clipboardData.setData('text/plain', text);
     event.preventDefault();
@@ -275,7 +376,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
   };
   const handlePaste = (event: ClipboardEvent) => {
     if (editing() || ownsClipboard(event.target, false) || rootRef.closest('[inert]')) return;
-    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '');
+    const copied = tasksFromClipboard(event.clipboardData?.getData(TASKS_MIME) ?? '', plan());
     if (copied.length === 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -290,6 +391,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       const all = steps().filter((s) => !shown || shown.has(s.id)).map((s) => s.id);
       const primary = primaryId();
       select(new Set(all), primary && all.includes(primary) ? primary : (all[0] ?? null));
+    } else if (event.key === 'F2' && event.ctrlKey && !event.shiftKey && selection().size > 1) {
+      linkSelection();
     } else if (event.key === 'Delete' && !command && selection().size > 0) {
       deleteSelection();
     } else if (event.key === 'Escape' && selection().size > 1) {
@@ -304,7 +407,141 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
 
   // --- Quality check and time-location chart ------------------------------
 
-  const [qualityOpen, setQualityOpen] = createSignal(false);
+  const [side, setSide] = createSignal<SidePanel | null>(null);
+  const toggleSide = (panel: SidePanel) => {
+    closeReview();
+    setSide(side() === panel ? null : panel);
+  };
+  const closeSide = () => setSide(null);
+  /** The plan that those panels study. A new snapshot of the same plan must not make them start again. */
+  const studied = createMemo(
+    () => (side() === null ? null : resolved()),
+    null,
+    { equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a.schedule) === JSON.stringify(b.schedule)) }
+  );
+  const stepNames = createMemo(() =>
+    Object.fromEntries((studied()?.schedule.steps ?? []).map((s) => [s.id, s.name]))
+  );
+  const explanation = createMemo(() => {
+    const plan = side() === 'drivers' ? studied() : null;
+    const id = primaryId();
+    return plan && id ? explainStart(plan, id) : null;
+  });
+  const paths = createMemo(() => {
+    const plan = side() === 'paths' ? studied() : null;
+    return plan ? criticalPaths(plan) : [];
+  });
+  const [withinFloat, setWithinFloat] = createSignal(true);
+  /** Resources taken out of the levelling. The others count, even those added later. */
+  const [notLevelled, setNotLevelled] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const resourceNames = createMemo(() =>
+    Object.fromEntries((studied()?.schedule.resources ?? []).map((r) => [r.id, r.name]))
+  );
+  const levelingOptions = createMemo(() => {
+    const ids = Object.keys(resourceNames());
+    const chosen = ids.filter((id) => !notLevelled().has(id));
+    return { withinFloat: withinFloat(), resourceIds: chosen.length === ids.length ? undefined : chosen };
+  });
+  const leveling = createMemo(() => {
+    const plan = side() === 'leveling' ? studied()?.schedule : null;
+    if (!plan) return null;
+    const proposal = levelSchedule(plan, levelingOptions());
+    return {
+      proposal,
+      applied: isLevelingApplied(plan, proposal),
+      hasLeveling: plan.steps.some((s) => s.leveling)
+    };
+  });
+
+  const [loadOpen, setLoadOpen] = createSignal(false);
+  const [loadResource, setLoadResource] = createSignal<string | null>(null);
+  /** The histogram lies under the bars, so it takes the place of the time-location chart. */
+  const loadShown = () => loadOpen() && !timeLocationOpen();
+  const toggleLoad = () => {
+    const open = !loadShown();
+    if (open && timeLocationOpen()) toggleTimeLocation();
+    if (open) setCurveOpen(false);
+    setLoadOpen(open);
+  };
+
+  // The cost curve goes in the place of the histogram: with both there would be no room for the tasks.
+  const [curveOpen, setCurveOpen] = createSignal(false);
+  const curveShown = () => curveOpen() && !timeLocationOpen() && Boolean(costs());
+  const toggleCurve = () => {
+    const open = !curveShown();
+    if (open && timeLocationOpen()) toggleTimeLocation();
+    if (open) setLoadOpen(false);
+    setCurveOpen(open);
+  };
+  const curve = createMemo(() => {
+    const current = schedule();
+    const now = costs();
+    if (!curveShown() || !current || !now) return null;
+    // Money of another budget does not go in the same axis.
+    const sameMoney = (current.baseline?.currency ?? now.currency) === now.currency;
+    const earned = current.status_date && sameMoney ? earnedValue(current, now)?.earned : undefined;
+    return costCurve(
+      { schedule: resolved()?.schedule ?? current },
+      {
+        byStep: new Map(Object.entries(now.byStep).map(([id, amount]) => [id, [{ amount }]])),
+        linked: now.linked,
+        unlinked: now.unlinked,
+        total: now.linked + now.unlinked
+      },
+      {
+        decimals: now.decimals,
+        certifications: now.certified,
+        ...(earned === undefined ? {} : { earnedByDate: [{ date: current.status_date!, amount: earned }] })
+      }
+    );
+  });
+
+  const [highlight, setHighlight] = createSignal<ReadonlySet<string> | null>(null);
+  const highlightPath = (ids: string[] | null) => {
+    const first = highlight() === null;
+    setHighlight(ids ? new Set(ids) : null);
+    if (!ids || !first) return;
+    if (timeLocationOpen()) toggleTimeLocation();
+    if (ids.some((id) => visible() && !visible()!.has(id))) setFilter(NO_FILTER);
+    setRevealed({ stepId: ids[0] });
+  };
+
+  /** Tasks under review and the measurement they wait for; null when the panel is closed. */
+  const [review, setReview] = createSignal<{ requestId: string; stepIds: readonly string[] } | null>(null);
+  const hasModel = () => props.snapshot.modelSummary.readyCount > 0;
+  const measureForReview = (stepIds: readonly string[]) => {
+    const requestId = newMeasureId();
+    setReview({ requestId, stepIds });
+    closeSide();
+    if (hasModel()) props.onCommand({ kind: 'measure-steps', requestId, stepIds: [...stepIds] });
+  };
+  const cancelMeasure = () => {
+    const requestId = review()?.requestId;
+    if (requestId) props.onCommand({ kind: 'cancel-measure', requestId });
+  };
+  const closeReview = () => {
+    if (!review()) return;
+    cancelMeasure();
+    setReview(null);
+  };
+  onCleanup(closeReview);
+  const withProduction = () => steps().filter((s) => s.production).map((s) => s.id);
+  const reviewState = createMemo(() => {
+    const state = props.snapshot.measured;
+    return state && state.requestId === review()?.requestId ? state : null;
+  });
+  // The same rows keep their boxes, and the focus, when a snapshot changes something else.
+  const reviews = createMemo(
+    () => {
+      const ids = new Set(review()?.stepIds);
+      const state = reviewState();
+      return state?.status === 'done'
+        ? reviewDurations(steps().filter((s) => ids.has(s.id)), state.steps, stepBindingKey)
+        : [];
+    },
+    [],
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) }
+  );
   const [timeLocationOpen, setTimeLocationOpen] = createSignal(false);
   const toggleTimeLocation = () => {
     const open = !timeLocationOpen();
@@ -341,6 +578,89 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     setRevealed({ stepId });
   };
 
+  const showSteps = (ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    if (ids.some((id) => visible() && !visible()!.has(id))) setFilter(NO_FILTER);
+    select(new Set(ids), ids[0]);
+    setRevealed({ stepId: ids[0] });
+  };
+
+  /** Selects tasks of a report or count in the table, which the time-location chart may be covering. */
+  const showInTable = (ids: readonly string[]) => {
+    const known = new Set(steps().map((s) => s.id));
+    if (timeLocationOpen()) toggleTimeLocation();
+    showSteps(ids.filter((id) => known.has(id)));
+  };
+
+  const [trackingOpen, setTrackingOpen] = createSignal(false);
+  /** Opened from the other end of the window: the focus goes there too. */
+  const openTracking = () => {
+    setTrackingOpen(true);
+    rootRef.querySelector<HTMLElement>('[data-testid="gantt-status-date"]')?.focus();
+  };
+  const showOverload = (resourceId: string) => {
+    setLoadResource(resourceId);
+    if (!loadShown()) toggleLoad();
+    const over = loads()
+      .find((l) => l.resourceId === resourceId)
+      ?.spans.find((s) => isOverloaded(s.demand, s.available));
+    if (over) setRevealed({ stepId: over.stepIds[0] });
+  };
+
+  let fileRef!: HTMLInputElement;
+  /** The 3D window reads the file, as it keeps the plan. What it found comes in `importReport`. */
+  const importFile = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      props.onCommand({ kind: 'import-schedule', name: file.name, bytes });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t('common.unknownError');
+      setToast({ id: 0, text: t('schedule4d.importError', { message }), failed: true });
+    }
+  };
+  // Memos: every change of the plan brings a new snapshot, mostly with the same report and notice.
+  const importReport = createMemo(() => props.snapshot.importReport);
+  const hostNotice = createMemo(() => props.snapshot.notice);
+  // Nothing of the plan before goes on in the imported one.
+  createEffect(
+    on(
+      importReport,
+      (report) => {
+        if (!report || report.error !== undefined) return;
+        setPlaying(false);
+        setFilter(NO_FILTER);
+        setEditing(null);
+      },
+      { defer: true }
+    )
+  );
+  const [toast, setToast] = createSignal<GanttHostSnapshot['notice']>(null);
+  let rejectTimer = 0;
+  const reject = (text: string) => {
+    const shown = { id: 0, text, failed: true };
+    setToast(shown);
+    window.clearTimeout(rejectTimer);
+    rejectTimer = window.setTimeout(() => {
+      if (toast() === shown) setToast(null);
+    }, 10_000);
+  };
+  onCleanup(() => window.clearTimeout(rejectTimer));
+  createEffect(
+    on(
+      hostNotice,
+      (next) => {
+        setToast(next);
+        if (!next || next.failed) return;
+        const timer = window.setTimeout(() => setToast(null), 6000);
+        onCleanup(() => window.clearTimeout(timer));
+      },
+      { defer: true }
+    )
+  );
+
   /** A date chosen by the user stops playback. */
   const setActiveDate = (date: string) => {
     setPlaying(false);
@@ -359,6 +679,16 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
     }
     setPlaying(true);
   };
+
+  // Only the last one to start plays: the planner or the 4D panel.
+  createEffect(on(playing, (on) => props.onCommand({ kind: 'set-playing', playing: on }), { defer: true }));
+  onCleanup(() => {
+    if (playing()) props.onCommand({ kind: 'set-playing', playing: false });
+  });
+  const playback = createMemo(() => props.snapshot.playback);
+  createEffect(() => {
+    if (playback() === 'panel') setPlaying(false);
+  });
 
   createEffect(() => {
     if (!playing()) return;
@@ -425,33 +755,60 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         handleHistoryKey(event);
         handleSelectionKey(event);
         handleOutlineKey(event);
-        // The viewer's one-letter CAD shortcuts must not fire from the planner. Escape goes on, so
-        // the dialog around an embedded planner can close.
+        // The viewer's one-letter CAD shortcuts must not fire from the planner.
         if (event.key !== 'Escape') event.stopPropagation();
       }}
       onCopy={handleCopy}
       onPaste={handlePaste}
     >
-      <Show when={props.onDetach || props.onClose}>
-        <div class={styles.titleBar}>
-          <span>{t('gantt.windowTitle')}</span>
-          <div class={styles.group}>
+      <GanttToolbar
+        snapshot={props.snapshot}
+        windowControls={
+          <div class={styles.windowControls}>
             <Show when={props.onDetach}>
               <button
                 type="button"
-                class="btn btn-secondary btn-xs"
-                title={t('gantt.detachTitle')}
+                class={styles.iconBtn}
+                disabled={editing() !== null}
+                title={editing() ? t('gantt.placeWithForm') : t('gantt.detachTitle')}
+                aria-label={t('gantt.detachTitle')}
                 data-testid="gantt-detach"
                 onClick={() => props.onDetach?.()}
               >
-                <ExternalLink size={12} />
-                <span>{t('gantt.detachBtn')}</span>
+                <ExternalLink size={14} />
+              </button>
+            </Show>
+            <Show when={props.onDock}>
+              <button
+                type="button"
+                class="btn btn-secondary btn-xs"
+                disabled={editing() !== null}
+                title={editing() ? t('gantt.placeWithForm') : t('gantt.dockTitle')}
+                data-testid="gantt-dock-btn"
+                onClick={() => props.onDock?.()}
+              >
+                <PanelBottom size={12} />
+                <span>{t('gantt.dockBtn')}</span>
+              </button>
+            </Show>
+            <Show when={props.onMaximise}>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
+                aria-label={props.maximised ? t('gantt.dockRestore') : t('gantt.dockMaximise')}
+                data-testid="gantt-maximise"
+                onClick={() => props.onMaximise?.(!props.maximised)}
+              >
+                <Show when={props.maximised} fallback={<Maximize2 size={14} />}>
+                  <Minimize2 size={14} />
+                </Show>
               </button>
             </Show>
             <Show when={props.onClose}>
               <button
                 type="button"
-                class="btn btn-ghost btn-icon"
+                class={styles.iconBtn}
                 title={t('gantt.closeModalBtn')}
                 aria-label={t('gantt.closeModalBtn')}
                 data-testid="gantt-close"
@@ -461,11 +818,7 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               </button>
             </Show>
           </div>
-        </div>
-      </Show>
-
-      <GanttToolbar
-        snapshot={props.snapshot}
+        }
         zoom={zoom()}
         onZoom={setZoom}
         playing={playing()}
@@ -474,12 +827,69 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         onSpeed={setSpeed}
         onActiveDate={setActiveDate}
         onNewStep={() => setEditing({ stepId: null })}
-        qualityOpen={qualityOpen()}
-        onToggleQuality={() => setQualityOpen(!qualityOpen())}
+        side={side()}
+        onToggleSide={toggleSide}
+        loadOpen={loadShown()}
+        onToggleLoad={toggleLoad}
+        curveOpen={curveShown()}
+        onToggleCurve={toggleCurve}
+        durationsOpen={review() !== null}
+        onToggleDurations={() => (review() ? closeReview() : measureForReview(withProduction()))}
         timeLocationOpen={timeLocationOpen()}
         onToggleTimeLocation={toggleTimeLocation}
+        trackingOpen={trackingOpen()}
+        onTrackingOpen={setTrackingOpen}
+        onImport={() => fileRef.click()}
         onCommand={(msg) => props.onCommand(msg)}
       />
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept={PLAN_FILES}
+        hidden
+        data-testid="gantt-import-file"
+        onChange={(e) => void importFile(e.currentTarget)}
+      />
+      <div class={`${styles.toast} ${toast()?.failed ? styles.toastFailed : ''}`} role="status" data-testid="gantt-toast">
+        <Show when={toast()}>
+          {(shown) => (
+            <>
+              <Show when={shown().failed} fallback={<CheckCircle2 size={14} />}>
+                <XCircle size={14} />
+              </Show>
+              <span>{shown().text}</span>
+              <button
+                type="button"
+                class={styles.iconBtn}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => setToast(null)}
+              >
+                <X size={12} />
+              </button>
+            </>
+          )}
+        </Show>
+      </div>
+
+      <Show when={props.snapshot.notSaved}>
+        <div class={styles.warning} role="status" data-testid="gantt-not-saved">
+          <AlertTriangle size={14} />
+          <span>{t('schedule4d.notSaved')}</span>
+        </div>
+      </Show>
+
+      <Show when={importReport()}>
+        {(report) => (
+          <ImportReportView
+            report={report()}
+            onShowSteps={showInTable}
+            onProject={(projectId) => props.onCommand({ kind: 'choose-import-project', projectId })}
+            onClose={() => props.onCommand({ kind: 'close-import-report' })}
+          />
+        )}
+      </Show>
 
       <Show when={schedule()}>
         <GanttViewBar
@@ -489,7 +899,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
           total={steps().length}
           columns={columns()}
           onColumns={changeColumns}
-          hasBaseline={Boolean(schedule()?.baseline)}
+          data={columnData()}
+          hasResources={(schedule()?.resources?.length ?? 0) > 0}
           canMove={selection().size > 0}
           canReorder={canReorder()}
           onMove={moveOutline}
@@ -504,7 +915,14 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
       </Show>
 
       <div class={styles.main}>
-        <Show when={schedule()} fallback={<EmptySchedule snapshot={props.snapshot} onCommand={props.onCommand} />}>
+        <Show when={schedule()} fallback={
+            <EmptySchedule
+              snapshot={props.snapshot}
+              onCommand={props.onCommand}
+              onImport={() => fileRef.click()}
+              onNewStep={() => setEditing({ stepId: null })}
+            />
+          }>
           {(current) => (
             <Show
               when={!timeLocationOpen()}
@@ -525,7 +943,14 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                             props.onCommand({ kind: 'set-active-alignment', alignmentId: e.currentTarget.value })
                           }
                         >
-                          <For each={props.snapshot.alignments}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+                          {/* `selected`: every snapshot makes the options again. */}
+                          <For each={props.snapshot.alignments}>
+                            {(a) => (
+                              <option value={a.id} selected={a.id === props.snapshot.activeAlignmentId}>
+                                {a.name}
+                              </option>
+                            )}
+                          </For>
                         </select>
                       </label>
                       <label class={styles.inlineField} title={t('gantt.crewDistanceTitle')}>
@@ -585,9 +1010,13 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 selectedStepId={props.snapshot.selectedStepId}
                 showCriticalPath={props.snapshot.showCriticalPath}
                 useTaskColors={props.snapshot.useTaskColors}
+                playing={playing() || playback() === 'panel'}
                 stepMatchCounts={props.snapshot.stepMatchCounts}
+                overloaded={overloaded()}
                 issueCounts={props.snapshot.issueCountsByStepId}
                 cpmByStepId={resolved()?.cpmByStepId}
+                costs={costs()}
+                highlight={highlight()}
                 onCommand={(msg) => props.onCommand(msg)}
                 onActiveDate={setActiveDate}
                 onEditStep={(stepId) => setEditing({ stepId })}
@@ -604,6 +1033,8 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                   if (extended) rootRef.focus({ preventScroll: true });
                 }}
                 onMoveSelection={moveSelection}
+                onAddStep={addStep}
+                onReject={reject}
                 selectedGroup={pickedGroup()}
                 onSelectGroup={(path, ids, primary) => {
                   select(ids, primary, path);
@@ -611,20 +1042,138 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
                 }}
                 canReorder={canReorder()}
                 onPlace={placeOutline}
+                footer={(view) => (
+                  <>
+                  <Show when={curve()}>
+                    {(shown) => (
+                      <CostCurveChart
+                        curve={shown()}
+                        scale={view.scale()}
+                        scrollLeft={view.scrollLeft()}
+                        inset={view.tableWidth()}
+                        currency={costs()?.currency}
+                        decimals={costs()?.decimals}
+                        activeDate={props.snapshot.activeDate}
+                        statusDate={current().status_date}
+                        onSelectDate={setActiveDate}
+                        onClose={() => setCurveOpen(false)}
+                      />
+                    )}
+                  </Show>
+                  <Show when={loadOpen()}>
+                    <ResourceHistogram
+                      loads={loads()}
+                      resources={schedule()?.resources ?? []}
+                      scale={view.scale()}
+                      scrollLeft={view.scrollLeft()}
+                      inset={view.tableWidth()}
+                      selectedResourceId={loadResource()}
+                      onSelectResource={setLoadResource}
+                      onSelectSteps={showSteps}
+                      onClose={() => setLoadOpen(false)}
+                    />
+                  </Show>
+                  </>
+                )}
               />
             </Show>
           )}
         </Show>
-        <Show when={qualityOpen() && !editing() ? schedule() : null}>
+        <Show when={side() === 'calendars' && !editing() ? props.snapshot.schedule : null}>
+          {(current) => (
+            <CalendarsPanel
+              schedule={current()}
+              onProjectCalendar={(calendar) => props.onCommand({ kind: 'set-calendar', calendar })}
+              onCalendars={(calendars) => props.onCommand({ kind: 'set-calendars', calendars })}
+              onClose={closeSide}
+            />
+          )}
+        </Show>
+        <Show when={side() === 'resources' && !editing() ? schedule() : null}>
+          {(current) => (
+            <ResourcesPanel
+              schedule={current()}
+              overloaded={overloaded()}
+              onResources={(resources) => props.onCommand({ kind: 'set-resources', resources })}
+              onClose={closeSide}
+            />
+          )}
+        </Show>
+        <Show when={!editing() ? leveling() : null}>
+          {(state) => (
+            <LevelingPanel
+              proposal={state().proposal}
+              options={levelingOptions()}
+              stepNames={stepNames()}
+              resourceNames={resourceNames()}
+              hasLeveling={state().hasLeveling}
+              applied={state().applied}
+              onOptions={(next) => {
+                setWithinFloat(next.withinFloat);
+                const chosen = next.resourceIds;
+                setNotLevelled(new Set(chosen ? Object.keys(resourceNames()).filter((id) => !chosen.includes(id)) : []));
+              }}
+              onApply={() => {
+                const current = schedule();
+                if (!current) return;
+                props.onCommand({ kind: 'batch-update-steps', steps: applyLeveling(current, state().proposal).steps });
+              }}
+              onClear={() => {
+                const current = schedule();
+                if (current) props.onCommand({ kind: 'batch-update-steps', steps: clearLeveling(current).steps });
+              }}
+              onSelectStep={showStep}
+              onClose={closeSide}
+            />
+          )}
+        </Show>
+        <Show when={side() === 'quality' && !editing() ? schedule() : null}>
           {(current) => (
             <ScheduleHealthPanel
               schedule={current()}
               // Without a model every task would lack elements.
               stepMatchCounts={props.snapshot.modelSummary.readyCount > 0 ? props.snapshot.stepMatchCounts : undefined}
               onSelectStep={showStep}
-              onClose={() => setQualityOpen(false)}
+              onClose={closeSide}
             />
           )}
+        </Show>
+        <Show when={side() === 'compare' && !editing() ? studied() : null}>
+          {(plan) => <CompareSidebar schedule={plan().schedule} onSelectStep={showStep} onClose={closeSide} />}
+        </Show>
+        <Show when={side() === 'drivers' && !editing()}>
+          <TaskDriversPanel
+            explanation={explanation()}
+            stepNames={stepNames()}
+            onSelectStep={showStep}
+            onClose={closeSide}
+          />
+        </Show>
+        <Show when={side() === 'paths' && !editing()}>
+          <CriticalPathsPanel
+            paths={paths()}
+            stepNames={stepNames()}
+            onSelectStep={showStep}
+            onHighlight={highlightPath}
+            onClose={closeSide}
+          />
+        </Show>
+        <Show when={review() && !editing()}>
+          <DurationReviewPanel
+            reviews={reviews()}
+            state={reviewState()}
+            hasModel={hasModel()}
+            onMeasure={() => measureForReview(review()?.stepIds ?? [])}
+            onCancel={cancelMeasure}
+            onApply={(ids) => {
+              const current = schedule();
+              if (current) {
+                props.onCommand({ kind: 'batch-update-steps', steps: applyDurations(current, reviews(), ids) });
+              }
+            }}
+            onSelectStep={showStep}
+            onClose={closeReview}
+          />
         </Show>
         {/* Keyed: each opening mounts a new form with its own draft. */}
         <Show when={editing()} keyed>
@@ -632,10 +1181,10 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
             <GanttTaskEditor
               step={steps().find((s) => s.id === target.stepId) ?? null}
               steps={steps()}
-              calendar={schedule()?.calendar}
-              statusDate={schedule()?.status_date}
-              baseline={schedule()?.baseline}
-              equipment={schedule()?.site_equipment ?? []}
+              plan={plan()}
+              statusDate={plan().status_date}
+              baseline={everyBaselineStep(plan())}
+              equipment={plan().site_equipment ?? []}
               modelSummary={props.snapshot.modelSummary}
               selectedElement={props.snapshot.selectedElement}
               onSave={saveStep}
@@ -646,6 +1195,12 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
               }}
               onLinkSelected={(stepId) => props.onCommand({ kind: 'link-selected-3d', stepId })}
               onUnlinkGuid={(stepId, guid) => props.onCommand({ kind: 'unlink-guid', stepId, guid })}
+              matchCount={target.stepId === null ? 0 : (props.snapshot.stepMatchCounts[target.stepId] ?? 0)}
+              measured={props.snapshot.measured ?? null}
+              onMeasure={(requestId, stepId) =>
+                props.onCommand({ kind: 'measure-steps', requestId, stepIds: [stepId] })
+              }
+              onCancelMeasure={(requestId) => props.onCommand({ kind: 'cancel-measure', requestId })}
             />
           )}
         </Show>
@@ -655,24 +1210,47 @@ export const GanttWorkspace: Component<GanttWorkspaceProps> = (props) => {
         <GanttBulkBar
           count={selection().size}
           notice={notice()}
+          calendars={schedule()?.calendars ?? []}
+          resources={schedule()?.resources ?? []}
           phases={[...new Set(steps().map((s) => s.phase).filter(Boolean))]}
           onMove={moveSelection}
           onChange={(change) => {
             const current = schedule();
-            if (current) applyBulk(changeSteps(current, selection(), change));
+            if (!current) return;
+            applyBulk(changeSteps(current, selection(), change));
+            if (change.field === 'production') measureForReview([...selection()]);
           }}
+          onLink={linkSelection}
           onDuplicate={() => addCopies(steps().filter((s) => selection().has(s.id)))}
           onDelete={deleteSelection}
           onClear={() => select(new Set<string>(), null)}
         />
       </Show>
+
+      <Show when={schedule()}>
+        {(current) => (
+          <StatusLine
+            schedule={current()}
+            loads={loads()}
+            costs={costs()}
+            activeDate={props.snapshot.activeDate}
+            onFinish={() => toggleSide('paths')}
+            onVariance={() => toggleSide('compare')}
+            onTracking={openTracking}
+            onOverload={showOverload}
+            onLate={(ids) => {
+              showInTable(ids);
+              openTracking();
+            }}
+            element={props.snapshot.selectedElement}
+            selectedStepId={props.snapshot.selectedStepId}
+            onLink={(stepId) => props.onCommand({ kind: 'link-selected-3d', stepId })}
+          />
+        )}
+      </Show>
     </div>
   );
 };
-
-const PING_INTERVAL_MS = 2000;
-/** Unanswered pings before the viewer counts as gone: loading a large IFC can block it for a while. */
-const MAX_UNANSWERED_PINGS = 5;
 
 export interface GanttPlannerWindowProps {
   /** Defaults to the `channel` parameter of the page URL. */
@@ -683,46 +1261,20 @@ export interface GanttPlannerWindowProps {
 export const GanttPlannerWindow: Component<GanttPlannerWindowProps> = (props) => {
   const channelId = props.channelId ?? new URLSearchParams(window.location.search).get('channel') ?? '';
   const [snapshot, setSnapshot] = createSignal<GanttHostSnapshot | null>(null);
-  const [connected, setConnected] = createSignal(true);
 
   const transport = createGanttBridgeTransport(channelId, 'planner');
-  // Counting pings rather than time: browsers slow the timers of a hidden window down.
-  let unanswered = 0;
-
+  const { connected, heard } = createWindowLink({
+    ready: () => transport.send({ kind: 'ready' }),
+    ping: () => transport.send({ kind: 'ping', ts: Date.now() }),
+    closing: () => transport.send({ kind: 'planner-closing' }),
+    has: () => snapshot() !== null
+  });
   transport.onMessage((msg) => {
-    if (msg.kind === 'host-closing') {
-      setConnected(false);
-      return;
-    }
-    unanswered = 0;
-    if (msg.kind === 'snapshot') setSnapshot(msg.payload);
-    // Back after an interruption: what is on screen may be out of date.
-    else if (!connected()) transport.send({ kind: 'ready' });
-    setConnected(true);
+    if (msg.kind === 'snapshot') setSnapshot((previous) => keepUnchanged(previous, msg.payload));
+    heard(msg.kind, msg.kind === 'snapshot');
   });
-
-  onMount(() => {
-    transport.send({ kind: 'ready' });
-    const timer = window.setInterval(() => {
-      if (unanswered >= MAX_UNANSWERED_PINGS) setConnected(false);
-      unanswered++;
-      transport.send(snapshot() ? { kind: 'ping', ts: Date.now() } : { kind: 'ready' });
-    }, PING_INTERVAL_MS);
-    const onPageHide = () => transport.send({ kind: 'planner-closing' });
-    // A page restored from the back/forward cache has already said goodbye.
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) transport.send({ kind: 'ready' });
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
-    onCleanup(() => {
-      window.clearInterval(timer);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
-      transport.send({ kind: 'planner-closing' });
-      transport.dispose();
-    });
-  });
+  // After the link has said goodbye.
+  onCleanup(() => queueMicrotask(() => transport.dispose()));
 
   const locale = createMemo(() => snapshot()?.locale);
   createEffect(() => {
@@ -752,7 +1304,15 @@ export const GanttPlannerWindow: Component<GanttPlannerWindowProps> = (props) =>
         {(current) => (
           // Without the viewer there is nothing to apply an edit to.
           <div class={styles.windowBody} inert={!connected()}>
-            <GanttWorkspace snapshot={current()} onCommand={(msg) => transport.send(msg)} standalone />
+            <GanttWorkspace
+              snapshot={current()}
+              onCommand={(msg) => transport.send(msg)}
+              onDock={() => {
+                transport.send({ kind: 'dock-planner' });
+                window.close();
+              }}
+              standalone
+            />
           </div>
         )}
       </Show>

@@ -1,0 +1,197 @@
+/* Change orders. Only design tokens, as in BudgetPanel.module.css. */
+
+.wrap {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.bar :global(.input),
+.bar :global(.select) {
+  width: 190px;
+  padding: 2px 6px;
+  font-size: var(--text-sm);
+}
+
+/* What undoes is no tab. */
+.undo {
+  margin-left: auto;
+}
+
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+  margin: 0;
+}
+
+.totals div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.totals dt {
+  color: var(--text-secondary);
+}
+
+.totals dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: var(--font-numeric);
+}
+
+.list {
+  flex: 0 1 auto;
+  min-height: 60px;
+  max-height: 30%;
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.order {
+  display: grid;
+  grid-template-columns: 50px minmax(120px, 1fr) 90px 90px 120px;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 26px;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.order:hover,
+.order[aria-pressed='true'] {
+  background: var(--surface-elevated);
+}
+
+.order[aria-pressed='true'] {
+  box-shadow: inset 3px 0 0 var(--accent-text);
+}
+
+.order > span,
+.line > span,
+.diff > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft,
+.sent,
+.rejected {
+  color: var(--text-secondary);
+}
+
+.approved {
+  color: var(--accent-text);
+}
+
+.applied {
+  color: var(--status-ok);
+}
+
+.form {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow: auto;
+}
+
+.form > * {
+  flex-shrink: 0;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 90px minmax(160px, 1fr) 140px 130px;
+  gap: var(--space-2);
+}
+
+.fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.fields :global(.input),
+.fields :global(.select),
+.line :global(.input) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 2px 6px;
+  font-size: var(--text-sm);
+}
+
+.whole {
+  grid-column: 1 / -1;
+}
+
+.lines,
+.changes {
+  overflow-x: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 100px minmax(130px, 1fr) 50px 80px 90px 90px 90px 30px;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 700px;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+}
+
+.diff {
+  display: grid;
+  grid-template-columns: 100px minmax(120px, 1fr) 150px 180px 120px;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 700px;
+  min-height: 26px;
+  padding: 0 var(--space-2);
+}
+
+.head {
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+
+.num {
+  font-variant-numeric: var(--font-numeric);
+  text-align: right;
+}
+
+.found {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.effect {
+  font-variant-numeric: var(--font-numeric);
+}

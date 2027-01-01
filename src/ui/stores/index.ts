@@ -44,6 +44,7 @@ export {
   type ViewsState,
   type ViewsStore
 } from './viewsStore';
+export { budgetStore, createBudgetStore, type BudgetSource, type BudgetState, type BudgetStore } from './budgetStore';
 export {
   createBcfStore,
   bcfStore,
@@ -57,6 +58,7 @@ export {
 export {
   createClashStore,
   clashStore,
+  type ClashRulePrefs,
   type ClashRulePrefsState,
   type ClashStore
 } from './clashStore';

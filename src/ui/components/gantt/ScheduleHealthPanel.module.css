@@ -117,6 +117,7 @@
 }
 
 .card {
+  flex-shrink: 0; /* the panel scrolls instead of cutting its cards */
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--surface-elevated);
@@ -189,13 +190,8 @@
   line-height: 1.4;
 }
 
-.stepList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.stepWrap {
+  margin-bottom: var(--space-1);
 }
 
 .stepBtn {

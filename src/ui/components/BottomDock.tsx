@@ -70,6 +70,7 @@ export interface BottomDockProps {
 
   // SavedViewsBar
   savedViews: readonly SavedView[];
+  savedViewsNotSaved: boolean;
   nextSavedViewIndex: number;
   onSaveView: (name: string) => void;
   onApplyView: (view: SavedView) => void;
@@ -175,6 +176,7 @@ export const BottomDock: Component<BottomDockProps> = (props) => {
             <Show when={props.activeTool === 'views'}>
               <SavedViewsBar
                 views={props.savedViews}
+                notSaved={props.savedViewsNotSaved}
                 nextIndex={props.nextSavedViewIndex}
                 onSave={props.onSaveView}
                 onApply={props.onApplyView}

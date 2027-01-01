@@ -142,8 +142,13 @@ test('columns: saved lists are cleaned, and baseline columns wait for a baseline
   assert.deepEqual(V.cleanColumns(null), [...V.DEFAULT_COLUMNS]);
   assert.deepEqual(V.cleanColumns(['count', 'gone', 'start', 'start', 7]), ['start', 'count']);
   assert.deepEqual(V.cleanColumns([]), [], 'only the names');
-  assert.deepEqual(V.shownColumns(['start', 'variance', 'baselineFinish'], false), ['start']);
-  assert.deepEqual(V.shownColumns(['start', 'variance'], true), ['start', 'variance']);
+  const data = (baseline, costs = false, frozenCosts = false) => ({ baseline, costs, frozenCosts });
+  assert.deepEqual(V.shownColumns(['start', 'variance', 'baselineFinish'], data(false)), ['start']);
+  assert.deepEqual(V.shownColumns(['start', 'variance'], data(true)), ['start', 'variance']);
+  const money = ['cost', 'earned', 'actualCost'];
+  assert.deepEqual(V.shownColumns(money, data(true)), [], 'no budget');
+  assert.deepEqual(V.shownColumns(money, data(false, true)), ['cost', 'actualCost']);
+  assert.deepEqual(V.shownColumns(money, data(true, false, true)), ['earned', 'actualCost'], 'budget closed');
 });
 
 test('predecessors are written with outline numbers', () => {

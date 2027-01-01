@@ -1,0 +1,533 @@
+/* Budget panel, under the 3D view. Uses only design tokens from tokens.css for WCAG AA contrast. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  outline: none;
+  container: budget / inline-size;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-3);
+  padding: 6px var(--space-2);
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.toolbar :global(.input),
+.toolbar :global(.select) {
+  padding: 3px 6px;
+  font-size: var(--text-sm);
+  color-scheme: dark;
+}
+
+.panel :global(.btn-xs) {
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: var(--text-sm);
+}
+
+.fileName {
+  max-width: 260px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search,
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.windowControls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.iconBtn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.iconBtn:disabled {
+  cursor: default;
+}
+
+.status p {
+  margin: 0;
+  padding: 6px var(--space-3);
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 6px var(--space-3);
+  background: var(--surface-elevated);
+  color: var(--status-warn);
+}
+
+.done {
+  color: var(--text-primary);
+}
+
+.failed {
+  color: var(--status-danger);
+}
+
+.serious {
+  color: var(--status-warn);
+}
+
+.empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.empty p {
+  max-width: 460px;
+  margin: 0;
+}
+
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+  margin: 0;
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.totals div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.totals dt {
+  color: var(--text-secondary);
+}
+
+.totals dd {
+  margin: 0;
+  font-variant-numeric: var(--font-numeric);
+  font-weight: 600;
+}
+
+.totals .grandTotal dd {
+  color: var(--accent-text);
+}
+
+.plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-3);
+  padding: 4px var(--space-3);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+
+.plan strong {
+  color: var(--text-primary);
+  font-variant-numeric: var(--font-numeric);
+}
+
+.plan strong.serious {
+  color: var(--status-warn);
+}
+
+.report {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.task {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 72px 120px 24px;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.task > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task :global(.input) {
+  width: 100%;
+  padding: 2px 6px;
+  font-size: var(--text-sm);
+  text-align: right;
+}
+
+.addTask {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.addTask :global(.select) {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: var(--text-sm);
+  color-scheme: dark;
+}
+
+.warnings {
+  flex-shrink: 0;
+  max-height: 40%;
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) 28px;
+  overflow: auto;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+
+.warnings strong {
+  color: var(--text-primary);
+}
+
+.warnings strong.serious {
+  color: var(--status-warn);
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.table {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 170px 44px minmax(160px, 1fr) 100px 100px 130px 60px;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 860px;
+  min-height: 26px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.withPlan .row {
+  grid-template-columns: 170px 44px minmax(160px, 1fr) 100px 100px 130px 60px 80px;
+  min-width: 950px;
+}
+
+.withCosts .row {
+  grid-template-columns: 170px 44px minmax(160px, 1fr) 90px 90px 120px 90px 64px 120px 120px 64px;
+  min-width: 1220px;
+}
+
+.loss {
+  color: var(--status-danger);
+}
+
+.row > span,
+.line > span,
+.part > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row:hover {
+  background: var(--surface-hover);
+}
+
+.head,
+.head:hover {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface-rail);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.chapter {
+  background: var(--surface-panel);
+  font-weight: 600;
+}
+
+/* Of the element selected in the 3D view: a bar on the left and not only a colour. */
+.marked {
+  box-shadow: inset 4px 0 0 var(--status-warn);
+}
+
+.selected,
+.selected:hover {
+  background: var(--surface-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.code {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.code > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leaf {
+  flex-shrink: 0;
+  width: 22px;
+}
+
+.name {
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.name:focus-visible {
+  outline-offset: -2px;
+}
+
+.num {
+  font-variant-numeric: var(--font-numeric);
+  text-align: right;
+}
+
+.share {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.none {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: min(486px, 48%);
+  min-height: 0;
+  background: var(--surface-panel);
+  border-left: 1px solid var(--border-default);
+}
+
+.detailHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+}
+
+.detailHead strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.elements {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) 6px;
+  color: var(--text-secondary);
+}
+
+.elementActions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.tab,
+.tabActive {
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+}
+
+.tabActive {
+  border-bottom-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.detailBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.text {
+  margin: 0;
+  padding: var(--space-3);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.line,
+.part {
+  display: grid;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.line {
+  grid-template-columns: minmax(104px, 1fr) 50px 62px 54px 54px 76px;
+  min-width: 440px;
+}
+
+.part {
+  grid-template-columns: 98px minmax(82px, 1fr) 76px 84px 84px;
+  min-width: 480px;
+}
+
+.subtotal {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 4px var(--space-3);
+}
+
+.footTotal {
+  font-weight: 700;
+}
+
+/* Side by side, neither would be readable. */
+@container budget (max-width: 900px) {
+  /* The bars over the table stay in as few lines as they can, also with a wide font. */
+  .totals,
+  .plan {
+    column-gap: 6px;
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+    font-size: var(--text-xs);
+  }
+
+  .totals {
+    column-gap: 10px;
+  }
+
+  .main {
+    flex-direction: column;
+  }
+
+  .detail {
+    width: 100%;
+    max-height: 55%;
+    border-top: 1px solid var(--border-default);
+    border-left: 0;
+  }
+}
+
+.views {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.views button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+/* The comparison and the certifications: each has its own table, which scrolls. */
+.tool {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.certChoice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}

@@ -25,12 +25,15 @@ export function createInitialBcfProject(): BcfProject {
 export interface BcfState {
   project: BcfProject;
   activeTopicGuid: string | null;
+  /** The browser could not keep them as they are now for the next session. */
+  notSaved: boolean;
 }
 
 function initialBcfState(): BcfState {
   return {
     project: createInitialBcfProject(),
-    activeTopicGuid: null
+    activeTopicGuid: null,
+    notSaved: false
   };
 }
 
@@ -59,6 +62,7 @@ export function createBcfStore() {
           prev.activeTopicGuid !== null &&
           nextProject.topics.some((topic) => topic.guid === prev.activeTopicGuid);
         return {
+          ...prev,
           project: nextProject,
           activeTopicGuid: stillExists ? prev.activeTopicGuid : nextProject.topics[0]?.guid ?? null
         };
@@ -72,6 +76,7 @@ export function createBcfStore() {
 
     addPendingTopic(incoming: BcfTopic): void {
       store.setState((prev) => ({
+        ...prev,
         project: {
           ...prev.project,
           extensions: {
@@ -87,6 +92,10 @@ export function createBcfStore() {
         },
         activeTopicGuid: incoming.guid
       }));
+    },
+
+    setNotSaved(notSaved: boolean): void {
+      store.setState({ notSaved });
     },
 
     hydrate(project: BcfProject, activeTopicGuid: string | null): void {

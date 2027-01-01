@@ -265,27 +265,17 @@ export function parseDxfPlanLines(dxfBytes: Uint8Array | string): MapSegment2D[]
 }
 
 /**
- * Chains unordered 2D line segments that share endpoints (within `tolM`) into longer polylines
- * and caps the total segment count to keep Leaflet rendering smooth on huge models.
+ * Chains unordered 2D line segments that share endpoints (within `weldTolM`) into longer polylines.
  */
 export function chainMapSegments(
   segments: readonly MapSegment2D[],
-  options: { maxSegments?: number; minLengthM?: number; weldTolM?: number } = {}
+  options: { minLengthM?: number; weldTolM?: number } = {}
 ): [number, number][][] {
-  const maxSegments = options.maxSegments ?? 3000;
   const minLengthM = options.minLengthM ?? 0.02;
   const weldTolM = options.weldTolM ?? 0.01;
 
-  // Filter degenerate micro-segments and keep the longest edges when over budget.
-  let filtered = segments.filter((s) => Math.hypot(s.bx - s.ax, s.by - s.ay) >= minLengthM);
-  if (filtered.length > maxSegments) {
-    filtered = [...filtered]
-      .sort(
-        (u, v) =>
-          Math.hypot(v.bx - v.ax, v.by - v.ay) - Math.hypot(u.bx - u.ax, u.by - u.ay)
-      )
-      .slice(0, maxSegments);
-  }
+  // Filter degenerate micro-segments, smaller than a pixel at any zoom.
+  const filtered = segments.filter((s) => Math.hypot(s.bx - s.ax, s.by - s.ay) >= minLengthM);
   if (filtered.length === 0) return [];
 
   const invTol = 1 / Math.max(1e-6, weldTolM);
@@ -346,6 +336,39 @@ export function chainMapSegments(
   }
 
   return polylines;
+}
+
+/** Points of a model painted at once. With several times more, every move of the map takes seconds. */
+export const MAX_PAINTED_POINTS = 60_000;
+
+/**
+ * The largest lines in view, up to `maxPoints`, and whether all of them fit. Zooming in leaves fewer
+ * lines in view, so that every line can be seen.
+ */
+export function linesToPaint<T extends { x: number; y: number }>(
+  parts: T[][],
+  maxPoints: number
+): { parts: T[][]; complete: boolean } {
+  if (parts.reduce((sum, part) => sum + part.length, 0) <= maxPoints) return { parts, complete: true };
+  const sized = parts.map((part) => {
+    let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const { x, y } of part) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    return { part, size: maxX - minX + maxY - minY };
+  });
+  sized.sort((a, b) => b.size - a.size);
+  const kept: T[][] = [];
+  let points = 0;
+  for (const { part } of sized) {
+    points += part.length;
+    if (points > maxPoints && kept.length > 0) break;
+    kept.push(part);
+  }
+  return { parts: kept, complete: false };
 }
 
 /** Monotone-chain 2D convex hull over `[x, y]` points (returns counter-clockwise vertices). */
