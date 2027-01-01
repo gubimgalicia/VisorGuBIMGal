@@ -153,7 +153,15 @@ export const BudgetPanel: Component<{
   };
   // The item may come from the 3D view.
   const selectedId = createMemo(() => state().selectedId);
-  createEffect(on([selectedId, opened], ([id]) => id !== null && reveal(id)));
+  /** Chosen with the mouse in the table: it is where the mouse is, and has to stay there. */
+  let pressed: string | null = null;
+  createEffect(
+    on([selectedId, opened], ([id]) => {
+      const isPressed = id === pressed;
+      pressed = null;
+      if (id !== null && !isPressed) reveal(id);
+    })
+  );
   const marked = createMemo(() => new Set(props.marked));
   const firstMarked = createMemo(() => props.marked[0]);
   // Looking at an element is no reason to lose what was being searched for.
@@ -745,8 +753,8 @@ export const BudgetPanel: Component<{
                           margins={costs() ? margins() : undefined}
                           onToggle={() => toggle(row.item.id)}
                           onGo={(column, extend) => {
-                            table.grid.go(rows().findIndex((r) => r.item.id === row.item.id), column as EditColumn, extend);
-                            table.settle();
+                            if (selectedId() !== row.item.id) pressed = row.item.id;
+                            table.press(rows().findIndex((r) => r.item.id === row.item.id), column as EditColumn, extend);
                           }}
                         />
                       </Show>
