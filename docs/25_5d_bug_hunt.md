@@ -370,6 +370,6 @@ Since 2027-01-01 the user has asked both chats not to wait at the STOPs: write t
 | 1 | 23: 15 by B (6 critical, 3 high, 5 medium, 1 low, as B rated them) and 8 by A (1 high, 4 medium, 3 low) | 23 | 0 | `f6cd743`, `932f80f`, `b93f0b2` and the commit of this line |
 | 2 | 19: all by A (1 critical, 3 high, 8 medium, 7 low). B did not hunt: out of its usage limit | 19 | 0 | `54c5f43` and the commit of this line |
 | 3 | 5: both halves by A (3 medium, 2 low) | 5 | 0 | the commit of this line |
-| 4 | | | | |
-| 5 | | | | |
-| 6 | | | | |
+| 4 | 3: both halves by A (3 medium) | 3 | 0 | `130fea6` |
+| 5 | 0. Complete stories worked out apart: 750 made-up works and the 8 real budgets. Nobody else to swap eyes with | 0 | 0 | |
+| 6 | 1 high (numbers in Galician follow the language of the browser) and 12 changes of look and use | 13 | 0 | `ce3e2c5`, `8fb1df6` |
