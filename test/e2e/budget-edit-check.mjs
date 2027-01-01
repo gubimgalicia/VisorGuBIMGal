@@ -216,6 +216,34 @@ try {
     String(below) === 'CIM/01.01:code,true' && String(again) === '01:code,true' && String(later) === String(again) && JSON.stringify(inARow).includes('["02",["A1","A2"]]') && (await pem()) === before.pem,
     { below, again, later, inARow });
 
+  // The first press moved the table, or opened the detail: the second one was on another item.
+  await main.click('budget-maximise');
+  const typingIn = () => main.ev(`document.querySelector('${q('budget-cell-input')}')?.closest('[data-item-id]').dataset.itemId ?? null`);
+  const doublePress = async (id, { detail }) => {
+    await main.key('Escape');
+    await store(`(b.select(${detail ? "'01'" : 'null'}), true)`);
+    await main.waitFor(`${has('budget-detail')} === ${detail}`);
+    // The row is half hidden at the bottom. What is pressed is where it was before the first press.
+    const at = await main.ev(`(async () => {
+      const [table, cell] = [document.querySelector('${q('budget-table')}'), document.querySelector('${row(id)} [data-col="price"]')];
+      const frames = async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); };
+      await frames();
+      table.scrollTop += cell.getBoundingClientRect().top + 13 - table.getBoundingClientRect().top - table.clientHeight;
+      await frames();
+      const r = cell.getBoundingClientRect();
+      return [r.right - 5, r.top + 6];
+    })()`);
+    for (const clickCount of [1, 2]) {
+      for (const type of ['mousePressed', 'mouseReleased']) await main.cdp.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount });
+      await main.ev('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+    }
+    return typingIn();
+  };
+  const pressedAt = [await doublePress('03/03.01', { detail: true }), await doublePress('03/03.01', { detail: false })];
+  await main.key('Escape');
+  await main.click('budget-maximise');
+  check('BE4c a double press on a row at the edge, or with the detail closed, types in that row', pressedAt.join() === '03/03.01,03/03.01', { pressedAt });
+
   // Prices, and figures that are not.
   await main.cell(row('02/02.02'), 'price');
   await main.type('70,5');

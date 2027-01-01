@@ -55,6 +55,8 @@ export interface TableEditing {
   canPaste: Accessor<boolean>;
   /** The detail goes to the row of the cursor now, and not when the keyboard stops. */
   settle: () => void;
+  /** The mouse goes to a cell. Nothing moves under it, or the second press of a double click is somewhere else. */
+  press: (index: number, column: EditColumn, extend: boolean) => void;
   choose: (id: string, event: MouseEvent) => boolean;
   add: (what: 'chapter' | 'subchapter' | 'item') => void;
   remove: () => void;
@@ -74,6 +76,8 @@ export interface TableEditing {
 const [clipboard, setClipboard] = createSignal<{ id: string; clip: BudgetClip } | null>(null);
 const CLIP_TYPE = 'application/x-gubim-budget';
 const CLIP_ID = 'application/x-gubim-budget-id';
+/** The usual time of a double click. The detail waits for it to open, as it makes the table narrower. */
+const DOUBLE_CLICK_MS = 500;
 /** More than this goes only from budget to budget of this page: as text it would take seconds. */
 const MAX_TEXT = 5000;
 
@@ -116,6 +120,7 @@ export function createTableEditing(host: {
   const [cursor, setCursor] = createSignal<string | null>(null);
   let anchor: string | null = null;
   let telling = 0;
+  let pressing = false;
   const tell = (id: string | null) => {
     window.clearTimeout(telling);
     if (state().selectedId !== id) store.select(id);
@@ -213,10 +218,10 @@ export function createTableEditing(host: {
         anchor = id;
       }
       setCursor(id);
-      scrollTo(index);
+      if (!pressing) scrollTo(index);
       window.clearTimeout(telling);
       // Undoing may have taken it away in the meantime.
-      telling = window.setTimeout(() => row() >= 0 && tell(id), 150);
+      telling = window.setTimeout(() => row() >= 0 && tell(id), pressing && state().selectedId === null ? DOUBLE_CLICK_MS : 150);
     },
     text(index, column) {
       const item = itemAt(index);
@@ -279,6 +284,9 @@ export function createTableEditing(host: {
     if (top - ROW_PX < table.scrollTop) table.scrollTop = top - ROW_PX;
     else if (top + ROW_PX > table.scrollTop + table.clientHeight - 16) table.scrollTop = top + ROW_PX - table.clientHeight + 16;
   }
+
+  // A row that the mouse chose at the edge is seen whole once something is typed in it.
+  createEffect(on(grid.typing, (text, before) => text !== null && typeof before === 'string' && scrollTo(untrack(row)), { defer: true }));
 
   /** The columns do not all fit next to the detail: the table goes sideways with the keyboard. */
   createEffect(
@@ -476,6 +484,12 @@ export function createTableEditing(host: {
     chosen,
     cut,
     settle,
+    press(index, column, extend) {
+      pressing = true;
+      grid.go(index, column, extend);
+      pressing = false;
+      if (state().selectedId !== null) settle();
+    },
     canPaste: () => clipboard() !== null,
     choose(id, event) {
       if (!event.ctrlKey && !event.metaKey) return false;
