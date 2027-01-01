@@ -9,6 +9,9 @@ export type ActiveBackend = 'webgpu' | 'webgl2' | null;
 /** The groups of the GIS layers tab. */
 export type GisGroup = 'terrain' | 'base' | 'wms';
 
+/** With both side panels open, a narrow window would leave no room for the model. */
+const hasRoomForDrawers = (): boolean => typeof window === 'undefined' || !(window.innerWidth < 1000);
+
 export interface WorkspaceState {
   leftTab: LeftTabId;
   leftDrawerOpen: boolean;
@@ -87,7 +90,7 @@ export function clampGisHeightToViewport(height: number, viewportHeight: number)
 function initialWorkspaceState(): WorkspaceState {
   return {
     leftTab: 'models',
-    leftDrawerOpen: true,
+    leftDrawerOpen: hasRoomForDrawers(),
     leftDrawerWidth: DEFAULT_DRAWER_WIDTH,
     rightTab: 'props',
     rightDrawerOpen: true,
@@ -314,7 +317,7 @@ export function createWorkspaceStore() {
 
     resetLayoutPrefs(): void {
       store.setState({
-        leftDrawerOpen: true,
+        leftDrawerOpen: hasRoomForDrawers(),
         leftDrawerWidth: DEFAULT_DRAWER_WIDTH,
         rightDrawerOpen: true,
         rightDrawerWidth: DEFAULT_DRAWER_WIDTH,

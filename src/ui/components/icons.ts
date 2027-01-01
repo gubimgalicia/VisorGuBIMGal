@@ -53,6 +53,7 @@ export { default as Link2 } from 'lucide-solid/icons/link-2';
 export { default as Map } from 'lucide-solid/icons/map';
 export { default as MapPin } from 'lucide-solid/icons/map-pin';
 export { default as Pin } from 'lucide-solid/icons/pin';
+export { default as Calculator } from 'lucide-solid/icons/calculator';
 export { default as ChartGantt } from 'lucide-solid/icons/chart-gantt';
 export { default as Maximize2 } from 'lucide-solid/icons/maximize-2';
 export { default as Minimize2 } from 'lucide-solid/icons/minimize-2';

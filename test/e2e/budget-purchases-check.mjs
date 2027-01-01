@@ -305,8 +305,8 @@ try {
   const again = await extras();
   check('PU5 all of it is there after a reload', again.requests?.q1?.quotes.length === 2 && Object.keys(again.contracts).length === 2 && Object.keys(again.deliveries).length === 1 && again.invoices.i2.certification === 1 && Object.keys(again.suppliers).length === 3 && Object.keys(again.costs).length === 2, again);
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-totals'));
   await main.press('budget-detach');
   const own = await popup('budget');

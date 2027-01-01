@@ -104,7 +104,7 @@ try {
 
   // Open building-5d.bc3
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-empty'));
   await setFile(q('bc3-file-input'), BC3);
   await waitFor(has('budget-totals'));

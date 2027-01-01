@@ -41,6 +41,7 @@ interface BimViewerProps {
   isEmpty?: boolean;
   onRequestOpenIfc?: () => void;
   onRequestOpenLandXml?: () => void;
+  onRequestOpenBudget?: () => void;
 }
 
 /** One labelled on/off row in the view settings popover. */
@@ -316,6 +317,9 @@ export const BimViewer: Component<BimViewerProps> = (props) => {
               </button>
               <button type="button" class="btn btn-secondary" onClick={() => props.onRequestOpenLandXml?.()}>
                 <span>{t('viewer.emptyOpenLandXml')}</span>
+              </button>
+              <button type="button" class="btn btn-secondary" data-testid="viewport-open-budget" onClick={() => props.onRequestOpenBudget?.()}>
+                <span>{t('header.openBc3Item')}</span>
               </button>
             </div>
           </div>

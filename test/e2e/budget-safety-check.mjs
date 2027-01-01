@@ -76,7 +76,7 @@ try {
   await waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`, 90000);
 
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-empty'));
   await setFile(q('bc3-file-input'), BC3_PATH);
   await waitFor(has('safety-open'));

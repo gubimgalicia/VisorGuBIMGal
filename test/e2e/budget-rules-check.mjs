@@ -131,7 +131,7 @@ try {
   await click(q('rules-create-budget'));
   await waitFor(`!${has('budget-rules-dialog')}`);
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-totals'), 20000);
   await click(q('budget-view-compare'));
   await waitFor(has('budget-compare-run'));

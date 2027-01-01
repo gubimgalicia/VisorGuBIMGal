@@ -165,8 +165,8 @@ try {
   const reloaded = [await pem(), await labels()];
   await store(`(b.forget(), true)`);
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-file'));
   await main.setFile(q('budget-file'), bc3);
   await main.waitFor(has('budget-totals'));

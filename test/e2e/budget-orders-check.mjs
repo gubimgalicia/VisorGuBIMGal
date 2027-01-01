@@ -184,8 +184,8 @@ try {
   check('OR4 undone, the budget is as it was; and all of it is there after a reload', near(undone.pem, first.pem) && !undone.orders.o1.applied && near(reloaded.pem, applied.pem) && !!reloaded.orders.o1?.applied, { undone: undone.pem, reloaded });
 
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-totals'));
   await main.press('budget-detach');
   const own = await popup('budget');

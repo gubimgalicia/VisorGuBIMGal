@@ -82,7 +82,7 @@ try {
 
   // Open BC3 with ~G and ~F records
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-empty'));
   await setFiles(q('bc3-file-input'), [BC3_PATH]);
   await waitFor(has('budget-totals'));

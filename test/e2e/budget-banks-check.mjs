@@ -92,7 +92,7 @@ try {
 
   // Open building-5d.bc3
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-empty'));
   await setFile(q('bc3-file-input'), BC3);
   await waitFor(has('budget-totals'));
@@ -232,8 +232,8 @@ try {
   await cdp.send('Page.reload');
   await waitFor(`!window.__reloading_g4 && !!window.__gubim_dev__ && !!document.querySelector('.tab-s4d')`);
   await click('.tab-s4d');
-  await waitFor(has('s4d-open-budget'));
-  await click(q('s4d-open-budget'));
+  await waitFor(has('open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-totals'));
   await click(q('price-banks-open'));
   await waitFor(has('price-banks-dialog'));

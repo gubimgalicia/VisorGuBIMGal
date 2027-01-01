@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show, type Component } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import {
+import { Calculator, ChartGantt,
   Upload,
   ChevronDown,
   Layers,
@@ -44,7 +44,12 @@ interface HeaderProps {
   locale?: LocaleId;
   onChangeLocale?: (locale: LocaleId) => void;
   /** Hands out the IFC and LandXML pickers, for the viewport's empty state. */
-  registerOpeners?: (openers: { ifc: () => void; landXml: () => void }) => void;
+  registerOpeners?: (openers: { ifc: () => void; landXml: () => void; budget: () => void }) => void;
+  /** The planner and the budget, which are open under the model or in a window of their own. */
+  onOpenPlanner?: () => void;
+  onOpenBudget?: () => void;
+  isPlannerOpen?: boolean;
+  isBudgetOpen?: boolean;
 }
 
 export const Header: Component<HeaderProps> = (props) => {
@@ -110,7 +115,7 @@ export const Header: Component<HeaderProps> = (props) => {
   const openLandXml = () => landXmlInputRef?.click();
 
   // The viewport's empty state opens files through the same pickers.
-  props.registerOpeners?.({ ifc: () => void openIfc(), landXml: openLandXml });
+  props.registerOpeners?.({ ifc: () => void openIfc(), landXml: openLandXml, budget: () => budgetInputRef?.click() });
 
   const [openMenu, setOpenMenu] = createSignal(false);
   let openMenuRef: HTMLDivElement | undefined;
@@ -133,6 +138,30 @@ export const Header: Component<HeaderProps> = (props) => {
           <span class="brand-badge tabular-nums">{props.modelCount}</span>
         </Show>
       </div>
+
+      {/* What the work is done with, always in sight. */}
+      <nav class="header-areas" aria-label={t('header.areas')}>
+        <button
+          type="button"
+          class={`btn btn-sm header-area ${props.isPlannerOpen ? 'is-open' : ''}`}
+          data-testid="open-planner"
+          onClick={() => props.onOpenPlanner?.()}
+          title={t('header.openPlannerTitle')}
+        >
+          <ChartGantt size={14} />
+          <span>{t('cost.tabPlan')}</span>
+        </button>
+        <button
+          type="button"
+          class={`btn btn-sm header-area ${props.isBudgetOpen ? 'is-open' : ''}`}
+          data-testid="open-budget"
+          onClick={() => props.onOpenBudget?.()}
+          title={t('header.openBudgetTitle')}
+        >
+          <Calculator size={14} />
+          <span>{t('cost.title')}</span>
+        </button>
+      </nav>
 
       <div class="header-actions">
         {/* One open control: the main part opens an IFC (the native picker on the desktop, which

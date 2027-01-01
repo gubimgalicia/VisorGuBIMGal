@@ -193,8 +193,8 @@ try {
   const again = await extras();
   check('RV5 it is all there after a reload', again.revision?.terms.formula === '811' && Object.keys(again.indices ?? {}).length === 3 && Object.values(again.invoices).at(-1).lines[1].revision === true, again.revision);
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-totals'));
   await main.press('budget-detach');
   const small = await popup('budget');

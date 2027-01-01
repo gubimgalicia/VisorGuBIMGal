@@ -79,14 +79,17 @@ export const en: I18nCatalogue = {
       clash: 'Clashes',
       gis: 'GIS layers',
       properties: 'Properties',
-      qto: 'QTO',
-      schedule4d: '4D',
-      dxf: '2D & DXF',
-      ids: 'IDS',
-      bcf: 'BCF'
+      qto: 'Quantities',
+      dxf: 'Drawings',
+      schedule4d: '4D works',
+      ids: 'Requirements (IDS)',
+      bcf: 'Issues (BCF)'
     }
   },
   header: {
+    areas: 'Work areas',
+    openPlannerTitle: 'Opens the schedule of the works',
+    openBudgetTitle: 'Opens the budget of the works',
     backendLabel: 'Graphics backend',
     languageLabel: 'Language',
     openLandXmlItem: 'LandXML alignment…',
@@ -831,7 +834,7 @@ export const en: I18nCatalogue = {
   },
   viewer: {
     emptyOpenLandXml: 'Open LandXML',
-    emptyText: 'Drop an IFC file or a LandXML alignment here, or choose one.',
+    emptyText: 'Drop an IFC file or a LandXML alignment here, or choose one. You can also start with the budget.',
     emptyTitle: 'Open a model to get started',
     initWebGpuError: 'Error initializing WebGPU',
     fitTitle: 'Fit model',

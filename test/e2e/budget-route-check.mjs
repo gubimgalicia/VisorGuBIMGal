@@ -248,7 +248,7 @@ async function route(name, { bank, start, plan }) {
 const openPanel = async () => {
   await ev(`document.querySelector('.tab-s4d').click(); true`);
   await sleep(100);
-  if (!(await ev(has('budget-panel')))) await click('s4d-open-budget');
+  if (!(await ev(has('budget-panel')))) await click('open-budget');
   await waitFor(has('budget-panel'));
 };
 /** As the first time. */

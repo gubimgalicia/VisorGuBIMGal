@@ -95,7 +95,7 @@ try {
 
   // Open empty budget panel and click "Importar hoja…"
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-import-sheet-empty'));
   await click(q('budget-import-sheet-empty'));
   await waitFor(has('spreadsheet-import-dialog'));

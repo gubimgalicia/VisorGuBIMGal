@@ -109,7 +109,7 @@ try {
   await waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`);
 
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-empty'));
   await shot('empty');
   await setFile(q('bc3-file-input'), BC3);
@@ -181,7 +181,7 @@ try {
   await cdp.send('Page.navigate', { url: base });
   await waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`);
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-totals'));
   check('B6 the budget comes back in the next session', (await text('budget-pem')) === euros(expected.pem), {});
 
@@ -481,7 +481,7 @@ try {
   await cdp.send('Page.navigate', { url: base });
   await waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`);
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-view-certify'));
   await click(q('budget-view-certify'));
   await waitFor(has('cert-choice'));
@@ -534,7 +534,7 @@ try {
   await click(q('budget-close'));
   await waitFor(`!${has('budget-panel')}`);
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-table'));
   await sleep(300);
   const overModel = await ev(inSmall);
@@ -546,7 +546,7 @@ try {
   await cdp.send('Emulation.clearDeviceMetricsOverride');
   await sleep(300);
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-table'));
   await sleep(300);
   const later = await ev(inSmall);

@@ -86,7 +86,7 @@ async function launchOnce({ chrome, args, port, profileDir, timeoutMs }) {
   throw new Error(`Chrome did not start (${reason}): ${chrome}${detail}`);
 }
 
-export async function launch({ port, profileDir }) {
+export async function launch({ port, profileDir, width = 1400 }) {
   const chrome = process.env.CHROME_PATH || DEFAULT_CHROME[process.platform];
   const args = [
     '--headless=new',
@@ -97,7 +97,7 @@ export async function launch({ port, profileDir }) {
     '--disable-component-update',
     '--disable-background-networking',
     '--disable-default-apps',
-    '--window-size=1400,900',
+    `--window-size=${width},900`,
     '--force-device-scale-factor=1',
     '--enable-unsafe-webgpu',
     '--ignore-gpu-blocklist',

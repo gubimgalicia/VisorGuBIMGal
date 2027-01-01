@@ -103,7 +103,7 @@ try {
 
   // Open base BC3
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-empty'));
   await setFiles(q('bc3-file-input'), [BASE_PATH]);
   await waitFor(has('budget-totals'));

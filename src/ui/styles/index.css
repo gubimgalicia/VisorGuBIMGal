@@ -86,6 +86,41 @@ body {
   font-family: var(--font-mono);
 }
 
+.header-areas {
+  display: flex;
+  gap: 4px;
+  margin: 0 auto 0 20px;
+}
+
+.header-area {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+}
+
+.header-area:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.header-area.is-open {
+  background: var(--surface-active);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+/* The name of the app and the text of «Acerca de» give way to the tools. */
+@media (max-width: 960px) {
+  .brand-title,
+  .header-actions [data-testid='about-btn'] span {
+    display: none;
+  }
+
+  .header-areas {
+    margin-left: 8px;
+  }
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -582,6 +617,18 @@ body {
   border-bottom: 1px solid var(--border-color);
   padding: 4px;
   gap: 4px;
+}
+
+/* The tabs of the specialists go in a row of their own. */
+/* With a name that says it all, the icon would only take the room of the next tab. */
+.panel-tabs .tab-btn svg {
+  display: none;
+}
+
+.panel-tabs .tab-group-break {
+  flex: 0 0 100%;
+  height: 1px;
+  background: var(--border-subtle);
 }
 
 /* Tabs wrap onto a second row rather than being clipped when the drawer is narrow. */
@@ -3268,8 +3315,14 @@ canvas.bim-viewport:focus-visible {
 
 .viewport-empty-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.viewport-empty-actions .btn {
+  white-space: nowrap;
 }
 
 /* ============================================================================

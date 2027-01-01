@@ -200,8 +200,8 @@ try {
 
   // Its own window.
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-totals'));
   await main.press('budget-detach');
   const own2 = await popup('budget');

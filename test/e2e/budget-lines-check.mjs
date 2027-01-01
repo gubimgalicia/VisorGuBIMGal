@@ -194,8 +194,8 @@ try {
 
   // Its own window, with the model in the other one.
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-totals'));
   await main.waitFor(`import('/src/ui/stores/modelsStore.ts').then(({ modelsStore: m }) => m.getState().models.some((x) => x.status === 'ready'))`, 60000);
   await main.press('budget-detach');

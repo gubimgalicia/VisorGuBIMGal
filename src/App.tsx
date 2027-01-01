@@ -198,7 +198,7 @@ import {
 import { formatLength, formatNumber, getIntlLocale, t } from './ui/i18n';
 import shellStyles from './ui/styles/WorkspaceShell.module.css';
 
-const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'schedule4d', 'dxf', 'ids', 'bcf'];
+const RIGHT_TABS: readonly RightTabId[] = ['props', 'qto', 'dxf', 'schedule4d', 'ids', 'bcf'];
 
 /** Equality of memos that build an object: the same value in every field. */
 function sameFields<T extends object>(a: T, b: T): boolean {
@@ -3062,7 +3062,7 @@ export default function App() {
   };
 
   // The header's IFC and LandXML pickers, also offered by the viewport while it is empty.
-  let openers: { ifc: () => void; landXml: () => void } | undefined;
+  let openers: { ifc: () => void; landXml: () => void; budget: () => void } | undefined;
 
   return (
     <div class="app-container" data-testid="app-shell">
@@ -3086,6 +3086,10 @@ export default function App() {
         onChangeLocale={(loc) => workspaceStore.setLocale(loc)}
         onOpenBudgetFile={openBudgetFile}
         registerOpeners={(next) => (openers = next)}
+        onOpenPlanner={handleOpenGantt}
+        onOpenBudget={handleOpenBudget}
+        isPlannerOpen={dockView() === 'plan' || detachedGanttOpen()}
+        isBudgetOpen={dockView() === 'budget' || budgetDetached()}
       />
 
       <div
@@ -3093,7 +3097,7 @@ export default function App() {
         data-testid="workspace"
         inert={dockView() !== null && dockPlace().maximised}
       >
-        {/* 44px Left Icon Rail */}
+        {/* Left rail */}
         <nav
           class={shellStyles.leftRail}
           data-testid="left-rail"
@@ -3112,7 +3116,7 @@ export default function App() {
             title={t('app.tabs.models')}
           >
             <Layers size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.models')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.models')}</span>
           </button>
           <button
             type="button"
@@ -3124,7 +3128,7 @@ export default function App() {
             title={t('app.tabs.tree')}
           >
             <FolderTree size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.tree')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.tree')}</span>
           </button>
           <button
             type="button"
@@ -3136,7 +3140,7 @@ export default function App() {
             title={t('app.tabs.search')}
           >
             <Search size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.search')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.search')}</span>
           </button>
           <button
             type="button"
@@ -3148,7 +3152,7 @@ export default function App() {
             title={t('app.tabs.compare')}
           >
             <GitCompareArrows size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.compare')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.compare')}</span>
           </button>
           <button
             type="button"
@@ -3160,7 +3164,7 @@ export default function App() {
             title={t('app.tabs.clash')}
           >
             <AlertTriangle size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.clash')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.clash')}</span>
           </button>
           <button
             type="button"
@@ -3172,7 +3176,7 @@ export default function App() {
             title={t('app.tabs.gis')}
           >
             <MapIcon size={16} />
-            <span class={shellStyles.srOnly}>{t('app.tabs.gis')}</span>
+            <span class={shellStyles.railLabel}>{t('app.tabs.gis')}</span>
           </button>
           <div class={shellStyles.railSpacer} />
           <button
@@ -3312,6 +3316,7 @@ export default function App() {
             isEmpty={models().length === 0 && alignmentState().entries.length === 0}
             onRequestOpenIfc={() => openers?.ifc()}
             onRequestOpenLandXml={() => openers?.landXml()}
+            onRequestOpenBudget={() => openers?.budget()}
           >
             <MeasureOverlay controller={measure} renderer={renderer} />
             <div role="status" class={shellStyles.srOnly} data-testid="quiet-status">{quietStatus()}</div>
@@ -3474,17 +3479,6 @@ export default function App() {
             <button
               type="button"
               role="tab"
-              aria-selected={workspaceState().rightTab === 'schedule4d'}
-              class={`tab-btn tab-s4d ${workspaceState().rightTab === 'schedule4d' ? 'active' : ''}`}
-              data-testid="tab-schedule4d"
-              onClick={() => workspaceStore.setRightTab('schedule4d')}
-            >
-              <Activity size={13} />
-              <span>{t('app.tabs.schedule4d')}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={workspaceState().rightTab === 'dxf'}
               class={`tab-btn ${workspaceState().rightTab === 'dxf' ? 'active' : ''}`}
               data-testid="tab-dxf"
@@ -3493,6 +3487,18 @@ export default function App() {
               <Scissors size={13} />
               <span>{t('app.tabs.dxf')}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceState().rightTab === 'schedule4d'}
+              class={`tab-btn tab-s4d ${workspaceState().rightTab === 'schedule4d' ? 'active' : ''}`}
+              data-testid="tab-schedule4d"
+              onClick={() => workspaceStore.setRightTab('schedule4d')}
+            >
+              <Activity size={13} />
+              <span>{t('app.tabs.schedule4d')}</span>
+            </button>
+            <span class="tab-group-break" role="presentation" />
             <button
               type="button"
               role="tab"
@@ -3574,8 +3580,6 @@ export default function App() {
                 modelSummary={ganttModelSummary()}
                 selectedElement={ganttSelectedSummary()}
                 onOpenGantt={handleOpenGantt}
-                onOpenBudget={handleOpenBudget}
-                budgetDetached={budgetDetached()}
                 costs={linkedCosts(planCosts())}
                 onFocusStep3d={handleFocusStep3d}
                 onLinkSelectedToStep={(stepId) => void handleLinkSelectedToStep(stepId)}

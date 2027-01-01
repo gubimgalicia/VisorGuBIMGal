@@ -180,8 +180,8 @@ try {
   const again = await extras();
   check('AC4 the accounts are there after a reload', again.accounts?.chart.accounts.bank === '5720001' && again.accounts.chart.parties['supplier:s1'] === '40000123', again.accounts);
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-totals'));
   await main.press('budget-detach');
   const small = await popup('budget');

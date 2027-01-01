@@ -80,7 +80,8 @@ function utm29nToLatLng(E, N) {
 
 // ---------- Browser ----------
 const port = 9330 + ({ gpu: 1, gl2: 2, none: 3 }[mode] ?? 9);
-const { proc, wsUrl } = await launch({ port, profileDir: path.resolve(outDir, `profile-tc-${mode}`) });
+// The pictures were taken with a rail 20 px narrower: the 3D view is kept as it was in them.
+const { proc, wsUrl } = await launch({ port, profileDir: path.resolve(outDir, `profile-tc-${mode}`), width: 1420 });
 const cdp = await connect(wsUrl);
 const { send, on, evaluate } = cdp;
 const consoleErrors = [];

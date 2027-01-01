@@ -208,9 +208,9 @@ try {
   await tab.cdp.send('Page.navigate', { url: base });
   await tab.waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`);
   await tab.waitFor(`import('/src/ui/stores/budgetStore.ts').then(({ budgetStore: b }) => b.getState().certifications.length === 1)`);
-  await tab.click('s4d-open-budget').catch(async () => {
+  await tab.click('open-budget').catch(async () => {
     await tab.ev(`document.querySelector('.tab-s4d').click(); true`);
-    await tab.click('s4d-open-budget');
+    await tab.click('open-budget');
   });
   await tab.waitFor(`${has('budget-view-certify')} || document.title === ''`);
   await tab.click('budget-view-certify');

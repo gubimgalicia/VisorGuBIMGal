@@ -79,14 +79,17 @@ export const gl: I18nCatalogue = {
       clash: 'Choques',
       gis: 'Capas GIS',
       properties: 'Propiedades',
-      qto: 'QTO',
-      schedule4d: '4D',
-      dxf: 'Planos e DXF',
-      ids: 'IDS',
-      bcf: 'BCF'
+      qto: 'Medicións',
+      dxf: 'Planos',
+      schedule4d: 'Obra 4D',
+      ids: 'Requisitos (IDS)',
+      bcf: 'Incidencias (BCF)'
     }
   },
   header: {
+    areas: 'Áreas de traballo',
+    openPlannerTitle: 'Abre a planificación da obra',
+    openBudgetTitle: 'Abre o orzamento da obra',
     backendLabel: 'Motor gráfico',
     languageLabel: 'Idioma',
     openLandXmlItem: 'Aliñamento LandXML…',
@@ -831,7 +834,7 @@ export const gl: I18nCatalogue = {
   },
   viewer: {
     emptyOpenLandXml: 'Abrir LandXML',
-    emptyText: 'Arrastra aquí un ficheiro IFC ou un aliñamento LandXML, ou escolle un.',
+    emptyText: 'Arrastra aquí un ficheiro IFC ou un aliñamento LandXML, ou escolle un. Tamén podes comezar polo orzamento.',
     emptyTitle: 'Abre un modelo para comezar',
     initWebGpuError: 'Erro ao inicializar WebGPU',
     fitTitle: 'Encadrar modelo',

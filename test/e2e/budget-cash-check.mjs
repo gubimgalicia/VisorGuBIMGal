@@ -211,8 +211,8 @@ try {
   const again = await extras();
   check('CF6 all of it is there after a reload', again.cash?.terms.opening === 10000 && again.invoices.i1.released === day(0), again.cash);
   await main.ev(`document.querySelector('.tab-s4d').click(), true`);
-  await main.waitFor(has('s4d-open-budget'));
-  await main.click('s4d-open-budget');
+  await main.waitFor(has('open-budget'));
+  await main.click('open-budget');
   await main.waitFor(has('budget-totals'));
   await main.press('budget-detach');
   const small = await popup('budget');

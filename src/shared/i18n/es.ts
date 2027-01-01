@@ -79,14 +79,17 @@ export const es = {
       clash: 'Choques',
       gis: 'Capas GIS',
       properties: 'Propiedades',
-      qto: 'QTO',
-      schedule4d: '4D',
-      dxf: 'Planos y DXF',
-      ids: 'IDS',
-      bcf: 'BCF'
+      qto: 'Mediciones',
+      dxf: 'Planos',
+      schedule4d: 'Obra 4D',
+      ids: 'Requisitos (IDS)',
+      bcf: 'Incidencias (BCF)'
     }
   },
   header: {
+    areas: 'Áreas de trabajo',
+    openPlannerTitle: 'Abre la planificación de la obra',
+    openBudgetTitle: 'Abre el presupuesto de la obra',
     backendLabel: 'Motor gráfico',
     languageLabel: 'Idioma',
     openLandXmlItem: 'Alineación LandXML…',
@@ -831,7 +834,7 @@ export const es = {
   },
   viewer: {
     emptyOpenLandXml: 'Abrir LandXML',
-    emptyText: 'Arrastra aquí un archivo IFC o una alineación LandXML, o elige uno.',
+    emptyText: 'Arrastra aquí un archivo IFC o una alineación LandXML, o elige uno. También puedes empezar por el presupuesto.',
     emptyTitle: 'Abre un modelo para empezar',
     initWebGpuError: 'Error al inicializar WebGPU',
     fitTitle: 'Encuadrar modelo',

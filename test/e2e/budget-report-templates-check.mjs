@@ -121,7 +121,7 @@ try {
   await waitFor(`!!window.__gubim_dev__ && ${has('bc3-file-input')}`);
 
   await click('.tab-s4d');
-  await click(q('s4d-open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-empty'));
   await setFile(q('bc3-file-input'), BC3);
   await waitFor(has('budget-totals'));
@@ -163,8 +163,8 @@ try {
   await cdp.send('Page.reload');
   await waitFor(`!window.__reloading_a6 && !!window.__gubim_dev__ && !!document.querySelector('.tab-s4d')`);
   await click('.tab-s4d');
-  await waitFor(has('s4d-open-budget'));
-  await click(q('s4d-open-budget'));
+  await waitFor(has('open-budget'));
+  await click(q('open-budget'));
   await waitFor(has('budget-totals'));
   await click(q('budget-reports-open'));
   await waitFor(has('budget-report-dialog'));
