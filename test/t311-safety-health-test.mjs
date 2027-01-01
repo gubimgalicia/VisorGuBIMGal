@@ -148,7 +148,7 @@ function readFromText(text) {
   assert.ok(preview);
   assert.equal(preview.deltaPem, sumBefore.safetyPem);
 
-  const built = buildSafetyChapterClip(withSafety, 'es');
+  const built = buildSafetyChapterClip(withSafety, readWithSafety.amounts.basis, 'es');
   assert.ok(built);
   const inserted = editBudget(readWithSafety, {
     do: 'insert',

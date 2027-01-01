@@ -157,7 +157,7 @@ export const BudgetComparePanel: Component<BudgetComparePanelProps> = (props) =>
 
   const fmtMoney = (v: number) => formatMoney(v, moneyBudget());
   const fmtSignedMoney = (v: number) => `${v > 0 ? '+' : ''}${fmtMoney(v)}`;
-  const fmtPrice = (v: number) => formatMoney(v, moneyBudget(), moneyBudget().decimals.itemPrice);
+  const fmtPrice = (v: number) => formatMoney(v, moneyBudget(), Math.abs(moneyBudget().decimals.itemPrice));
   const fmtSignedPrice = (v: number) => `${v > 0 ? '+' : ''}${fmtPrice(v)}`;
   const fmtQty = (v: number) =>
     formatFixed(v, Math.min(6, Math.abs(moneyBudget().decimals.quantity)), { decimalStyle: 'locale' });

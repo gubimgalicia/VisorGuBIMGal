@@ -102,7 +102,7 @@ await test('compares multiple offers, ranks comparable bids, excludes foreign cu
   assert.equal(a.homogeneousPem, 3150);
   assert.equal(a.omittedBasePem, 0);
   assert.equal(a.warnings.length, 0);
-  assert.equal(a.rankByPem, 2); // B is 2400 (#1), A is 3150 (#2), C is 3200 (#3)
+  assert.equal(a.rankByPem, 1); // 3150, and prices every item. B (2400) and C (3200) leave one without a price
 
   // Offer B: sneaky bid — warnings for qtyChanged, removedItems, addedItems, unitChanged, ratesChanged
   assert.equal(b.pem.other, 2400);
@@ -115,7 +115,7 @@ await test('compares multiple offers, ranks comparable bids, excludes foreign cu
   assert.ok(bKinds.has('quantityChanged'));
   assert.ok(bKinds.has('unitChanged'));
   assert.ok(bKinds.has('ratesChanged'));
-  assert.equal(b.rankByPem, 1);
+  assert.equal(b.rankByPem, 2);
 
   // Offer C: zeroPricedItems warning on P02
   assert.equal(c.pem.other, 3200);

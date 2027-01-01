@@ -1,4 +1,4 @@
-import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
+import { budgetAmounts, costOfUnit, directCosts, priceWithIndirect, type BudgetAmounts, type PriceBasis } from './amounts';
 import { budgetRows, findItem, searchable, titleOf, type BudgetRow } from './budgetRows';
 import { parseMeasureUnit } from './compareQuantities';
 import { leavesOf } from './costLinks';
@@ -249,9 +249,7 @@ function matchConceptIn(
 function directIn(budget: Budget, { basis }: Pick<BudgetAmounts, 'basis'>, key: string, direct: (key: string) => number | null): number | null {
   const concept = conceptOf(budget, key);
   if (!concept || concept.missing || concept.chapter || PERCENT_MARK.test(concept.code)) return null;
-  const written = concept.prices[0] || 0;
-  const calculated = direct(key) || 0;
-  return (basis.from === 'written' ? written || calculated : calculated || written) || null;
+  return costOfUnit(concept, direct(key), basis.from);
 }
 
 /** The unit price of a concept in its own budget or bank, as its table shows it. */

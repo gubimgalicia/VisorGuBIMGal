@@ -246,3 +246,9 @@ export function cashFlow(
     late: { in: total(late.filter((m) => m.amount > 0)), out: total(late.filter((m) => m.amount < 0)) }
   };
 }
+
+/** What a month is called in the reports. One that has not come yet is not actual, though its papers are here. */
+export const cashMonthKind = ({ month, forecast }: Pick<CashMonth, 'month' | 'forecast'>, today: string): 'forecast' | 'due' | 'actual' =>
+  forecast ? 'forecast' : month > today.slice(0, 7) ? 'due' : 'actual';
+
+export const CASH_LABEL = { forecast: 'cashForecast', due: 'cashDue', actual: 'cashActual' } as const;

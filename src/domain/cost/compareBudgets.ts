@@ -531,7 +531,7 @@ export function compareBudgets(
       list.push(diff);
       itemDiffsByOtherChapter.set(chId, list);
     }
-    if (diff.chapterKey === '') rootDirectDiffs.push(diff);
+    if (diff.chapterKey === '' || diff.otherChapterKey === '') rootDirectDiffs.push(diff);
   };
 
   for (let i = 0; i < baseLeaves.length; i++) {

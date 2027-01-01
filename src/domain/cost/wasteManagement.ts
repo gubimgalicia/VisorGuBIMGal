@@ -761,7 +761,7 @@ export function computeWasteSummary(
   const hazardousT = roundTo(byLer.filter((r) => r.hazardous).reduce((s, r) => s + r.weightT, 0), 3);
   const nonHazardousT = roundTo(totalWeightT - hazardousT, 3);
   const managementCost = roundTo(byLer.reduce((s, r) => s + r.cost, 0), amtDec);
-  const totalContainers = totalVolumeM3 > 0 ? Math.ceil(totalVolumeM3 / containerM3) : 0;
+  const totalContainers = byLer.reduce((s, r) => s + r.containers, 0);
 
   const byCategory: WasteCategoryAggregate[] = WASTE_CATEGORIES.map((category) => {
     const c = catTotals.get(category)!;
@@ -974,7 +974,8 @@ function escapeHtml(text: string): string {
 /** A bar or a new line would break the table. */
 const cellText = (text: string): string => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-function formatNum(value: number, locale: string, decimals = 2): string {
+function formatNum(value: number, locale: string, signed = 2): string {
+  const decimals = Math.abs(signed);
   try {
     return new Intl.NumberFormat(locale, {
       minimumFractionDigits: decimals,

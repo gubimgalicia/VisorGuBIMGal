@@ -296,16 +296,13 @@ export function removeOfferRows(offerId: string): ExtraRow[] {
   return [['offers', offerId, null]];
 }
 
-function assignRanks(values: Array<{ id: string; value: number }>): Map<string, number> {
-  const sorted = [...values].sort((a, b) => a.value - b.value);
+/** The cheapest first. One that leaves items without a price comes after those that price them all. */
+function assignRanks(values: Array<{ id: string; value: number; partial: boolean }>): Map<string, number> {
+  const sorted = [...values].sort((a, b) => Number(a.partial) - Number(b.partial) || a.value - b.value);
   const ranks = new Map<string, number>();
   let currentRank = 0;
-  let prevValue: number | null = null;
   for (let i = 0; i < sorted.length; i++) {
-    if (prevValue === null || sorted[i].value !== prevValue) {
-      currentRank = i + 1;
-      prevValue = sorted[i].value;
-    }
+    if (i === 0 || sorted[i].value !== sorted[i - 1].value || sorted[i].partial !== sorted[i - 1].partial) currentRank = i + 1;
     ranks.set(sorted[i].id, currentRank);
   }
   return ranks;
@@ -412,6 +409,7 @@ export function compareOffers(
     return { entry, comparison };
   });
 
+  const partialIds = new Set<string>();
   // Compute homogeneous PEM (base quantities × contractor matched unit prices) & warnings
   const summaries: OfferSummary[] = perOffer.map(({ entry, comparison }) => {
     const matchedPrices = new Map<string, ItemAmount>();
@@ -441,6 +439,7 @@ export function compareOffers(
     const homogeneousDeltaPct =
       matchedBasePem !== 0 ? noNegZero(homogeneousDelta / Math.abs(matchedBasePem)) : null;
 
+    if (comparison.counts.removed > 0 || zeroPricedCount > 0) partialIds.add(entry.id);
     const warnings = buildOfferWarnings(comparison, zeroPricedCount);
     const dangerCount = warnings.filter((w) => w.severity === 'danger').length;
     const warnCount = warnings.filter((w) => w.severity === 'warn').length;
@@ -472,8 +471,8 @@ export function compareOffers(
 
   // Assign rankings among comparable offers
   const comparableOffers = summaries.filter((s) => s.comparable);
-  const pemRanks = assignRanks(comparableOffers.map((s) => ({ id: s.id, value: s.pem.other })));
-  const totalRanks = assignRanks(comparableOffers.map((s) => ({ id: s.id, value: s.total.other })));
+  const pemRanks = assignRanks(comparableOffers.map((s) => ({ id: s.id, value: s.pem.other, partial: partialIds.has(s.id) })));
+  const totalRanks = assignRanks(comparableOffers.map((s) => ({ id: s.id, value: s.total.other, partial: partialIds.has(s.id) })));
   for (const s of summaries) {
     s.rankByPem = pemRanks.get(s.id) ?? null;
     s.rankByTotal = totalRanks.get(s.id) ?? null;

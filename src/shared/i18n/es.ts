@@ -3326,6 +3326,7 @@ export const es = {
         cashColKind: 'Tipo',
         cashForecast: 'Previsión',
         cashActual: 'Real / En papel',
+        cashDue: 'Aún no ha vencido',
         cashUndatedNotice: 'Aviso: {count} movimiento(s) sin fecha ({amount}) quedan fuera del saldo mensual.',
         accountingDisclaimer: 'Propuesta orientativa de libros y asientos: las cuentas deben ser revisadas por quien lleva la contabilidad.',
         accReceived: 'Libro de facturas recibidas',

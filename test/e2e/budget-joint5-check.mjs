@@ -207,7 +207,7 @@ try {
   await own.press('budget-reports-open');
   await own.waitFor(has('budget-report-dialog'));
   const preview = {};
-  for (const [kind, text] of [['safety', 'SYS-'], ['maintenance', 'MNT-'], ['results', '01'], ['cashFlow', '2026-'], ['accounting', 'F-77']]) {
+  for (const [kind, text] of [['safety', 'SYS-'], ['maintenance', 'MNT-'], ['results', '01'], ['cashFlow', `${new Date().getFullYear()}-`], ['accounting', 'F-77']]) {
     await own.set(q('report-kind'), kind);
     try {
       await own.waitFor(`document.querySelector('${q('report-kind')}').value === '${kind}' && [...document.querySelectorAll('${q('report-preview-stage')} svg')].some((svg) => svg.textContent.includes('${text}'))`, 8000);

@@ -7,11 +7,11 @@
  */
 
 import { writeXlsxWorkbook, type XlsxCellInput, type XlsxWriteSheet } from '../spreadsheet/xlsxWriter';
-import { budgetAmounts, type BudgetAmounts } from './amounts';
+import { budgetAmounts, type BudgetAmounts, type PriceBasis } from './amounts';
 import { extraOf, extraTable, type ExtraRow } from './budgetExtras';
 import { findItem, searchable, titleOf } from './budgetRows';
 import { leavesOf } from './costLinks';
-import { editBudget, type BudgetClip } from './editBudget';
+import { directFor, editBudget, type BudgetClip } from './editBudget';
 import { roundTo } from './measurement';
 import type { ReadBudget } from './readBudget';
 import {
@@ -840,6 +840,7 @@ export function suggestSafetyStudy(
  */
 export function buildSafetyChapterClip(
   budget: Budget,
+  basis: PriceBasis,
   locale: string
 ): { clip: BudgetClip; chapterCode: string } | null {
   const entries = safetyMeasuresOf(budget);
@@ -896,7 +897,8 @@ export function buildSafetyChapterClip(
       unit: m.unit || 'ud',
       summary: m.title,
       text: longText,
-      prices: [unitPrice],
+      // The study has the whole price, and the budget may add its indirect costs to it.
+      prices: [directFor(unitPrice, budget, basis, 6)],
       type: 'unclassified',
       breakdown: []
     };
@@ -935,7 +937,7 @@ export function previewSafetyChapterInsert(
   read: Pick<ReadBudget, 'budget' | 'amounts'>,
   locale: string
 ): { beforePem: number; afterPem: number; deltaPem: number; itemCount: number } | null {
-  const built = buildSafetyChapterClip(read.budget, locale);
+  const built = buildSafetyChapterClip(read.budget, read.amounts.basis, locale);
   if (!built) return null;
   const result = editBudget(read, {
     do: 'insert',
@@ -944,7 +946,7 @@ export function previewSafetyChapterInsert(
     clip: built.clip,
     conflict: 'rename'
   });
-  const afterAmounts = budgetAmounts(result.budget);
+  const afterAmounts = budgetAmounts(result.budget, read.amounts.basis);
   const dec = read.budget.decimals.amount;
   return {
     beforePem: read.amounts.pem,
@@ -962,7 +964,8 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;');
 }
 
-function fmtNum(value: number, decimals: number, locale: string): string {
+function fmtNum(value: number, signed: number, locale: string): string {
+  const decimals = Math.abs(signed);
   try {
     return new Intl.NumberFormat(locale || 'es-ES', {
       minimumFractionDigits: decimals,

@@ -294,7 +294,7 @@ export function previewAssistantChange(
 ): AssistantPreviewResult {
   try {
     const edited = editBudget(read, change);
-    const afterAmounts = budgetAmounts(edited.budget);
+    const afterAmounts = budgetAmounts(edited.budget, read.amounts.basis);
     const dec = read.budget.decimals.amount;
     const cmp = compareBudgets(read, { budget: edited.budget, amounts: afterAmounts });
     const changedItems = cmp.items.filter((r) => r.status !== 'unchanged').length;

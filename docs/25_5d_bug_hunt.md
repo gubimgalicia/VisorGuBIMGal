@@ -346,7 +346,6 @@ A gives the user:
 ## 9. Already known
 
 **Bugs already seen, not yet fixed.** Confirm them and include them in the round shown:
-- Cash flow PDF: a month after the report's date appears as "Real / En papel" (round 1, A).
 - Quality incidents (BCF) created in the separate window do not reach the main window (round 4, B).
 
 **Known limits.** Do not report them as new. Say so if one causes something worse than described:
@@ -368,7 +367,7 @@ Since 2027-01-01 the user has asked both chats not to wait at the STOPs: write t
 | Round | Found | Fixed | Left open | Commit |
 |---|---|---|---|---|
 | 0 | 4 (1 critical, 2 medium, 1 low) | 4 | 0 | `c54fad0` |
-| 1 | | | | |
+| 1 | 23: 15 by B (6 critical, 3 high, 5 medium, 1 low, as B rated them) and 8 by A (1 high, 4 medium, 3 low) | 23 | 0 | `f6cd743`, `932f80f`, `b93f0b2` and the commit of this line |
 | 2 | | | | |
 | 3 | | | | |
 | 4 | | | | |

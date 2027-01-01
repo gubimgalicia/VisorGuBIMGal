@@ -134,6 +134,14 @@ class RunningSum {
 export const ADJUSTMENT = '%AJUSTE';
 const isAdjusted = (concept: Concept | undefined): boolean => concept?.breakdown.some((l) => l.code === ADJUSTMENT) ?? false;
 
+/** What one unit costs, from what is written and what its breakdown gives. Null: nobody has given it a price. */
+export function costOfUnit(concept: Concept, direct: number | null, from: PriceBasis['from']): number | null {
+  const written = concept.prices[0] || 0;
+  // A breakdown that gives nothing has no prices, except when somebody has asked for a price of 0.
+  const isMadeZero = direct === 0 && isAdjusted(concept);
+  return (from === 'written' ? written || direct : direct || (isMadeZero ? 0 : written)) || (isMadeZero ? 0 : null);
+}
+
 /** Direct costs of the concepts, each calculated once. */
 class Costs {
   /** Of the breakdowns, before rounding them as a price. Null: no breakdown, or one that gives nothing. */

@@ -1,4 +1,4 @@
-import { budgetAmounts, directCosts, priceWithIndirect, type BudgetAmounts } from './amounts';
+import { budgetAmounts, costOfUnit, directCosts, priceWithIndirect, type BudgetAmounts } from './amounts';
 import { leavesOf } from './costLinks';
 import { titleOf } from './budgetRows';
 import type { RuleEvaluationResult } from './budgetRules';
@@ -280,9 +280,7 @@ function priced(budget: Budget, { basis }: BudgetAmounts, evaluation: RuleEvalua
   const priceOf = new Map(evaluation.perRule.map((r) => [r.itemCode, r.price]));
   for (const { concept: key } of clip.items) {
     const price = priceOf.get(key)!;
-    const written = concepts[key].prices[0] || 0;
-    const calculated = direct(key) || 0;
-    const cost = basis.from === 'written' ? written || calculated : calculated || written;
+    const cost = costOfUnit(concepts[key], direct(key), basis.from) ?? 0;
     if (priceWithIndirect(cost, budget, basis) === price) continue;
     concepts[key] = withPrice(here, basis, key, price, direct(key));
     if (concepts[key].breakdown.some(isAdjustment)) concepts[ADJUSTMENT] ??= conceptOf(budget, ADJUSTMENT) ?? adjustmentConcept();

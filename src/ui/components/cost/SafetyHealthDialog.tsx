@@ -283,7 +283,7 @@ export const SafetyHealthDialog: Component<{
   };
 
   const handleInsertChapter = () => {
-    const built = buildSafetyChapterClip(props.read.budget, getIntlLocale());
+    const built = buildSafetyChapterClip(props.read.budget, props.read.amounts.basis, getIntlLocale());
     if (!built) return;
     const refusal = props.store.edit({
       do: 'insert',

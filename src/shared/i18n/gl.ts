@@ -3326,6 +3326,7 @@ export const gl: I18nCatalogue = {
         cashColKind: 'Tipo',
         cashForecast: 'Previsión',
         cashActual: 'Real / En papel',
+        cashDue: 'Aínda non venceu',
         cashUndatedNotice: 'Aviso: {count} movemento(s) sen data ({amount}) quedan fóra do saldo mensual.',
         accountingDisclaimer: 'Proposta orientativa de libros e asentos: as contas deben ser revisadas por quen leva a contabilidade.',
         accReceived: 'Libro de facturas recibidas',

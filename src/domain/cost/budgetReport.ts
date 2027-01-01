@@ -45,7 +45,7 @@ import { evaluateQualityPlan, type QualitySummary } from './qualityControl';
 import { evaluateSafetyStudy, safetyLocaleFor, type SafetySummary } from './safetyHealth';
 import { evaluateMaintenancePlan, maintenanceLocaleFor, type MaintenanceSummary } from './maintenanceManual';
 import { workResults } from './workResults';
-import { cashFlow, type PlanMonth } from './cashFlow';
+import { CASH_LABEL, cashFlow, cashMonthKind, type PlanMonth } from './cashFlow';
 import { booksOf } from './accounting';
 import { conceptOf, type Budget, type BudgetItem, type BudgetRates, type Concept } from './types';
 
@@ -1702,7 +1702,7 @@ export function budgetReportToSvgPages(
       doc.push(rightTextEl(xs[1] + colW[1] - 1, doc.y + 3.3, fmt.money(m.in), 1.9, PALETTE.ink));
       doc.push(rightTextEl(xs[2] + colW[2] - 1, doc.y + 3.3, fmt.money(m.out), 1.9, PALETTE.ink));
       doc.push(rightTextEl(xs[3] + colW[3] - 1, doc.y + 3.3, fmt.money(m.balance), 1.9, m.balance < 0 ? PALETTE.warnInk : PALETTE.ink, { bold: true }));
-      doc.push(textEl(xs[4] + 2, doc.y + 3.3, m.forecast ? strings.doc.cashForecast : strings.doc.cashActual, 1.9, PALETTE.inkMuted));
+      doc.push(textEl(xs[4] + 2, doc.y + 3.3, strings.doc[CASH_LABEL[cashMonthKind(m, today)]], 1.9, PALETTE.inkMuted));
       doc.advance(4.8);
     }
     if (doc.canContinue && cf.undated.length > 0 && doc.ensureSpace(6.0)) {

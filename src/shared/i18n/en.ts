@@ -3326,6 +3326,7 @@ export const en: I18nCatalogue = {
         cashColKind: 'Type',
         cashForecast: 'Forecast',
         cashActual: 'Actual / On paper',
+        cashDue: 'Not yet due',
         cashUndatedNotice: 'Notice: {count} undated movement(s) ({amount}) are excluded from the monthly balance.',
         accountingDisclaimer: 'Proposed accounting books and entries: account codes must be confirmed by the bookkeeper.',
         accReceived: 'Received invoices book',

@@ -713,7 +713,8 @@ function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
-function fmtNum(value: number, decimals: number, locale: string): string {
+function fmtNum(value: number, signed: number, locale: string): string {
+  const decimals = Math.abs(signed);
   try {
     return new Intl.NumberFormat(locale || 'es-ES', {
       minimumFractionDigits: decimals,

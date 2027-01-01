@@ -31,7 +31,7 @@ import { evaluateQualityPlan } from './qualityControl';
 import { evaluateSafetyStudy, safetyLocaleFor } from './safetyHealth';
 import { evaluateMaintenancePlan, maintenanceLocaleFor } from './maintenanceManual';
 import { workResults } from './workResults';
-import { cashFlow, type PlanMonth } from './cashFlow';
+import { CASH_LABEL, cashFlow, cashMonthKind, type PlanMonth } from './cashFlow';
 import { booksOf } from './accounting';
 import { attachmentsOf, totalAttachmentsCount } from './itemAttachments';
 import { budgetMargins, costOf, kOf, marginOf } from './itemCosts';
@@ -1708,7 +1708,7 @@ export function buildBudgetExcelSheets(
     const sSum = evaluateSafetyStudy({ budget, amounts });
     if (sSum.measures.length > 0) {
       const ss = safetyLocaleFor(options.locale);
-      const decAmt = budget.decimals.amount;
+      const decAmt = Math.abs(budget.decimals.amount);
       const sRows: XlsxCellInput[][] = sSum.measures.map((row, idx) => {
         const rNum = idx + 2;
         return [
@@ -1747,7 +1747,7 @@ export function buildBudgetExcelSheets(
     const mSum = evaluateMaintenancePlan({ budget, amounts });
     if (mSum.tasks.length > 0) {
       const ms = maintenanceLocaleFor(options.locale);
-      const decAmt = budget.decimals.amount;
+      const decAmt = Math.abs(budget.decimals.amount);
       const mRows: XlsxCellInput[][] = mSum.tasks.map((row, idx) => {
         const rNum = idx + 2;
         return [
@@ -1932,7 +1932,7 @@ export function buildBudgetExcelSheets(
         { value: m.in, style: 'money' },
         { value: m.out, style: 'money' },
         { value: m.balance, style: 'money' },
-        m.forecast ? doc.cashForecast : doc.cashActual
+        doc[CASH_LABEL[cashMonthKind(m, today)]]
       ]);
       sheets.push({
         name: doc.sheetCashFlow.slice(0, 31),

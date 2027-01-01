@@ -218,7 +218,7 @@ export const OfferComparePanel: Component<OfferComparePanelProps> = (props) => {
   };
 
   const fmtMoney = (v: number) => formatMoney(v, moneyBudget());
-  const fmtPrice = (v: number) => formatMoney(v, moneyBudget(), moneyBudget().decimals.itemPrice);
+  const fmtPrice = (v: number) => formatMoney(v, moneyBudget(), Math.abs(moneyBudget().decimals.itemPrice));
   const fmtQty = (v: number) =>
     formatFixed(v, Math.min(6, Math.abs(moneyBudget().decimals.quantity)), { decimalStyle: 'locale' });
 

@@ -459,7 +459,8 @@ function escapeHtml(text: string): string {
 /** A bar or a new line would break the table. */
 const cellText = (text: string): string => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-function fmtNum(v: number, locale: string, dec = 2): string {
+function fmtNum(v: number, locale: string, signed = 2): string {
+  const dec = Math.abs(signed);
   try {
     return new Intl.NumberFormat(locale, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
   } catch {

@@ -1,5 +1,6 @@
 import {
   breakdownAmounts,
+  costOfUnit,
   directCosts,
   priceWithIndirect,
   type BudgetAmounts,
@@ -479,16 +480,10 @@ export function prepareParametricInsert(
     if (!existing || !incoming || existing.chapter || incoming.chapter) continue;
     const shownBasis: PriceBasis =
       key === evaluated.code ? targetAmounts.basis : { ...targetAmounts.basis, addIndirect: false };
-    const existingCost =
-      shownBasis.from === 'written'
-        ? (existing.prices[0] || targetDirect(key) || 0)
-        : (targetDirect(key) || existing.prices[0] || 0);
-    const incomingCost =
-      shownBasis.from === 'written'
-        ? (incoming.prices[0] || clipDirect(key) || 0)
-        : (clipDirect(key) || incoming.prices[0] || 0);
-    const targetPrice = existingCost ? priceWithIndirect(existingCost, targetBudget, shownBasis) : null;
-    const incomingPrice = incomingCost ? priceWithIndirect(incomingCost, targetBudget, shownBasis) : null;
+    const existingCost = costOfUnit(existing, targetDirect(key), shownBasis.from);
+    const incomingCost = costOfUnit(incoming, clipDirect(key), shownBasis.from);
+    const targetPrice = existingCost !== null ? priceWithIndirect(existingCost, targetBudget, shownBasis) : null;
+    const incomingPrice = incomingCost !== null ? priceWithIndirect(incomingCost, targetBudget, shownBasis) : null;
 
     const differences: ConflictDifference[] = [];
     if (targetPrice !== incomingPrice) differences.push('price');
