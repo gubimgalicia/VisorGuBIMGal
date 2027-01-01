@@ -94,7 +94,14 @@ async function page(url) {
     },
     /** Presses a cell with the mouse, where it is. */
     async cell(row, column, { ctrl, shift, times = 1 } = {}) {
-      const at = await ev(`(() => { const c = document.querySelector('${row} [data-col="${column}"]'); c.scrollIntoView({ block: 'nearest' }); const r = c.getBoundingClientRect(); return [r.right - 5, r.y + r.height / 2]; })()`);
+      const where = () => ev(`(async () => { const c = document.querySelector('${row} [data-col="${column}"]'); c.scrollIntoView({ block: 'nearest' }); await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); const r = c.getBoundingClientRect(); return [r.right - 5, r.y + r.height / 2]; })()`);
+      // Where it stays, and not where it was while the panels were still moving.
+      let at = await where();
+      for (let i = 0; i < 20; i++) {
+        const now = await where();
+        if (now.join() === at.join()) break;
+        at = now;
+      }
       for (let i = 1; i <= times; i++) for (const type of ['mousePressed', 'mouseReleased']) {
         await cdp.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: i, modifiers: (ctrl ? 2 : 0) + (shift ? 8 : 0) });
       }
@@ -182,11 +189,32 @@ try {
   for (let i = 0; i < 2; i++) await main.ev(`(() => { const i = document.querySelector('${q('budget-cell-input')}'); i.setSelectionRange(0, i.value.length); return true; })()`);
   await main.type('CIM');
   await main.key('Enter');
+  /** Where the keyboard is, and whether the detail is open. */
+  const place = () => main.ev(`[[...document.querySelectorAll('${q('budget-row')} [data-col]')].filter((e) => /current/.test(e.className)).map((e) => e.closest('[data-item-id]').dataset.itemId + ':' + e.dataset.col).join(), ${has('budget-detail')}]`);
+  const below = await place();
   const renamed = { links: await links(), certified: await store(`s.certifications[0].quantities`), pem: await pem() };
   await main.key('z', { ctrl: true });
   const back = { links: await links(), certified: await store(`s.certifications[0].quantities`), pem: await pem() };
   check('BE4 a new code takes the tasks and what is certified along, and undoing brings all back',
     renamed.links.includes('CIM/01.01') && renamed.certified['CIM/01.01'] === 2 && renamed.pem === before.pem && JSON.stringify(back) === JSON.stringify({ links: before.links, certified: before.certified, pem: before.pem }), { renamed, back });
+
+  // The cursor was lost: it went to the first row, and what was typed next, to another item.
+  const again = await place();
+  await sleep(300);
+  const later = await place();
+  await main.cell(row('02/02.01'), 'code', { times: 2 });
+  await main.waitFor(has('budget-cell-input'));
+  await main.ev(`document.querySelector('${q('budget-cell-input')}').select(); true`);
+  await main.type('A1');
+  await main.key('Enter');
+  await main.type('A2');
+  await main.key('Enter');
+  const inARow = await codes();
+  await main.key('z', { ctrl: true });
+  await main.key('z', { ctrl: true });
+  check('BE4b after a new code Enter goes to the row below, and undoing stays in its row with the detail open',
+    String(below) === 'CIM/01.01:code,true' && String(again) === '01:code,true' && String(later) === String(again) && JSON.stringify(inARow).includes('["02",["A1","A2"]]') && (await pem()) === before.pem,
+    { below, again, later, inARow });
 
   // Prices, and figures that are not.
   await main.cell(row('02/02.02'), 'price');

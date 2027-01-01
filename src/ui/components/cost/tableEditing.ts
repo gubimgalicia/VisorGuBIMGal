@@ -168,10 +168,20 @@ export function createTableEditing(host: {
 
   const refusal = (reason: string) => (reason === 'noCost' ? t('cost.margins.noCost') : t(`cost.edit.no.${reason as 'notFound'}`));
   /** What is typed in the detail has to be of the item that the table shows as chosen. */
-  const settle = () => tell(cursor());
+  const settle = () => {
+    if (!changing) tell(cursor());
+  };
+  /** Drawing the rows again takes the focus from the cell: the cursor still has the name from before the change. */
+  let changing = false;
   const run = (change: BudgetChange): boolean => {
     settle();
-    const reason = store.edit(change);
+    changing = true;
+    let reason: ReturnType<typeof store.edit>;
+    try {
+      reason = store.edit(change);
+    } finally {
+      changing = false;
+    }
     setProblem(reason && refusal(reason));
     return reason === null;
   };
@@ -205,7 +215,8 @@ export function createTableEditing(host: {
       setCursor(id);
       scrollTo(index);
       window.clearTimeout(telling);
-      telling = window.setTimeout(() => tell(id), 150);
+      // Undoing may have taken it away in the meantime.
+      telling = window.setTimeout(() => row() >= 0 && tell(id), 150);
     },
     text(index, column) {
       const item = itemAt(index);
