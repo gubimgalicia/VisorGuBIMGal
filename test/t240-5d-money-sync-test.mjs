@@ -278,6 +278,20 @@ await test('two tabs with the same budget share what is certified, and nothing i
   b.stop();
 });
 
+await test('what is certified just after opening reaches the other tab, and is not told as removed', async () => {
+  const web = browser();
+  const a = web.tab();
+  const b = web.tab();
+  await a.budget.open(file('a.bc3'));
+  await b.budget.open(file('a.bc3'));
+  // Before the second one has had the time to say what it has.
+  b.budget.putCertification(cert(1, { 'A/P': 10 }));
+  await until(() => a.numbers().length === 1, 'the first one gets it');
+  await until(async () => (await web.stored())?.certifications?.length === 1, 'it is kept');
+  a.stop();
+  b.stop();
+});
+
 await test('two tabs that cannot talk still do not undo each other on saving', async () => {
   const web = browser();
   const a = web.tab(true);

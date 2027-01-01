@@ -401,6 +401,8 @@ export function startSessionSync(
       if (!asStored) changesBetween([], certifications, clock);
     }
     if (source) {
+      // The times of this same moment: a later one without its certification would say that it was removed.
+      const times = new Map(clock);
       void printOf(source.file).then((found) => {
         if (disposed || stores.budget!.getState().source?.file !== source.file) return;
         print = found;
@@ -409,7 +411,7 @@ export function startSessionSync(
         }
         if (!sameFile) {
           tabs?.post({ kind: 'open', print: named(found, revision) });
-          changes = everyChange(certifications, clock);
+          changes = everyChange(certifications, times);
         }
         if (changes.length > 0) tabs?.post({ kind: 'changes', print: named(found, revision), changes });
       });
