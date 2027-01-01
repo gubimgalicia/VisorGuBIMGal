@@ -187,6 +187,36 @@ try {
   check('C4-4-lot-and-item', /2o/.test(refusedLot) && saved.lotSize === 20 && saved.itemId === 'C/P899' && shownItem.startsWith('P899'), { refusedLot, lot: saved.lotSize, item: saved.itemId, shownItem });
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
   await waitFor(`!${has('quality-dialog')}`);
+  // The same field in the other tools that have it, and the numbers of the study of carbon.
+  const closed = async (dialog) => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await waitFor(`!${has(dialog)}`);
+  };
+  await click(q('maintenance-open'));
+  await click(q('maintenance-add'));
+  await waitFor(has('maintenance-item'));
+  const unknown = await write('maintenance-item', 'NADA');
+  const refusedItem = await ev(`document.querySelector('${q('maintenance-dialog')} [role="status"]')?.textContent ?? ''`);
+  await write('maintenance-item', 'P899');
+  await click(q('maintenance-save-task'));
+  const task = await stored('maintenance');
+  check('C4-6-item-of-a-task', unknown === '' && /NADA/.test(refusedItem) && task.itemIds[0] === 'C/P899', { unknown, refusedItem, items: task.itemIds });
+  await closed('maintenance-dialog');
+  await click(q('plan-measure-open'));
+  await waitFor(has('plan-target-item'));
+  const target = await write('plan-target-item', 'P899');
+  check('C4-7-item-of-a-plan', target.startsWith('P899 (m2)'), { target });
+  await closed('plan-measure-dialog');
+  await click(q('carbon-open'));
+  await waitFor(has('carbon-area'));
+  await write('carbon-area', '2oo');
+  await click(q('carbon-save-study'));
+  const refusedArea = await text('carbon-notice');
+  const noStudy = await stored('carbonStudy');
+  await write('carbon-area', '200');
+  await click(q('carbon-save-study'));
+  check('C4-8-area-of-carbon', /2oo/.test(refusedArea) && noStudy === undefined && (await stored('carbonStudy')).areaM2 === 200, { refusedArea, noStudy });
+  await closed('carbon-dialog');
   await click(q('specs-open'));
   await waitFor(has('specs-item-P0'));
   await sleep(300);

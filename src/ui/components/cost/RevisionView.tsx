@@ -135,7 +135,8 @@ export const RevisionView: Component<{ on: Purchases }> = (props) => {
         {(now) => (
           <dl class={orders.totals}>
             <Figure label={t('cost.revision.total')} title={t('cost.revision.totalTitle')} value={money(now().total)} testid="revision-total" />
-            <Show when={now().provisional !== 0}>
+            {/* Two that cancel each other out are still provisional. */}
+            <Show when={now().periods.some((p) => p.coefficient?.provisional && p.amount !== 0)}>
               <Figure label={t('cost.revision.provisional')} title={t('cost.revision.provisionalTitle')} value={money(now().provisional)} testid="revision-provisional" />
             </Show>
             <Figure label={t('cost.revision.invoiced')} value={money(now().invoiced)} testid="revision-invoiced" />

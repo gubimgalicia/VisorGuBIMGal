@@ -433,28 +433,22 @@ export function evaluateSafetyRequirement(
 
 const SAFETY_CHAPTER_RE = /\b(seguridad\s+y\s+salud|seguridade\s+e\s+saude|health\s*(&|and)\s*safety|s\s*&\s*s|ess\b|ebss\b|seguridad\s+obra)\b/i;
 
-function findExistingSafetyChapter(read: Pick<ReadBudget, 'budget' | 'amounts'>): {
-  id: string;
-  code: string;
-  title: string;
-  pem: number;
-} | null {
-  for (const ch of read.budget.root.children) {
-    if (!ch.chapter) continue;
-    const title = titleOf(read.budget, ch.concept);
-    const hay = searchable(`${ch.code} ${title}`);
-    if (SAFETY_CHAPTER_RE.test(hay) || /^(ss|sys|syss)$/i.test(ch.code.trim())) {
-      const pem = read.amounts.items.get(ch.id)?.amount ?? 0;
-      return { id: ch.id, code: ch.code, title, pem };
-    }
-  }
-  return null;
+/** The chapters of safety, which may be several and inside others. */
+function safetyChaptersOf({ budget, amounts }: Pick<ReadBudget, 'budget' | 'amounts'>): { id: string; code: string; title: string; pem: number }[] {
+  const visit = (ch: BudgetItem): { id: string; code: string; title: string; pem: number }[] => {
+    if (!ch.chapter) return [];
+    const title = titleOf(budget, ch.concept);
+    const isSafety = SAFETY_CHAPTER_RE.test(searchable(`${ch.code} ${title}`)) || /^(ss|sys|syss)$/i.test(ch.code.trim());
+    return isSafety ? [{ id: ch.id, code: ch.code, title, pem: amounts.items.get(ch.id)?.amount ?? 0 }] : ch.children.flatMap(visit);
+  };
+  return budget.root.children.flatMap(visit);
 }
 
-/** The items of the work itself, without those of the chapter of safety: they are means, and not part of what is built. */
+/** The items of the work itself, without those of the chapters of safety: they are means, and not part of what is built. */
 export function workLeavesOf(read: Pick<ReadBudget, 'budget' | 'amounts'>): BudgetItem[] {
-  const safety = findExistingSafetyChapter(read);
-  return read.budget.root.children.filter((child) => child.id !== safety?.id).flatMap(leavesOf);
+  const safety = new Set(safetyChaptersOf(read).map((ch) => ch.id));
+  const visit = (item: BudgetItem): BudgetItem[] => (safety.has(item.id) ? [] : item.chapter ? item.children.flatMap(visit) : leavesOf(item));
+  return read.budget.root.children.flatMap(visit);
 }
 
 /** Full evaluation of the Safety & Health Study: budget, categories, risk matrix, thresholds and warnings. */
@@ -513,8 +507,9 @@ export function evaluateSafetyStudy(read: Pick<ReadBudget, 'budget' | 'amounts'>
   }
 
   const safetyPem = roundTo(safetyPemRaw, dec);
-  const existing = findExistingSafetyChapter(read);
-  const workPem = roundTo(amounts.pem - (existing?.pem ?? 0), dec);
+  const inBudget = safetyChaptersOf(read);
+  const existing = inBudget[0];
+  const workPem = roundTo(inBudget.reduce((rest, ch) => rest - ch.pem, amounts.pem), dec);
   const shareOfPemPct = workPem > 0 ? roundTo((safetyPem / workPem) * 100, 2) : 0;
 
   const byCategory: SafetyCategorySummary[] = SAFETY_CATEGORIES.map((category) => {

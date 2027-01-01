@@ -146,7 +146,10 @@ const RATE_NAMES = {
 } as const;
 
 /** What asks for a change, and not for an answer. */
-const ORDER = /^(?:por favor,?\s+|please\s+)?(?:sub[ea]|subir|incrementar?|aumentar?|baj[ae]|bajar|baix[ae]|baixar|reduc[ei]r?|cambi[ae]r?|pon|pone?r|poñer|fix[ae]r?|fij[ae]r?|a[ñn]ad[ei]r?|engad[ei]r?|crear?|borrar?|elimin[ae]r?|quitar?|mover?|increase|raise|decrease|lower|reduce|scale|set|change|add|new|create|delete|remove|move)\s/i;
+const ORDER =
+  /^[¿¡]?\s*(?:por favor,?\s+|please\s+)?(?:no\s+|don't\s+|do not\s+)?(?:(?:quiero|quisiera|querr[ií]a|puedes|podr[ií]as|quero|quixera|podes|poder[ií]as|can you|could you|i want to|i would like to)\s+)?(?:sub[ea]s?|subir|incrementar?|aumentar?|baj[ae]s?|bajar|rebajar?|baix[ae]s?|baixar|reduc[ei]r?|cambi[ae]r?|modifi(?:car?|que)|establec(?:er?|a)|actuali(?:zar?|ce)|corr[ei](?:gir|xir|ge|xe)|multiplicar?|divid[ei]r?|duplicar?|apli(?:car?|que)|muev[ea]|mov[ea]|mover|mud[ae]r?|pon|pone?r|poñer|fix[ae]r?|fij[ae]r?|a[ñn]ad[ei]r?|engad[ei]r?|crear?|borrar?|elimin[ae]r?|quitar?|increase|raise|decrease|lower|reduce|scale|set|change|modify|update|apply|multiply|divide|double|duplicate|add|new|create|delete|remove|move)\s/i;
+/** What asks for the summary. */
+const SUMMARY = /(resum|summar|\btota(l|is|les|ls)\b|\bpem\b|\bpec\b|presupuesto|orzamento|\bbudget\b|ayuda|axuda|\bhelp\b|(cuanto|canto|how much) .*(obra|works?|project)\b)/;
 
 /**
  * Builds the exact, redacted context payload according to the chosen `DataSharingScope`.
@@ -907,5 +910,14 @@ export function runLocalAssistant(
             ...(margins && rootMargin ? [`- Coste previsto (A3): ${money(rootMargin.cost)} (sin coste: ${margins.missing.length})`] : []),
             'Prueba: «top 5 más caras», «auditar presupuesto», «capítulos», «buscar hormigón», «subir precios 5%», «cambiar precio COD a 120», «cambiar IVA a 10%», «añadir capítulo C99 Varios».'
           ];
+  // A summary that nobody has asked for is not the answer.
+  if (norm !== '' && !SUMMARY.test(norm))
+    lines.unshift(
+      lang === 'en'
+        ? 'The question was not understood. This is the whole budget:'
+        : lang === 'gl'
+          ? 'Non se entendeu a pregunta. Isto é o orzamento enteiro:'
+          : 'No se ha entendido la pregunta. Esto es el presupuesto entero:'
+    );
   return { source: 'local', text: lines.join('\n') };
 }

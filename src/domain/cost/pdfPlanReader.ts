@@ -151,18 +151,29 @@ interface PdfRawObject {
 }
 
 /** The length of a stream: written there, or in another object. */
-function statedLength(dict: string, text: string): number | null {
+function statedLength(dict: string, numberAt: (id: string) => number | undefined): number | null {
   const m = /\/Length\s+(\d+)(?:\s+(\d+)\s+R\b)?/.exec(dict);
   if (!m) return null;
   if (m[2] === undefined) return Number(m[1]);
-  const held = new RegExp(`(?:^|[^\\d])${m[1]}\\s+${m[2]}\\s+obj\\s+(\\d+)\\s+endobj`).exec(text);
-  return held ? Number(held[1]) : null;
+  return numberAt(`${Number(m[1])} ${Number(m[2])}`) ?? null;
 }
 
 /** Extracts indirect `N G obj ... endobj` definitions from a PDF byte buffer. */
 function parsePdfObjects(bytes: Uint8Array): Map<number, PdfRawObject> {
   const text = latin1(bytes);
   const objects = new Map<number, PdfRawObject>();
+  /** The objects that are only a number. All are found at once: a file may have thousands of streams that ask for theirs. */
+  let numbers: Map<string, number> | undefined;
+  const numberAt = (id: string): number | undefined => {
+    if (!numbers) {
+      numbers = new Map();
+      for (const [, n, generation, value] of text.matchAll(/(\d+)\s+(\d+)\s+obj\s+(\d+)\s+endobj/g)) {
+        const key = `${Number(n)} ${Number(generation)}`;
+        if (!numbers.has(key)) numbers.set(key, Number(value));
+      }
+    }
+    return numbers.get(id);
+  };
   const objRe = /(\d+)\s+\d+\s+obj\b/g;
   let match: RegExpExecArray | null;
 
@@ -178,7 +189,7 @@ function parsePdfObjects(bytes: Uint8Array): Map<number, PdfRawObject> {
       let dataStart = streamIdx + 6;
       if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
       else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
-      const stated = statedLength(dict, text);
+      const stated = statedLength(dict, numberAt);
       let dataEnd: number;
       if (stated !== null && /^\s*endstream/.test(text.slice(dataStart + stated, dataStart + stated + 20))) {
         dataEnd = dataStart + stated;
